@@ -154,6 +154,11 @@ memory, same binary throughout. Release notes quote this table.
 | Streamed vector integer multiplies (#144) | 6,415,186 | 3.12 | unchanged | 2.23x |
 | 8 bytes of code every cycle (#58) | 6,284,041 | 3.18 | 1.02x | 2.28x |
 | Two instructions per cycle (#58) | 5,200,507 | 3.85 | 1.21x | 2.76x |
+| Pipelined crypto unit (#207) | 5,219,307 | 3.83 | 0.996x | 2.75x |
+
+The last row is a small loss. GCC 16 computes CoreMark's checksum with
+`clmul`, and the next instruction needs the result, which now takes one
+cycle more. All 18,800 cycles are that wait (`stk_crypto`).
 
 ## Contents
 
@@ -337,7 +342,8 @@ single-issue and in order, so the slot is read at WB:
    | `stk_branch`, `stk_jal`, `stk_jalr` | a wrong-path instruction in ID or IF was squashed by a taken branch, a `jal` or a `jalr` |
    | `stk_serial` | squashed by xRET, FENCE.I or SFENCE/HFENCE, IF was blocked by a FENCE.I in MEM, or ID waited a cycle behind a write of a privileged CSR |
    | `stk_loaduse` | load-use interlock |
-   | `stk_muldiv`, `stk_fpu`, `stk_vec` | EX was held by the M unit, the FPU or the vector unit |
+   | `stk_muldiv`, `stk_fpu`, `stk_vec` | EX was held by the M unit, the FPU or the vector unit, or ID waited for a multiply's result (`stk_muldiv`) |
+   | `stk_crypto` | ID waited for a result of `slop_crypto_pipe`: AES, SHA, carry-less multiply, `xperm`, bit counting (#207; `stk_*` of older runs do not have it) |
    | `stk_trap` | the slot was emptied by a trap flush |
    | `stk_other` | reset or a `trap_halt_i` freeze (never in a benchmark region) |
 
