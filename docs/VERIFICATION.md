@@ -268,7 +268,7 @@ budget is 2,000,000 (`--max-instr`); a trap-heavy test sets its own with
 
 `rtl/core/slop_core.sv` ends with a block under `` `ifndef SYNTHESIS ``
 that writes the trace when the simulation is built with
-`+define+SLOP_COMMIT_TRACE` (as `build/sim/core_tb` is) and run with
+`+define+SLOP_COMMIT_TRACE` (as `core_tb` and `soc_rtl_tb` are) and run with
 `+slop_trace=<file>`. Synthesis never sees it, nothing in it feeds back
 into the design, and without the plusarg it writes nothing. (The define
 keeps the `$value$plusargs` call out of harnesses that never pass their

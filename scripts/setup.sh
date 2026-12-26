@@ -22,9 +22,9 @@ else
 fi
 cat <<'EOF'
 Install on macOS (Linux: use your distro equivalents):
-  brew install verilator yosys riscv64-elf-gcc mise z3 gh
+  brew install verilator yosys riscv64-elf-gcc mise z3 gh cryptography
   # Ubuntu CI: apt-get install verilator yosys z3 \
-  #   gcc-riscv64-unknown-elf curl git make python3
+  #   gcc-riscv64-unknown-elf curl git make python3 python3-cryptography
 
 Pinned third-party sources (Phase 1, not needed for `make test`):
   cva6            81245a47fad8fe1a5d562d953ef2662e099def76

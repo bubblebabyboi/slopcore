@@ -3,14 +3,15 @@
 CC      ?= gcc
 CFLAGS  ?= -O2 -Wall
 PROGS   = hello block_timer perf_events malloc_test numa_hbm memwhere rvv_vadd autovec \
-          crypto_instr
+          crypto_instr aes
 
 all: $(PROGS)
 
 numa_hbm memwhere: LDLIBS += -lnuma
 rvv_vadd: CFLAGS += -march=rv64gc_zve64d
 autovec: CFLAGS += -O3 -march=rv64gc_zve64d_zvl512b
-crypto_instr: CFLAGS += -march=rv64gc_zkn_zbc
+crypto_instr aes: CFLAGS += -march=rv64gc_zkn_zbc
+aes: slop_crypto_lib.c
 
 run: all
 	./hello
@@ -21,6 +22,7 @@ run: all
 	./rvv_vadd
 	./autovec
 	./crypto_instr
+	./aes
 
 clean:
 	rm -f $(PROGS)

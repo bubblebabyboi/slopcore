@@ -601,6 +601,7 @@ moved.
 | [`micro_pipe`, `micro_units`, `micro_dmem`, `micro_imem`, `micro_vec`](../sw/bench/micro_common/README.md) | Calibration microbenchmarks: one mechanism per region, assembly kernels running exactly `iterations` operations, results checked in C. Pipeline/branches/load-use/CSR; M unit and FPU latency and throughput; D$ working-set and stream sweeps; I$ footprint sweep; vector ops versus VL. | cycles per operation, net of the `empty` window region (plus `micro_table.py`) | `default`: C for the scalar `-march`; `micro_vec`'s assembly enables V itself |
 | [`sha256chain`](../sw/bench/sha256chain/README.md) | SHA-256 hash chain (#10): plain C, Zknh, RVV ×16 multi-buffer. FIPS 180-4 known answers first; every result checked against Python `hashlib`. Functions 64-byte aligned. | cycles/hash, bytes/cycle, speedup over plain C | `sdk` |
 | [`sha256chain_bulk`](../sw/bench/sha256chain_bulk/README.md) | Hashing one 64 KiB buffer: SHA-256 plain C, Zknh, RVV ×16 (16 segments). Same checks. | bytes/cycle, speedup over plain C | `sdk` |
+| [`crypto_lib`](../sw/bench/crypto_lib/README.md) | The SDK's crypto library against plain C: SHA-2, HMAC, AES-CTR, AES-GCM and CRC-32 on 64 bytes, 1 KiB and 8 KiB. | bytes/cycle, speedup over plain C | `default` |
 
 ## 10. Running on F2 hardware
 

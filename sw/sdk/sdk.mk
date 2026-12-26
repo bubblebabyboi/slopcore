@@ -39,7 +39,7 @@ OUT  ?= build
 OPT  ?= -O2
 SRCS ?= $(wildcard *.c *.S)
 
-SDK_SRCS := $(SLOP_SDK)/lib/crt0.S $(SLOP_SDK)/lib/runtime.c
+SDK_SRCS := $(addprefix $(SLOP_SDK)/lib/,crt0.S runtime.c slop_crypto_lib.c)
 SDK_DEPS := $(SDK_SRCS) $(wildcard $(SLOP_SDK)/include/*.h) \
             $(SLOP_SDK)/link.ld $(SLOP_SDK)/sdk.mk
 
@@ -61,7 +61,8 @@ BIN := $(OUT)/$(PROG).bin
 all: $(BIN) $(OUT)/$(PROG).dis
 
 # Single compile+link step: the SDK is a handful of files, so it is
-# built with each program (no separate library to keep in sync).
+# built with each program (no separate library to keep in sync). The
+# linker leaves out every function that the program does not use.
 $(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) | $(OUT)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SDK_SRCS) $(SRCS) -lgcc -o $@
 	@$(SIZE) $@

@@ -23,7 +23,7 @@ the same hardware, see [`LINUX.md`](LINUX.md).
 6. [Pass/fail convention](#6-passfail-convention)
 7. [Running in simulation](#7-running-in-simulation)
 8. [Running on AWS F2](#8-running-on-aws-f2) — [the F2 memory map: 64 GiB DDR4 and 16 GiB HBM](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)
-9. [Cryptography](#9-cryptography)
+9. [Cryptography](#9-cryptography) — [ready-made functions](#91-ready-made-functions), [the instructions](#92-the-instructions)
 10. [Interrupts and the timer](#10-interrupts-and-the-timer)
 11. [Vector code](#11-vector-code)
 12. [Floating point](#12-floating-point)
@@ -145,7 +145,7 @@ include $(SLOP_SDK)/sdk.mk
 Variables you can set: `OUT` (build directory), `OPT` (default `-O2`),
 `EXTRA_CFLAGS`, `STACK_SIZE` (bytes, default 64 KiB), `RISCV_PREFIX`,
 `MAX_CYCLES` (default 200M for `make run`), and `SIM_ARGS` (extra
-`soc_rtl_tb` arguments, e.g. `--no-cache`). The SDK is four source
+`soc_rtl_tb` arguments, e.g. `--no-cache`). The SDK is a few source
 files, compiled together with your program on every build, so it has
 no separate library to keep up to date.
 
@@ -172,13 +172,14 @@ RAM between the end of the stack (`_end`) and the end of RAM.
 
 ## 5. SDK reference
 
-Include `slop.h`; timing blocks of code, counting hardware events and the
-crypto instructions have headers of their own. The SDK sources are:
+Include `slop.h`; timing blocks of code, counting hardware events and
+cryptography have headers of their own. The SDK sources are:
 
 | File | Contents |
 |---|---|
 | `sw/sdk/include/slop.h` | the API below (documented inline) |
-| `sw/sdk/include/slop_crypto.h` | AES, SHA, carry-less multiply and lookup instructions ([section 9](#9-cryptography)) |
+| `sw/sdk/include/slop_crypto_lib.h`, `sw/sdk/lib/slop_crypto_lib.c` | SHA-2, HMAC, AES and CRC-32 ([section 9.1](#91-ready-made-functions)) |
+| `sw/sdk/include/slop_crypto.h` | AES, SHA, carry-less multiply and lookup instructions ([section 9.2](#92-the-instructions)) |
 | `sw/sdk/include/slop_time.h`, `slop_events.h` | timer for blocks of code, event counters ([section 13](#13-performance-counters)) |
 | `sw/sdk/lib/crt0.S` | `_start`, trap vector `slop_trap_entry` |
 | `sw/sdk/lib/runtime.c` | UART, printf-lite, pass/fail, trap dispatch, delays, allocator, `memcpy`/`memset`/`memmove`/`memcmp`/`strlen`/`strcmp` |
@@ -309,8 +310,9 @@ the real DDR timing and clock.
 | `make -C sim fpgatop-examples` | every example on `fpga_top_tb` (DDR-like AXI timing) | ~22 s with `-j4` |
 | `make -C sim fpgatop-f2-examples` | the F2-map examples (`hbm_touch`) on `fpga_top_tb_f2` (the F2's 80 GiB window over a sparse memory model) | 19 s run on the Linux build instance |
 | `make core-test` | includes `examples`, `fpgatop-example-hello` / `-timer_irq` and `fpgatop-f2-examples` | adds ~30 s, plus the `hbm_touch` run, to a ~34 min suite |
+| `make -C sim crypto-lib` | the crypto library ([section 9.1](#security)): 1,592 cases against published answers and OpenSSL, then the checks with different secrets. Needs the Python package `cryptography` | 8 min of CPU time, in four parts that run side by side with `-j4` |
 
-CI runs `examples` on every pull request.
+CI runs `examples` and `crypto-lib` on every pull request.
 
 Logs are written to `build/examples/<name>.log`. Add a new example by
 creating `sw/examples/<name>/{<name>.c,Makefile}` and adding the name
@@ -485,6 +487,180 @@ Things to know:
   only once per load); HBM is zeroed only with `--scrub-hbm`.
 
 ## 9. Cryptography
+
+| Header | What it has |
+|---|---|
+| `slop_crypto_lib.h` | ready-made functions: SHA-2, HMAC, AES-CTR, AES-GCM, CRC-32 |
+| `slop_crypto.h` | the CPU's instructions one by one, for anything else |
+
+### 9.1 Ready-made functions
+
+**Not reviewed for side channels.** Nobody independent has checked this code
+or the CPU for what their timing or power use gives away. Do not protect real
+secrets with it yet. What we did ourselves is [below](#security).
+
+**Hash** a message, in one call or piece by piece:
+
+```c
+#include "slop.h"
+#include "slop_crypto_lib.h"
+
+int main(void) {
+  uint8_t digest[SLOP_SHA256_SIZE];
+  slop_sha256("abc", 3, digest);
+  slop_print_hex(digest, sizeof digest); /* ba7816bf8f01cfea...f20015ad */
+  slop_putc('\n');
+
+  slop_sha2_t s;
+  slop_sha256_init(&s); /* or slop_sha384_init, slop_sha512_init */
+  slop_sha2_update(&s, "a", 1);
+  slop_sha2_update(&s, "bc", 2);
+  slop_sha2_final(&s, digest);
+  slop_print_hex(digest, sizeof digest); /* the same */
+  slop_putc('\n');
+  return 0;
+}
+```
+
+**Authenticate** a message: only someone with the key can compute its HMAC.
+
+```c
+#include "slop.h"
+#include "slop_crypto_lib.h"
+
+int main(void) {
+  static const char key[] = "known to both sides", msg[] = "open the door";
+  uint8_t sent[SLOP_SHA256_SIZE], mac[SLOP_SHA256_SIZE];
+  slop_hmac_sha256(key, strlen(key), msg, strlen(msg), sent);
+
+  /* The receiver computes it again. slop_equal takes the same time wherever
+   * the difference is; memcmp would help an attacker to guess the MAC. */
+  slop_hmac_sha256(key, strlen(key), msg, strlen(msg), mac);
+  slop_puts(slop_equal(mac, sent, sizeof mac) ? "genuine\n" : "forged\n");
+  return 0;
+}
+```
+
+**Encrypt** a message, so that changes are noticed too (AES-GCM):
+
+```c
+#include "slop.h"
+#include "slop_crypto_lib.h"
+
+int main(void) {
+  static const uint8_t key[32] = {1, 2, 3}; /* 32 random bytes in real life */
+  uint8_t iv[12] = {0};                     /* a new one for every message */
+  uint8_t msg[] = "meet me at noon", tag[16];
+  slop_aes_key_t k;
+
+  slop_aes_init(&k, key, 256);
+  slop_aes_gcm_seal(&k, iv, NULL, 0, msg, sizeof msg, msg, tag); /* in place */
+  /* send iv, msg and tag */
+  if (!slop_aes_gcm_open(&k, iv, NULL, 0, msg, sizeof msg, tag, msg)) slop_fail("forged");
+  slop_puts((const char *)msg);
+  slop_putc('\n');
+  slop_wipe(&k, sizeof k);
+  return 0;
+}
+```
+
+Using an IV twice with the same key gives both messages away and lets others
+forge new ones: count up, or use random IVs and a new key long before 2^32
+messages. The two `NULL, 0` are for data that is protected but not encrypted,
+such as a header.
+
+**Checksum** against accidents, as in zlib, PNG and Ethernet:
+
+```c
+#include "slop.h"
+#include "slop_crypto_lib.h"
+
+int main(void) {
+  uint32_t crc = slop_crc32(0, "12345", 5);
+  crc = slop_crc32(crc, "6789", 4); /* continues */
+  slop_printf("%08x\n", crc);       /* cbf43926 */
+  return 0;
+}
+```
+
+| Functions | Standard | Notes |
+|---|---|---|
+| `slop_sha256`, `slop_sha384`, `slop_sha512`; `slop_sha256_init` (384, 512), `slop_sha2_update`, `slop_sha2_final` | FIPS 180-4 | `final` wipes the struct |
+| `slop_hmac_sha256` (384, 512); `slop_hmac_sha256_init` (384, 512), `slop_hmac_update`, `slop_hmac_final` | FIPS 198-1 | keys of any length |
+| `slop_aes_init(&k, key, bits)` | FIPS 197 | 128, 192 or 256 bits; any other number stops the program |
+| `slop_aes_encrypt_block`, `slop_aes_decrypt_block` | FIPS 197 | 16 bytes, to build other modes |
+| `slop_aes_ctr` | SP 800-38A | any length; the counter is a 128-bit big-endian number that starts with `iv` and wraps to 0; the same call decrypts |
+| `slop_aes_gcm_seal`, `slop_aes_gcm_open` | SP 800-38D | 12-byte IV, 16-byte tag, up to 2^36 - 32 bytes; no other IV lengths, because the standard recommends 12 and turns others into counters that can repeat by accident |
+| `slop_crc32(crc, data, len)` | zlib, IEEE 802.3 | start with 0 |
+| `slop_equal`, `slop_wipe` | | compare and erase secrets |
+
+- Buffers may have any alignment; multiples of 8 are faster. Input and output
+  must not overlap, except that the AES functions work in place (the same
+  pointer for both).
+- Nothing is allocated and there is no global state, so the functions also
+  work in interrupt handlers. HMAC needs 1.3 KiB of stack, the others less than
+  1 KiB (measured, GCC 16.2).
+- A program contains only the functions it calls.
+- On Linux, copy `slop_crypto.h`, `slop_crypto_lib.h` and
+  `sw/sdk/lib/slop_crypto_lib.c` next to your program:
+  `gcc -O2 -march=rv64gc_zkn prog.c slop_crypto_lib.c`.
+
+Examples: [`sha256`](../sw/examples/sha256/sha256.c) and
+[`aes`](../sw/examples/aes/aes.c).
+
+#### Speed
+
+Bytes per cycle for whole calls, plain C and the library. More is better; at
+100 MHz, 0.1 bytes per cycle are 10 MB/s.
+
+| | C, 64 B | library | C, 1 KiB | library | C, 8 KiB | library | faster (8 KiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SHA-256 | 0.017 | 0.025 | 0.040 | 0.064 | 0.043 | 0.071 | 1.6x |
+| SHA-512 | 0.024 | 0.036 | 0.058 | 0.095 | 0.067 | 0.113 | 1.7x |
+| HMAC-SHA-256 | 0.007 | 0.009 | 0.032 | 0.051 | 0.042 | 0.068 | 1.6x |
+| AES-128-CTR | 0.028 | 0.247 | 0.031 | 0.377 | 0.031 | 0.367 | 12.0x |
+| AES-256-CTR | 0.020 | 0.218 | 0.022 | 0.299 | 0.022 | 0.291 | 13.5x |
+| AES-128-GCM | 0.010 | 0.089 | 0.014 | 0.247 | 0.014 | 0.263 | 18.5x |
+| AES-256-GCM | 0.009 | 0.082 | 0.012 | 0.211 | 0.012 | 0.223 | 18.7x |
+| CRC-32 | 0.173 | 0.764 | 0.219 | 1.638 | 0.218 | 1.755 | 8.0x |
+
+Measured with `make -C sim perf BENCHES=crypto_lib MEM=soc` on the simulated
+core of commit `d79cc4d` (caches on, memory latency of 1 cycle, GCC 16.2, `-O2`).
+[`sw/bench/crypto_lib`](../sw/bench/crypto_lib/README.md) says what the plain
+C is. AES gains the most because C needs table lookups for it. The core has no
+instructions for whole SHA-2 rounds, only for four functions inside them.
+
+#### Security
+
+What the library does:
+
+- No branch, no table index and no multiplication or division depends on a
+  key, a message or a tag. AES runs on the CPU's instructions, without the
+  usual tables. The time of a call does show the lengths, the alignment, and
+  whether `slop_aes_gcm_open` found the tag right.
+- `slop_aes_gcm_open` computes the tag first and decrypts only if it is right.
+  That costs a second pass over the data, but a forged message never leaves a
+  trace of decrypted text in `out`. The comparison looks at all 16 bytes.
+- Copies of keys, messages and hash states on the stack are overwritten before
+  a function returns, if the library is compiled with `-O1` or higher and
+  without a sanitizer: `-O2 -fsanitize=undefined` (GCC 14) left a word on the
+  stack that depends on the key. CPU registers are not cleared.
+
+How it is tested on every pull request (`make -C sim crypto-lib`, and on Linux
+in QEMU):
+
+- published answers from NIST, the RFCs and the GCM specification, and random
+  messages against OpenSSL (1,592 cases on the simulated core, 6,492 on QEMU);
+- GCM with every byte of the tag changed, and changes in the IV, the header,
+  the message and the lengths;
+- each function with different secrets: the same instructions, the same
+  addresses and the same number of cycles, and nothing on the stack that
+  depends on the secrets (GCC 13 and 14).
+
+What nobody has looked at: power use, other programs on the same CPU, faults
+injected on purpose, and what other compilers make of the C code.
+
+### 9.2 The instructions
 
 `slop_crypto.h` has one C function for each AES, SHA-2, carry-less
 multiply and lookup instruction of the core: one call, one instruction, no
@@ -833,7 +1009,8 @@ which PASS was printed, including startup and UART output.
 | [`hello`](../sw/examples/hello/hello.c) | UART, `misa` (RV64 IMAFDC+V present), exact `instret` of a known loop (2N+2), at most two instructions per cycle, `mtime` tracks `mcycle` | 1000-iteration loop: 2,002 instructions, 2,012 cycles | 48k |
 | [`timer_irq`](../sw/examples/timer_irq/timer_irq.c) | CLINT timer: pending but not taken while masked, exactly 10 periodic interrupts while sleeping in `wfi`, none after `slop_timer_off()`, one `msip` software interrupt | latency up to 87 cycles, 10 ticks in 18,062 cycles (9 × 2000 period) | 50k |
 | [`block_timer`](../sw/examples/block_timer/block_timer.c) | `slop_time.h`: named, repeated and nested blocks; an empty block takes 0 cycles, n dependent additions take n; an interrupt inside a block is reported; writes to `mtime` and `mcycle` do not disturb the timer | exact to the cycle | 71k |
-| [`sha256`](../sw/examples/sha256/sha256.c) | SHA-256 in plain C and with Zknh: FIPS vectors, 55 and 200 bytes vs hashlib, cycle counts for one block | 55 B: C 8,216 / Zknh 4,022 cycles | 150k |
+| [`sha256`](../sw/examples/sha256/sha256.c) | SHA-256 with the crypto library, in one call and in pieces, and in textbook C: FIPS vectors, 55 and 200 bytes vs hashlib, cycle counts | 1 KiB: C 40,845 / library 15,994 cycles | 153k |
+| [`aes`](../sw/examples/aes/aes.c) | the crypto library's AES-256-GCM and AES-128-CTR against published answers; a changed message is refused | 1 KiB with AES-128: CTR 2,744 cycles, GCM 4,088 | 49k |
 | [`crypto_instr`](../sw/examples/crypto_instr/crypto_instr.c) | every function of `slop_crypto.h`: AES-128 and AES-256 both ways (FIPS 197), SHA-256 and SHA-512 (FIPS 180-4), carry-less products and an S-box from the literature, and all 21 functions against plain C on 2,064 pairs of values | — | 3.84M |
 | [`vector_dot`](../sw/examples/vector_dot/vector_dot.c) | RVV intrinsics: VLEN = 512, int32 dot product == scalar for lengths 0..100 and 1000, vector byte copy at unaligned offsets with guard bytes intact | see [section 11](#11-vector-code) | 256k |
 | [`hbm_touch`](../sw/examples/hbm_touch/hbm_touch.c) | **F2 memory map only** ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)): a bump allocator over HBM, 256 KiB written and read back at the start and end of HBM and in DDR4 at +32 GiB, no aliasing | `fpga_top_tb_f2`: ~190 cycles per line written, 180 read (simulated AXI timing, not F2 latency) | 5.37M (`fpga_top_tb_f2`, GCC 16.1; 6.15M with Ubuntu's GCC 13.2) |

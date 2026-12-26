@@ -410,7 +410,8 @@ slop@slop:~$ cd examples && make && make run
 small brk and large mmap blocks, one big block touched page by page),
 `numa_hbm.c` and `memwhere.c` (§5.4), `rvv_vadd.c` and `autovec.c`
 (§5.5). Images built after 2026-12-26 also have `crypto_instr.c`, the AES
-and SHA instructions from C ([PROGRAMMING.md](PROGRAMMING.md#9-cryptography)).
+and SHA instructions from C, and `aes.c` with ready-made AES, SHA-2, HMAC and
+CRC-32 functions ([PROGRAMMING.md](PROGRAMMING.md#9-cryptography)).
 gdb, strace and `man 3 printf` work as on any Debian machine.
 Default code generation is Debian's `rv64gc`; add
 `-march=rv64gc_zba_zbb_zbs_zicond` for the bit-manipulation extensions,
