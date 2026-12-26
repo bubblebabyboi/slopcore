@@ -1,14 +1,15 @@
-/* sha256: SHA-256 in plain C and with the CPU's Zknh instructions.
+/* sha256: a digest with the library, and what the CPU's Zknh instructions
+ * save.
  *
- *   C      plain C (GCC uses Zbb rotates)
- *   Zknh   the same with sha256sig0/sig1/sum0/sum1 (slop_crypto.h)
- * Checks both against FIPS 180-4 answers ("", "abc", the 56-byte
- * two-block message) and Python hashlib (55 and 200 bytes), then
- * prints cycle counts for one block. */
+ *   library   slop_sha256() and the same in pieces (slop_crypto_lib.h)
+ *   C         plain C below, without the instructions (GCC uses Zbb rotates)
+ * Checks both against FIPS 180-4 answers ("", "abc", the 56-byte two-block
+ * message) and Python hashlib (55 and 200 bytes), then prints cycle counts
+ * for one block and for 1 KiB. */
 #include "slop.h"
-#include "slop_crypto.h"
+#include "slop_crypto_lib.h"
 
-/* ---------------- software SHA-256 (FIPS 180-4) ---------------- */
+/* ---------------- plain C SHA-256 (FIPS 180-4) ---------------- */
 static const uint32_t K[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
     0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -24,28 +25,22 @@ static const uint32_t K[64] = {
 
 static inline uint32_t ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
-/* One compression; `zk` is a compile-time constant at each call site,
- * so this inlines into two specialised versions. */
-static inline __attribute__((always_inline)) void compress(uint32_t h[8],
-                                                           const uint8_t *blk,
-                                                           int zk) {
+static void compress(uint32_t h[8], const uint8_t *blk) {
   uint32_t w[64];
   for (int i = 0; i < 16; i++) {
     w[i] = ((uint32_t)blk[4 * i] << 24) | ((uint32_t)blk[4 * i + 1] << 16) |
            ((uint32_t)blk[4 * i + 2] << 8) | blk[4 * i + 3];
   }
   for (int i = 16; i < 64; i++) {
-    uint32_t s0 = zk ? slop_sha256sig0(w[i - 15])
-                     : ror(w[i - 15], 7) ^ ror(w[i - 15], 18) ^ (w[i - 15] >> 3);
-    uint32_t s1 = zk ? slop_sha256sig1(w[i - 2])
-                     : ror(w[i - 2], 17) ^ ror(w[i - 2], 19) ^ (w[i - 2] >> 10);
+    uint32_t s0 = ror(w[i - 15], 7) ^ ror(w[i - 15], 18) ^ (w[i - 15] >> 3);
+    uint32_t s1 = ror(w[i - 2], 17) ^ ror(w[i - 2], 19) ^ (w[i - 2] >> 10);
     w[i] = w[i - 16] + s0 + w[i - 7] + s1;
   }
   uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
   uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
   for (int i = 0; i < 64; i++) {
-    uint32_t S1 = zk ? slop_sha256sum1(e) : ror(e, 6) ^ ror(e, 11) ^ ror(e, 25);
-    uint32_t S0 = zk ? slop_sha256sum0(a) : ror(a, 2) ^ ror(a, 13) ^ ror(a, 22);
+    uint32_t S1 = ror(e, 6) ^ ror(e, 11) ^ ror(e, 25);
+    uint32_t S0 = ror(a, 2) ^ ror(a, 13) ^ ror(a, 22);
     uint32_t t1 = hh + S1 + ((e & f) ^ (~e & g)) + K[i] + w[i];
     uint32_t t2 = S0 + ((a & b) ^ (a & c) ^ (b & c));
     hh = g;
@@ -67,35 +62,29 @@ static inline __attribute__((always_inline)) void compress(uint32_t h[8],
   h[7] += hh;
 }
 
-static inline __attribute__((always_inline)) void sha256_sw_impl(
-    const uint8_t *m, size_t len, uint8_t out[32], int zk) {
+static void sha256_c(const void *msg, size_t len, uint8_t out[32]) {
+  const uint8_t *m = (const uint8_t *)msg;
   uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
   uint8_t blk[64];
   size_t i = 0;
-  for (; i + 64 <= len; i += 64) compress(h, m + i, zk);
+  for (; i + 64 <= len; i += 64) compress(h, m + i);
   size_t r = len - i;
   memcpy(blk, m + i, r);
   blk[r++] = 0x80;
   if (r > 56) {
     memset(blk + r, 0, 64 - r);
-    compress(h, blk, zk);
+    compress(h, blk);
     r = 0;
   }
   memset(blk + r, 0, 56 - r);
   uint64_t bits = (uint64_t)len * 8;
   for (int j = 0; j < 8; j++) blk[56 + j] = (uint8_t)(bits >> (56 - 8 * j));
-  compress(h, blk, zk);
+  compress(h, blk);
   for (int j = 0; j < 32; j++) out[j] = (uint8_t)(h[j >> 2] >> (24 - 8 * (j & 3)));
 }
-static void sha256_c(const void *m, size_t len, uint8_t out[32]) {
-  sha256_sw_impl((const uint8_t *)m, len, out, 0);
-}
-static void sha256_zknh(const void *m, size_t len, uint8_t out[32]) {
-  sha256_sw_impl((const uint8_t *)m, len, out, 1);
-}
 
-/* ---------------- helpers ---------------- */
+/* ---------------- checks ---------------- */
 static int hexval(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
 static int eq_hex(const uint8_t *b, const char *hex) {
   for (int i = 0; i < 32; i++) {
@@ -103,49 +92,48 @@ static int eq_hex(const uint8_t *b, const char *hex) {
   }
   return 1;
 }
-#define KAT_EMPTY "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-#define KAT_ABC "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-#define KAT_448 "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-/* Python: hashlib.sha256(bytes((i*7+3) & 0xff for i in range(n))) */
-#define KAT_PAT55 "e7313d333c272e639f790978283f9eb392e843d0f29b7016828bb1daa4aac70b"
-#define KAT_PAT200 "2c7e18c942ef065b526a2d4e5546283749cd3ddfb51d8fc71f42717363685f46"
+static void check(const void *msg, size_t len, const char *want) {
+  const uint8_t *m = (const uint8_t *)msg;
+  uint8_t digest[32];
+  sha256_c(m, len, digest);
+  SLOP_CHECK(eq_hex(digest, want));
+  slop_sha256(m, len, digest);
+  SLOP_CHECK(eq_hex(digest, want));
+  /* The message in two pieces. */
+  slop_sha2_t s;
+  slop_sha256_init(&s);
+  slop_sha2_update(&s, m, len / 3);
+  slop_sha2_update(&s, m + len / 3, len - len / 3);
+  slop_sha2_final(&s, digest);
+  SLOP_CHECK(eq_hex(digest, want));
+}
 
-static uint8_t pat[200];
+static uint8_t pat[1024];
 
 int main(void) {
   uint8_t d1[32], d2[32];
-  const char *m448 = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
-  for (int i = 0; i < 200; i++) pat[i] = (uint8_t)(i * 7 + 3);
+  for (int i = 0; i < 1024; i++) pat[i] = (uint8_t)(i * 7 + 3);
 
-  sha256_c("", 0, d1);
-  sha256_zknh("", 0, d2);
-  SLOP_CHECK(eq_hex(d1, KAT_EMPTY) && eq_hex(d2, KAT_EMPTY));
-  sha256_c("abc", 3, d1);
-  sha256_zknh("abc", 3, d2);
-  SLOP_CHECK(eq_hex(d1, KAT_ABC) && eq_hex(d2, KAT_ABC));
-  sha256_c(m448, 56, d1);
-  sha256_zknh(m448, 56, d2);
-  SLOP_CHECK(eq_hex(d1, KAT_448) && eq_hex(d2, KAT_448));
-  slop_printf("SHA-256 (C and Zknh) known answers ok\n");
+  check("", 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  check("abc", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  check("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56,
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+  /* Python: hashlib.sha256(bytes((i*7+3) & 0xff for i in range(n))) */
+  check(pat, 55, "e7313d333c272e639f790978283f9eb392e843d0f29b7016828bb1daa4aac70b");
+  check(pat, 200, "2c7e18c942ef065b526a2d4e5546283749cd3ddfb51d8fc71f42717363685f46");
+  slop_printf("SHA-256 (library and C) known answers ok\n");
 
-  sha256_c(pat, 55, d1);
-  sha256_zknh(pat, 55, d2);
-  SLOP_CHECK(eq_hex(d1, KAT_PAT55) && eq_hex(d2, KAT_PAT55));
-  sha256_c(pat, 200, d1);
-  sha256_zknh(pat, 200, d2);
-  SLOP_CHECK(eq_hex(d1, KAT_PAT200) && eq_hex(d2, KAT_PAT200));
-
-  /* Cycle counts for a 55-byte (one-block) message. */
-  slop_perf_t p = slop_perf_now();
-  sha256_c(pat, 55, d1);
-  slop_perf_t swc = slop_perf_since(p);
-  p = slop_perf_now();
-  sha256_zknh(pat, 55, d2);
-  slop_perf_t swk = slop_perf_since(p);
-  SLOP_CHECK(memcmp(d1, d2, 32) == 0);
-  slop_printf("SHA-256 of 55 bytes: C %lu cycles (%lu instr), "
-               "Zknh %lu cycles (%lu instr)\n",
-               (unsigned long)swc.cycles, (unsigned long)swc.instret,
-               (unsigned long)swk.cycles, (unsigned long)swk.instret);
+  static const size_t len[2] = {55, 1024};
+  for (int i = 0; i < 2; i++) {
+    slop_perf_t p = slop_perf_now();
+    sha256_c(pat, len[i], d1);
+    const slop_perf_t c = slop_perf_since(p);
+    p = slop_perf_now();
+    slop_sha256(pat, len[i], d2);
+    const slop_perf_t lib = slop_perf_since(p);
+    SLOP_CHECK(memcmp(d1, d2, 32) == 0);
+    slop_printf("SHA-256 of %lu bytes: C %lu cycles, library %lu cycles\n",
+                (unsigned long)len[i], (unsigned long)c.cycles, (unsigned long)lib.cycles);
+  }
   return 0;
 }

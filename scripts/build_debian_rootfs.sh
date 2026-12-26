@@ -114,7 +114,8 @@ grep -q 'pam_systemd.so class=background-light' "$ROOT/etc/pam.d/common-session"
 install -d -o 1000 -g 1000 "$ROOT/home/slop/examples"
 install -o 1000 -g 1000 -m 644 sw/linux/debian/examples/* \
   sw/sdk/include/slop_time.h sw/sdk/include/slop_crypto.h \
-  sw/examples/crypto_instr/crypto_instr.c "$ROOT/home/slop/examples/"
+  sw/sdk/include/slop_crypto_lib.h sw/sdk/lib/slop_crypto_lib.c \
+  sw/examples/crypto_instr/crypto_instr.c sw/examples/aes/aes.c "$ROOT/home/slop/examples/"
 
 # Kernel modules + the boot payloads for reference (the host loads its
 # own copies; these document what the image was built for).
