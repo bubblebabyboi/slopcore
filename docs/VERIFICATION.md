@@ -11,8 +11,34 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | Unit and directed core tests | each RTL unit, then directed asm on the core (`sw/core-tests`) with coverage | `make core-test` |
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-` on the core, random bus timing | `make riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` |
+| Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning in the log | `sim/run_linux_boot.sh` |
+| **Full regression** | Linux boot, all of ACT and the whole directed suites, on the default core and on the FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
 | TestFloat | the FPU against SoftFloat | `scripts/build_testfloat.sh` |
 | **riscv-dv vs Spike** | random programs; every retired instruction compared with Spike | `make -C sim riscv-dv` (this page); nightly/manual CI `.github/workflows/riscv-dv.yml` |
+
+## Full regression
+
+The checks that take too long for every pull request run on GitHub's
+runners when asked for. Any branch can have them:
+
+- on a pull request: set the label `full-regression`. It runs then, and
+  again on every push while the label is there;
+- on a branch: `gh workflow run full-regression.yml --ref <branch>`.
+
+The last job, `Full regression`, is green only if every other job is.
+Its summary page lists the jobs with their times.
+
+| Job | Fails when |
+|---|---|
+| `Linux boot` (default, fpga) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning or a failed driver. The kernel comes from the release named in the workflow, the device tree from the branch |
+| `ACT` (one job per shard) | a test outside `waivers.txt` fails, a generated test did not run, or a listed suite has no test. Each shard runs on both cores |
+| `directed` | a directed test fails: caches on with random bus timing, caches off, FPGA version |
+
+`sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
+one more extension, add it there. The generated ELFs are cached until
+the list, the core's ACT configuration or a tool version changes. A cache
+made on `main` serves every branch, so after such a change run the
+workflow once on `main`.
 
 ## riscv-dv random-instruction regression vs Spike (issue #8)
 

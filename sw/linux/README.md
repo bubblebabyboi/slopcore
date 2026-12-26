@@ -62,16 +62,18 @@ the drivers for hardware Slopcore does not have: on the all-RTL SoC model
 `soc_rtl_tb` (boot ROM in RTL, so no `boot_stub.bin`) it reaches
 `SLOP_LINUX_BOOT_OK` at **261,247,447 cycles** with the #74 fix
 (`docs/evidence/linux-oops-fix-73-2026-10-22/linux_boot.log`; 261,246,160
-before it, `docs/evidence/linux-debian-73-2026-10-22/soc-rtl-linux-6.12-boot.log`):
+before it, `docs/evidence/linux-debian-73-2026-10-22/soc-rtl-linux-6.12-boot.log`).
+On 2026-12-26 the faster core took 113,212,299 cycles, and its FPGA
+version 116,552,296, with the kernel of release `slop-linux-f2-2026-12-26`:
 
 ```bash
-build/sim/soc_rtl_tb 6000000000 \
-  --load 0x80000000=build/linux/fw_jump.bin \
-  --load 0x80200000=build/linux/Image-initramfs \
-  --load 0x83000000=build/linux/slop.dtb \
-  --uart-log build/linux/linux-boot-uart.log \
-  --exit-string SLOP_LINUX_BOOT_OK
+make -C sim COV=0 ../build/sim/soc_rtl_tb    # or soc_rtl_tb_fpga
+bash sim/run_linux_boot.sh build/sim/soc_rtl_tb build/linux build/linux/linux-boot-uart.log
 ```
+
+The script also fails on a kernel oops or warning in the log. The
+`full-regression.yml` workflow runs it on both versions of the core with
+the released kernel ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
 
 Since the L1-cache stage `soc_tb` simulates `slop_cpu` (core + L1
 I$/D$) behind a memory-bus model: only DRAM is cacheable, the boot

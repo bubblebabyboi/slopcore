@@ -414,9 +414,9 @@ commands: background + log under `build/` (see How to use).
 | Lint (CI parity) | Docker command in `AGENTS.md` | clean (5.020) |
 | Core unit + directed | `make core-test` | all PASS, incl. `srammacro` |
 | riscv-tests | `make riscv-tests` (or `bash sim/run_riscv_tests.sh`) | 123/123 |
-| ACT (core) | `bash scripts/build_act4_core.sh` then `bash sim/run_act_core_par.sh` | 2577/2578, only the PA0 waiver |
+| ACT (core) | `gh workflow run full-regression.yml --ref <branch>` | 2633/2634, only the PA0 waiver |
 | RTL SoC crypto | `make -C sim socrtl` | `SOC CRYPTO PASS`, `SOC RTL TB PASS` |
-| Linux boot (long, not per-commit) | commands in `sw/linux/README.md` | `SLOP_LINUX_BOOT_OK`, ~509M cycles |
+| Linux boot (long, not per-commit) | the same workflow, or `sim/run_linux_boot.sh` | `SLOP_LINUX_BOOT_OK`, ~113M cycles |
 
 Package-specific gates are stated inside W2–W8. The
 highest-risk validation step in this plan is the ACT re-run

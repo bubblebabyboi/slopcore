@@ -6,7 +6,7 @@
   <a href="https://github.com/bubblebabyboi/slopcore/actions/workflows/regression.yml"><img alt="RTL regression" src="https://github.com/bubblebabyboi/slopcore/actions/workflows/regression.yml/badge.svg"></a>
   <a href="https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml"><img alt="Core regression" src="https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml/badge.svg"></a>
   <img alt="riscv-tests: 123/123" src="https://img.shields.io/badge/riscv--tests-123%2F123-brightgreen">
-  <img alt="ACT: 2577/2578, one waiver" src="https://img.shields.io/badge/ACT-2577%2F2578%20(1%20waiver)-yellowgreen">
+  <img alt="ACT: 2633/2634, one waiver" src="https://img.shields.io/badge/ACT-2633%2F2634%20(1%20waiver)-yellowgreen">
   <img alt="AWS F2: Debian boots" src="https://img.shields.io/badge/AWS%20F2-Debian%20boots-brightgreen">
   <img alt="nangate45 whole-SoC GDS" src="https://img.shields.io/badge/nangate45-whole--SoC%20GDS-blue">
   <a href="LICENSE"><img alt="Licence: GPLv3" src="https://img.shields.io/badge/licence-GPLv3-57D0B8"></a>
@@ -25,7 +25,8 @@ backed by a reproducible gate and a dated log in
 - **In-house RV64GCV core** — 5-stage in-order pipeline that runs up to two instructions per cycle, RV64IMAFDC + B +
   Zicond + scalar crypto (Zbk*/Zkn*), RVV 1.0 vector (Zve64d, VLEN 512),
   M/S/U + H hypervisor, Sv39/Sv39x4, PMP, L1 I$/D$. riscv-tests 123/123,
-  RISC-V ACT 2,577/2,578 (one documented waiver).
+  RISC-V ACT 2,633/2,634 (one documented waiver; nine suites
+  [not claimed](docs/COMPLIANCE.md)).
 - **Linux** — **Debian 13 with gcc 14 and glibc 2.41** on Linux 6.12
   LTS **on real AWS F2 FPGA hardware**, with the DDR4 and the HBM as two
   NUMA nodes and a persistent disk: login prompt 3 min 58 s after the SoC
@@ -102,7 +103,7 @@ Upstream compliance and the Linux boot are longer runs:
 [`sim/run_riscv_tests.sh`](sim/run_riscv_tests.sh),
 [`sw/act4-core/README.md`](sw/act4-core/README.md) (ACT), and
 [`sw/linux/README.md`](sw/linux/README.md) (Linux 6.12 to
-`SLOP_LINUX_BOOT_OK` in 261M cycles on `soc_rtl_tb`).
+`SLOP_LINUX_BOOT_OK` in 113M cycles on `soc_rtl_tb`).
 
 ### 2. On a real FPGA (AWS EC2 F2)
 
@@ -218,11 +219,11 @@ and status register is listed in [`docs/CSRS.md`](docs/CSRS.md).
 |---|---:|---|
 | `make core-test` (unit TBs, directed suites, SRAM-macro builds, FPGA top, examples) | PASS | `tb/cpp/`, `sw/core-tests/`, `sw/examples/` |
 | riscv-tests | 123/123 | [summary](docs/evidence/README.md) |
-| RISC-V ACT (scalar, priv, A/F/D/B/K/Zicond/C, Vx/Vls/Vf) | 2,577/2,578, 1 waiver | [summary](docs/evidence/README.md) |
+| RISC-V ACT (scalar, priv, A/F/D/B/K/Zicond/C, Vx/Vls/Vf) | 2,633/2,634, 1 waiver; 9 suites not claimed | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | On-core crypto (RTL SoC): secp256k1 + Ed25519 verify, tamper reject | PASS | [summary](docs/evidence/README.md) |
 | Streaming hash engine (70 KATs + SoC firmware) | PASS | [summary](docs/evidence/README.md) |
 | Linux 6.6 (Verilator) | PASS to userspace | [summary](docs/evidence/README.md) |
-| Linux 6.12 on the RTL SoC (`soc_rtl_tb`) | PASS, 261M cycles | [summary](docs/evidence/README.md) |
+| Linux 6.12 on the RTL SoC (`soc_rtl_tb`) | PASS, 113M cycles | [full regression](docs/VERIFICATION.md#full-regression) |
 | Debian 13 + Linux 6.12 in QEMU shaped like the F2 (gcc, NUMA/HBM, RVV, disk, power-off) | 23/23 | [summary](docs/evidence/README.md) |
 | **AWS F2 hardware**, first AFI: crypto, OpenSBI, **Linux 6.6 to userspace**, 62.5 MHz measured | PASS | [`f2-first-boot-55-2026-10-22/`](docs/evidence/f2-first-boot-55-2026-10-22/SUMMARY.md) |
 | **AWS F2 hardware**, platform AFI `agfi-0a1fd54ef68bdc754` (same CL as the October AFI except the core's walker-race fix and atomic A/D update, #74): full-range memory test of 64 GiB DDR4 + 16 GiB HBM, core sparse test, finisher, RTC, console, firmware + SDK examples | 0 errors, PASS | [`f2-platform-73-2026-10-22/`](docs/evidence/f2-platform-73-2026-10-22/SUMMARY.md) |
