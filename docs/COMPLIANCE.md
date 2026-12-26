@@ -7,6 +7,7 @@ Last updated: 2026-10-22 (#20 close-out: in-house FPU TestFloat level-2 mulAdd a
 | Block | Suite | Status |
 |---|---|---|
 | Cryptography on the CPU | `sw/soc-tests/cpu_soc_test.c` on `soc_rtl_tb`: SHA-256 (FIPS 180-4, Zknh), AES-128 (FIPS 197, Zkne), X25519 (RFC 7748) | PASS cached and uncached (`make -C sim socrtl`); functional only, no side-channel review |
+| SDK crypto library (`slop_crypto_lib.h`) | Examples from FIPS 180-4, FIPS 197, SP 800-38A, RFC 4231 and the GCM specification, and random messages against OpenSSL: 1,592 cases on `soc_rtl_tb`, 6,492 in QEMU | PASS in CI (`make -C sim crypto-lib`); our own checks of branches, addresses and time against secrets, no independent side-channel review |
 | ACT4 harness | riscv-arch-test ACT4, RV64I, DUT = Sail | 51/51 PASS on Sail — harness validation, **not** a hardware claim |
 | CVA6 host smoke (B1) | riscv-tests `rv64ui-p-add`, `rv64ui-p-simple` on Verilator model | PASS — `*** SUCCESS *** (tohost = 0)`; see `docs/evidence/` (smoke only) |
 | Spike solo (B2.1) | All 174 B2 directed-list ELFs on standalone tandem Spike, profile `matched` (config frozen in `docs/SPIKE_CONFIG.md`, B2.0) | 174/174 PASS exit 0 — validates ELFs + oracle only, **not** a CVA6 result; see `docs/evidence/` |
