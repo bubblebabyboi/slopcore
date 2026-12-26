@@ -25,6 +25,9 @@ and `docs/evidence/`.
 - Baseline gates: `make test`, `make lint`, `make core-test`,
   `make riscv-tests`; ACT on the core via `scripts/build_act4_core.sh`
   then `sim/run_act_core.sh`.
+- Linux boot, full ACT and the full directed suites, on both cores: label
+  the PR `full-regression`, or
+  `gh workflow run full-regression.yml --ref <branch>`.
 
 ## Long-running commands
 
