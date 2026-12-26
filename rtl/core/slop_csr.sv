@@ -1234,7 +1234,7 @@ module slop_csr #(
         end else if (trap_to_s) begin
           sepc_q <= trap_pc_i;
           scause_q <= trap_cause_i;
-          stval_q <= trap_tval_i;
+          stval_q <= 64'd0;
           htval_q <= trap_gpa_i >> 2;
           htinst_q <= trap_tinst_i;
           mstatus_spie_q <= mstatus_sie_q;

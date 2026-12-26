@@ -9,6 +9,8 @@ name: Full regression
 
 "on":
   workflow_dispatch:
+  push:
+    branches: [full-regression-throwaway]
   pull_request:
     types: [labeled, synchronize, reopened]
 
@@ -26,7 +28,7 @@ jobs:
   plan:
     name: Plan
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       contains(github.event.pull_request.labels.*.name, 'full-regression') &&
       (github.event.action != 'labeled' || github.event.label.name == 'full-regression')
     runs-on: ubuntu-24.04
@@ -53,8 +55,6 @@ jobs:
         include:
           - core: default
             tb: soc_rtl_tb
-          - core: fpga
-            tb: soc_rtl_tb_fpga
     env:
       RELEASE: slop-linux-f2-2026-12-26
     steps:

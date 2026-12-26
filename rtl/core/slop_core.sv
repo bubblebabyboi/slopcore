@@ -2428,7 +2428,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       end
       5'b11100: begin  // AMOMAXU
         r32 = (a32 > b32) ? a32 : b32;
-        r64 = (amo_old > exmem_store_data_q)
+        r64 = ($signed(amo_old) > $signed(exmem_store_data_q))
               ? amo_old : exmem_store_data_q;
       end
       default: begin  // AMOSWAP
