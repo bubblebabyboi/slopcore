@@ -40,7 +40,7 @@ the same hardware, see [`LINUX.md`](LINUX.md).
 - **ISA:** RV64GC (IMAFDC, Zicsr, Zifencei), B (Zba/Zbb/Zbs), Zbc, Zcb,
   Zicond, scalar crypto Zbkb/Zbkx/Zkne/Zknd/Zknh, and the vector
   extension RVV 1.0 with VLEN = 512 and ELEN = 64. `misa` reads
-  `0x8000_0000_0034_11AF` (RV64 ABCDFHIMSUV). See `docs/CORE.md`.
+  `0x8000_0000_0034_112F` (RV64 ABCDFIMSUV). See `docs/CORE.md`.
 - **Memory:** RAM from `0x8000_0000`, the only cacheable region: 128
   MiB in the simulators and in the SDK's link script; on the F2, 64 GiB
   of DDR4 and 16 GiB of HBM ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)).
@@ -113,12 +113,12 @@ Output:
 
 ```text
 Hello from Slopcore!
-misa = 0x80000000003411af: RV64ABCDFHIMSUV
+misa = 0x800000000034112f: RV64ABCDFIMSUV
 loop of 1000 iterations: 2002 instructions, 2012 cycles
-5000-cycle delay: mtime +5027, mcycle +5027, time CSR 27288
-total: 36907 cycles, 19587 instructions retired
+5000-cycle delay: mtime +5027, mcycle +5027, time CSR 27125
+total: 36744 cycles, 19520 instructions retired
 SLOP TEST PASS hello
-SOC RTL TB PASS (exit string at 48115 cycles)
+SOC RTL TB PASS (exit string at 47952 cycles)
 ```
 
 To write your own program, copy the template:
@@ -812,10 +812,9 @@ benchmarks in `sw/bench/`) runs and validates such programs; see
   Cycle counts on F2 differ from simulation, because DDR latency is
   real: a line fill takes ~8–40 bus cycles in `fpga_top_tb`, but about
   54 core cycles from DDR4 and 66 from HBM on the F2.
-- **One hart, M-mode only** in the SDK. Supervisor and user mode, Sv39
-  and the hypervisor extension exist in the core, but using them means
-  writing your own trap and page-table setup (as OpenSBI and Linux do;
-  see `docs/CORE.md`).
+- **One hart, M-mode only** in the SDK. Supervisor and user mode and
+  Sv39 exist in the core, but using them means writing your own trap and
+  page-table setup (as OpenSBI and Linux do; see `docs/CORE.md`).
 - **Timeouts:** the simulators stop at the cycle limit (default 100M
   for `soc_rtl_tb`, 200M with `make run`) and `slop_host` at
   `--timeout` seconds. Raise them for long programs.
