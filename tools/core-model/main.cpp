@@ -168,6 +168,15 @@ int main(int argc, char** argv) {
   bool csv = false, gain = false, in_traces = false;
   std::vector<Trace> traces;
   std::vector<Config> configs, group;
+  // The label of a line: what was given, or if some options have several
+  // values, only those.
+  auto close_group = [&] {
+    for (Config& c : group) {
+      if (!c.varied.empty()) c.label = c.label.substr(0, c.label.find(' ')) + c.varied;
+      configs.push_back(c);
+    }
+    group.clear();
+  };
   if (args[0] == "rtl") group = {FromPreset("today")};
   for (size_t i = 1; i < args.size(); i++) {
     const std::string& a = args[i];
@@ -180,23 +189,24 @@ int main(int argc, char** argv) {
     } else if (a == "gain") {
       gain = true;
     } else if (a == "+") {
-      configs.insert(configs.end(), group.begin(), group.end());
-      group.clear();
+      close_group();
     } else if (a.find('=') == std::string::npos) {
       group = {FromPreset(a)};
     } else {
       const std::string key = a.substr(0, a.find('='));
+      const std::vector<std::string> values = Split(a.substr(key.size() + 1), ',');
       std::vector<Config> more;
       for (const Config& c : group)
-        for (const std::string& value : Split(a.substr(key.size() + 1), ',')) {
+        for (const std::string& value : values) {
           more.push_back(c);
           Set(&more.back(), key, value);
           more.back().label += " " + key + "=" + value;
+          if (values.size() > 1) more.back().varied += " " + key + "=" + value;
         }
       group = more;
     }
   }
-  configs.insert(configs.end(), group.begin(), group.end());
+  close_group();
   if (traces.empty()) return Usage();
   if (args[0] == "check") return Check(traces) ? 1 : 0;
   if (configs.empty()) return Usage();

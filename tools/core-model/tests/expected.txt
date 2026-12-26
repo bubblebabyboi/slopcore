@@ -1,7 +1,7 @@
 dhrystone: in-order model 19777 cycles, RTL 19780
 today, cycles: coremark 11724 dhrystone 45276 hash 12035 interp 14371 lz 10062 sort 15750 tree 13890
 frost, cycles: coremark 7728 dhrystone 35973 hash 11840 interp 9128 lz 8539 sort 19186 tree 11342
-ooo2, cycles: coremark 7895 dhrystone 37021 hash 11919 interp 9211 lz 8795 sort 19620 tree 11849
-ooo3, cycles: coremark 6017 dhrystone 32898 hash 11159 interp 7394 lz 7428 sort 18274 tree 10898
-ooo4, cycles: coremark 4856 dhrystone 30897 hash 10489 interp 6575 lz 6587 sort 16729 tree 10778
+ooo2, cycles: coremark 7867 dhrystone 36987 hash 11888 interp 9205 lz 8790 sort 19614 tree 11849
+ooo3, cycles: coremark 5989 dhrystone 32867 hash 11094 interp 7388 lz 7420 sort 18268 tree 10897
+ooo4, cycles: coremark 4826 dhrystone 30863 hash 10423 interp 6570 lz 6579 sort 16723 tree 10776
 core-model check: OK

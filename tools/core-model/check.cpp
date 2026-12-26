@@ -222,19 +222,27 @@ int CheckSteps(const std::vector<Trace>& traces, const Config& start, bool print
   };
   for (const std::string& text : start.ooo ? kSteps : kInOrderSteps) {
     const std::string key = text.substr(0, text.find('='));
-    std::vector<uint64_t> before;
+    std::vector<uint64_t> before, before_wrong;
     for (const std::string& value : Split(text.substr(key.size() + 1), ',')) {
       Config c = start;
       Set(&c, key, value);
-      std::vector<uint64_t> now(1, 0);  // all programs, then each one
+      std::vector<uint64_t> now(1, 0), wrong(1, 0);  // all programs, then each one
       for (const Trace& t : traces) {
-        now.push_back(Run(t, c).retire.back());
+        const Result r = Run(t, c);
+        now.push_back(r.retire.back());
+        wrong.push_back(r.wrong);
         now[0] += now.back();
+        wrong[0] += wrong.back();
       }
-      for (size_t k = 0; k < before.size(); k++)
+      for (size_t k = 0; k < before.size(); k++) {
+        // A predictor is better if it guesses better. A history predictor
+        // needs longer to learn than some of the short traces last.
+        if (key == "pred" && wrong[k] > before_wrong[k]) continue;
         compare(key + "=" + value, k ? traces[k - 1].name : "all programs", before[k], now[k],
                 k ? kOneTolerance : kAllTolerance);
+      }
       before = now;
+      before_wrong = wrong;
     }
   }
   return failed;

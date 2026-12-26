@@ -9,7 +9,7 @@
 #include "model.h"
 
 struct Config {
-  std::string label;
+  std::string label, varied;
   bool ooo = false;
   InOrderConfig in;
   OooConfig out;

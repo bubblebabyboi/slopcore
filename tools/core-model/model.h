@@ -52,7 +52,7 @@ struct OooConfig {
   int alus = 2, branches = 1, mems = 1;  // started per cycle
   int alu = 1, load = 3, mul = 4;        // cycles until a user may start
   int recover = 3;      // cycles from a wrong branch's start to the next fetch
-  int misses = 1;       // requests to memory at once
+  int misses = 2;       // requests to memory at once
   // Yes or no:
   int pairbranch = 1;   // two branches may be renamed in one cycle
   int wholegroup = 0;   // rename waits until the second one has a place too
