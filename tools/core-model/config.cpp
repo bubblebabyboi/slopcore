@@ -5,15 +5,15 @@
 const std::vector<Preset> kPresets = {
     {"today", "the in-order core of this repository", false, ""},
     {"frost", "the out-of-order core FROST, from its documents", true,
-     "window=32 iqint=16 iqmem=8 iqmul=4 lq=8 sq=16 snaps=12 pregs=99 mul=7 "
-     "pairbranch=0 wholegroup=1 icache=0 dcache=0"},
+     "pred=tage:4096 returns=16 window=32 iqint=16 iqmem=8 iqmul=4 lq=8 sq=16 snaps=12 "
+     "pregs=99 mul=7 pairbranch=0 wholegroup=1 icache=0 dcache=0"},
     {"ooo2", "planned core, 2 lanes (#185)", true, ""},
     {"ooo3", "planned core, 3 lanes (#187)", true,
-     "width=3 fetch=16 window=48 iqint=16 iqmem=16 iqmul=6 lq=16 sq=16 snaps=16 pregs=96 "
+     "width=3 fetch=16 window=48 iqint=16 iqmem=12 iqmul=4 lq=16 sq=12 snaps=12 pregs=80 "
      "alus=3 mems=2"},
     {"ooo4", "planned core, 4 lanes (#195)", true,
-     "width=4 fetch=32 jumps=2 window=96 iqint=32 iqmem=32 iqmul=12 lq=32 sq=32 snaps=32 "
-     "pregs=160 alus=4 branches=2 mems=2"},
+     "width=4 fetch=32 jumps=2 window=64 iqint=16 iqmem=16 iqmul=4 lq=16 sq=16 snaps=12 "
+     "pregs=96 alus=4 branches=2 mems=2"},
 };
 
 std::map<std::string, Option> Options(Config* c) {

@@ -35,7 +35,7 @@ struct InOrderConfig {
 // The queues hold an instruction from rename until it starts, the load
 // queue until it retires, the store queue until it is in the cache.
 struct OooConfig {
-  PredictorConfig pred = {"tage:4096", 2, 16};
+  PredictorConfig pred = {"tage:1024", 2, 8};
   MemoryConfig mem;
   int width = 2;        // instructions renamed and retired per cycle
   int fetch = 8;        // bytes per cycle, one aligned block
@@ -44,8 +44,8 @@ struct OooConfig {
   int btbmiss = 3;      // cycles until decode has the target otherwise
   int front = 5;        // cycles from fetch to rename
   int fq = 16;          // instructions waiting for rename
-  int window = 24;      // reorder buffer
-  int iqint = 8, iqmem = 8, iqmul = 4;
+  int window = 32;      // reorder buffer
+  int iqint = 12, iqmem = 8, iqmul = 2;
   int lq = 8, sq = 8;
   int snaps = 8;        // copies of the register map, one per open branch
   int pregs = 64;       // physical integer registers
