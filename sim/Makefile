@@ -105,9 +105,10 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
 .PHONY: core-single all alu muldiv muldiv_mc decoder regfile csr csr-desc plic mmu fpu fpu-ds1 bext rvc vec vec-xinit icache dcache core core-par core-quick core-quick-fpga core-par-fpga core-ds1 core-xinit sw coverage clean riscv-tests riscv-dv \
         core-mdcomb srammacro directed-bins \
         axibridge fpgatop-quick fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
-        fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples
+        fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples \
+        crypto-lib crypto-lib-files crypto-lib-secrets
 all: alu muldiv muldiv_mc decoder regfile csr plic mmu fpu fpu-ds1 bext rvc vec vec-xinit icache dcache core core-ds1 core-single core-mdcomb core-xinit srammacro axibridge fpgatop-quick fpgatop-f2-quick fpgatop-f2-examples fpgaocl-quick \
-     examples crypto-header fpgatop-example-hello fpgatop-example-timer_irq coverage
+     examples crypto-header crypto-lib fpgatop-example-hello fpgatop-example-timer_irq coverage
 
 ## ---- Stage gate: upstream riscv-tests (not part of `all`) -------------
 # Caches on, seeded random bus latency/gaps/backpressure.
@@ -434,7 +435,7 @@ SOCFW     := $(abspath $(ROOT)/build/soc-tests)
 
 # Long firmware runs: no coverage instrumentation (as soc_tb).
 $(BUILD)/soc_rtl_tb: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl --top-module slop_soc_top \
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl --top-module slop_soc_top +define+SLOP_COMMIT_TRACE \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $(BUILD)/soc_rtl_tb) $(SOC_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
@@ -467,7 +468,7 @@ socrtl: $(BUILD)/soc_rtl_tb $(SOCFW)/cpu_soc_test.bin
 # line, a trap or EXAMPLE_MAX_CYCLES without PASS fails the target.
 # Independent per-example targets, so `make -j` runs them in parallel.
 # Logs: build/examples/<name>.log.
-EXAMPLES     := hello timer_irq sha256 crypto_instr vector_dot fp_math block_timer event_counters
+EXAMPLES     := hello timer_irq sha256 aes crypto_instr vector_dot fp_math block_timer event_counters
 # Examples that need the F2 memory map (DDR4 64 GiB + HBM 16 GiB): built
 # by examples-bins, run on fpga_top_tb_f2 (fpgatop-f2-examples), not on
 # the 128 MiB window of soc_rtl_tb / fpga_top_tb.
@@ -505,6 +506,25 @@ examples: $(addprefix example-,$(EXAMPLES))
 # slop_crypto.h: warnings, C++ and the intended compile errors (seconds).
 crypto-header:
 	bash $(ROOT)/sw/sdk/tests/crypto_header.sh $(RISCV_GCC)
+
+# slop_crypto_lib.h: published and random cases, in three parts (cases.py
+# needs the Python package "cryptography"); and, without cases and with the
+# caches off, whether the time, the branches or the addresses depend on secrets.
+CRYPTO_LIB_CASES ?= 100
+CRYPTO_LIB_PARTS := 1 2 3
+CRYPTO_LIB       := $(ROOT)/sw/sdk/tests/crypto_lib
+CRYPTO_LIB_OUT   := $(EXDIR)/crypto_lib
+CRYPTO_LIB_RUN    = $(BUILD)/soc_rtl_tb 100000000 --load 0x80000000=$(CRYPTO_LIB_OUT)/crypto_lib.bin \
+                    --exit-string "SLOP TEST PASS crypto_lib" --fail-string "SLOP TEST FAIL"
+crypto-lib: $(addprefix crypto-lib-,$(CRYPTO_LIB_PARTS) secrets)
+crypto-lib-files: | $(EXDIR)
+	$(MAKE) -s -C $(CRYPTO_LIB) OUT=$(CRYPTO_LIB_OUT) RISCV_PREFIX=$(RISCV_PREFIX)
+	python3 $(CRYPTO_LIB)/cases.py $(CRYPTO_LIB_CASES) $(CRYPTO_LIB_PARTS:%=$(CRYPTO_LIB_OUT)/cases%.bin)
+$(addprefix crypto-lib-,$(CRYPTO_LIB_PARTS)): crypto-lib-%: crypto-lib-files $(BUILD)/soc_rtl_tb
+	$(CRYPTO_LIB_RUN) --load 0x84000000=$(CRYPTO_LIB_OUT)/cases$*.bin
+crypto-lib-secrets: crypto-lib-files $(BUILD)/soc_rtl_tb
+	$(CRYPTO_LIB_RUN) --no-cache +slop_trace=$(CRYPTO_LIB_OUT)/trace.txt
+	python3 $(CRYPTO_LIB)/trace.py $(CRYPTO_LIB_OUT)/trace.txt
 
 ## ---- FPGA SoC top + mbus->AXI4 bridge (issue #52) ---------------------
 FPGADIR    := $(ROOT)/rtl/fpga
