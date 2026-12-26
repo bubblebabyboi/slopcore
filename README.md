@@ -70,7 +70,8 @@ Key files: [`rtl/core/slop_core.sv`](rtl/core/slop_core.sv),
 [`fpga/cl_slop/`](fpga/cl_slop/). Design records:
 [`docs/CORE.md`](docs/CORE.md) · [`docs/SPEC.md`](docs/SPEC.md) ·
 [`docs/SOC_AREA.md`](docs/SOC_AREA.md) · [`docs/FPGA_F2.md`](docs/FPGA_F2.md) ·
-[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) ·
+[`docs/CORE_MODEL.md`](docs/CORE_MODEL.md).
 
 ## Run it yourself
 
