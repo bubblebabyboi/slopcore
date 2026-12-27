@@ -577,14 +577,19 @@ struct Bench {
     ideal = false;
     return full;
   }
-  // Cycles for so many instructions, with branches that find out as in the core.
-  uint64_t Cycles(uint64_t from, long instructions) {
+  // Cycles for so many instructions behind others that warm up, with branches that find
+  // out as in the core. No trap in between: slop_bpred looks up the first branches behind
+  // one before it, so it can guess them wrong every time.
+  uint64_t Cycles(uint64_t from, long before, long instructions) {
     Ideal();
     ideal = false;
     window.steady = true;
     GoTo(from);
+    const long begin = given + before;
+    while (given < begin && !fails) Cycle(100, 100, 0, 0, 0);
     const int64_t start = window.now;
-    for (const long end = given + instructions; given < end && !fails;) Cycle(100, 100, 0, 0, 0);
+    branches = branches_right = 0;
+    while (given < begin + instructions && !fails) Cycle(100, 100, 0, 0, 0);
     return uint64_t(window.now - start);
   }
   // Instructions per 100 cycles without waits, the second time.
@@ -712,13 +717,13 @@ int main(int argc, char** argv) {
   for (int k = 0; k < 7; k++) b.Store(base + 0x2000 + uint64_t(2 * k), 0x0505, 2);
   b.Store(base + 0x200e, 0x8082, 2);
   b.Store(base + 1600, Bench::Jal(-1600, 0), 4);
-  b.Cycles(base, 3000);
-  b.branches = b.branches_right = 0;
-  const uint64_t calls = b.Cycles(base, 1400);
+  // Once around is 1,400 instructions. In the first rounds some guesses still come from
+  // what the random programs have left in the predictor.
+  const uint64_t calls = b.Cycles(base, 20 * 1400, 1400);
   std::printf("  100 calls: %llu cycles, %ld of %ld branches guessed right\n", (unsigned long long)calls,
               b.branches_right, b.branches);
-  Check("branches that always go the same way: at least 95%", 0, b.branches_right * 100 >= b.branches * 95, 1);
-  // A small table has forgotten them all, so D1 guesses: 1,622 cycles, 1,859 without that.
+  Check("branches that always go the same way", 0, b.branches_right, uint64_t(b.branches));
+  // A small table has forgotten them all, so D1 guesses: 1,658 cycles, 1,908 without that.
   Check("cycles for 100 calls", 0, calls <= (NEAR >= 256 ? 800 : 1700), 1);
   return Finish(dut, "fetch");
 }
