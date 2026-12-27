@@ -62,8 +62,9 @@ grep -o 'SLOP_PERF v1.*' "$run.log" | tr ' ' '\n' | awk -F= -v name="$name" '
     printf "%s: %d instructions, %.3f per cycle\n", name, v["instret"], v["instret"] / v["cycles"]
     printf "  per 1,000 instructions: %.2f I$ misses, %.2f D$ misses, %.2f wrong branches\n", \
       v["ic_miss"] / k, v["dc_miss"] / k, v["br_miss"] / k
-    printf "  of all cycles: %.0f%% I$ misses, %.0f%% D$ misses, %.0f%% page walks\n", \
+    printf "  of all cycles: %.0f%% I$ misses, %.0f%% D$ misses, %.0f%% page walks, %.1f%% PMP verdicts\n", \
       100 * v["stk_fetch_miss"] / v["cycles"], 100 * v["stk_dc_miss"] / v["cycles"], \
-      100 * (v["stk_fetch_itlb"] + v["stk_dtlb"]) / v["cycles"] }'
+      100 * (v["stk_fetch_itlb"] + v["stk_dtlb"]) / v["cycles"], \
+      100 * (v["stk_fetch_pmp"] + v["stk_pmp"]) / v["cycles"] }'
 # shellcheck disable=SC2086
 $OUT/core-model rtl $MODEL : "$run.trc.gz"
