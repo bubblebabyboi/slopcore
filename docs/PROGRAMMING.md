@@ -465,8 +465,10 @@ timing, which says nothing about F2 latency; built with GCC 16.1 and
 with Ubuntu's GCC 13.2, which `slop-run` uses;
 `evidence/linux-user-docs-73-2026-10-22/`). It needs the F2 map, so
 it does not run on `soc_rtl_tb` or `fpga_top_tb` (128 MiB). On the F2:
-`~/bin/slop-run ~/slopcore/sw/examples/hbm_touch/hbm_touch.c` (not yet
-run on the F2 itself). The same kinds of accesses from the core
+`~/bin/slop-run ~/slopcore/sw/examples/hbm_touch/hbm_touch.c`; it passed
+there on 2026-12-26, like the seven other SDK examples of that release
+([log](evidence/f2-100mhz-release-2026-12-26/README.md)). The same kinds of
+accesses from the core
 (`sw/fpga-tests/f2_memtest.c`, a sparse test over all of DDR4 and HBM)
 passed on the F2 with 0 errors.
 
@@ -950,7 +952,8 @@ exactly 2N + 2.
 
 **Why is it slow?** `slop_events.h` counts what the hardware does, eight
 events at a time: cache misses, wrong branch guesses, cycles spent
-waiting for memory, and so on. It works in simulation and on the F2.
+waiting for memory, and so on. It works in simulation. The published FPGA image
+is older than these counters and counts nothing.
 
 ```c
 static const uint8_t kEvents[] = {SLOP_MHPMEVENT_EVENT_DCACHEMISS,

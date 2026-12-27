@@ -15,48 +15,51 @@
 # Slopcore
 
 Slopcore is an open, from-scratch RISC-V system-on-chip. It is built
-around an in-house 64-bit application core, boots Linux, runs on a real
-FPGA in the cloud, and has a placed-and-routed GDS — with every claim
-backed by a reproducible gate and a dated log in
+around an in-house 64-bit application core and boots Debian on a real
+FPGA in the cloud. This page holds the current results; each one comes
+from a test in this repository or from a dated log in
 [`docs/evidence/`](docs/evidence/README.md).
 
-**What works today**
+## Results
 
-- **In-house RV64GCV core** — 5-stage in-order pipeline that runs up to two instructions per cycle, RV64IMAFDC + B +
-  Zicond + scalar crypto (Zbk*/Zkn*), RVV 1.0 vector (Zve64d, VLEN 512),
-  M/S/U, Sv39, PMP, L1 I$/D$. riscv-tests 123/123,
-  RISC-V ACT 2,720/2,729 (nine [documented
-  waivers](sw/act4-core/waivers.txt)).
-- **Linux** — **Debian 13 with gcc 14 and glibc 2.41** on Linux 6.12
-  LTS **on real AWS F2 FPGA hardware**, with the DDR4 and the HBM as two
-  NUMA nodes and a persistent disk: login prompt 3 min 58 s after the SoC
-  starts, 25 of 25 acceptance checks on the F2 (25/25 in QEMU shaped like
-  the F2). Linux 6.12 also boots on the RTL SoC in simulation.
-- **FPGA** — the whole SoC runs on an AWS EC2 F2 (AMD VU47P) at a measured
-  100 MHz with **all 64 GiB of DDR4 and 16 GiB of HBM**, from a
-  **public AFI anyone can load**: `agfi-001832f8948ac0d11`.
-- **Silicon flow** — the whole SoC is placed and routed on nangate45 to a
-  GDS, timing met at 100 MHz (fmax 107.9 MHz), route DRC 0. A sky130
-  (Caravel-sized) implementation is in progress.
+As of 2026-12-27.
 
-## The design now
-
-**CoreMark: 3.95 per MHz**, 2.8 times the 1.39 it started with (simulated cycles,
-`main` of 2026-12-27; [every step](docs/PERFORMANCE.md#coremark-over-time)). The
-published FPGA image is older than the last steps. The new out-of-order core reaches
-about 4.52 per MHz in simulation. It is not the default yet, and vectors are
-still missing in it.
-
-| Part | Today | Next, in work |
+| What | Result | Source |
 |---|---|---|
-| Pipeline | in order, up to two instructions per cycle | [out of order](docs/OOO_DESIGN.md), up to 32 instructions in flight. It runs integer and floating-point programs in simulation; vectors and Linux come next |
-| Branch prediction | learns from the branches before, guesses indirect jumps, return stack | the same with 16 branches open at a time |
-| First-level caches | 32 KiB for code, 32 KiB for data | hits go on while a missing line is on its way |
-| Second-level cache | built and tested in simulation, not in the FPGA image yet | 4 MiB in the FPGA's UltraRAM, safe for the Linux disk |
-| Address translation | 32 pages, behind them 2,048 more in block RAM: almost no page walks are left. Memory protection checks rarely wait | stays |
-| Vector, floating point, crypto | RVV 1.0 with 512-bit registers, F/D, AES and SHA-2 instructions | stays |
+| **CoreMark** | **3.95 per MHz** in simulation | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
+| **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
+| **RISC-V ACT** (official architecture tests) | 2,720 of 2,729, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52143237721), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
+| **Own core tests** | 115 programs, 807 of 807 runs pass in each of six settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
+| **Linux 6.12 in simulation** | boots without kernel errors in 82.0 million cycles, 83.5 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52143237721), [`sw/linux`](sw/linux/README.md) |
+| **Debian 13 on AWS F2** | login prompt after 3 min 58 s, 25 of 25 checks, files on the disk survive a power-off | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
+| **FPGA image for AWS F2** | 100 MHz measured, 64 GiB of DDR4 and 16 GiB of HBM tested without an error, 131,424 LUTs (10.1% of the chip) | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
+| **Chip layout** (nangate45) | 100 MHz met (up to 107.9 MHz), 0 routing errors in OpenROAD's check; KLayout's rules mark 179 places | [log](docs/evidence/README.md) |
 
-## Architecture
+The FPGA image and the chip layout are older than the code on `main`:
+
+- **FPGA image:** published 2026-12-26.
+- **Chip layout:** 2026-10-21. nangate45 is an open research process, and nothing
+  has been made as a real chip.
+- Both have an earlier core: one instruction per cycle, no branch prediction,
+  caches of 8 and 16 KiB, address translation without the 2,048 pages in block
+  RAM, no event counters and no block timer. The CoreMark above is not theirs:
+  the core of that time started at 1.39 per MHz in simulation.
+- Both still contain the hash engine and the hypervisor extension, which were
+  removed on 2026-12-26.
+
+## The design
+
+| Part | |
+|---|---|
+| Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*), RVV 1.0 vectors (Zve64d) |
+| Pipeline | in order, 5 stages, up to two instructions per cycle |
+| Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
+| First-level caches | 32 KiB for code, 32 KiB for data |
+| Second-level cache | optional, off by default |
+| Address translation | Sv39, 32 pages, behind them 2,048 more in block RAM |
+| Privilege | M, S and U mode, physical memory protection (PMP), no hypervisor |
+| Vectors | 512-bit registers, integers and floating point up to 64 bits, no FP16 |
+| System | one core, timer, interrupt controller, UART, boot ROM |
 
 ```text
  +-----------------------------------------------------------------------+
@@ -78,8 +81,8 @@ still missing in it.
  +-----------------------------------------------------------------------+
         |                         |                          |
    Verilator sims          AWS F2 FPGA (VU47P)        OpenROAD / ORFS
-   (soc_rtl_tb, core_tb)   CL wrapper, DDR4 + HBM,     nangate45 GDS,
-                           virtual UART, host tool     sky130 (in progress)
+   (soc_rtl_tb, core_tb)   CL wrapper, DDR4 + HBM,     nangate45 GDS
+                           virtual UART, host tool
 ```
 
 Key files: [`rtl/core/slop_core.sv`](rtl/core/slop_core.sv),
@@ -97,8 +100,9 @@ Key files: [`rtl/core/slop_core.sv`](rtl/core/slop_core.sv),
 
 ### 1. In simulation (any Linux or macOS machine)
 
-You need Verilator (5.044+ recommended), a bare-metal RISC-V GCC
-(`riscv64-elf-gcc` or `riscv64-unknown-elf-gcc`) and Python 3.
+You need Verilator (5.044+ recommended) and a bare-metal RISC-V GCC, 13 or
+newer (`riscv64-elf-gcc` or `riscv64-unknown-elf-gcc`). `make core-test` also
+needs OpenSSL's C library, zlib and the Berkeley SoftFloat sources.
 `./scripts/install_deps.sh` installs them (Homebrew on macOS, apt on
 Ubuntu/Debian; on Linux it builds the pinned Verilator into `deps/`).
 
@@ -110,7 +114,7 @@ cd slopcore
 make lint                          # Verilator lint of all RTL
 make test                          # quick unit and host-tool tests
 make -C sim examples               # build the example C programs and run each on the RTL SoC
-make core-test                     # full core + SoC regression (~30 min)
+make core-test                     # full core + SoC regression (long)
 ```
 
 Run SHA-256, AES-128 and X25519 on the full RTL SoC:
@@ -122,8 +126,7 @@ make -C sim socrtl                 # known answers -> "SOC CPU PASS"
 Upstream compliance and the Linux boot are longer runs:
 [`sim/run_riscv_tests.sh`](sim/run_riscv_tests.sh),
 [`sw/act4-core/README.md`](sw/act4-core/README.md) (ACT), and
-[`sw/linux/README.md`](sw/linux/README.md) (Linux 6.12 to
-`SLOP_LINUX_BOOT_OK` in 113M cycles on `soc_rtl_tb`).
+[`sw/linux/README.md`](sw/linux/README.md) (Linux 6.12 on `soc_rtl_tb`).
 
 ### 2. On a real FPGA (AWS EC2 F2)
 
@@ -150,24 +153,10 @@ stops on a pass/fail marker, and reports the **measured core clock**.
 `--load` / `--save` move data into and out of any of the 64 GiB of DDR4
 and 16 GiB of HBM. Full walkthrough:
 [`docs/FPGA_F2.md` → Flash Slopcore on your own F2](docs/FPGA_F2.md#flash-slopcore-on-your-own-f2).
-Earlier AFIs are history: `agfi-0a1fd54ef68bdc754`, the first build with
-all of the memory, is superseded and must not be used for Linux (its core
-has the MMU walker race,
-[#74](https://github.com/bubblebabyboi/slopcore/issues/74)); the first
-public AFI `agfi-035116450e0a0d093` (128 MiB of DDR4, needs
-`--ignore-mem-err`) works with the current `slop_host`, but its core
-also has the walker race (#74), so use it for bare-metal programs only.
 
 ## Boot Debian on your own F2
 
 A real Debian 13 with gcc, on Slopcore, on an FPGA in your own AWS account.
-
-> **Status (2026-12-26): works on the F2 at 100 MHz.** Debian boots to the login
-> prompt 3 min 58 s after the SoC is released, passes 25 of 25 acceptance
-> checks, and a disk saved after `sudo poweroff` boots again with its files
-> ([evidence](docs/evidence/f2-100mhz-release-2026-12-26/README.md)).
-> Those F2 runs used the `slop_host` command that `slop-linux` wraps;
-> `slop-linux` itself passed its tests against a simulated `slop_host`.
 
 Launch an `f2.6xlarge` in us-east-1 from the AWS **FPGA Developer AMI**,
 log in as `ubuntu`, and:
@@ -182,10 +171,11 @@ tmux                  # recommended: keeps the session alive if SSH drops
 
 [`slop-linux`](fpga/scripts/slop-linux) boots OpenSBI + Linux 6.12
 with the Debian disk from the release `slop-linux-f2-2026-12-26`, your
-terminal as the console. The login prompt comes 3 min 58 s after the
-SoC starts (measured on the F2; the host first zeroes DDR4 and loads the
-8 GiB disk, about 21 s): the core runs at 100 MHz and it is slow. Using the system — compiling on the board, DDR4 vs HBM, vector
-code, getting files in and out — is in [`docs/LINUX.md`](docs/LINUX.md).
+terminal as the console. The login prompt comes 3 min 58 s after the SoC
+starts; before that, the host zeroes the DDR4 and loads the 8 GiB disk
+(about 21 s). The disk is loaded by the host, and there is no network. Using
+the system — compiling on the board, DDR4 vs HBM, vector code, getting files
+in and out — is in [`docs/LINUX.md`](docs/LINUX.md).
 
 ## Write code for Slopcore
 
@@ -194,8 +184,9 @@ code, a header (`slop.h`) with the memory map, UART `printf`, timers
 and interrupts and cycle counters, ready-made AES, SHA-2, HMAC and CRC-32
 functions (not reviewed for side channels yet), and C functions for the
 instructions behind them. Programs run unchanged in simulation and on
-the F2 (except `hbm_touch`, which needs the F2's memory map; it has
-passed on the simulated F2 map but not yet run on the F2).
+the F2, with three exceptions: `hbm_touch` needs the F2's memory map, and
+`event_counters` and `block_timer` need counters that the published FPGA image
+does not have.
 
 ```sh
 cp -r sw/sdk/template myprog && cd myprog   # main.c + Makefile
@@ -230,71 +221,20 @@ part of the regression):
 | `crypto_instr` | every AES, SHA and carry-less multiply instruction from C |
 | `vector_dot` | RVV 1.0 vector code vs scalar |
 | `fp_math` | IEEE-754 double precision, rounding modes, FMA |
-| `hbm_touch` | F2 only: the 16 GiB of HBM and DDR4 beyond 128 MiB from bare-metal C ([`docs/PROGRAMMING.md` §8.1](docs/PROGRAMMING.md#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)); passes on `fpga_top_tb_f2`, not yet run on the F2 |
+| `event_counters` | branches, wrong guesses and cache misses while a block of C code runs |
+| `block_timer` | how long a block of C code takes, to the cycle |
+| `hbm_touch` | F2 only: the 16 GiB of HBM and DDR4 beyond 128 MiB from bare-metal C ([`docs/PROGRAMMING.md` §8.1](docs/PROGRAMMING.md#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)) |
 
 The programmer's guide — toolchain, memory map, SDK API, running in
 simulation and on F2, cryptography, interrupts, vector, performance counters
 and gotchas — is [`docs/PROGRAMMING.md`](docs/PROGRAMMING.md). Every control
 and status register is listed in [`docs/CSRS.md`](docs/CSRS.md).
 
-## Status and evidence
-
-| Gate | Result | Evidence |
-|---|---:|---|
-| `make core-test` (unit TBs, directed suites, SRAM-macro builds, FPGA top, examples) | PASS | `tb/cpp/`, `sw/core-tests/`, `sw/examples/` |
-| riscv-tests | 123/123 | [summary](docs/evidence/README.md) |
-| RISC-V ACT (scalar, priv, A/F/D/B/K/Zicond/C, Vx/Vls/Vf) | 2,720/2,729, 9 waivers | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| On-core crypto (RTL SoC): secp256k1 + Ed25519 verify, tamper reject | PASS | [summary](docs/evidence/README.md) |
-| Streaming hash engine (70 KATs + SoC firmware) | PASS | [summary](docs/evidence/README.md) |
-| Linux 6.6 (Verilator) | PASS to userspace | [summary](docs/evidence/README.md) |
-| Linux 6.12 on the RTL SoC (`soc_rtl_tb`) | PASS, 113M cycles | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52035590698), [`sw/linux/README.md`](sw/linux/README.md) |
-| Debian 13 + Linux 6.12 in QEMU shaped like the F2 (gcc, NUMA/HBM, RVV, disk, power-off) | 23/23 | [summary](docs/evidence/README.md) |
-| **AWS F2 hardware**, first AFI: crypto, OpenSBI, **Linux 6.6 to userspace**, 62.5 MHz measured | PASS | [`f2-first-boot-55-2026-10-22/`](docs/evidence/f2-first-boot-55-2026-10-22/SUMMARY.md) |
-| **AWS F2 hardware**, platform AFI `agfi-0a1fd54ef68bdc754` (same CL as the October AFI except the core's walker-race fix and atomic A/D update, #74): full-range memory test of 64 GiB DDR4 + 16 GiB HBM, core sparse test, finisher, RTC, console, firmware + SDK examples | 0 errors, PASS | [`f2-platform-73-2026-10-22/`](docs/evidence/f2-platform-73-2026-10-22/SUMMARY.md) |
-| **AWS F2 hardware**, current AFI `agfi-001832f8948ac0d11`: **100 MHz, Debian 13 to a login prompt in 3 min 58 s**, 23 hardware tests, 80 GB of memory tested | 25/25 + persistence, PASS | [`f2-100mhz-release-2026-12-26/`](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
-| **AWS F2 hardware**, October AFI `agfi-0c8aa56fde1a48495`: **Debian 13 to a login prompt in 5 min 48 s**, gcc, NUMA (DDR4 node 0, HBM node 1), RVV, sudo, python3, power-off, saved disk boots again | 22/22 + persistence, PASS | [summary](docs/evidence/README.md) |
-| MMU walker race ([#74](https://github.com/bubblebabyboi/slopcore/issues/74)), the cause of the kernel oopses in the first F2 Debian boots: fixed in the core since the October AFI | race tests 0/39 → 39/39; core-test, riscv-tests, ACT rerun | [`linux-oops-fix-73-2026-10-22/`](docs/evidence/linux-oops-fix-73-2026-10-22/README.md) |
-| FPGA utilization (Vivado, VU47P), October AFI: full CL / SoC + OCL block | 131,259 (10.08%) / 82,201 LUTs | [summary](docs/evidence/README.md) |
-| **Whole-SoC GDS, nangate45**: 100 MHz met, route DRC 0, antenna 0 | GDS generated | [summary](docs/evidence/README.md) |
-| Whole-SoC sky130 (Caravel area) | in progress (hierarchical) | [summary](docs/evidence/README.md), [#11](https://github.com/bubblebabyboi/slopcore/issues/11) |
-
-None of the nine ACT waivers is a known bug of the core:
-[`waivers.txt`](sw/act4-core/waivers.txt) has the reason for each.
-
-### ISA coverage
-
-- [x] **RV64I + M**, **A** (LR/SC, AMOs), **F/D**, **C** (Zca/Zcb/Zcd)
-- [x] **B + Zicond + scalar crypto** — Zba/Zbb/Zbc/Zbs, Zicond, Zbkb/Zbkc/Zbkx, Zkne/Zknd/Zknh
-- [x] **Privilege M/S/U**, precise traps, interrupts, PMP, **Sv39**
-- [ ] **H hypervisor** — removed on 2026-12-26 to make the core smaller ([#206](https://github.com/bubblebabyboi/slopcore/issues/206)); no KVM and no RVA23 profile. The tag `last-with-hypervisor` has it
-- [x] **V vector** — RVV 1.0, VLEN 512 (FP16 not claimed; the device tree announces Zve64d)
-
-## Roadmap
-
-All work is tracked as GitHub epics with sub-issues; each change lands
-on a branch and merges to `main` only with its gates and evidence.
-
-| Epic | Status |
-|---|---|
-| [#73 Linux OS on F2](https://github.com/bubblebabyboi/slopcore/issues/73) | **Done**: Debian 13 on Linux 6.12 boots on the F2 and passes 22/22 checks (release `sigil-linux-f2-2026-10-22`, AFI `agfi-0c8aa56fde1a48495`) with all 64 GiB DDR4 + 16 GiB HBM ([#65](https://github.com/bubblebabyboi/slopcore/issues/65)–[#67](https://github.com/bubblebabyboi/slopcore/issues/67); [#62](https://github.com/bubblebabyboi/slopcore/issues/62), [#63](https://github.com/bubblebabyboi/slopcore/issues/63), [#74](https://github.com/bubblebabyboi/slopcore/issues/74) fixed), Linux 6.12 + Debian 13 ([#68](https://github.com/bubblebabyboi/slopcore/issues/68)–[#70](https://github.com/bubblebabyboi/slopcore/issues/70), [#64](https://github.com/bubblebabyboi/slopcore/issues/64)); next: F2 platform quirks ([#75](https://github.com/bubblebabyboi/slopcore/issues/75)), Linux SDK ([#71](https://github.com/bubblebabyboi/slopcore/issues/71)), networking ([#72](https://github.com/bubblebabyboi/slopcore/issues/72)) |
-| [#32 FPGA on AWS F2](https://github.com/bubblebabyboi/slopcore/issues/32) | **Done**: whole SoC + Debian on hardware at 100 MHz ([#53](https://github.com/bubblebabyboi/slopcore/issues/53)), public AFI `agfi-001832f8948ac0d11`, release `slop-linux-f2-2026-12-26` |
-| [#26 SoC + physical](https://github.com/bubblebabyboi/slopcore/issues/26) | **Closed**: nangate45 GDS released; the sky130 layout and MPW work ([#11](https://github.com/bubblebabyboi/slopcore/issues/11), [#13](https://github.com/bubblebabyboi/slopcore/issues/13)) are not planned |
-| [#61 Single-core performance push](https://github.com/bubblebabyboi/slopcore/issues/61) | **Done**: CoreMark 1.395 to 3.85 per MHz at the same 100 MHz, 2.76x; two instructions per cycle ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)) |
-| [#71 SDK](https://github.com/bubblebabyboi/slopcore/issues/71) | Planned: one command to build, run and debug from your own computer |
-| [#72 Networking](https://github.com/bubblebabyboi/slopcore/issues/72) | Planned: Ethernet, TCP/UDP, SSH, HTTPS, email, text messages |
-| [#114 CSRs in SystemRDL](https://github.com/bubblebabyboi/slopcore/issues/114) | **Done**: every register is described once, in [`regs/slop_csrs.rdl`](regs/slop_csrs.rdl); the C header, the [register reference](docs/CSRS.md) and a test of the hardware are generated from it |
-| [#115 Wall-clock timer](https://github.com/bubblebabyboi/slopcore/issues/115) | Built and exact in simulation; still to be measured on the FPGA |
-| [#25 Crypto engine](https://github.com/bubblebabyboi/slopcore/issues/25) | **Dropped**: engine removed, SSH and HTTPS use the CPU's AES, SHA-2 and multiply instructions |
-| [#24 Verification + CI](https://github.com/bubblebabyboi/slopcore/issues/24) | **Done** |
-| [#18 Core + software](https://github.com/bubblebabyboi/slopcore/issues/18) | RV64GCV feature set complete |
-
-More: [`docs/REMAINING-WORK-PLAN.md`](docs/REMAINING-WORK-PLAN.md) ·
-[`docs/ROADMAP.md`](docs/ROADMAP.md) · [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md)
-
 ## Repository layout
 
 ```text
 rtl/core/      In-house RV64GCV core: pipeline, FPU, vector unit, MMU, L1 caches
+rtl/ooo/       Out-of-order core, off by default (+define+SLOP_OOO)
 rtl/soc/       SoC top, fabric, CLINT, PLIC, UART, boot ROM
 rtl/fpga/      FPGA top, memory-bus -> AXI4 bridge, OCL registers
 fpga/          AWS F2 Custom Logic (cl_slop), build scripts, host runtime (slop_host)
@@ -303,29 +243,12 @@ sw/examples/   Self-checking example programs
 sw/            Firmware tests, Linux/OpenSBI inputs, ACT configs
 tb/            Verilator C++ testbenches and SV harnesses
 sim/           Simulation targets and suite runners
+tools/         C++ tools: core model, test generators, benchmark runner
+regs/          Control and status registers in SystemRDL
 flow/          OpenROAD (ORFS) designs: nangate45 / sky130hd SoC
 scripts/       Setup, builds, synthesis helpers
 docs/          Specs, guides, plans, and evidence/
 ```
-
-## Claim boundaries
-
-- "GDS generated / place-and-route complete" describes the nangate45
-  whole-SoC flow and the earlier crypto macro. Nothing has been taped
-  out, fabricated or silicon-verified; nangate45 is an open research PDK.
-- "Runs on F2" means the published AFIs on an AWS F2 FPGA, at
-  100 MHz (62.5 MHz for the AFIs before 2026-12-26), with the evidence linked above.
-- "Linux boots" on the F2 means single-hart OpenSBI + Linux 6.6 to an
-  initramfs userspace (first AFI). "Debian" means Debian 13 on Linux
-  6.12, one hart, the root file system on a host-loaded pmem disk, no
-  network: 25 of 25 acceptance checks and a save/reload of the disk on one
-  `f2.6xlarge` with AFI `agfi-001832f8948ac0d11` (2026-12-26), and 25/25
-  in QEMU shaped like the F2 platform. No SMP claim.
-- ACT and riscv-tests results apply to the configurations and evidence
-  files linked above; unchecked items are future work.
-- The hash and field engine and the hypervisor extension were removed on
-  2026-12-26. The nangate45 GDS and the FPGA images published up to that
-  date still contain them.
 
 ## Licence
 

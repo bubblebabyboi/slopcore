@@ -279,6 +279,7 @@ memory, same binary throughout. Release notes quote this table.
 | Caches of 32 KiB (#176) | 5,082,976 | 3.93 | unchanged | 2.82x |
 | Fetch reads on behind a jump that lies across two doublewords (#330) | 5,060,066 | 3.95 | 1.005x | 2.83x |
 | 2,048 more pages in a second level of the TLB (#331) | 5,060,078 | 3.95 | unchanged | 2.83x |
+| New tables for the memory protection (#333) | 5,060,078 | 3.95 | unchanged | 2.83x |
 
 #207 and #209 are losses, accepted for a smaller core. GCC 16 computes
 CoreMark's checksum with `clmul`. Since #207 the next instruction waits one
