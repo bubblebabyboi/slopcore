@@ -570,6 +570,7 @@ string GenerateWindow(uint64_t seed, bool device) {
     if (*c != '%') g.out += *c;  // these lines only with the device
     else if (!device) while (c[1] != '\n') c++;
   }
+  g.with_vector = false;  // that uses tp, and here tp is a return address
   for (int i = 0; i < 4; i++) {
     g.out += "F" + to_string(i) + ":\n";
     if (i < 3 && g.chance(60)) g.out += "\tmv tp, ra\n\tcall F3\n\tmv ra, tp\n";
