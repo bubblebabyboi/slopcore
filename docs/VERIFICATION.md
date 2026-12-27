@@ -72,6 +72,7 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 | `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of today's core |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
 | `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; it starts only when its operand is there, a load only after the first try of every older store, the oldest one first; each try gets one answer; who has to wait can start again after 16 cycles at the latest; the data of stores leave in program order; only one that nothing older can remove asks for a page or, as set now, for a line, and one at a time |
+| `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it; a line comes only for an access that is certain |
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a flush; a new register is used by nobody else, so none is ever lost; nobody gets a place that is not free, and nothing goes in behind a wrong branch; each of the two lanes goes in as soon as it has all it needs and the one before it goes, too; a load or store goes to the head instead of its queue only if it is done again |
 | `slop_ooo_rob` | instructions retire in program order, each once, as soon as they are done and cannot fail, and none with or behind one that failed; one cycle after a failed one was the oldest, all that is left is removed; whoever is told that nothing older can fail can rely on it; a place is free only after the cycle in which its instruction retired |
 | `slop_ooo_sq` | a load gets each byte from the youngest older store that writes it, else from the cache, or it is told to wait, and that only if this store cannot help yet; every store is reported once, when it has its page and its data; it reaches the cache once, after it retired, in program order, and its offset is named one cycle before; a flush removes exactly the stores that have not retired |
@@ -107,7 +108,8 @@ may be one the unit never reaches: then a fact is missing. What stands behind
 for this step; the first one there is the hard one.
 
 What the proofs do not say: they hold for the sizes in `run.cpp` (the cache
-has 2 sets, 2 ways and 16-byte lines there; the FIFO has up to 1,024 entries;
+has 2 sets, 2 ways and 16-byte lines there, and so has the new one of the
+out-of-order core, with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
 rename has a window of 8 places and 40 registers of each kind in a pull request,
 and its real size, 32 and 64, only on main; all others, those of the out-of-order
 core too, have their real size, but the small TLB of the memory queue has only 2
@@ -727,6 +729,7 @@ simulation stops at the first one.
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
+make -C sim ooo-core OOO=ooo_dcache   # the same with its new data cache (#191)
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
@@ -846,7 +849,7 @@ queue have theirs already, the rest comes with each ticket.
 | A store reaches the cache only after it retired, in program order | store queue (#191) | done, `fv_ooo_sq.sv` |
 | A load that has to wait is ready again after 16 cycles at the latest, also when an event was missed | memory queue (#191) | done, `fv_ooo_mem.sv` |
 | Only an instruction that nothing older can remove asks for a page, and only one at a time | load pipe (#191) | done, `fv_ooo_mem.sv` |
-| No two lines of a set have the same 8 tag bits that pick the way | new data cache (#191) | yes |
+| No two lines of a set have the same 8 tag bits that pick the way | new data cache (#191) | done, `fv_ooo_dcache.sv` |
 | A device sees an access only from an instruction that nothing older can remove any more, exactly once, in program order. Fetch and the page walks for fetch obey the same rule | head: done, `slop_ooo_head.sv` (#188). Fetch: done, `ireq_spec_o`. A page walk for fetch does not wait yet, as in today's core (#191) | no |
 | CSRs, `fflags`, `instret`, the LR reservation and the D bits of page tables change only for instructions that retire. A bits may also change for a page walk of fetch | CSRs, `instret`, reservation: done, `slop_ooo_head.sv`. D bits: done, `slop_ooo_core.sv`. `fflags`: done, the FPU starts only for an instruction that nothing older can remove, `slop_ooo_head.sv` (#192) | no |
 | The load pipe reads the result of the head: it is there in time, also when the FPU has booked before it was done, and it stays, also when a slow unit took its cycle | head: done, `slop_ooo_head.sv` (#188, #192) | no |

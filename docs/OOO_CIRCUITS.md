@@ -21,6 +21,7 @@ then the logic levels below are the only hint.
 - [Memory queue and load pipe](#memory-queue-and-load-pipe)
 - [Decode](#decode)
 - [Head and data port](#head-and-data-port)
+- [Data cache](#data-cache)
 - [Run it](#run-it)
 - [What is left out](#what-is-left-out)
 
@@ -46,6 +47,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 7 / 3,210 | | | |
 | Data port, in front of today's D$ | | 3 / 410 | | | |
+| Data cache, in place of both | 32 KiB, 8 ways | 8 / 4,704 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -206,7 +208,8 @@ unless an older one has done so already.
 
 **Behind the real queues it stays at 8 levels.** The registers in front of this circuit
 stand for the queues. Joined with the ALU queues, the slow queue without its units, the
-memory queue with its load pipe and the store queue (a scratch copy, not in git), the
+memory queue with its load pipe and the store queue (then a scratch copy; without the
+slow queue [`slop_ooo_load_top.sv`](../rtl/ooo/slop_ooo_load_top.sv) does the same), the
 longest way to an operand is still the ALU loop. The slow queue has to stay as it is for
 that. It reads through the ports of ALU 1 and keeps its instructions in registers. With
 LUT RAM there Yosys counts 9 levels for reading the registers.
@@ -214,7 +217,8 @@ LUT RAM there Yosys counts 9 levels for reading the registers.
 **The longest way of the joined blocks has 9 levels and lies elsewhere:** in M2 a load
 hears from the store queue that it has its data, and tells all queues, which may start
 its users in the next cycle. The early wakeup takes this way apart (step 10 of the
-[design](OOO_DESIGN.md#build-order)). The data cache was not part of this measurement.
+[design](OOO_DESIGN.md#build-order)). With the new [data cache](#data-cache) in the
+middle it is still the longest (`make -C sim ooo-levels_load`).
 
 ## Reorder buffer
 
@@ -351,6 +355,51 @@ of today's D$: head, loads, stores that have committed, page walker.
 
 Both have no testbench of their own. The whole core tests them, with
 [programs](VERIFICATION.md#the-tests-of-the-out-of-order-core), and so do their assertions.
+
+## Data cache
+
+[`slop_ooo_dcache.sv`](../rtl/ooo/slop_ooo_dcache.sv) (#191, #178) takes the place of
+today's D$ and of the data port in front of it, with `+define+SLOP_OOO_DCACHE` until all
+is tested. While it fetches one line and writes another one back, loads and stores that
+hit go on. A load can come in every cycle and gets its answer always at the same time,
+so nothing has to ask first whether the cache is free. That took away the path with 12
+levels.
+
+- **Eight bits of the tag pick the way,** and the whole tag, compared beside it, says
+  whether it is a hit. For that a set never holds two lines with the same eight bits.
+- **A whole line goes in or out in one cycle.** There are as many ways as words in a
+  line, and word w of way k is in RAM k ^ w. So a load finds its word of every way at one
+  place of all RAMs, and the words of one line are in different RAMs. A line is there or
+  not, never a part of it.
+- **The old line is read while the last three words of the new one come,** so it is on
+  its way to memory right behind them. When that began some cycles later, a program with
+  many written lines was 1.7% slower than with today's D$ (hash table, memory after 38
+  cycles). Now it is 0.7% faster.
+- **A store is written one cycle after it was taken.** A load that reads in this cycle
+  gets the bytes of the store, as if from a ninth way. Without that CoreMark lost 0.7%.
+- **Head and walker** do one access at a time, and read when no load does, or after
+  three cycles in its place.
+
+It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of an
+address that a page leaves alone, so more memory means more ways. A second miss at once
+is step 14 of the [design](OOO_DESIGN.md#build-order).
+
+| Cycles, everything in the window | Today's D$ | New | |
+|---|---:|---:|---:|
+| CoreMark, 20 iterations | 4,426,984 | 4,426,926 | 0.0% |
+| [Programs](../sw/bench/programs/programs.c) with 10 to 20 times as much data, memory after 38 cycles: sort | 13,633,426 | 13,576,762 | -0.4% |
+| tree | 1,631,513 | 1,619,319 | -0.7% |
+| interpreter | 361,361 | 361,361 | 0.0% |
+| compress | 4,602,344 | 4,499,728 | -2.2% |
+| hash table | 5,604,846 | 5,568,414 | -0.7% |
+| The same, memory after 1 cycle: sort | 12,574,443 | 12,504,499 | -0.6% |
+| tree | 1,037,577 | 1,029,821 | -0.7% |
+| interpreter | 361,065 | 361,057 | 0.0% |
+| compress | 4,314,629 | 4,289,553 | -0.6% |
+| hash table | 2,373,442 | 2,275,333 | -4.1% |
+
+The core model expects 1.6% for small programs and 3.2% for real ones. Real ones need the
+vector unit and Linux, so they are not measured yet.
 
 ## Run it
 
