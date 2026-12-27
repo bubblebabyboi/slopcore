@@ -47,7 +47,8 @@ string l(int label) { return "L" + to_string(label); }
 struct Generator : Writer {
   bool device;
   string tables = {};    // data and code that nothing runs into
-  bool with_fp = false;  // this block
+  bool with_fp = false, with_vector = false;  // this block
+  int sew = 3;           // the last one asked for, 8 << sew bits
 
   string reg() { return one(kPool); }
   string freg() { return "f" + number(0, 16); }
@@ -125,6 +126,54 @@ struct Generator : Writer {
     else if (kind < 20) put({"feq.d", reg(), freg(), freg()});
     else put({kind < 22 ? "fld" : "fsd", freg(), at(8 * from(0, 8), "s0")});
   }
+  // Vector instructions. Groups of up to 4 registers: v0 is the mask, the
+  // others start at a multiple of 4.
+  string vreg() { return "v" + to_string(4 * from(1, 8)); }
+  string mask() { return chance(25) ? ", v0.t" : ""; }
+  void set_vector() {
+    sew = size_code();
+    const string rd = chance(50) ? "x0" : reg();
+    const string type = "e" + to_string(8 << sew) + one({", m1", ", m1", ", m2", ", m4", ", mf2"}) +
+                        one({", ta", ", tu"}) + one({", ma", ", mu"});
+    if (chance(80)) put({"vsetivli", rd, number(0, 18), type});
+    else put({"vsetvli", rd, reg(), type});
+  }
+  // In the 64 bytes of the scalar ones, and behind them if it is long.
+  void vector_access() {
+    const bool write = chance(50);
+    const int kind = from(0, 10);
+    const string name = write ? "vs" : "vl", e = to_string(8 << sew) + ".v", vd = vreg();
+    const string base = "(" + address(1 << sew, chance(15)) + ")";
+    if (kind < 5) {
+      put({name + "e" + e, vd, base + mask()});
+    } else if (kind < 6) {
+      put({name + "seg2e" + e, "v" + to_string(4 * from(1, 7)), base + mask()});
+    } else if (kind < 7) {
+      put({write ? "vs1r.v" : "vl1re8.v", vd, base});
+    } else if (kind < 9) {
+      put({"li", "tp", one({"0", "8", "8", "16"})});
+      put({name + "se" + e, vd, base, "tp" + mask()});
+    } else {
+      const string index = vreg();
+      put({"li tp, 56"});
+      put({"vand.vx", index, vreg(), "tp"});
+      put({name + "uxei" + e, vd, base, index + mask()});
+    }
+  }
+  void vector() {
+    if (chance(30)) set_vector();
+    const int kind = from(0, 20);
+    if (kind < 8) vector_access();
+    else if (kind < 11) put({one({"vadd.vv", "vmul.vv", "vfadd.vv", "vfmul.vv"}), vreg(), vreg(), vreg() + mask()});
+    else if (kind < 12) put({"vmacc.vx", vreg(), reg(), vreg()});
+    else if (kind < 13) put({"vredsum.vs", vreg(), vreg(), vreg()});
+    else if (kind < 14) put({"vmsltu.vx", "v0", vreg(), reg()});
+    else if (kind < 15) put({"vfmv.v.f", vreg(), freg()});
+    else if (kind < 16) put({"vmv.v.x", vreg(), reg()});
+    else if (kind < 17) put({"vfmv.f.s", freg(), vreg()});
+    else if (kind < 18) put({one({"vcpop.m", "vfirst.m"}), reg(), vreg()});
+    else put({"vmv.x.s", reg(), vreg()});
+  }
   void use_device() {
     const bool read = chance(60);
     put({read ? "ld" : "sd", reg(), read ? "0(s8)" : "16(s8)"});
@@ -144,7 +193,8 @@ struct Generator : Writer {
   void mixed(int lo, int hi) {
     for (int n = from(lo, hi); n > 0; n--) {
       const int kind = from(0, 100);
-      if (kind < 24 && with_fp) floating();
+      if (with_vector && chance(30)) vector();
+      else if (kind < 24 && with_fp) floating();
       else if (kind < 60) quick();
       else if (kind < 74) load();
       else if (kind < 87) store();
@@ -237,6 +287,21 @@ struct Generator : Writer {
       } else {
         quick();
       }
+    }
+  }
+  // Vector loads and stores among scalar ones, all in the same 64 bytes, and
+  // results that go from one kind of register to the other.
+  void vectors() {
+    set_vector();
+    for (int n = from(8, 24); n > 0; n--) {
+      const int kind = from(0, 20);
+      if (kind < 5) vector_access();
+      else if (kind < 9) vector();
+      else if (kind < 13) load(chance(10));
+      else if (kind < 17) store(chance(20));
+      else if (kind < 18) floating();
+      else if (kind < 19) atomic();
+      else quick();
     }
   }
   // An exception with unfinished work before and behind it. Close behind it
@@ -383,14 +448,16 @@ struct Generator : Writer {
   }
 
   void block() {
-    // Not in all of them: in the planned core FP waits until the window is
-    // empty, so that it would never fill.
+    // Not in all of them: FP and vector instructions run one at a time, so
+    // that the window would never fill.
     with_fp = chance(30);
-    int kind = from(0, device ? 122 : 112);
+    with_vector = chance(15);
+    int kind = from(0, device ? 134 : 124);
     if ((kind -= 10) < 0) chain();
     else if ((kind -= 14) < 0) slow();
     else if ((kind -= 34) < 0) tree(from(2, 5));
     else if ((kind -= 20) < 0) memory();
+    else if ((kind -= 12) < 0) vectors();
     else if ((kind -= 10) < 0) trap();
     else if ((kind -= 5) < 0) interrupt();
     else if ((kind -= 3) < 0) user();
@@ -415,7 +482,7 @@ _start:
 	csrw pmpaddr0, t0
 	li t0, 0x1f
 	csrw pmpcfg0, t0
-	li t0, 0x2080		# FP on, MPIE
+	li t0, 0x2280		# FP and vectors on, MPIE
 	csrs mstatus, t0
 	csrw fcsr, x0
 	csrw mscratch, x0
@@ -493,6 +560,9 @@ string GenerateWindow(uint64_t seed, bool device) {
     g.put({"ld", "t0", at(8 * i, "s1")});
     g.put({i % 2 ? "fmv.d.x" : "fcvt.d.l", "f" + to_string(i), "t0"});
   }
+  g.put({"vsetvli", "x0", "x0", "e8, m8, ta, ma"});
+  g.put({"vle8.v", "v8", "(s1)"});
+  for (const char* rd : {"v0", "v16", "v24"}) g.put({"vadd.vv", rd, "v8", rd[1] == '0' ? "v8" : "v0"});
   if (device) g.out += "\tli t0, 0x80\n\tcsrs mie, t0\n";  // the timer
   g.out += "\tcsrsi mstatus, 8\nmain_loop:\n";
   for (int i = 0; i < kBlocks; i++) g.block();
@@ -508,6 +578,6 @@ string GenerateWindow(uint64_t seed, bool device) {
   }
   g.out += g.tables;
   g.data("contended", 8);
-  g.data("data", 32);
+  g.data("data", 64);
   return g.out + "\t.balign 4096\ntohost:\t.dword 0\n\t.balign 64\nfromhost:\t.dword 0\n\t.balign 4096\n";
 }

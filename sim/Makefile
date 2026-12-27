@@ -666,10 +666,10 @@ ooo-levels_core:
 	@$(ROOT)/build/tools/ooo_levels slop_ooo_head $(OOO_HEAD_RTL)
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
-# All that this core passes, against today's (sim/ooo_tests.txt), and random programs
-# without vectors. +slop_slower=<slower_t in hex>: 00, the default, lets everything into
-# the window; ff runs every instruction alone; 1f lets loads and stores into the window;
-# 80 is 00 without the early wakeup of loads.
+# All that this core passes, against today's (sim/ooo_tests.txt), and random programs.
+# +slop_slower=<slower_t in hex>: 00, the default, lets everything into the window;
+# ff runs every instruction alone; 1f lets loads and stores into the window; 80 is 00
+# without the early wakeup of loads.
 .PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
 ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
 ooo-riscv-tests: $(BUILD)/core_tb_ooo
@@ -683,7 +683,7 @@ ooo-fpga: $(BUILD)/core_tb_ooo_fpga
 	CORE_TB=./core_tb_ooo_fpga JOBS=$(JOBS) bash run_ooo.sh fpga $(CORE_RAND_ARGS) \
 	  +slop_slower_random +verilator+seed+1
 ooo-random: $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga random-programs)
-	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) v=0 \
+	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) \
 	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb "$(BUILD)/core_tb_ooo +slop_slower=ff" "$(BUILD)/core_tb_ooo +slop_slower=1f" \
 	  $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga
 
