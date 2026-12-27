@@ -1,0 +1,616 @@
+// Random test of the data cache of the out-of-order core (#191), without the
+// registers of slop_ooo_dcache_top, because what comes next depends on what it says.
+//
+// The reference is a memory: `now` has every store that the cache has taken, `mem`
+// what it has written to the bus. Beside it only a list of the lines that must be
+// there, made from what went over the bus. Loads, stores of the queue, the head and
+// the walker come at once, to a few lines that fight for the same sets, some of them
+// with the same bits that pick the way.
+//
+// Another part asks for one word after the other and knows for each of them whether
+// it hits: the rule for the line that has to go.
+#include <algorithm>
+#include <deque>
+#include <map>
+#include <memory>
+#include <set>
+#include <unordered_map>
+#include <vector>
+
+#include "Vslop_ooo_dcache_harness.h"
+#include "mbus_model.h"
+#include "ooo_tb.h"
+
+namespace {
+
+using u64 = uint64_t;
+constexpr u64 kLine = WAYS * 8, kCached = 0x80000000;
+constexpr u64 kDevice = 0x10000000, kTable = 0x10001000;  // a page of devices; page tables that are not cached
+enum { LOAD, STORE, CLEAN };
+enum { OUT, MAYBE, IN };                                  // is a line in the cache?
+
+u64 LineOf(u64 a) { return a & ~(kLine - 1); }
+u64 SetOf(u64 a) { return a / kLine % SETS; }
+u64 PartOf(u64 a) { return a / kLine / SETS % (1u << PART); }
+bool SamePlace(u64 a, u64 b) { return ((a ^ b) / 8) % (SETS * WAYS) == 0; }
+u64 DeviceWord(u64 a) { return a * 0x100000001B3; }
+
+struct Memory {
+  std::unordered_map<u64, u64> words;
+  u64 Read(u64 a) const {
+    const auto it = words.find(a & ~u64(7));
+    return it != words.end() ? it->second : (a & ~u64(7)) * 0x9E3779B97F4A7C15;
+  }
+  void Write(u64 a, uint8_t bytes, u64 data) {
+    u64 v = Read(a);
+    for (int b = 0; b < 8; b++)
+      if (bytes >> b & 1) v = (v & ~(u64(0xFF) << 8 * b)) | (data & u64(0xFF) << 8 * b);
+    words[a & ~u64(7)] = v;
+  }
+};
+struct Load {
+  bool valid = false, awake = true;
+  u64 addr = 0;
+  int funct3 = 3;
+  bool ones = false;
+  bool certain = true;        // may fetch its line
+  u64 x = 0, since = 0;       // the cycle in which it was in X, and of its first try
+  bool may_miss = false;      // even if the line is there,
+  bool lent = false;          // or because the head or the walker has waited for long
+  bool other = false;         // the data come from somewhere else:
+  u64 data = 0;
+};
+struct Store {
+  u64 addr, data;
+  uint8_t bytes;
+};
+struct Access {               // of the head or the walker
+  bool on = false, lock = false, refused = false, wrote = false;
+  int op = LOAD;
+  u64 addr = 0, data = 0, since = 0;
+  uint8_t bytes = 0xFF;
+};
+struct Mix {                  // how often, in percent
+  int load, store, head, walk;
+};
+
+std::unique_ptr<Vslop_ooo_dcache_harness> dut;
+std::unique_ptr<MbusModel> bus;
+Memory now, mem;
+std::vector<u64> pool;        // the lines to choose from
+std::map<u64, int> there;
+std::set<u64> asked;          // lines that somebody wants and may have
+
+Load x, m1, m2;               // the load pipe
+std::deque<Load> resting;     // loads that try again
+std::deque<Store> queue;      // of stores. The front one is on the port, if put_valid
+bool put_valid = false, took = false;     // took: in the last cycle, this one:
+Store last_put{};
+Access head, walk, left;      // left: a walk that was dropped. It may still write
+std::deque<Access> devices;   // what has to reach them, in this order
+bool cached = true, dropping = false;
+bool one_by_one = false;      // no load gets its data from somewhere else
+bool filling = false, writing = false;    // what is on the bus
+u64 coming = 0, came_at = 0;              // the line, and when its last word came
+bool arrives = false;                     // it has come, but the tags do not say so yet
+bool changed = false;                     // the last store of head or walker:
+u64 changed_at = 0, changed_addr = 0, changed_old = 0, lent_at = 0;
+bool pulse = false;
+u64 pulse_at = 0;
+std::deque<u64> news;                     // what the load pipe has to hear of
+struct {
+  long hits, hits_filling, hits_writing, no_line, no_right, swap, clash, lent, puts, puts_filling, puts_writing,
+      puts_in_a_row, head_reads, head_writes, cleans, walk_reads, walk_writes, refused, dropped, device_reads,
+      device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
+} n;
+
+// ---- What goes over the bus ----
+u64 BusRead(u64 addr, uint8_t bytes, bool, bool burst) {
+  if (addr < kCached) {
+    Check("one word of a device, whole for a table", 0, !burst && (addr < kTable || bytes == 0xFF), 1);
+    if (addr >= kTable) {
+      n.table_reads++;
+      Check("a table that the walker wants", 0, asked.count(addr), 1);
+      return mem.Read(addr);
+    }
+    if (devices.empty() || devices.front().op != LOAD || devices.front().addr != addr ||
+               devices.front().bytes != bytes) {
+      Check("a device is read once, in order, as asked", 0, addr, devices.empty() ? 0 : devices.front().addr);
+    } else {
+      devices.pop_front();
+      n.device_reads++;
+    }
+    return DeviceWord(addr);
+  }
+  Check("whole lines, if they are cached", 0, burst, cached);
+  if (cached && addr % kLine == 0) {
+    Check("a line that somebody wants", 0, asked.count(addr), 1);
+    Check("a line that is not there", 0, there[addr] == IN, 0);
+    n.fetches++;
+    filling = true;
+    coming = addr;
+  }
+  return mem.Read(addr);
+}
+void BusWrite(u64 addr, uint8_t bytes, u64 data) {
+  if (addr >= kTable && addr < kCached) {
+    n.table_writes++;
+  } else if (addr < kCached) {
+    if (devices.empty() || devices.front().op != STORE || devices.front().addr != addr ||
+        devices.front().bytes != bytes || devices.front().data != data) {
+      Check("a device is written once, in order, as asked", 0, addr, devices.empty() ? 0 : devices.front().addr);
+    } else {
+      devices.pop_front();
+      n.device_writes++;
+    }
+    return;
+  }
+  if (cached && addr >= kCached) {
+    Check("whole words go back", 0, bytes, 0xFF);
+    Check("they are what was written", 0, data, now.Read(addr));
+    if (addr % kLine == 0) {
+      n.written_back++;
+      writing = true;
+      if (!(head.on && head.op == CLEAN)) {
+        Check("a line goes back when it has left", 0, there[addr] == IN, 0);
+        there[addr] = OUT;
+      }
+    }
+  }
+  mem.Write(addr, bytes, data);
+}
+
+// The new line is there, and another one of its set may be gone: the one with the
+// same bits that pick the way, else nobody knows which, unless there was room.
+void Arrive() {
+  int lines = 0;
+  u64 same = 0;
+  for (const auto& [line, is] : there)
+    if (is != OUT && SetOf(line) == SetOf(coming)) {
+      lines++;
+      if (PartOf(line) == PartOf(coming)) same = line;
+    }
+  const bool sure = same && there[same] == IN;
+  if (same) there[same] = OUT;
+  if (sure) {
+    n.same_part++;
+  } else if (lines >= WAYS) {
+    n.evictions++;
+    for (auto& [line, is] : there)
+      if (is == IN && SetOf(line) == SetOf(coming)) is = MAYBE;
+  }
+  there[coming] = IN;
+  asked.erase(coming);
+  arrives = false;
+}
+
+// ---- What comes in ----
+u64 AnyWord() { return pool[Rnd(pool.size())] + 8 * Rnd(WAYS); }
+void AnyBytes(u64* addr, uint8_t* bytes) {
+  const int size = int(Rnd(4));
+  const u64 low = Rnd(8) >> size << size;
+  *addr += low;
+  *bytes = uint8_t(((1u << (1 << size)) - 1) << low);
+}
+Load AnyLoad() {
+  Load l;
+  const int size = int(Rnd(4));
+  l.valid = true;
+  // Some to a word that is just being written.
+  l.addr = ((!queue.empty() || took) && Percent(20) ? (took ? last_put.addr : queue.front().addr) & ~u64(7)
+                                                     : AnyWord()) + (Rnd(8) >> size << size);
+  l.funct3 = size == 3 || Percent(50) ? size : size + 4;
+  l.ones = l.funct3 == 2 && Percent(50);
+  l.certain = Percent(80);
+  l.since = cycle;
+  return l;
+}
+
+void Inputs(const Mix& mix) {
+  if (arrives && cycle == came_at + 3) Arrive();
+
+  // Loads: X, then M1 with the search in the queue, then M2
+  m2 = m1;
+  m1 = x;
+  x = Load();
+  const auto next = std::find_if(resting.begin(), resting.end(), [](const Load& l) { return l.awake; });
+  if (next != resting.end() && Percent(90)) {
+    x = *next;
+    resting.erase(next);
+    if (Percent(20)) x.certain = true;
+  } else if (resting.size() < 6 && Percent(mix.load)) {
+    x = AnyLoad();
+  }
+  x.x = cycle;
+  const u64 waits = std::min(head.on ? head.since : cycle, walk.on ? walk.since : cycle);
+  x.may_miss = false;
+  if (arrives && cycle == came_at + 1) x.may_miss = true, n.swap += x.valid;
+  if (took && SamePlace(last_put.addr, x.addr)) x.may_miss = true, n.clash += x.valid;
+  if (changed && changed_at + 1 == cycle && SamePlace(changed_addr, x.addr)) x.may_miss = true;
+  x.lent = waits + 3 <= cycle;
+  dut->ask_valid_i = x.valid;
+  dut->ask_offset_i = (x.valid ? x.addr : rng()) & 0xFFF;
+  dut->ask_funct3_i = x.valid ? x.funct3 : int(Rnd(8));
+  dut->ask_ones_i = x.ones;
+  if (m1.valid) {
+    m1.other = (!one_by_one && Percent(2)) || (took && ((last_put.addr ^ m1.addr) & 0xFF8) == 0);
+    for (const Store& s : queue) m1.other |= ((s.addr ^ m1.addr) & 0xFF8) == 0;
+    m1.data = rng();
+  }
+  dut->page_ok_i = m2.valid;
+  dut->page_i = (m2.valid ? m2.addr : Rnd(u64(1) << 56)) >> 12;
+  dut->page_other_i = m2.valid && m2.other;
+  dut->page_data_i = m2.data;
+  dut->page_fetch_i = m2.valid && m2.certain && !m2.other;
+  if (dut->page_fetch_i) asked.insert(LineOf(m2.addr));
+
+  // Stores. The port has what next_i named in the last cycle
+  dut->put_valid_i = put_valid;
+  if (put_valid) {
+    dut->put_addr_i = queue.front().addr >> 3;
+    dut->put_bytes_i = queue.front().bytes;
+    dut->put_data_i = queue.front().data;
+    asked.insert(LineOf(queue.front().addr));
+  }
+  if (!head.on && queue.size() < 8 && Percent(mix.store)) {
+    Store s{AnyWord(), rng(), 0};
+    AnyBytes(&s.addr, &s.bytes);
+    s.addr &= ~u64(7);
+    queue.push_back(s);
+  }
+
+  // The head, when all stores of the queue are written
+  if (!head.on && queue.empty() && !took && Percent(mix.head)) {
+    head = Access();
+    head.on = true;
+    head.op = Percent(4) ? CLEAN : int(Rnd(2));
+    head.addr = Percent(30) ? kDevice + 8 * Rnd(512) : AnyWord();
+    head.data = rng();
+    head.since = cycle;
+    AnyBytes(&head.addr, &head.bytes);
+    if (head.op != CLEAN && head.addr < kCached) devices.push_back(head);
+  }
+  // Said in every cycle: the line may be gone again before it is used.
+  if (head.on && head.op != CLEAN && head.addr >= kCached) asked.insert(LineOf(head.addr));
+  dut->head_req_i = head.on;
+  dut->head_addr_i = head.addr;
+  dut->head_op_i = head.op;
+  dut->head_bytes_i = head.bytes;
+  dut->head_data_i = head.data;
+
+  // The walker. After a drop it asks for something else, or for nothing
+  if (dropping) {
+    if (walk.op == STORE) left = walk;
+    walk = Access();
+  }
+  if (!walk.on && Percent(dropping ? 50 : mix.walk)) {
+    walk.on = true;
+    walk.addr = Percent(5) ? kTable + 8 * Rnd(512) : AnyWord();
+    walk.refused = Percent(10);
+    walk.since = cycle;
+  }
+  if (walk.on && !walk.refused) asked.insert(walk.addr < kCached ? walk.addr : LineOf(walk.addr));
+  dropping = walk.on && Percent(2);
+  n.dropped += dropping;
+  dut->walk_req_i = walk.on;
+  dut->walk_ok_i = walk.on && (walk.lock || cycle > walk.since);
+  dut->walk_allow_i = !walk.refused;
+  dut->walk_lock_i = walk.lock;
+  dut->walk_drop_i = dropping;
+  dut->walk_addr_i = walk.addr;
+  dut->walk_we_i = walk.op == STORE;
+  dut->walk_data_i = walk.data;
+}
+
+// ---- What it says ----
+u64 Extend(const Load& l, u64 word) {
+  const int bits = 8 << (l.funct3 & 3);
+  word >>= 8 * (l.addr & 7);
+  if (bits < 64) {
+    word &= (u64(1) << bits) - 1;
+    if (l.funct3 < 4 && (word >> (bits - 1) & 1)) word |= ~u64(0) << bits;
+  }
+  return l.ones ? word | 0xFFFFFFFF00000000 : word;
+}
+
+void CheckLoad() {
+  if (!m2.valid) return;
+  if (m2.other) {
+    Check("data from somewhere else", 0, dut->data_o, Extend(m2, m2.data));
+    return;
+  }
+  int& is = there[LineOf(m2.addr)];
+  if (dut->hit_o) {
+    const bool before = changed && m2.x <= changed_at && changed_addr == (m2.addr & ~u64(7));
+    Check("data of a load", 0, dut->data_o, Extend(m2, before ? changed_old : now.Read(m2.addr)));
+    Check("a hit in a line that is there", 0, is != OUT, 1);
+    is = IN;
+    n.hits++;
+    n.hits_filling += filling;
+    n.hits_writing += writing;
+    return;
+  }
+  if (!m2.may_miss && is == IN) {          // of four cycles in a row the others get one
+    Check("a load finds a line that is there", 0, !m2.lent || (lent_at && lent_at + 4 > m2.x), 0);
+    lent_at = m2.x;
+    n.lent++;
+  }
+  n.no_line += is != IN;
+  n.no_right += is == OUT && !m2.certain;
+  if (is == IN) news.push_back(cycle);
+  Check("a load gets its data some day", 0, cycle - m2.since < 20000, 1);
+  m2.awake = false;
+  if (cycle - m2.since < 20000) resting.push_back(m2);
+}
+
+void CheckHint() {
+  if (dut->again_o && !pulse) {
+    pulse_at = cycle;
+    for (Load& l : resting) l.awake = true;
+  }
+  pulse = dut->again_o;
+  if (cycle % 16 == 0)
+    for (Load& l : resting) l.awake = true;
+  for (; !news.empty() && news.front() + 3 == cycle; news.pop_front())
+    Check("a hint that a load may try again", 0, pulse_at > news.front(), 1);
+}
+
+void CheckAnswers() {
+  took = dut->put_ready_o;
+  if (took) {
+    Check("a store is taken that is there", 0, put_valid && !head.on && !walk.lock, 1);
+    last_put = queue.front();
+    Check("it goes into a line that is there", 0, there[LineOf(last_put.addr)] != OUT, 1);
+    there[LineOf(last_put.addr)] = IN;
+    now.Write(last_put.addr, last_put.bytes, last_put.data);
+    queue.pop_front();
+    news.push_back(cycle);
+    n.puts++;
+    n.puts_filling += filling;
+    n.puts_writing += writing;
+    static u64 last = 0;
+    n.puts_in_a_row += last + 1 == cycle;
+    last = cycle;
+  }
+  if (dut->store_o) {                      // the core's testbench listens to this one, too
+    Access* const who = left.op == STORE && !left.wrote && dut->store_data_o == left.data ? &left
+                        : walk.lock ? &walk : &head;
+    const Store s = took ? last_put : Store{who->addr, who->data, who->bytes};
+    Check("the store that others see", 0,
+          dut->store_addr_o == s.addr && dut->store_bytes_o == s.bytes && dut->store_data_o == s.data, 1);
+    if (!took) {
+      Check("a store of the head or walker, once", 0, who->on && who->op == STORE && !who->wrote, 1);
+      who->wrote = true;
+      if (s.addr >= kTable) {
+        changed = true;
+        changed_at = cycle;
+        changed_addr = s.addr & ~u64(7);
+        changed_old = now.Read(s.addr);
+        if (who != &head) Check("nothing between look and write of the walker", 0, changed_old, s.data ^ 0x40);
+        now.Write(s.addr, s.bytes, s.data);
+      }
+    }
+  }
+  if (dut->head_rsp_o) {
+    Check("an answer that the head waits for", 0, head.on, 1);
+    if (head.op == LOAD) {
+      Check("data for the head", 0, dut->side_data_o,
+            head.addr < kCached ? DeviceWord(head.addr) : now.Read(head.addr));
+      n.head_reads++;
+    } else if (head.op == STORE) {
+      Check("the store of the head is done", 0, head.wrote, 1);
+      n.head_writes++;
+    } else {
+      for (const auto& [a, v] : now.words) Check("memory after CLEAN", 0, mem.Read(a), v);
+      n.cleans++;
+    }
+    head.on = false;
+  }
+  if (dut->walk_grant_o && !dropping) {
+    Check("an answer that the walker waits for", 0, walk.on, 1);
+    const bool again = walk.op == LOAD && !walk.refused && Percent(40);
+    const u64 data = dut->side_data_o;
+    if (walk.refused) {
+      n.refused++;
+    } else if (walk.op == LOAD) {
+      Check("data for the walker", 0, data, now.Read(walk.addr));
+      n.walk_reads++;
+    } else {
+      Check("the store of the walker is done", 0, walk.wrote, 1);
+      n.walk_writes++;
+    }
+    const u64 addr = walk.addr;
+    walk = Access();
+    if (again) {
+      walk.on = walk.lock = true;
+      walk.op = STORE;
+      walk.addr = addr;
+      walk.data = data ^ 0x40;
+      walk.since = cycle;
+    }
+  }
+  if (head.on) Check("the head gets an answer some day", 0, cycle - head.since < 100000, 1);
+  if (walk.on) Check("the walker gets an answer some day", 0, cycle - walk.since < 100000, 1);
+}
+
+void Cycle(const Mix& mix) {
+  Inputs(mix);
+  MbusDrive(bus.get(), dut.get());
+  dut->eval();
+  CheckLoad();
+  CheckHint();
+  CheckAnswers();
+  // Now it is known which store comes next.
+  const bool same = put_valid && !took;
+  put_valid = same || (!queue.empty() && Percent(90));
+  dut->next_i = put_valid ? queue.front().addr >> 3 & 0x1FF : Rnd(512);
+  dut->eval();
+  const auto req = MbusSample(dut.get());
+  if (dut->bus_rsp_valid_i && dut->bus_rsp_last_i) {
+    if (filling) {
+      arrives = true;
+      came_at = cycle;
+      news.push_back(cycle);
+    }
+    filling = writing = false;
+  }
+  Clock(dut.get());
+  bus->Edge(req);
+}
+
+// Everything that is in the cache and not in memory is lost.
+void Reset(const MbusConfig& config) {
+  bus = std::make_unique<MbusModel>(config, BusRead, BusWrite);
+  now = mem;
+  there.clear();
+  asked.clear();
+  resting.clear();
+  queue.clear();
+  devices.clear();
+  news.clear();
+  x = m1 = m2 = Load();
+  head = walk = left = Access();
+  lent_at = 0;
+  put_valid = took = dropping = filling = writing = arrives = changed = pulse = false;
+  dut->ask_valid_i = dut->page_ok_i = dut->page_fetch_i = dut->page_other_i = 0;
+  dut->put_valid_i = dut->head_req_i = dut->walk_req_i = dut->walk_ok_i = dut->walk_lock_i = dut->walk_drop_i = 0;
+  dut->bus_rsp_valid_i = dut->bus_req_ready_i = 0;
+  dut->cache_en_i = cached;
+  dut->rst_ni = 0;
+  for (int i = 0; i < 2; i++) Clock(dut.get());
+  dut->rst_ni = 1;
+  n.resets++;
+}
+
+// Lines of four sets with few different PART bits. Half of them are at the top of
+// the address space.
+void AnyPool() {
+  pool.clear();
+  for (int i = 0; i < 2 * WAYS; i++) {
+    const u64 tag = ((i % 2 ? u64(1) << 55 : kCached) + (Rnd(3) << (i % 2 ? 52 : 29))) / kLine / SETS;
+    for (int s = 0; s < std::min(SETS, 4); s++)
+      pool.push_back((((tag >> PART << PART) + Rnd(1u << std::min(PART, 5))) * SETS + u64(s)) * kLine);
+  }
+}
+
+void Drain() {
+  for (int i = 0; i < 20000 && (!resting.empty() || x.valid || m1.valid || m2.valid || !queue.empty() ||
+                                head.on || walk.on || filling || writing || arrives); i++)
+    Cycle({0, 0, 0, 0});
+  Check("nothing is left to do", 0, resting.empty() && queue.empty() && !head.on && !walk.on, 1);
+  for (int i = 0; i < 5; i++) Cycle({0, 0, 0, 0});
+}
+
+// One word after the other. The model has the lines of each set by way.
+void Victims(int words) {
+  struct Way {
+    u64 line = 0;
+    bool used = false;
+  };
+  std::vector<std::vector<Way>> sets(SETS, std::vector<Way>(WAYS));
+  std::vector<u64> lines;
+  for (int i = 0; i < 3 * WAYS; i++)
+    lines.push_back(kCached + (u64(i) + Rnd(4) * (1u << PART)) * SETS * kLine + Rnd(2) * kLine);
+  long hit = 0, cleared = 0;
+  one_by_one = true;
+  for (int i = 0; i < words; i++) {
+    const u64 line = lines[std::min(Rnd(lines.size()), Rnd(lines.size()))];
+    auto& ways = sets[SetOf(line)];
+    auto at = std::find_if(ways.begin(), ways.end(), [&](const Way& w) { return w.line == line; });
+    const bool want = at != ways.end();
+    if (!want) {
+      const auto find = [&](auto rule) { return at = std::find_if(ways.begin(), ways.end(), rule); };
+      if (find([&](const Way& w) { return w.line && PartOf(w.line) == PartOf(line); }) == ways.end() &&
+          find([](const Way& w) { return !w.line; }) == ways.end() &&
+          find([](const Way& w) { return !w.used; }) == ways.end()) {
+        for (Way& w : ways) w.used = false;
+        at = ways.begin();
+        cleared++;
+      }
+      at->line = line;
+    }
+    at->used = true;
+    hit += want;
+    const long before = n.fetches;
+    if (Percent(70)) {
+      Load l;
+      l.valid = true;
+      l.addr = line + 8 * Rnd(WAYS);
+      l.since = cycle;
+      resting.push_back(l);
+    } else {
+      queue.push_back({line + 8 * Rnd(WAYS), rng(), 0xFF});
+    }
+    Drain();
+    Check("a line is fetched if it had to go before, and only then", 0, u64(n.fetches - before), !want);
+  }
+  std::printf("  %d words one by one: %ld hits, %ld times all lines of a set were used\n", words, hit, cleared);
+  Check("all lines of a set were used", 0, cleared > 0, 1);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  auto context = std::make_unique<VerilatedContext>();
+  context->randReset(2);
+  context->commandArgs(argc, argv);
+  dut = std::make_unique<Vslop_ooo_dcache_harness>(context.get());
+  const int turns = argc > 1 && argv[1][0] != '+' ? std::atoi(argv[1]) : 1;
+  const MbusConfig buses[] = {{1, 1, 0, 100, 1}, {1, 12, 0, 100, 2}, {1, 8, 3, 60, 3}, {30, 50, 0, 100, 4}, {1, 3, 6, 25, 5}};
+  const Mix mixes[] = {{90, 40, 5, 5}, {50, 90, 2, 2}, {95, 5, 0, 0}, {30, 20, 40, 40}, {100, 100, 20, 20}, {10, 10, 10, 60}};
+  for (int turn = 0; turn < turns; turn++)
+    for (const MbusConfig& config : buses)
+      for (const Mix& mix : mixes) {
+        AnyPool();
+        Reset(config);
+        for (int i = 0; i < 12000; i++) Cycle(mix);
+        if (Percent(50)) Drain();
+      }
+  // Without the cache: the head and the walker go to memory.
+  cached = false;
+  for (const MbusConfig& config : buses) {
+    Reset(config);
+    const long before = n.head_reads + n.head_writes + n.walk_reads;
+    for (int i = 0; i < 3000; i++) Cycle({0, 0, 60, 60});
+    Drain();
+    n.uncached += n.head_reads + n.head_writes + n.walk_reads - before;
+  }
+  cached = true;
+  AnyPool();
+  Reset(buses[0]);
+  Victims(3000);
+
+  Happened("loads hit", n.hits);
+  Happened("of them while a line was on its way", n.hits_filling);
+  Happened("while a line was written back", n.hits_writing);
+  Happened("loads without their line", n.no_line);
+  Happened("of them not allowed to fetch it", n.no_right);
+  Happened("loads in X in the cycle of a swap", n.swap);
+  Happened("loads of the word that was being written", n.clash);
+  Happened("loads whose cycle the head or the walker got", n.lent);
+  Happened("stores of the queue", n.puts);
+  Happened("of them while a line was on its way", n.puts_filling);
+  Happened("while a line was written back", n.puts_writing);
+  Happened("one cycle after another one", n.puts_in_a_row);
+  Happened("loads of the head", n.head_reads);
+  Happened("stores of the head", n.head_writes);
+  Happened("CLEANs", n.cleans);
+  Happened("loads of the walker", n.walk_reads);
+  Happened("stores of the walker", n.walk_writes);
+  Happened("walks that the PMP refuses", n.refused);
+  Happened("walks that nobody wants any more", n.dropped);
+  Happened("devices read", n.device_reads);
+  Happened("devices written", n.device_writes);
+  Happened("page tables outside of the cache", n.table_reads);
+  Happened("of them written", n.table_writes);
+  Happened("lines fetched", n.fetches);
+  Happened("in the place of one with the same bits that pick the way", n.same_part);
+  Happened("in the place of another one", n.evictions);
+  Happened("lines written back", n.written_back);
+  Happened("accesses with the cache off", n.uncached);
+  char name[64];
+  std::snprintf(name, sizeof name, "[data cache, %d sets, %d ways, %d bits pick the way]", SETS, WAYS, PART);
+  const int wrong = Finish(dut.get(), name);
+  dut.reset();
+  return wrong;
+}

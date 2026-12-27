@@ -575,6 +575,22 @@ $(BUILD)/ooo_pair_tb: $(ROOT)/tb/cpp/ooo_mem_tb.cpp
 .PHONY: ooo_pair
 ooo: ooo_pair
 
+# Data cache with hits under a miss (#191, #178), tested without the registers around
+# it. Small ones, so that lines fight for their places all the time.
+OOO_TOP_dcache := slop_ooo_dcache_harness
+OOO_FILES_dcache := ../core/slop_cache_pkg.sv slop_ooo_pkg.sv slop_ooo_dcache.sv slop_ooo_dcache_top.sv \
+                    ../../tb/sv/slop_ooo_dcache_harness.sv
+OOO_dcache_2 := SETS=2 WAYS=2 PART=2
+OOO_dcache_4 := SETS=4 WAYS=4 PART=3
+OOO_dcache_8 := SETS=64 WAYS=8 PART=8
+$(foreach s,dcache_2 dcache_4 dcache_8,$(eval $(call OOO_RULE,$(s),dcache)))
+$(addprefix $(BUILD)/ooo_dcache_,2_tb 4_tb 8_tb): $(ROOT)/tb/cpp/mbus_model.h
+.PHONY: ooo_dcache_2 ooo_dcache_4 ooo_dcache_8
+ooo: ooo_dcache_2 ooo_dcache_4 ooo_dcache_8
+ooo-lint: ooo-lint_dcache_2 ooo-lint_dcache_4 ooo-lint_dcache_8
+ooo-list: ooo-list_dcache_8
+ooo-levels: ooo-levels_dcache_8
+
 # Decode (#188, #192), around today's decoder. slop_rvc is only for the test.
 OOO_FILES_decode := ../core/slop_pkg.sv ../core/slop_bext_pkg.sv slop_ooo_pkg.sv ../core/slop_decoder.sv \
                     ../core/slop_rvc.sv slop_ooo_decode.sv slop_ooo_decode_top.sv

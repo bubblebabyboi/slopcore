@@ -1,0 +1,658 @@
+// L1 data cache of the out-of-order core (#191, #178; docs/OOO_DESIGN.md,
+// "Memory"): write-back, write-allocate. While it fetches a line and while it
+// writes an old one back, loads that hit get their data and stores that hit are
+// taken.
+//
+// Loads. One can come in every cycle, and none ever waits:
+//   X    ask_i    the data RAMs get its address, straight from the adder
+//   M1            they read into their output registers; tags, from LUT RAM
+//   M2   page_i   tags are compared, the word is picked, shifted and extended
+//        tell_o   the data, or no hit. The load then tries again
+//
+// Ways. PART bits of the tag pick the way, and the whole tag says whether it is
+// a hit. So no two lines of a set may have the same PART bits: a new line takes
+// the place of the one that has. Else it takes an empty way, else one that was
+// not used since its bit was cleared, else way 0. A miss that finds all used bits
+// of its set at 1 clears them.
+//
+// RAMs. There are as many ways as words (8 bytes) in a line, and word w of way k is
+// in RAM k ^ w. A load reads the same place of all RAMs and finds word w of every
+// way there; and the words of one line are in different RAMs. So a whole line goes
+// in or out in one cycle (SWAP): the new one comes from fill_q, the old one goes to
+// old_q. A line is there or it is not, never a part of it. Until then the old line
+// can be read and written. Only a load that is in X in this cycle loses the RAMs.
+//
+// Stores of the store queue come one per cycle: tags for next_i, compare, taken.
+// The write follows one cycle later (w_q). A load in X then reads the old word and
+// does not find the store in the queue any more, so it has to try again.
+//
+// Head and walker: one access at a time, in the state side_q. LOOK compares the
+// tags, DATA picks the word, DONE answers. They read the RAMs when no load is in X, or
+// after three cycles in its place. No store of the queue is taken meanwhile: none
+// may come between the walker's look at a page table entry and its write.
+//
+// Misses. One line at a time (line_q), for whoever finds the cache free. Nobody
+// is remembered: loads, stores, head and walker ask again. A load that is not
+// certain says so (page_i.fetch), and then nothing is fetched for it.
+//
+// Bus: one transaction at a time, as in slop_dcache. An old line that was written
+// goes to memory right behind the new one, before anything else. Accesses to
+// devices wait until that is acknowledged, and so does the end of CLEAN. So
+// memory is up to date for them, and old_q never has to be searched.
+`default_nettype none
+
+// 1 read port, 1 write port, and a register behind them, as in a block RAM. A
+// read of the word that is just written gives the old one.
+module slop_ooo_dcache_ram #(
+    parameter int unsigned DEPTH = 512
+) (
+    input  wire                      clk_i,
+    input  wire                [7:0] we_i,
+    input  wire  [$clog2(DEPTH)-1:0] waddr_i,
+    input  wire               [63:0] wdata_i,
+    input  wire  [$clog2(DEPTH)-1:0] raddr_i,
+    output logic              [63:0] rdata_o
+);
+  (* ram_style = "block" *) logic [63:0] mem_q [0:DEPTH-1];
+  logic [63:0] read_q;
+  always_ff @(posedge clk_i) begin
+    for (int b = 0; b < 8; b++) if (we_i[b]) mem_q[waddr_i][8*b+:8] <= wdata_i[8*b+:8];
+    read_q  <= mem_q[raddr_i];
+    rdata_o <= read_q;
+  end
+endmodule
+
+module slop_ooo_dcache
+  import slop_ooo_pkg::*;
+#(
+    parameter int unsigned SETS = 64,
+    parameter int unsigned WAYS = 8,              // and words in a line
+    parameter int unsigned PART = 8,              // tag bits that pick the way
+    parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
+    parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
+    parameter logic [63:0] C1_BASE = 64'h0,
+    parameter logic [63:0] C1_SIZE = 64'h0
+) (
+    input  wire                clk_i,
+    input  wire                rst_ni,
+    input  wire                cache_en_i,        // 0: head and walker go to memory
+    // Load pipe
+    input  wire cache_ask_t    ask_i,             // X
+    input  wire cache_page_t   page_i,            // M2
+    output cache_tell_t        tell_o,
+    // Store queue
+    input  wire store_put_t    put_i,
+    /* verilator lint_off UNUSEDSIGNAL */         // only the set
+    input  wire         [11:3] next_i,            // where put_i will be in the next cycle
+    /* verilator lint_on UNUSEDSIGNAL */
+    output wire                put_ready_o,
+    // Head: the request stays until its answer
+    input  wire                head_req_i,
+    input  wire         [63:0] head_addr_i,
+    input  wire          [1:0] head_op_i,         // of slop_cache_pkg
+    input  wire          [7:0] head_bytes_i,
+    input  wire         [63:0] head_data_i,
+    output wire                head_rsp_o,
+    // Page walker
+    input  wire                walk_req_i,
+    input  wire                walk_ok_i,         // the PMP has its verdict,
+    input  wire                walk_allow_i,      // and this is it
+    input  wire                walk_lock_i,       // it writes what it has just read
+    input  wire                walk_drop_i,       // nobody wants the answer any more
+    input  wire         [63:0] walk_addr_i,
+    input  wire                walk_we_i,
+    input  wire         [63:0] walk_data_i,
+    output wire                walk_grant_o,      // the answer, or the PMP says no
+    output wire         [63:0] side_data_o,       // what head or walker have read, with the answer
+    // Events
+    output wire                load_o,            // a load, the head or the walker has read,
+    output wire                store_o,           // a store was taken:
+    output wire         [63:0] store_addr_o,
+    output wire          [7:0] store_bytes_o,
+    output wire         [63:0] store_data_o,
+    output logic               miss_o,            // a line is fetched
+    // Memory bus, as slop_dcache
+    output logic               bus_req_valid_o,
+    input  wire                bus_req_ready_i,
+    output logic        [63:0] bus_req_addr_o,
+    output logic               bus_req_write_o,
+    output logic         [7:0] bus_req_len_o,
+    output logic        [63:0] bus_req_wdata_o,
+    output logic         [7:0] bus_req_be_o,
+    output logic               bus_req_last_o,
+    input  wire                bus_rsp_valid_i,
+    input  wire         [63:0] bus_rsp_rdata_i,
+    /* verilator lint_off UNUSEDSIGNAL */         // only checked
+    input  wire                bus_rsp_last_i
+    /* verilator lint_on UNUSEDSIGNAL */
+);
+  import slop_cache_pkg::DOP_LOAD, slop_cache_pkg::DOP_STORE, slop_cache_pkg::DOP_CLEAN,
+         slop_cache_pkg::pma_cacheable;
+  localparam int unsigned WORD_W = $clog2(WAYS);  // of a word in its line, and of a way
+  localparam int unsigned SET_W  = $clog2(SETS);
+  localparam int unsigned AT_W   = SET_W + WORD_W;
+  localparam int unsigned TAG_W  = 53 - AT_W;
+  if ((WAYS < 2) || ((1 << WORD_W) != WAYS) || (SETS < 2) || ((1 << SET_W) != SETS) || (AT_W > 9)) begin : g_sizes
+    $error("slop_ooo_dcache: sizes must be powers of 2, and a way at most a page");
+  end
+
+  typedef logic [WAYS-1:0]   ways_t;              // one bit for each way, or for each RAM
+  typedef logic [WORD_W-1:0] word_t;              // number of a word, a way or a RAM
+  typedef logic [SET_W-1:0]  set_t;
+  typedef struct packed {
+    logic [TAG_W-1:0] tag;
+    set_t             set;
+    word_t            word;
+  } addr_t;                                       // physical address bits 55 to 3
+  typedef struct packed {
+    logic             valid;
+    logic [TAG_W-1:0] tag;
+  } entry_t;
+
+  // From ways to RAMs and back, for word w. (With a loop around each multiplexer:
+  // Yosys makes a shifter of an index.)
+  function automatic ways_t turn(input ways_t a, input word_t w);
+    turn = '0;
+    for (int i = 0; i < int'(WAYS); i++)
+      for (int r = 0; r < int'(WAYS); r++) if (w == word_t'(i)) turn[r] |= a[r^i];
+  endfunction
+  function automatic word_t first(input ways_t a);
+    first = '0;
+    for (int k = int'(WAYS) - 1; k >= 0; k--) if (a[k]) first = word_t'(k);
+  endfunction
+
+  // ---- States ----
+  typedef enum logic [2:0] {
+    INIT,                                         // empties all sets, one per cycle
+    IDLE,
+    PICK,                                         // the way is chosen, and memory is asked
+    ASK,                                          // it has not taken the request
+    FILL,                                         // the new line comes
+    SWAP,                                         // it goes in and the old one out
+    POST,                                         // tags that were read before are not right any more
+    SCAN                                          // CLEAN looks for lines that were written
+  } line_e;
+  typedef enum logic [2:0] {
+    FREE, LOOK, DATA, DEVICE, ANSWER, DONE, CLEAN
+  } side_e;
+  typedef enum logic [2:0] {
+    NONE, READ1, READ2, SEND, ACK                 // the RAMs are read, the bus is asked, memory has it
+  } old_e;
+  line_e line_q;
+  side_e side_q;
+  old_e  old_state_q;
+
+  // ---- The line that is fetched, or that CLEAN is at ----
+  logic [TAG_W-1:0] tag_q;
+  set_t             set_q;                        // also counts for INIT and CLEAN
+  word_t            way_q;
+  word_t            count_q;                      // words, of the new line or of the old one
+  ways_t            same_q, there_q;              // the way with the same PART bits; the ways with a line
+  logic             all_used_q;
+  logic             cleans_q;                     // it is for CLEAN: no line comes
+  logic             last_set, last_word, swaps;
+  logic             tags_move;                    // tags compared in this cycle do not count
+  assign last_set = &set_q;
+  assign last_word = &count_q;
+  assign swaps = line_q == SWAP;
+  assign tags_move = (line_q inside {INIT, SWAP, POST, SCAN}) || ((line_q == FILL) && last_word);
+
+  // ---- A store that was taken in the last cycle ----
+  logic             w_q;
+  ways_t            w_way_q;
+  logic [AT_W-1:0]  w_at_q;
+  logic [7:0]       w_bytes_q;
+  logic [63:0]      w_data_q;
+
+  // ---- Data RAMs ----
+  logic [WAYS-1:0][63:0] fill_q, old_q, ram;      // one word for each RAM
+  logic [AT_W-1:0]       side_at;
+  logic                  load_reads;              // else head or walker
+  ways_t                 w_ram;
+  assign w_ram = turn(w_way_q, w_at_q[WORD_W-1:0]);
+  for (genvar r = 0; r < int'(WAYS); r++) begin : g_ram
+    logic [AT_W-1:0] line_at;
+    assign line_at = {set_q, word_t'(r) ^ way_q};
+    slop_ooo_dcache_ram #(.DEPTH(SETS * WAYS)) u_ram (
+        .clk_i,
+        .we_i    ((swaps && !cleans_q) ? 8'hFF : (w_q && w_ram[r]) ? w_bytes_q : 8'h00),
+        .waddr_i (swaps ? line_at : w_at_q),
+        .wdata_i (swaps ? fill_q[r] : w_data_q),
+        .raddr_i (swaps ? line_at : load_reads ? ask_i.offset[3+:AT_W] : side_at),
+        .rdata_o (ram[r]));
+  end
+
+  // ---- Tags: one copy for loads in M1, one for everybody else ----
+  entry_t [WAYS-1:0] m1_tags, side_tags, m2_tags_q, look_tags_q;
+  ways_t             tag_we;
+  entry_t            tag_new;
+  set_t              m1_set, side_set;
+  assign tag_new = '{valid: line_q != INIT, tag: tag_q};
+  for (genvar k = 0; k < int'(WAYS); k++) begin : g_tag
+    (* ram_style = "distributed" *) entry_t load_m [0:SETS-1];
+    (* ram_style = "distributed" *) entry_t side_m [0:SETS-1];
+    assign tag_we[k] = (line_q == INIT) || (swaps && !cleans_q && (way_q == word_t'(k)));
+    always_ff @(posedge clk_i)
+      if (tag_we[k]) begin
+        load_m[set_q] <= tag_new;
+        side_m[set_q] <= tag_new;
+      end
+    assign m1_tags[k] = load_m[m1_set];
+    assign side_tags[k] = side_m[side_set];
+  end
+
+  // ------------------------------------------------------------
+  // Loads
+  // ------------------------------------------------------------
+  logic        m1_load_q, m2_load_q;
+  logic        m1_lost_q, m2_lost_q;              // it has not read what it should
+  logic [11:0] m1_offset_q, m2_offset_q;
+  logic [2:0]  m1_funct3_q, m2_funct3_q;
+  logic        m1_ones_q, m2_ones_q;
+  logic        wrote_q;                           // w_q one cycle ago
+  logic [AT_W-1:0] wrote_at_q;
+  logic [WAYS-1:0][PART-1:0] m2_part_q;           // by RAM, not by way
+  ways_t       m2_there_q;
+  ways_t       m1_there;
+  logic [WAYS-1:0][PART-1:0] m1_part;
+  assign m1_set = m1_offset_q[3+WORD_W+:SET_W];
+  always_comb begin
+    m1_there = '0;
+    m1_part = '0;
+    for (int i = 0; i < int'(WAYS); i++)
+      for (int r = 0; r < int'(WAYS); r++)
+        if (m1_offset_q[3+:WORD_W] == word_t'(i)) begin
+          m1_there[r] |= m1_tags[r^i].valid;
+          m1_part[r]  |= m1_tags[r^i].tag[PART-1:0];
+        end
+  end
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      m1_load_q <= 1'b0;
+      m2_load_q <= 1'b0;
+      wrote_q   <= 1'b0;
+    end else begin
+      m1_load_q <= ask_i.valid;
+      m2_load_q <= m1_load_q;
+      wrote_q   <= w_q;
+    end
+  always_ff @(posedge clk_i) begin
+    m1_lost_q   <= swaps || !load_reads;
+    m1_offset_q <= ask_i.offset;
+    m1_funct3_q <= ask_i.funct3;
+    m1_ones_q   <= ask_i.ones;
+    wrote_at_q  <= w_at_q;
+    m2_lost_q   <= m1_lost_q || (line_q == INIT) || (wrote_q && (wrote_at_q == m1_offset_q[3+:AT_W]));
+    m2_offset_q <= m1_offset_q;
+    m2_funct3_q <= m1_funct3_q;
+    m2_ones_q   <= m1_ones_q;
+    m2_tags_q   <= m1_tags;
+    m2_there_q  <= m1_there;
+    m2_part_q   <= m1_part;
+  end
+
+  addr_t       m2_addr;
+  ways_t       m2_match, m2_same, pick, side_pick_q;
+  logic        m2_hit;
+  logic [63:0] picked, word;
+  assign m2_addr = {page_i.page, m2_offset_q[11:3]};
+  always_comb begin
+    picked = '0;
+    for (int k = 0; k < int'(WAYS); k++) begin
+      m2_match[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag ^ m2_addr.tag));
+      m2_same[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag[PART-1:0] ^ m2_addr.tag[PART-1:0]));
+      pick[k] = (side_q == DATA) ? side_pick_q[k]
+                                 : m2_there_q[k] && !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0]));
+      picked |= {64{pick[k]}} & ram[k];
+    end
+    m2_hit = |m2_match;
+    word = (page_i.other ? page_i.data : picked) >> {m2_offset_q[2:0], 3'b000};
+    unique case (m2_funct3_q)
+      3'b000:  tell_o.data = {{56{word[7]}}, word[7:0]};
+      3'b001:  tell_o.data = {{48{word[15]}}, word[15:0]};
+      3'b010:  tell_o.data = {{32{word[31]}}, word[31:0]};
+      3'b100:  tell_o.data = {56'd0, word[7:0]};
+      3'b101:  tell_o.data = {48'd0, word[15:0]};
+      3'b110:  tell_o.data = {32'd0, word[31:0]};
+      default: tell_o.data = word;
+    endcase
+    if (m2_ones_q) tell_o.data[63:32] = '1;
+    tell_o.hit = m2_hit && !m2_lost_q;
+    tell_o.again = again_q;
+  end
+
+  // ------------------------------------------------------------
+  // Head and walker, and the stores of the queue
+  // ------------------------------------------------------------
+  logic        walker_q, dropped_q;               // whose access it is; the walker does not want it any more
+  logic [63:0] side_addr_q, side_wdata_q, side_rdata_q;
+  logic [1:0]  side_op_q;
+  logic [7:0]  side_bytes_q;
+  logic        cached_q;
+  logic        missed_q;                          // its line was not there: wait until the cache can fetch it, or has
+  logic [1:0]  waits_q;                           // so many cycles for a cycle without a load in X
+  logic        walk_goes, side_wants, side_goes;
+  logic [63:0] side_addr;
+  logic [1:0]  side_op;
+  assign walk_goes = walk_req_i && walk_ok_i && walk_allow_i && (walk_lock_i || (!head_req_i && !put_i.valid));
+  assign side_addr = walk_goes ? walk_addr_i : head_addr_i;
+  assign side_op = !walk_goes ? head_op_i : walk_we_i ? DOP_STORE : DOP_LOAD;
+  assign side_at = side_addr[3+:AT_W];
+  // Not in the cycle of a write: the RAMs would give the old word.
+  assign side_wants = (side_q == FREE) && !w_q && (walk_goes || (head_req_i && !walk_lock_i)) &&
+                      !(missed_q && (line_q != IDLE));
+  assign load_reads = ask_i.valid && (waits_q != '1);
+  assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
+
+  // The tags that are compared in the next cycle: of the line that goes, too.
+  assign side_set = ((line_q == SCAN) || (line_q == FILL)) && (last_word || cleans_q) ? set_q
+                  : side_goes ? side_at[WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
+  always_ff @(posedge clk_i) look_tags_q <= side_tags;
+
+  addr_t look;
+  ways_t look_match, look_same;
+  logic  look_hit, put_looks, side_looks, side_hits;
+  assign look = (side_q == LOOK) ? side_addr_q[55:3] : put_i.addr;
+  always_comb
+    for (int k = 0; k < int'(WAYS); k++) begin
+      look_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ look.tag));
+      look_same[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag[PART-1:0] ^ look.tag[PART-1:0]));
+    end
+  assign look_hit = |look_match;
+  assign put_looks = put_i.valid && (side_q == FREE) && !walk_lock_i && !tags_move;
+  assign side_looks = (side_q == LOOK) && cached_q && !tags_move;
+  assign put_ready_o = put_looks && look_hit;
+  assign side_hits = side_looks && look_hit;
+
+  logic device_goes, clean_done;                  // the bus takes the access to a device; nothing is left to clean
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      side_q    <= FREE;
+      missed_q  <= 1'b0;
+      waits_q   <= '0;
+      dropped_q <= 1'b0;
+      w_q       <= 1'b0;
+    end else begin
+      waits_q <= (side_wants && !side_goes) ? waits_q + 2'd1 : '0;
+      w_q     <= put_ready_o || (side_hits && (side_op_q == DOP_STORE));
+      dropped_q <= walk_drop_i || ((side_q != FREE) && dropped_q);
+      unique case (side_q)
+        FREE: if (side_goes) begin
+          side_q   <= (side_op == DOP_CLEAN) ? CLEAN : LOOK;
+          missed_q <= 1'b0;
+        end
+        LOOK: begin
+          side_q   <= !cached_q ? DEVICE : !side_hits ? FREE : (side_op_q == DOP_STORE) ? DONE : DATA;
+          missed_q <= side_looks && !look_hit;
+        end
+        DATA:    side_q <= DONE;
+        DEVICE:  if (device_goes) side_q <= ANSWER;
+        ANSWER:  if (bus_rsp_valid_i) side_q <= DONE;
+        CLEAN:   if (clean_done) side_q <= DONE;
+        default: side_q <= FREE;                  // DONE
+      endcase
+    end
+  always_ff @(posedge clk_i) begin
+    if (side_q == FREE) begin
+      walker_q     <= walk_goes;
+      side_addr_q  <= side_addr;
+      side_op_q    <= side_op;
+      side_bytes_q <= walk_goes ? 8'hFF : head_bytes_i;
+      side_wdata_q <= walk_goes ? walk_data_i : head_data_i;
+      cached_q     <= pma_cacheable(side_addr, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
+    end
+    side_pick_q <= turn(look_match, look.word);
+    if (side_q == DATA) side_rdata_q <= picked;
+    else if (side_q == ANSWER) side_rdata_q <= bus_rsp_rdata_i;
+    w_way_q   <= look_match;
+    w_at_q    <= {look.set, look.word};
+    w_bytes_q <= (side_q == LOOK) ? side_bytes_q : put_i.bytes;
+    w_data_q  <= (side_q == LOOK) ? side_wdata_q : put_i.data;
+  end
+  assign head_rsp_o = (side_q == DONE) && !walker_q;
+  assign walk_grant_o = ((side_q == DONE) && walker_q && !dropped_q) ||
+                        ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i);
+  assign side_data_o = side_rdata_q;
+
+  assign load_o = (tell_o.hit && page_i.ok && !page_i.other) || ((side_q == DONE) && (side_op_q == DOP_LOAD));
+  assign store_o = put_ready_o || ((side_op_q == DOP_STORE) && (side_hits || device_goes));
+  assign store_addr_o = (side_q == FREE) ? {8'd0, put_i.addr, 3'b000} : side_addr_q;
+  assign store_bytes_o = (side_q == FREE) ? put_i.bytes : side_bytes_q;
+  assign store_data_o = (side_q == FREE) ? put_i.data : side_wdata_q;
+
+  // ------------------------------------------------------------
+  // Lines
+  // ------------------------------------------------------------
+  // Written and used bits: one per line, in LUT RAM. A write of a store and a line
+  // that goes in are never in the same cycle. A used bit is only a hint: if a load and
+  // a store hit in the same cycle, the store does not set it.
+  ways_t written, used;                           // of set_q
+  logic  seen_q, touch_q;                         // a load has hit; a store, the head or the walker has
+  ways_t seen_way_q, used_we;
+  set_t  seen_set_q, used_set;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      seen_q  <= 1'b0;
+      touch_q <= 1'b0;
+    end else begin
+      seen_q  <= tell_o.hit && page_i.ok && !page_i.other;
+      touch_q <= put_ready_o || side_hits;
+    end
+  always_ff @(posedge clk_i) begin
+    seen_way_q <= m2_match;
+    seen_set_q <= m2_addr.set;
+  end
+  assign used_set = ((line_q == INIT) || swaps) ? set_q : seen_q ? seen_set_q : w_at_q[WORD_W+:SET_W];
+  for (genvar k = 0; k < int'(WAYS); k++) begin : g_bits
+    (* ram_style = "distributed" *) logic written_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic used_m [0:SETS-1];
+    assign used_we[k] = (line_q == INIT) ? 1'b1
+                      : swaps ? !cleans_q && (all_used_q || (way_q == word_t'(k)))
+                      : seen_q ? seen_way_q[k] : touch_q && w_way_q[k];
+    always_ff @(posedge clk_i) begin
+      if (w_q ? w_way_q[k] : (line_q == INIT) || (swaps && (way_q == word_t'(k))))
+        written_m[w_q ? w_at_q[WORD_W+:SET_W] : set_q] <= w_q;
+      if (used_we[k]) used_m[used_set] <= (line_q != INIT) && (!swaps || (way_q == word_t'(k)));
+    end
+    assign written[k] = written_m[set_q];
+    assign used[k] = used_m[set_q];
+  end
+
+  // Who gets the next line. A device or CLEAN must not wait behind ever more of them.
+  logic  can_miss, load_misses, miss;
+  logic  bus_takes, line_goes;                    // the bus takes a word or a request; that for line_q
+  /* verilator lint_off UNUSEDSIGNAL */           // not the word
+  addr_t miss_addr;
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign can_miss = (line_q == IDLE) && !(side_q inside {DEVICE, ANSWER, CLEAN});
+  assign load_misses = page_i.fetch && !m2_hit;
+  assign miss = can_miss && (load_misses || ((put_looks || side_looks) && !look_hit));
+  assign miss_addr = load_misses ? m2_addr : look;
+  assign clean_done = (line_q == SCAN) && (old_state_q == NONE) && (written == '0) && last_set;
+
+  ways_t choice;
+  word_t fill_at;                                 // the RAM of the next word
+  assign fill_at = count_q ^ way_q;
+  assign choice = (same_q != '0) ? same_q : (there_q != '1) ? ~there_q : ~used;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      line_q   <= INIT;
+      set_q    <= '0;
+      cleans_q <= 1'b0;
+      miss_o   <= 1'b0;
+    end else begin
+      miss_o <= miss;
+      unique case (line_q)
+        INIT: begin
+          set_q <= set_q + 1'b1;
+          if (last_set) line_q <= POST;
+        end
+        IDLE: begin
+          set_q <= (side_q == CLEAN) ? '0 : miss_addr.set;
+          if (miss) line_q <= PICK;
+          else if ((side_q == CLEAN) && (old_state_q == NONE)) begin
+            line_q   <= SCAN;
+            cleans_q <= 1'b1;
+          end
+        end
+        PICK, ASK: line_q <= line_goes ? FILL : ASK;
+        FILL: if (bus_rsp_valid_i && last_word) line_q <= SWAP;
+        SWAP: line_q <= POST;
+        POST: line_q <= cleans_q ? SCAN : IDLE;
+        SCAN: if (old_state_q == NONE) begin
+          if (written != '0) line_q <= SWAP;
+          else begin
+            set_q <= set_q + 1'b1;
+            if (last_set) begin
+              line_q   <= IDLE;
+              cleans_q <= 1'b0;
+            end
+          end
+        end
+      endcase
+    end
+  always_ff @(posedge clk_i) begin
+    if (line_q == IDLE) begin
+      tag_q   <= miss_addr.tag;
+      same_q  <= load_misses ? m2_same : look_same;
+      for (int k = 0; k < int'(WAYS); k++)
+        there_q[k] <= load_misses ? m2_tags_q[k].valid : look_tags_q[k].valid;
+    end
+    if (line_q == PICK) begin
+      way_q      <= first(choice);
+      all_used_q <= (same_q == '0) && (there_q == '1) && (used == '1);
+    end else if (line_q == SCAN) begin
+      way_q <= first(written);
+    end
+    for (int r = 0; r < int'(WAYS); r++)
+      if ((line_q == FILL) && (fill_at == word_t'(r))) fill_q[r] <= bus_rsp_rdata_i;
+  end
+
+  // ---- The old line ----
+  logic [TAG_W-1:0] old_tag_q;
+  set_t             old_set_q;
+  word_t            old_way_q, old_at;             // its way; the RAM of the next word
+  assign old_at = count_q ^ old_way_q;
+  logic [TAG_W-1:0] old_tag;
+  logic [63:0]      old_word;
+  always_comb begin
+    old_tag = '0;
+    old_word = '0;
+    for (int k = 0; k < int'(WAYS); k++) begin
+      if (way_q == word_t'(k)) old_tag |= look_tags_q[k].tag;
+      if (old_at == word_t'(k)) old_word |= old_q[k];
+    end
+  end
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      old_state_q <= NONE;
+      count_q     <= '0;
+    end else begin
+      if (((line_q == FILL) && bus_rsp_valid_i) || ((old_state_q == SEND) && bus_takes))
+        count_q <= count_q + 1'b1;                // back to 0 behind the last one
+      unique case (old_state_q)
+        READ1:   old_state_q <= READ2;
+        READ2:   old_state_q <= SEND;
+        SEND:    if (bus_takes && last_word) old_state_q <= ACK;
+        ACK:     if (bus_rsp_valid_i) old_state_q <= NONE;
+        default: if (swaps && written[way_q]) old_state_q <= READ1;
+      endcase
+    end
+  always_ff @(posedge clk_i) begin
+    if (swaps) begin
+      old_tag_q <= old_tag;
+      old_set_q <= set_q;
+      old_way_q <= way_q;
+    end
+    if (old_state_q == READ2) old_q <= ram;
+  end
+
+  // ---- Memory bus ----
+  assign bus_takes = bus_req_valid_o && bus_req_ready_i;
+  assign line_goes = bus_takes && (old_state_q == NONE);  // used only if line_q asks
+  assign device_goes = bus_takes && (old_state_q == NONE) && (side_q == DEVICE) && (line_q == IDLE);
+  always_comb begin
+    bus_req_valid_o = (old_state_q == SEND) ||
+                      ((old_state_q == NONE) && ((line_q inside {PICK, ASK}) ||
+                                                 ((side_q == DEVICE) && (line_q == IDLE))));
+    bus_req_wdata_o = old_word;  // it must not change during a request, not even to read
+    bus_req_be_o = 8'hFF;
+    bus_req_last_o = 1'b1;
+    if (old_state_q == SEND) begin
+      bus_req_addr_o = {8'd0, old_tag_q, old_set_q, count_q, 3'b000};
+      bus_req_write_o = 1'b1;
+      bus_req_len_o = 8'(WAYS - 1);
+      bus_req_last_o = last_word;
+    end else if (line_q == IDLE) begin
+      bus_req_addr_o = side_addr_q;
+      bus_req_write_o = side_op_q == DOP_STORE;
+      bus_req_len_o = 8'd0;
+      bus_req_wdata_o = side_wdata_q;
+      bus_req_be_o = side_bytes_q;
+    end else begin
+      bus_req_addr_o = {8'd0, tag_q, set_q, word_t'(0), 3'b000};
+      bus_req_write_o = 1'b0;
+      bus_req_len_o = 8'(WAYS - 1);
+    end
+  end
+
+  // ---- Loads may try again ----
+  // For the first time so early that a load that starts then is in X in the cycle
+  // after SWAP, if the last words come without a gap. The load pipe counts only that
+  // it becomes 1, so two events in a row make two pulses.
+  logic happens, again_q, owed_q;
+  assign happens = ((line_q == FILL) && bus_rsp_valid_i && (last_word || (32'(count_q) + 3 == WAYS))) ||
+                   put_ready_o || (m2_load_q && m2_lost_q);
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      again_q <= 1'b0;
+      owed_q  <= 1'b0;
+    end else begin
+      again_q <= (happens || owed_q) && !again_q;
+      owed_q  <= (happens || owed_q) && again_q;
+    end
+
+`ifndef SYNTHESIS
+  // What this block promises (docs/VERIFICATION.md) and what it relies on.
+  logic  chk_live_q, chk_old_q;                   // an old line is on its way to memory
+  ways_t chk_same;                                // ways with the PART bits of the line that goes in
+  initial chk_live_q = 1'b0;
+  always_comb
+    for (int k = 0; k < int'(WAYS); k++)
+      chk_same[k] = look_tags_q[k].valid && (look_tags_q[k].tag[PART-1:0] == tag_q[PART-1:0]) &&
+                    (word_t'(k) != way_q);
+  always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      chk_live_q <= 1'b1;
+      chk_old_q  <= 1'b0;
+    end else if (chk_live_q) begin
+      if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= 1'b1;
+      else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
+      if (swaps && !cleans_q && (chk_same != '0))
+        $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
+      if (m2_load_q && !m2_lost_q && !$onehot0(pick) && (side_q != DATA))
+        $error("slop_ooo_dcache: two ways for one load");
+      if (swaps && (w_q || put_ready_o || side_hits))
+        $error("slop_ooo_dcache: a store and a line go in at once");
+      if (swaps && (old_state_q != NONE))
+        $error("slop_ooo_dcache: an old line goes out before the last one is in memory");
+      if (miss && load_misses && !(m2_load_q && page_i.ok))
+        $error("slop_ooo_dcache: a line for a load that is not there or has no page");
+      if (put_ready_o && (walk_lock_i || ((side_q != FREE) && !dropped_q)))
+        $error("slop_ooo_dcache: a store between the two halves of another access");
+      if (chk_old_q && bus_req_valid_o && !(bus_req_write_o && (bus_req_len_o != 0)))
+        $error("slop_ooo_dcache: memory is asked before the old line is there");
+      if (clean_done && (chk_old_q || (old_state_q != NONE)))
+        $error("slop_ooo_dcache: CLEAN is over before memory is up to date");
+      if (bus_rsp_valid_i && !((line_q == FILL) ? bus_rsp_last_i == last_word
+                               : bus_rsp_last_i && ((old_state_q == ACK) || (side_q == ANSWER))))
+        $error("slop_ooo_dcache: an answer of memory that nobody waits for");
+      if (head_req_i && put_i.valid && (side_q == FREE))
+        $error("slop_ooo_dcache: the head asks before the older stores are written");
+      if ((side_q != FREE) && !walker_q && !head_req_i)
+        $error("slop_ooo_dcache: the head has given up its request");
+      if (page_i.fetch && !page_i.ok) $error("slop_ooo_dcache: a load without a page");
+    end
+`endif
+endmodule
+`default_nettype wire

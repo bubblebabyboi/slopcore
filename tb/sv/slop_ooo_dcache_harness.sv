@@ -1,0 +1,81 @@
+// slop_ooo_dcache for its testbench: a port for each field, and a second
+// cacheable window at the top of the 56 address bits, so that all bits of the tag
+// count.
+`default_nettype none
+module slop_ooo_dcache_harness
+  import slop_ooo_pkg::*;
+#(
+    parameter int unsigned SETS = 64,
+    parameter int unsigned WAYS = 8,
+    parameter int unsigned PART = 8
+) (
+    input  wire         clk_i,
+    input  wire         rst_ni,
+    input  wire         cache_en_i,
+    input  wire         ask_valid_i,
+    input  wire  [11:0] ask_offset_i,
+    input  wire   [2:0] ask_funct3_i,
+    input  wire         ask_ones_i,
+    input  wire         page_ok_i,
+    input  wire         page_fetch_i,
+    input  wire  [43:0] page_i,
+    input  wire         page_other_i,
+    input  wire  [63:0] page_data_i,
+    output wire         hit_o,
+    output wire  [63:0] data_o,
+    output wire         again_o,
+    input  wire         put_valid_i,
+    input  wire  [55:3] put_addr_i,
+    input  wire   [7:0] put_bytes_i,
+    input  wire  [63:0] put_data_i,
+    input  wire  [11:3] next_i,
+    output wire         put_ready_o,
+    input  wire         head_req_i,
+    input  wire  [63:0] head_addr_i,
+    input  wire   [1:0] head_op_i,
+    input  wire   [7:0] head_bytes_i,
+    input  wire  [63:0] head_data_i,
+    output wire         head_rsp_o,
+    input  wire         walk_req_i,
+    input  wire         walk_ok_i,
+    input  wire         walk_allow_i,
+    input  wire         walk_lock_i,
+    input  wire         walk_drop_i,
+    input  wire  [63:0] walk_addr_i,
+    input  wire         walk_we_i,
+    input  wire  [63:0] walk_data_i,
+    output wire         walk_grant_o,
+    output wire  [63:0] side_data_o,
+    output wire         load_o,
+    output wire         store_o,
+    output wire  [63:0] store_addr_o,
+    output wire   [7:0] store_bytes_o,
+    output wire  [63:0] store_data_o,
+    output wire         miss_o,
+    output wire         bus_req_valid_o,
+    input  wire         bus_req_ready_i,
+    output wire  [63:0] bus_req_addr_o,
+    output wire         bus_req_write_o,
+    output wire   [7:0] bus_req_len_o,
+    output wire  [63:0] bus_req_wdata_o,
+    output wire   [7:0] bus_req_be_o,
+    output wire         bus_req_last_o,
+    input  wire         bus_rsp_valid_i,
+    input  wire  [63:0] bus_rsp_rdata_i,
+    input  wire         bus_rsp_last_i
+);
+  cache_ask_t  ask;
+  cache_page_t page;
+  store_put_t  put;
+  cache_tell_t tell;
+  assign ask = {ask_valid_i, ask_offset_i, ask_funct3_i, ask_ones_i};
+  assign page = {page_ok_i, page_fetch_i, page_i, page_other_i, page_data_i};
+  assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
+  assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
+  slop_ooo_dcache #(
+      .SETS(SETS), .WAYS(WAYS), .PART(PART),
+      .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
+  ) u_dcache (
+      .ask_i(ask), .page_i(page), .tell_o(tell), .put_i(put), .*);
+endmodule
+`default_nettype wire
