@@ -91,17 +91,27 @@ module slop_cpu import slop_cache_pkg::*; #(
   logic [63:0] ireq_addr;
   logic [63:0] irsp_rdata;
   logic        irsp_wide;
+  // D$ <-> arbiter m1
+  logic        db_valid, db_ready, db_write, db_last, db_rsp_valid;
+  logic [63:0] db_addr, db_wdata;
+  logic [7:0]  db_len, db_be;
+  logic        ev_imiss;
+`ifndef SLOP_OOO_DCACHE
   logic        dreq_valid, dreq_ready, drsp_valid;
   logic [63:0] dreq_addr, dreq_wdata, drsp_rdata;
   logic [1:0]  dreq_op;
   logic [7:0]  dreq_be;
   logic        dreq_may, dreq_fast, dpre_valid, dpre_load;
   logic [11:0] dpre_addr;
-
-  logic ev_imiss, ev_dmiss;
+  logic        ev_dmiss;
+`endif
   // +define+SLOP_OOO: the out-of-order core (docs/OOO_DESIGN.md), which has the same ports.
+  // +define+SLOP_OOO_DCACHE with it: its own data cache, which is inside.
 `ifdef SLOP_OOO
   slop_ooo_core #(
+`ifdef SLOP_OOO_DCACHE
+      .DC_SETS(DC_SETS), .DC_WAYS(DC_WAYS),
+`endif
 `else
   slop_core #(
 `endif
@@ -121,6 +131,23 @@ module slop_cpu import slop_cache_pkg::*; #(
       .irsp_rdata_i   (irsp_rdata),
       .irsp_wide_i    (irsp_wide),
       .icache_inval_o (ic_inval),
+`ifdef SLOP_OOO_DCACHE
+      .dbus_req_valid_o (db_valid),
+      .dbus_req_ready_i (db_ready),
+      .dbus_req_addr_o  (db_addr),
+      .dbus_req_write_o (db_write),
+      .dbus_req_len_o   (db_len),
+      .dbus_req_wdata_o (db_wdata),
+      .dbus_req_be_o    (db_be),
+      .dbus_req_last_o  (db_last),
+      .dbus_rsp_valid_i (db_rsp_valid),
+      .dbus_rsp_rdata_i (bus_rsp_rdata_i),
+      .dbus_rsp_last_i  (bus_rsp_last_i),
+      .store_o          (dbg_st_valid_o),
+      .store_addr_o     (dbg_st_addr_o),
+      .store_bytes_o    (dbg_st_be_o),
+      .store_data_o     (dbg_st_wdata_o),
+`else
       .dreq_valid_o   (dreq_valid),
       .dreq_ready_i   (dreq_ready),
       .dreq_addr_o    (dreq_addr),
@@ -134,6 +161,8 @@ module slop_cpu import slop_cache_pkg::*; #(
       .dpre_addr_o    (dpre_addr),
       .drsp_valid_i   (drsp_valid),
       .drsp_rdata_i   (drsp_rdata),
+      .ev_dmiss_i     (ev_dmiss),
+`endif
       .trap_o         (trap_o),
       .trap_cause_o   (trap_cause_o),
       .trap_pc_o      (trap_pc_o),
@@ -144,24 +173,21 @@ module slop_cpu import slop_cache_pkg::*; #(
       .irq_m_ext_i    (irq_m_ext_i),
       .irq_s_timer_i  (irq_s_timer_i),
       .irq_s_ext_i    (irq_s_ext_i),
-      .ev_imiss_i     (ev_imiss),
-      .ev_dmiss_i     (ev_dmiss)
+      .ev_imiss_i     (ev_imiss)
   );
 
+`ifndef SLOP_OOO_DCACHE
   assign dbg_st_valid_o = dreq_valid && dreq_ready && (dreq_op == DOP_STORE);
   assign dbg_st_addr_o = dreq_addr;
   assign dbg_st_be_o = dreq_be;
   assign dbg_st_wdata_o = dreq_wdata;
+`endif
   assign dbg_fetch_pa_o = ireq_addr;
 
   // I$ <-> arbiter m0
   logic        ib_valid, ib_ready, ib_rsp_valid;
   logic [63:0] ib_addr;
   logic [7:0]  ib_len, ib_be;
-  // D$ <-> arbiter m1
-  logic        db_valid, db_ready, db_write, db_last, db_rsp_valid;
-  logic [63:0] db_addr, db_wdata;
-  logic [7:0]  db_len, db_be;
 
   slop_icache #(
       .SETS(IC_SETS), .WAYS(IC_WAYS), .LINE_BYTES(LINE_BYTES),
@@ -190,6 +216,11 @@ module slop_cpu import slop_cache_pkg::*; #(
       .bus_rsp_last_i  (bus_rsp_last_i)
   );
 
+`ifdef SLOP_OOO_DCACHE
+  if (LINE_BYTES != 8 * DC_WAYS) begin : g_sizes
+    $error("slop_cpu: slop_ooo_dcache needs as many ways as words in a line");
+  end
+`else
   slop_dcache #(
       .SETS(DC_SETS), .WAYS(DC_WAYS), .LINE_BYTES(LINE_BYTES),
       .C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE),
@@ -224,6 +255,7 @@ module slop_cpu import slop_cache_pkg::*; #(
       .bus_rsp_rdata_i (bus_rsp_rdata_i),
       .bus_rsp_last_i  (bus_rsp_last_i)
   );
+`endif
 
   slop_bus_arb u_arb (
       .clk_i          (clk_i),
