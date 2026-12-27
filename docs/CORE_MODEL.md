@@ -461,26 +461,29 @@ That takes a quarter of an hour for each program.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | L1 caches of 8 and 16 KiB, as before #176 | 0.243 | 0.184 | 0.190 | 0.231 | 0.319 | 0.229 | 0.238 |
 | and 1 MiB of second-level cache | 0.424 | 0.371 | 0.378 | 0.463 | 0.538 | 0.431 | 0.455 |
-| L1 caches of 32 KiB each, as now | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 | 0.402 |
+| L1 caches of 32 KiB each | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 | 0.402 |
 | and 1 MiB | 0.528 | 0.493 | 0.563 | 0.562 | 0.658 | 0.558 | 0.610 |
+| and the second level of the TLB (#177) and the PMP tables of #327, as now | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 | 0.642 |
 | The model is too fast by, first row | 4.1% | 3.4% | 4.8% | 2.7% | 4.2% | | |
 | second row | 3.7% | 5.8% | 7.9% | 4.3% | 4.7% | | |
 | third row | 6.1% | 6.6% | 10.4% | 3.9% | 7.0% | | |
 | fourth row | 5.8% | 9.4% | 14.7% | 6.0% | 6.5% | | |
+| fifth row | -1.3% | -0.1% | 0.2% | -0.9% | 0.7% | | |
 
 The model promises a little more than the RTL gives, but the order is the same. The
 second-level cache brings 88% in the RTL and 91% in the model, with the larger L1 caches 49%
 and 52%. The larger L1 caches bring 64% and 69%, behind a second-level cache 29% and 34%.
-(The first two rows ran on main 6fbfdf8, the others on 776ac2d. With 4 MiB the last row is
-0.565: runs this short do not fill it.)
+(The first two rows ran on main 6fbfdf8, the next two on 776ac2d, the fifth
+on 9d8d617 with the new PMP tables; there the model has `tlb2=2048 fence=1`. With 4 MiB the
+fourth row is 0.565: runs this short do not fill it.)
 
 The programs do the same as in QEMU until the first interrupt, which comes at another
 time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
 equal, one by one. `replay_rtl.sh` checks that.
 
-**Where the model is too fast.** It describes the default build of the core. The F2 build
+**Where the model was too fast.** It describes the default build of the core. The F2 build
 (`SLOP_FPGA_TIMING`) needs extra cycles for its clock, and they are not in the model.
-Python, which loses most, with 32 KiB and 1 MiB:
+Python, which lost most, with 32 KiB and 1 MiB, before #177 and #327:
 
 | Build | Instructions per cycle | The model is too fast by |
 |---|---:|---:|
@@ -488,9 +491,9 @@ Python, which loses most, with 32 KiB and 1 MiB:
 | F2, but PMP verdicts worked out in the cycle | 0.632 | 4.7% |
 | F2 | 0.563 | 14.7% |
 
-Most of it comes from the tables of PMP verdicts ([CORE.md](CORE.md), #151). They have room
-for four blocks of memory each for code, data and page tables, which seems too few. Only
-Python was tried this way.
+Most of it came from the tables of PMP verdicts, which covered too little memory. The
+[new ones](CORE.md#pmp-tables-of-the-f2-build) cost Python 0.3%, and the fifth row shows that
+the model now fits the F2 build, too. `replay_rtl.sh` prints the cycles spent waiting for them.
 
 ### What QEMU does not show
 
@@ -667,7 +670,7 @@ instructions need 5 cycles to rename.
 - Page sizes are not in the trace. Kernel text and the linear map count as 2 MiB
   pages, everything else as 4 KiB. Traces from QEMU have physical addresses, but only
   `misses` uses them.
-- What only the F2 build has (`SLOP_FPGA_TIMING`), above all its tables of PMP verdicts
-  ([CORE.md](CORE.md)).
+- What only the F2 build has (`SLOP_FPGA_TIMING`), like its tables of PMP verdicts. They cost
+  real programs [0 to 1.7%](PERFORMANCE.md#sizes-for-real-programs).
 - Loads on a wrong path, and interrupts at other times than in the trace.
 

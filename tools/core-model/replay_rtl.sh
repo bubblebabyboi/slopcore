@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.."
 OUT=build/core-model
 export L2_KIB=${L2_KIB:-0} MODEL=${MODEL:-}
 if [ -z "$MODEL" ]; then
-  MODEL="lat=40 icache=32 iways=8 dcache=32 dways=8 used=1"
+  MODEL="lat=40 icache=32 iways=8 dcache=32 dways=8 used=1 tlb2=2048 fence=1"
   [ "$L2_KIB" = 0 ] || MODEL+=" l2=$L2_KIB l2lat=$((L2_KIB > 4096 ? 9 : L2_KIB > 1024 ? 8 : 7))"
 fi
 SIM=build/sim/fpga_top_tb_f2_fpga

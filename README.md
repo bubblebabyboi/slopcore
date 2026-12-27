@@ -53,7 +53,7 @@ arithmetic and vectors are still missing in it.
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack | the same with 16 branches open at a time |
 | First-level caches | 32 KiB for code, 32 KiB for data | hits go on while a missing line is on its way |
 | Second-level cache | built and tested in simulation, not in the FPGA image yet | 4 MiB in the FPGA's UltraRAM, safe for the Linux disk |
-| Address translation | 32 pages, behind them 2,048 more in block RAM: almost no page walks are left | memory protection checks that rarely wait |
+| Address translation | 32 pages, behind them 2,048 more in block RAM: almost no page walks are left. Memory protection checks rarely wait | stays |
 | Vector, floating point, crypto | RVV 1.0 with 512-bit registers, F/D, AES and SHA-2 instructions | stays |
 
 ## Architecture

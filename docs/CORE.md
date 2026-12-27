@@ -308,12 +308,12 @@ Pipeline behaviour:
   an access that no bound of a PMP entry cuts. The PMP treats all of it
   alike, so its entry holds the permissions of M mode and of S and U mode.
   A verdict that is not there is worked out by a checker the three share.
-  It goes through the PMP entries from the first to the one that covers
-  the access, one bound per cycle, so it takes 4 to 34 cycles (19 if all
-  entries are off); the core waits as for a translation. A write to a PMP
+  It goes through the PMP entries that are on, from the first to the one
+  that covers the access, one bound per cycle. That takes 4 to 34 cycles, 2 if
+  all are off, and the core waits as for a translation. A write to a PMP
   register empties the tables. Every verdict is compared with the direct
   check in simulation, and with a model of the specification in `csr_tb`.
-  Sizes and speed: [below](#sizes-of-the-pmp-tables).
+  Sizes and speed: [below](#pmp-tables-of-the-f2-build).
 - **Uncached fetches are never speculative** (#131). `ireq_spec_o`
   is high while any older instruction is in the pipeline, and the I$
   does not accept an uncached fetch until it is low. So a wrong path,
@@ -377,6 +377,49 @@ Pipeline behaviour:
   the generic EX hold (vector unit and every multi-cycle EX
   unit: FPU, M unit), so a new unit on that handshake is
   covered automatically.
+
+### PMP tables of the F2 build
+
+Linux needs few permissions but much memory. Its firmware sets seven PMP entries, and most
+of the memory lies in one large region. So it pays to let an entry of the table cover more,
+not to have more entries (#327). Python on the simulated F2, 8 million instructions, before
+the second level of the TLB was there:
+
+| Table for each of code, data and page walks | Answers missing per 1,000 instructions | Instructions per cycle | LUTs | Registers |
+|---|---:|---:|---:|---:|
+| 4 blocks of 4 KiB or 2 MiB, before #327 | 58.6 | 0.563 | 4,220 | 1,028 |
+| the same with 8 blocks | 28.8 | 0.596 | 5,570 | 1,655 |
+| the same with 16 blocks | 5.7 | 0.625 | 7,764 | 2,906 |
+| **4 blocks of any size** | **0.5** | **0.630** | **1,404** | **1,604** |
+| every answer known at once | 0 | 0.632 | | |
+
+Tables looked up by page, like a cache with one way, were only counted, with the addresses of
+the same run: 9.0 missing answers per 1,000 instructions with 256 pages for each port, 2.1 with
+1,024. The new table is smaller because the checker compares one bound per cycle, not all of
+them at once. The other programs are in
+[PERFORMANCE.md](PERFORMANCE.md#sizes-for-real-programs): with the second level of the TLB
+they lose 0 to 1.7% to the tables, before 5 to 13%.
+
+The speed in the fourth row was measured before the checker left out entries that are off,
+which only shortens a miss; its size is the final one.
+
+Levels of LUTs and size of the whole core in the F2 build, with the old and the new tables on
+main 9d8d617. The result depends a little on how dear the mapping tool counts a wire, so here
+are four settings of it (`ooo_levels` uses 3,000):
+
+| Weight of a wire | Longest path before | now | LUTs before | now |
+|---:|---:|---:|---:|---:|
+| 2,000 | 30 | 29 | 55,207 | 53,609 |
+| 2,500 | 30 | 30 | 56,167 | 53,364 |
+| 3,000 | 30 | 31 | 56,102 | 53,707 |
+| 3,500 | 29 | 30 | 56,197 | 54,021 |
+
+The longest path starts in the FPU each time and does not touch the tables. The core needs
+about 2,200 LUTs less and 573 registers more (19,704). Paths through the translated data
+address are 1 or 2 levels shorter (25 to 27). The longest path through the tables had 26
+levels and now has 26 to 28: it is the checker's compare over the 54 address bits, which the
+tool leaves as a chain because the FPU's path is longer. On its own the module has 9 levels,
+like the old one. If this chain shows up after place and route, it can be written as a tree.
 
 ### Caches
 
