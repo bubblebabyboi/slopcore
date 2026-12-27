@@ -1034,7 +1034,7 @@ predictor with the C++ model, on random branches, wrong guesses inside wrong gue
 traps (`ooo_window.h` plays the core behind fetch). In the model of the return stack
 ([`returns.h`](../tools/core-model/returns.h)) every instruction keeps a copy of the whole
 stack, so going back is exact there; `jpred_16` also runs every wrong path of up to eight
-calls and returns. `fetch_ooo` runs random programs
+calls and returns, and a ring that is full. `fetch_ooo` runs random programs
 through all of `slop_fetch` and checks every instruction, number and guess.
 
 ## Jump predictor
