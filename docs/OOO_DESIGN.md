@@ -309,7 +309,7 @@ an f register, and at most one is a branch or JALR, for the predictors learn one
 | *Stop* class: CSR (#81, #82), xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal | rename closes behind it. It starts when nothing older is left, the last commit has taken effect and all stores are written. So no other instruction sees half a change. FENCE.I then cleans the D$, empties the I$ and fetches again; WFI only checks `TW`, as today |
 | Fetch fault | travels as a stop instruction, with cause and address. The head only raises it |
 | Interrupt | rename puts a stop instruction as a marker before the next one. When it is the oldest, the head asks again. If the interrupt is still there: trap. If not, the marker leaves like a redo, and the next instruction comes in without one |
-| `fflags`, FS and VS Dirty | set at the head, or at commit for FP loads. Never taken back |
+| `fflags`, FS and VS Dirty | set at the head when the FPU is done, or at commit for a write to an f register. Never taken back |
 | `frm`, `vl`, `vtype`; FS, VS | the head reads the first three, in order, and finds what is illegal with them. Decode reads FS and VS: a write to `mstatus` ends with a flush |
 | `trap_halt_i` | holds commit, head and rename instead of taking the trap |
 | Retire trace | printed at commit in today's format. So Spike and today's core can both be the reference |
@@ -324,6 +324,33 @@ an f register, and at most one is a branch or JALR, for the predictors learn one
 | **Loads and stores in the window, arithmetic at the head** | **0.74** | about 700 LUTs (e): map and ring 255 (m), registers 240 (m), wires |
 | + a queue in front of the FPU | 0.76 | + about 300 LUTs (e), and `fflags` that must be taken back |
 | + an FPU that takes an instruction every cycle | 0.78 | + a rebuilt FPU |
+
+**The bold line is built (#192).** The C kernels of `sw/bench/kernels`, compiled without
+vectors, in the simulated SoC, memory that answers after one cycle, 4 calls each. The new
+core has everything in the window that can go there (`+slop_slower=00`):
+
+| Cycles | Today's core | New core | |
+|---|---:|---:|---:|
+| `dgemm`, `sgemm` | 1,479,173; 1,475,375 | 1,144,088; 1,141,238 | 1.29x |
+| `fir_f32` | 741,473 | 549,310 | 1.35x |
+| `ddot` | 22,598 | 16,534 | 1.37x |
+| `daxpy`, `saxpy` | 24,643; 49,207 | 16,533; 32,901 | 1.49x; 1.50x |
+| All six, instructions per cycle | 0.564 | **0.737** | 1.31x |
+
+That is what the model expects of its own FP kernels. The first version (#334) reached
+only 0.384, and its matrix multiply took 2,192,509 cycles, 1.48 times as many as today's
+core. Each instruction had the head for itself until its result was written, and a
+multiply-add that needs the one before started 16 cycles behind it. What the head does now:
+
+- It reports "cannot fail any more" when the FPU starts, not when it is done.
+- The FPU takes its operands straight from the registers and the bypass, in X.
+- The result goes through the load pipe, which reads it four cycles after its place was
+  booked. So the head books before the result is there. The opcode says how
+  long it takes at the most; only a divide or square root books when it is done.
+- The next instruction starts in the last cycle of the one before, also if it needs its
+  result: the load pipe has promised it by then.
+
+**`fflags` need no way back,** because the FPU starts only when nothing older can fail.
 
 **Vector** instructions keep their registers and units and run at the head. They wait
 only for older instructions that can fail and for their own operands. So that one
@@ -394,6 +421,19 @@ those that only the test puts around a block.
 RAM not counted, and the two decoders only once. Vector unit, FPU, CSRs and MMU stay and
 are 34,000 of them (m).
 
+Measured, the whole `slop_cpu` with its caches in the F2 build. The vector unit is still
+missing in the new core and is part of today's:
+
+| | LUTs + as RAM | Registers | Block RAMs of 18 Kb | Levels |
+|---|---:|---:|---:|---:|
+| New core before it had the FPU | 41,481 + 3,520 | 20,863 | 58 | 21 |
+| With the FPU at the head (#334) | 46,757 + 3,600 | 22,713 | 58 | 23 |
+| [One FP instruction directly behind the other](#floating-point-and-vector) | 47,933 + 3,600 | 22,736 | 58 | 24 |
+| Today's core | 53,916 + 1,416 | 19,704 | 64 | 31 |
+
+In the last three the longest path is in the FPU, from its rounding to its result. The
+tool maps it in another way each time, so one level more or less says little.
+
 | Longest path | Levels | Way out if it does not fit |
 |---|---|---|
 | Operand, ALU, bypass, operand | 8, also [behind the real queues](OOO_CIRCUITS.md#registers-alus-and-branches) | the 14 rarest operations in two cycles: -0.2%; all shifts in two: -1.5% |
@@ -430,9 +470,9 @@ step 13. The new core gets its own list of tests in CI, and that list only grows
 | 13 | Default core, F2 image, Debian | #194 | `slop_cpu.sv`, docs | everything, nightly runs clean for a week | 8 | |
 | 14 | Second miss; third lane | #178, #195 | parameters, bus | everything | 9, 13, #160 | |
 
-- **Now:** steps 1 and 2 are done, and of step 3 integer code, traps, atomics, loads and
-  stores. `+define+SLOP_OOO` builds the core. FP loads and stores work, too. FP
-  arithmetic is still missing, then the vector unit, then Linux.
+- **Now:** steps 1 and 2 are done, and of step 3 everything but the vector unit and
+  Linux: integer code, traps, atomics, loads and stores, floating point.
+  `+define+SLOP_OOO` builds the core. A simulation stops at the first vector instruction.
 - Up to eight people can work in step 1. Steps 3 to 8 share the core file and go one
   after another. Nobody else needs the files of the second-level cache (#160).
 - With every instruction alone the core does 0.13x the work per cycle (m, short
