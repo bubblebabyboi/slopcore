@@ -590,6 +590,12 @@ ooo: ooo_dcache_2 ooo_dcache_4 ooo_dcache_8
 ooo-lint: ooo-lint_dcache_2 ooo-lint_dcache_4 ooo-lint_dcache_8
 ooo-list: ooo-list_dcache_8
 ooo-levels: ooo-levels_dcache_8
+# The way of a load through the blocks: how long the joined paths are.
+OOO_FILES_load := ../core/slop_cache_pkg.sv $(addprefix slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv \
+                    exec.sv mem.sv sq.sv dcache.sv load_top.sv)
+$(eval $(call OOO_RULE,load,load))
+ooo-lint: ooo-lint_load
+ooo-levels: ooo-levels_load
 
 # Decode (#188, #192), around today's decoder. slop_rvc is only for the test.
 OOO_FILES_decode := ../core/slop_pkg.sv ../core/slop_bext_pkg.sv slop_ooo_pkg.sv ../core/slop_decoder.sv \
