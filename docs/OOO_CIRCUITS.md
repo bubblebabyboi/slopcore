@@ -454,9 +454,28 @@ Vector loads and stores run at the head. The 15 vector loops of
 | `memcpy` | 8,438 | 18,887 | 8,683 |
 | `memset` | 4,570 | 8,915 | 4,820 |
 
-Measured in #353: an access costs what it costs today. The cycles that were still lost
-between two vector instructions are [the head's](OOO_DESIGN.md), and #354 saves most of
-them. The scalar versions of these loops do not change.
+Measured in #353. The cycles that were still lost between two vector instructions are
+[the head's](OOO_DESIGN.md), and #354 saves most of them. The scalar versions of these
+loops do not change.
+
+All these loops go from one word to the next. Loads that do not are slower than today,
+also when every access hits. Cycles for one instruction with eight elements of 64 bits, in
+a row of 32 equal ones, with #354 and memory after 1 cycle:
+
+| | Today's core | New core |
+|---|---:|---:|
+| `vle64` | 17.2 | 18.2 |
+| `vse64` | 17.1 | 17.3 |
+| `vsse64`, every other word | 17.1 | 17.3 |
+| `vlse64`, every other word | 17.1 | 25.3 |
+| `vlseg2e64`, eight segments of two | 49.1 | 57.3 |
+| `vluxei8` | 17.1 | 25.2 |
+| `vluxei64`, `vsuxei64` | 25.1 | 41.3 |
+
+A load loses one cycle whenever the cache has not read its word ahead: `vle64` for its
+first word, `vlseg2e64` for each segment, the others for each element. Indices of 64
+bits cost a second one, for stores, too. The head names the address before the index is
+there, so the cache looks in the wrong place first.
 
 ## Run it
 
