@@ -961,7 +961,7 @@ work();
 slop_events_stop(&e);                 /* e.count[0], e.count[1] */
 ```
 
-All 24 events are listed under [`mhpmevent`](CSRS.md#mhpmevent). On
+All 25 events are listed under [`mhpmevent`](CSRS.md#mhpmevent). On
 Linux, `perf stat -e branches,branch-misses,cache-misses ./program` uses
 the same counters; `-e r14` picks an event by its number (hexadecimal:
 20, data cache misses). There is no overflow interrupt, so `perf record`

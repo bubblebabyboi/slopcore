@@ -280,7 +280,7 @@ Pipeline behaviour:
   writes a pair as two lines with the same cycle, in program order.
   `+define+SLOP_SINGLE_ISSUE` builds the core without lane 1
   (`make -C sim core-single`). Tests: `pair_directed.S`.
-- **Event counters** (#161). `mhpmcounter3-10` count one of 24 events
+- **Event counters** (#161). `mhpmcounter3-10` count one of 25 events
   each, chosen by `mhpmevent3-10`; `hpmcounter3-10` are the user copies.
   The events are registered where they happen (`ev[]` in `slop_core.sv`,
   misses in the caches), so nothing in the pipeline waits for them and a
@@ -355,7 +355,7 @@ Pipeline behaviour:
   I$ is invalidated does not leave its line valid.
 - **SFENCE.VMA** needs nothing from the caches: both are
   physically indexed and tagged, so TLB invalidation is the
-  whole job (as before).
+  whole job, in [both levels of the TLB](#second-level-tlb).
 - Misaligned accesses still trap in EX and never reach a port.
   Vector loads/stores issue one access per response.
 - The vector load/store sequencer in MEM issues one D$
@@ -754,6 +754,86 @@ and `trap_halt_i` freezes on the first trap for the
 `--expect-trap` tests. Directed tests run from PA 0 and end
 with a store to `0x1000_0000` (0 = pass, nonzero = failing
 test number).
+
+## Second-level TLB
+
+`slop_tlb2.sv` (#177): 2,048 pages behind the 32 entries of `slop_mmu`. Real
+programs miss the 32 entries 8 to 35 times per 1,000 instructions, and each
+page walk is up to three loads. The MMU now looks here first and walks only if the
+page is not here, either.
+
+**The 32 entries stay as they are.** What the second level finds goes into them,
+and only they answer the pipeline. So all checks at each use (address space,
+global, U, SUM, MXR, R, W, X, A and D) are the ones from before, at the same place.
+
+**Table.** 512 sets of 4 pages (`TLB2_SETS` in `slop_cache_pkg.sv`), in 12 block
+RAMs of 18 Kb; 256 sets would take as many. An entry is the leaf PTE with its page
+number, size and address space. Pages of 4 KiB, 64 KiB and 2 MiB each pick the set
+by the lowest bits of their own page number, and a lookup reads one set for each
+size. 1 GiB pages stay in the 32 entries alone; Linux has none on this system.
+
+| Cycle | What happens |
+|---|---|
+| 0 | the 32 entries miss; the block RAM reads the 4 KiB set |
+| 1 | the data goes into the output register; the 2 MiB set is read |
+| 2 | compare for 4 KiB: **a hit fills one of the 32 entries**; the 64 KiB set is read |
+| 3 | compare for 2 MiB; the access goes on after a 4 KiB hit |
+| 4 | compare for 64 KiB; if there is no hit either, the walk starts |
+
+So a page of 4 KiB costs 3 cycles, one of 2 MiB 4 and one of 64 KiB 5. With
+`FPGA_TIMING` it is one more, as after a walk. A page that is not here is found out in
+4 cycles, before its walk. Every compare starts at the output register of the block RAM
+and ends in a register.
+
+**What goes in** is what a walk has found, in the cycle in which it fills one of the 32
+entries. A walk that ends in a fault puts in nothing. A store that finds a page
+without D drops it and walks: the walker sets the bit in memory and the page comes back
+with it. So no D is ever set here that is not in memory.
+
+**Not while MEM uses its translation.** Its access may be on its way, and a page that comes
+in could throw out just the entry it uses. A walk has no data port then, but a lookup needs
+none. So a page for fetch that is found just then does not come in, and fetch asks again.
+
+**SFENCE.VMA** empties the 32 entries as before and stops a lookup or a walk.
+
+- With an address (`rs1`) the second level clears the three sets in which the address
+  can be, one per cycle. That is up to 12 pages, of any address space; `rs2` is not looked
+  at. A miss waits for these 3 cycles, nothing else does.
+- Without one it clears all sets, one per cycle, 512 cycles. Nothing waits: until it
+  is done every lookup misses at once and no page comes in.
+
+This way it needs no compare, no list of valid bits and no counter of flushes. 2,048 valid
+bits would be registers with as wide a multiplexer behind them. Why it is worth looking at
+`rs1`: nearly every SFENCE.VMA of Linux names an address (in the recorded Debian boot 940
+of 942 within 10 million instructions). Walks per 1,000 instructions, mean of 25 recorded
+parts of a Debian boot, gcc, Python, gzip and an SSH login, 10 million instructions each,
+in a model of the TLB alone:
+
+| Pages in the second level | everything goes | as built: the sets of the address | only the page itself |
+|---|---:|---:|---:|
+| 1,024 | 0.87 | 0.22 | 0.20 |
+| **2,048** | 0.85 | **0.15** | 0.13 |
+| 4,096 | 0.85 | 0.13 | 0.11 |
+| 2,048, without pages of 2 MiB and 64 KiB | 0.97 | 0.43 | 0.30 |
+
+(The 32 entries alone: 17.3.) A cache for the upper levels of the page tables would not pay:
+with so few walks left it saves at most about 0.3 loads per 1,000 instructions.
+
+**A write to `satp`**, SUM, MXR or a PMP register, a trap and an xRET stop a lookup, as they
+stop a walk, and leave the pages where they are. Entries carry their address space.
+
+**Not in the ASIC builds.** They have no memory macro for it; `TLB2_SETS` is 0 there and
+the MMU is the one from before.
+
+**Seeing it work.** Event 25 counts misses of the 32 entries that were found here; events 21
+and 22 count all misses. In simulation `tlb2_hit`, `walk` and `walk_read` are counters of
+[the measurement](PERFORMANCE.md#event-counters).
+
+Tests: `make -C sim tlb2` (the unit against page tables that change at random),
+`mmu-random` (both levels and the walker against page tables in memory, with traps, late
+answers and refused reads in between), `mmu`; `tlb2_directed.S`; a
+[proof](VERIFICATION.md#formal-proofs) that a hit is always what the last walk of this page
+found, with no SFENCE.VMA for it since.
 
 ## Direction predictor
 

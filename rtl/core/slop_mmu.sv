@@ -1,7 +1,8 @@
 // Sv39 + Svnapot MMU for the in-house core (issue #18 stage 3b).
 //
 // One unified 32-entry fully-associative TLB with two
-// combinational lookup ports (fetch and data) and a single
+// combinational lookup ports (fetch and data), a second level
+// in block RAM behind it (slop_tlb2, #177) and a single
 // page-table walker that borrows the core's data-memory port.
 // Data misses preempt fetch walks (the MEM instruction is older
 // and stalls the whole pipeline); fetch walks yield the port
@@ -19,8 +20,9 @@
 //   and the write-back are atomic: from the leaf read to its
 //   write-back the walker keeps the data port (walk_lock_o), so
 //   no store can reach that PTE in between and be overwritten.
-// - SFENCE.VMA flushes the whole TLB (operands ignored; a full
-//   flush is always a legal implementation of any SFENCE).
+// - SFENCE.VMA flushes all 32 entries (operands ignored; a full
+//   flush is always a legal implementation of any SFENCE). The
+//   second level drops only what an address in rs1 can be in.
 // - Faults are reported as page faults or access faults
 //   (PTE-access PMP denial); the core picks the cause code
 //   from the access type. The physical-address PMP check on
@@ -30,7 +32,9 @@ module slop_mmu #(
     // FPGA timing structures (#53, slop_cache_pkg::FPGA_TIMING):
     // one-hot port lookups; registered data translation (the dl_*
     // lookup port below); fetch page register (g_ireg).
-    parameter bit FPGA_TIMING = 1'b0
+    parameter bit FPGA_TIMING = 1'b0,
+    // Sets of 4 pages in the second level, 0: there is none.
+    parameter int unsigned TLB2_SETS = 0
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -38,6 +42,10 @@ module slop_mmu #(
     input  wire        sum_i,
     input  wire        mxr_i,
     input  wire        flush_i,        // SFENCE commits: clear TLB + walk
+    /* verilator lint_off UNUSEDSIGNAL */  // the page number, for the second level
+    input  wire        flush_one_i,    // it names an address,
+    input  wire [63:0] flush_va_i,     // this one
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire        abort_i,        // trap, satp or PMP write: kill walk + fault state
     // Fetch lookup (priv = current privilege, access = execute)
     input  wire [63:0] if_va_i,
@@ -73,6 +81,7 @@ module slop_mmu #(
     input  wire        dl_ld_i,
     input  wire        dl_vld_i,
     /* verilator lint_on UNUSEDSIGNAL */
+    output logic       tlb2_hit_o,     // event: the second level had the page
     // Walker memory port (muxed onto the core data port)
     output logic       walk_req_o,     // wants the port this cycle
     output logic       walk_abandon_o, // walk ends without its PTE read
@@ -271,7 +280,9 @@ module slop_mmu #(
   // ------------------------------------------------------------
   // Page-table walker
   // ------------------------------------------------------------
-  typedef enum logic [1:0] {W_IDLE, W_READ, W_UPD} walk_state_e;
+  // W_LOOK: the second level is looking for the page.
+  typedef enum logic [1:0] {W_IDLE, W_READ, W_UPD, W_LOOK} walk_state_e;
+  localparam walk_state_e W_FIRST = (TLB2_SETS != 0) ? W_LOOK : W_READ;
   walk_state_e state_q;
   logic        req_is_data_q;
   logic [63:0] req_va_q;
@@ -289,14 +300,36 @@ module slop_mmu #(
   assign wf_if = wf_valid_q && !req_is_data_q && (req_va_q == if_va_i) &&
                  (req_priv_q == if_priv_i) && (req_asid_q == satp_asid);
 
-  assign walk_req_o = (state_q != W_IDLE);
+  logic looking;
+  assign looking = (TLB2_SETS != 0) && (state_q == W_LOOK);
+  assign walk_req_o = (state_q != W_IDLE) && !looking;
   assign walk_addr_o = pte_addr_q;
   assign walk_we_o = (state_q == W_UPD);
   assign walk_acc_o = walk_we_o ? 2'd1 : 2'd0;
 
-  // Combinational leaf evaluation of the PTE on the port.
+  // What the second level says, and when. While MEM uses its translation, no
+  // entry changes: its access may be on its way. (A walk has no port then.)
+  // So a page for fetch that is found just then does not count, and fetch
+  // asks again.
+  logic        l2_busy, l2_done, l2_hit, l2_fill;
+  assign l2_fill = l2_hit && (req_is_data_q || !(d_valid_i && d_ok_o));
+  assign tlb2_hit_o = l2_fill;
+  logic [63:0] l2_pte;
+  logic [1:0]  l2_level;
+
+  // The TLB entry of the request for this leaf PTE. A is 1: the walker
+  // sets it before a page comes in.
   // (PTE RSW bits [9:8] are software's; the walker ignores them.)
   /* verilator lint_off UNUSEDSIGNAL */
+  function automatic tlb_entry_t leaf_entry(input logic [63:0] pte,
+                                            input logic [1:0] level);
+    leaf_entry = '{valid: 1'b1, asid: req_asid_q, vpn: req_va_q[38:12],
+                   ppn: pte[53:10], level: level, napot: pte[63],
+                   r: pte[1], w: pte[2], x: pte[3], u: pte[4], g: pte[5],
+                   a: 1'b1, d: pte[7]};
+  endfunction
+
+  // Combinational leaf evaluation of the PTE on the port.
   logic        pte_leaf, pte_fault, pte_needs_upd;
   tlb_entry_t  fill_entry;
   always_comb begin
@@ -321,20 +354,7 @@ module slop_mmu #(
       pte_fault = 1'b1;                                     // misaligned 2M
     end
     // Candidate TLB entry (also used for the permission check).
-    fill_entry = '0;
-    fill_entry.valid = 1'b1;
-    fill_entry.asid = req_asid_q;
-    fill_entry.vpn = req_va_q[38:12];
-    fill_entry.ppn = pte[53:10];
-    fill_entry.level = level_q;
-    fill_entry.napot = pte[63];
-    fill_entry.r = pte[1];
-    fill_entry.w = pte[2];
-    fill_entry.x = pte[3];
-    fill_entry.u = pte[4];
-    fill_entry.g = pte[5];
-    fill_entry.a = 1'b1;  // walker guarantees A/D before filling
-    fill_entry.d = pte[7] || (req_acc_q == 2'd1);
+    fill_entry = leaf_entry(pte, level_q);
     if (pte_leaf && !pte_fault &&
         !perm_ok(fill_entry, req_priv_q, req_acc_q, sum_i, mxr_i)) begin
       pte_fault = 1'b1;
@@ -397,8 +417,8 @@ module slop_mmu #(
     assign if_lk = lookup_1h(if_va_i, satp_asid, if_priv_i, 2'd2, sum_i, mxr_i);
     assign ctx = {if_priv_i, satp_i[63:60], satp_asid};
     assign if_res = port_result(if_va_i, 1'b1, wf_if, if_trans, if_lk);
-    assign ichg_d = flush_i || abort_i ||
-                    ((state_q != W_IDLE) && walk_grant_i);
+    assign ichg_d = flush_i || abort_i || l2_fill ||
+                    (walk_req_o && walk_grant_i);
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         ichg_q <= 1'b0;
@@ -506,9 +526,10 @@ module slop_mmu #(
     assign d_lk = lookup_1h(dl_va_i, satp_asid, d_priv_i, dl_acc, sum_i, mxr_i);
     assign dl_res = port_result(dl_va_i, 1'b1, dl_wf, d_trans, d_lk);
     assign dl_wf = wf_valid_q && req_is_data_q && (req_va_q == dl_va_i);
-    // Every TLB write and every walk fault is on a walker grant.
-    assign chg_d = flush_i || abort_i ||
-                   ((state_q != W_IDLE) && walk_grant_i);
+    // Every walk fault and every TLB write is on a walker grant, or on a
+    // hit in the second level.
+    assign chg_d = flush_i || abort_i || l2_fill ||
+                   (walk_req_o && walk_grant_i);
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         mt_q <= '0;
@@ -608,6 +629,33 @@ module slop_mmu #(
 
   /* verilator lint_on UNUSEDSIGNAL */
 
+  // Every new request looks into the second level first, and every page that
+  // a walk finds goes in there, too.
+  if (TLB2_SETS != 0) begin : g_tlb2
+    logic stop, look, put;
+    assign stop = flush_i || abort_i;
+    assign look = !stop && (walk_abandon_o ||
+                            ((state_q == W_IDLE) && !l2_busy && (miss_d || miss_f)));
+    assign put = !stop && walk_grant_i && walk_pmp_allow_i &&
+                 ((state_q == W_UPD) ||
+                  ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
+                   !pte_fault && !pte_needs_upd));
+    slop_tlb2 #(.SETS(TLB2_SETS)) u_tlb2 (
+        .clk_i, .rst_ni,
+        .look_i(look), .look_vpn_i(miss_d ? d_va_i[38:12] : if_va_i[38:12]),
+        .busy_o(l2_busy), .vpn_i(req_va_q[38:12]), .asid_i(req_asid_q),
+        .write_i(req_acc_q == 2'd1), .done_o(l2_done), .hit_o(l2_hit),
+        .pte_o(l2_pte), .level_o(l2_level), .stop_i(stop), .put_i(put),
+        .put_pte_i(walk_we_o ? walk_wdata_o : walk_rdata_i), .put_level_i(level_q),
+        .flush_i, .flush_one_i, .flush_vpn_i(flush_va_i[38:12]));
+  end else begin : g_tlb2_off
+    assign l2_busy = 1'b0;
+    assign l2_done = 1'b0;
+    assign l2_hit = 1'b0;
+    assign l2_pte = 64'd0;
+    assign l2_level = 2'd0;
+  end
+
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       state_q <= W_IDLE;
@@ -641,8 +689,10 @@ module slop_mmu #(
       end
       unique case (state_q)
         W_IDLE: begin
-          if (miss_d) begin
-            state_q <= W_READ;
+          if (l2_busy) begin
+            // The second level writes a set. The miss waits.
+          end else if (miss_d) begin
+            state_q <= W_FIRST;
             req_is_data_q <= 1'b1;
             req_va_q <= d_va_i;
             req_acc_q <= d_acc;
@@ -652,7 +702,7 @@ module slop_mmu #(
             pte_addr_q <= pte_addr(satp_i[43:0], d_va_i, 2'd2);
             wf_valid_q <= 1'b0;
           end else if (miss_f) begin
-            state_q <= W_READ;
+            state_q <= W_FIRST;
             req_is_data_q <= 1'b0;
             req_va_q <= if_va_i;
             req_acc_q <= 2'd2;
@@ -666,6 +716,7 @@ module slop_mmu #(
         W_READ: begin
           // An older data miss preempts a fetch walk.
           if (walk_abandon_o) begin
+            state_q <= W_FIRST;
             req_is_data_q <= 1'b1;
             req_va_q <= d_va_i;
             req_acc_q <= d_acc;
@@ -700,25 +751,25 @@ module slop_mmu #(
               wf_valid_q <= 1'b1;
               wf_page_q <= 1'b0;
             end else begin
-              // Rebuild the fill entry from the stored PTE.
-              tlb_q[fill_idx].valid <= 1'b1;
-              tlb_q[fill_idx].asid <= req_asid_q;
-              tlb_q[fill_idx].vpn <= req_va_q[38:12];
-              tlb_q[fill_idx].ppn <= pte_q[53:10];
-              tlb_q[fill_idx].level <= level_q;
-              tlb_q[fill_idx].napot <= pte_q[63];
-              tlb_q[fill_idx].r <= pte_q[1];
-              tlb_q[fill_idx].w <= pte_q[2];
-              tlb_q[fill_idx].x <= pte_q[3];
-              tlb_q[fill_idx].u <= pte_q[4];
-              tlb_q[fill_idx].g <= pte_q[5];
-              tlb_q[fill_idx].a <= 1'b1;
-              tlb_q[fill_idx].d <= pte_q[7] || (req_acc_q == 2'd1);
+              tlb_q[fill_idx] <= leaf_entry(walk_wdata_o, level_q);
               if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
             end
           end
         end
-        default: state_q <= W_IDLE;  // unused encodings recover
+        default: begin  // W_LOOK
+          if (!looking) begin
+            state_q <= W_IDLE;  // unused encodings recover
+          end else if (l2_hit) begin
+            state_q <= W_IDLE;
+            if (l2_fill) begin
+              tlb_q[fill_idx] <= leaf_entry(l2_pte, l2_level);
+              if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
+            end
+          end else if (l2_done) begin
+            // An older data miss goes before the walk for a fetch.
+            state_q <= (miss_d && !req_is_data_q) ? W_IDLE : W_READ;
+          end
+        end
       endcase
     end
   end

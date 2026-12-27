@@ -80,6 +80,9 @@
     // Raw stall / busy cycles (overlapping, not exclusive).
     PE_LOADUSE_CYC, PE_MULDIV_BUSY, PE_FPU_BUSY, PE_VEC_BUSY, PE_VEC_EX_STALL,
     PE_VLS_CYC, PE_FETCH_STALL_CYC, PE_ITLB_CYC, PE_DTLB_CYC, PE_MEM_STALL_CYC,
+    // First-level TLB misses that the second level had, page walks, and the
+    // page-table entries they read.
+    PE_TLB2_HIT, PE_WALK, PE_WALK_READ,
     // L1 instruction cache (core fetch port).
     PE_IC_ACCESS, PE_IC_MISS, PE_IC_UNC, PE_IC_MISS_CYC,
     // L1 data cache (core data port, MEM and page-table walker).
@@ -297,6 +300,9 @@
     perf_inc[PE_DTLB_CYC] = u_core.data_access && !u_core.mmu_d_ok &&
                             !u_core.mmu_d_fault;
     perf_inc[PE_MEM_STALL_CYC] = u_core.mem_stall && !u_core.cry_busy;
+    perf_inc[PE_TLB2_HIT] = u_core.mmu_tlb2_hit;
+    perf_inc[PE_WALK_READ] = u_core.walk_req && u_core.walk_grant && !u_core.walk_we;
+    perf_inc[PE_WALK] = perf_inc[PE_WALK_READ] && (u_core.u_mmu.level_q == 2'd2);
     perf_inc[PE_IC_ACCESS] = perf_ic_acc;
     perf_inc[PE_IC_MISS] = u_icache.perf_miss;
     perf_inc[PE_IC_UNC] = perf_ic_acc && !perf_ic_cacheable;
@@ -371,7 +377,7 @@
   // The hardware's event pulses (u_core.hw_ev, one cycle late) against
   // the ones above, every cycle: two derivations of the same events. TLB
   // misses (21, 22) have no counterpart; the counters above are cycles.
-  logic [24:1] perf_hw, perf_hw_q;
+  logic [25:1] perf_hw, perf_hw_q;
   always_comb begin
     perf_hw = '0;
     perf_hw[1] = perf_inc[PE_RET_BRANCH];
@@ -396,6 +402,7 @@
     perf_hw[20] = perf_inc[PE_DC_MISS];
     perf_hw[23] = perf_inc[PE_TRAP_EXC];
     perf_hw[24] = perf_inc[PE_TRAP_IRQ];
+    perf_hw[25] = perf_inc[PE_TLB2_HIT];
   end
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) perf_hw_q <= '0;
@@ -408,8 +415,8 @@
     else perf_chk_q <= 1'b1;
   end
   always @(posedge clk_i) begin
-    if (perf_chk_q && ((u_core.hw_ev[24:1] & 24'hCF_FFFF) != perf_hw_q))
-      $error("slop_perf: hardware events %h, expected %h", u_core.hw_ev[24:1], perf_hw_q);
+    if (perf_chk_q && ((u_core.hw_ev[25:1] & 25'h1CF_FFFF) != perf_hw_q))
+      $error("slop_perf: hardware events %h, expected %h", u_core.hw_ev[25:1], perf_hw_q);
   end
   // One process per counter (Verilator 5.020 has no non-blocking
   // writes to unpacked-array elements inside a loop).

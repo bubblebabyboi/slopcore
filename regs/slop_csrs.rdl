@@ -62,6 +62,7 @@ enum event_e {
   DTlbMiss = 22 { desc = "data address translations that had to wait"; };
   Exception = 23 { desc = "exceptions taken"; };
   Interrupt = 24 { desc = "interrupts taken"; };
+  Tlb2Hit = 25 { desc = "TLB misses (21, 22) that the second level had, without a page walk"; };
 };
 
 addrmap slop_csrs {

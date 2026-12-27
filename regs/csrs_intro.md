@@ -43,7 +43,7 @@ around it.
 | Supervisor mode | status, interrupts, traps, environment configuration, `satp` |
 | Memory protection | 16 PMP entries: `pmpcfg0`, `pmpcfg2`, `pmpaddr0` to `pmpaddr15` |
 | Counters | `mcycle`, `minstret`, `cycle`, `time`, `instret`, `mcountinhibit` and the enable registers |
-| Event counters | eight, `mhpmcounter3` to `mhpmcounter10`, each counting one of [24 events](#mhpmevent) |
+| Event counters | eight, `mhpmcounter3` to `mhpmcounter10`, each counting one of [25 events](#mhpmevent) |
 | Our own | `sloptime` (cycles since reset) and `sloptraps` (traps taken), for timing code |
 
 **Present, but they do nothing:** event counters 11 to 31 with their
