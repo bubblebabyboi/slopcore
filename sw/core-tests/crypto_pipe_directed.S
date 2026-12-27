@@ -15,6 +15,8 @@
 //   5: a dependent chain takes the same time for any operands
 //   6: a carry-less multiply (several cycles, #209) that a trap removes
 //      does not hold up the handler
+// With ONLY_RESULTS without 5 and 6, which measure time
+// (crypto_pipe_results_directed).
 // Code is run twice, the second time from a warm cache.
 // Convention: t0 = test number, exit store 0 = pass.
     .option arch, +v
@@ -481,6 +483,7 @@ main:
     add a5, x0, s7
     bne a5, s7, fail
 
+#ifndef ONLY_RESULTS
     // ---- 5: time. s2: cycles with the first operands. The fastest of
     // six runs counts: the first ones fill the caches, and with registered
     // SRAM outputs a run can take one cycle more, whatever the operands.
@@ -545,6 +548,7 @@ time:
 3:  bltu s2, a4, fail
     .endr
     .option pop
+#endif
 
 pass:
     li t1, 0x10000000

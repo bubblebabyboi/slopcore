@@ -48,7 +48,9 @@ same fp_flags_directed.bin
 same fp_stall_directed.bin
 same md_directed.bin
 same md_kill_directed.bin
-own  crypto_pipe_directed.bin 4000000
+# With classes that are slow at random, equal chains take different times.
+own  crypto_pipe_directed.bin 4000000 +slop_slower=00
+own  crypto_pipe_results_directed.bin 4000000
 own  hpm_directed.bin
 own  csr_intent_directed.bin
 same mmio_bypass_directed.bin
