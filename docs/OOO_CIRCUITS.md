@@ -216,11 +216,10 @@ longest way to an operand is still the ALU loop. The slow queue has to stay as i
 that. It reads through the ports of ALU 1 and keeps its instructions in registers. With
 LUT RAM there Yosys counts 9 levels for reading the registers.
 
-**The longest way of the joined blocks has 9 levels and lies elsewhere:** in M2 a load
-hears from the store queue that it has its data, and tells all queues, which may start
-its users in the next cycle. The early wakeup takes this way apart (step 10 of the
-[design](OOO_DESIGN.md#build-order)). With the new [data cache](#data-cache) in the
-middle it is still the longest (`make -C sim ooo-levels_load`).
+**The way of a load through the joined blocks has 9 levels** with the new
+[data cache](#data-cache) in the middle (`make -C sim ooo-levels_load`). The early wakeup
+has taken away the one from the hit in M2 to all queues (step 10 of the
+[design](OOO_DESIGN.md#build-order)).
 
 ## Reorder buffer
 

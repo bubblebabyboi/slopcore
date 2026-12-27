@@ -54,7 +54,10 @@ module slop_ooo_load_top
   wake_t                        wake;
   alu_go_t [NUM_LANES-1:0]      alu_go;
   mem_go_t                      mem_go;
-  data_go_t                     data_go;
+  data_go_t                     data_go, data_came;
+  won_t                         won;
+  came_t                        came;
+  logic                         m2_ok;
   cache_ask_t                   ask;
   cache_page_t                  cache_page;
   cache_tell_t                  tell;
@@ -83,22 +86,26 @@ module slop_ooo_load_top
   end
   /* verilator lint_off PINCONNECTEMPTY */
   slop_ooo_iq u_iq (
-      .clk_i, .rst_ni, .uop_i(uop_q), .flush_i(flush_q), .pause_i(pause_q), .came_i('1), .wake_i(wake),
-      .wait_o(waits), .places_o(places), .go_o(alu_go));
+      .clk_i, .rst_ni, .uop_i(uop_q), .flush_i(flush_q), .pause_i(pause_q), .came_i(came.alu), .wake_i(wake),
+      .wait_o(waits), .places_o(places), .won_o(won), .go_o(alu_go));
   slop_ooo_exec u_exec (
       .clk_i, .rst_ni, .flush_i(flush_q), .uop_i(uop_q), .alu_go_i(alu_go), .slow_go_i('0),
       .mem_go_i(mem_go), .data_go_i(data_go), .head_go_i('0), .wake_i(wake), .cache_tell_i(tell),
-      .load_write_i(load_write), .slow_opnd_o(), .opnd_o(opnd), .write_o(), .report_o(report_o[1:0]),
+      .m2_ok_i(m2_ok), .load_write_i(load_write), .came_o(came), .slow_opnd_o(), .opnd_o(opnd), .write_o(), .report_o(report_o[1:0]),
       .resolve_o);
   slop_ooo_mem u_mem (
       .clk_i, .rst_ni, .flush_i(flush_q), .progress_i(progress_q), .uop_i(uop_q),
-      .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .pause_i(pause_q), .book_i(book_q),
-      .go_o(mem_go), .data_go_o(data_go), .base_i(opnd[0]), .ask_o(ask), .search_o(search),
+      .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(pause_q), .book_i(book_q),
+      .no_bets_i(1'b0), .go_o(mem_go), .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]), .ask_o(ask), .search_o(search),
       .found_i(found), .book_data_i(book_data_q), .cache_page_o(cache_page), .cache_tell_i(tell),
-      .leave_o(leave), .gone_o(gone), .wake_o(wake), .write_o(load_write), .report_o(report_o[2]),
+      .leave_o(leave), .gone_o(gone), .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(report_o[2]),
       .page_ask_o(), .page_i(page_q), .left_o());
+  always_comb begin
+    data_came = data_go;
+    data_came.valid = data_go.valid && came.data;
+  end
   slop_ooo_sq u_sq (
-      .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit_q),
+      .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit_q),
       .flush_i(flush_q), .data_i(opnd[1]), .put_ready_i(put_ready), .found_o(found),
       .report_o(report_o[3]), .put_o(put), .next_valid_o(), .next_o(put_next), .left_o());
   slop_ooo_dcache u_dcache (
