@@ -20,6 +20,7 @@ name: Formal proofs
       - "rtl/core/slop_dcache.sv"
       - "rtl/core/slop_pkg.sv"
       - "rtl/core/slop_sram_sp.sv"
+      - "rtl/core/slop_tlb2.sv"
       - "rtl/fpga/slop_fifo.sv"
 
   push:
