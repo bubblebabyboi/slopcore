@@ -36,6 +36,7 @@ module slop_ooo_dcache_harness
     input  wire   [7:0] head_bytes_i,
     input  wire  [63:0] head_data_i,
     output wire         head_rsp_o,
+    output wire         head_works_o,      // the cache works on it: the request has to stay
     input  wire         head_pre_i,
     input  wire  [11:3] head_pre_addr_i,
     input  wire         walk_req_i,
@@ -74,6 +75,7 @@ module slop_ooo_dcache_harness
   assign page = {page_ok_i, page_fetch_i, page_i, page_other_i, page_data_i};
   assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
   assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
+  assign head_works_o = (u_dcache.side_q != '0) && !u_dcache.walker_q;
   slop_ooo_dcache #(
       .SETS(SETS), .WAYS(WAYS), .PART(PART),
       .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
