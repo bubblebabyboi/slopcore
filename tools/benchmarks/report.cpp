@@ -23,6 +23,7 @@ const vector<std::pair<string, string>> kCycles = {
     {"stk_fetch_miss", "fetch: I$ miss"},
     {"stk_fetch_unc", "fetch: uncached"},
     {"stk_fetch_itlb", "fetch: ITLB walk"},
+    {"stk_fetch_pmp", "fetch: PMP verdict"},
     {"stk_branch", "squashed: taken branch"},
     {"stk_jal", "squashed: jal"},
     {"stk_jalr", "squashed: jalr"},
@@ -37,6 +38,7 @@ const vector<std::pair<string, string>> kCycles = {
     {"stk_io", "MEM: uncached device access"},
     {"stk_dc_clean", "MEM: FENCE.I D$ clean"},
     {"stk_dtlb", "MEM: DTLB walk"},
+    {"stk_pmp", "MEM: PMP verdict"},
     {"stk_vls", "MEM: vector load/store"},
     {"stk_trap", "trap"},
     {"stk_other", "other (reset/halt)"}};

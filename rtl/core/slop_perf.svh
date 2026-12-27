@@ -36,7 +36,8 @@
 //                        (mem_stall), by sub-cause: D$ hit latency,
 //                        D$ miss (write-back/refill), uncached device
 //                        access (stk_io), FENCE.I D$ clean, data TLB
-//                        walk, vector load/store sequencing
+//                        walk, a PMP verdict (stk_pmp, F2 build only),
+//                        vector load/store sequencing
 //   otherwise WB holds a bubble, charged to the cause that created it
 //   (a shadow tag travels with every empty slot down the pipeline):
 //   stk_fetch_lat        IF waited for an I$ hit (request/response
@@ -44,6 +45,7 @@
 //   stk_fetch_miss       IF waited for an I$ refill
 //   stk_fetch_unc        IF waited for an uncached fetch (boot ROM)
 //   stk_fetch_itlb       IF waited for the page-table walker
+//   stk_fetch_pmp        IF waited for a PMP verdict (F2 build only)
 //   stk_fetch_straddle   a 32-bit instruction straddled a fetch word
 //   stk_branch/jal/jalr  a wrong-path instruction squashed by a taken
 //                        branch / jal / jalr (a slot that was already
@@ -61,10 +63,10 @@
   typedef enum int {
     // Per-cycle accounting (exactly one per cycle; sums to PE_CYCLES).
     PE_STK_RETIRE, PE_STK_FETCH_LAT, PE_STK_FETCH_MISS, PE_STK_FETCH_UNC,
-    PE_STK_FETCH_ITLB, PE_STK_FETCH_STRADDLE, PE_STK_BRANCH, PE_STK_JAL,
+    PE_STK_FETCH_ITLB, PE_STK_FETCH_PMP, PE_STK_FETCH_STRADDLE, PE_STK_BRANCH, PE_STK_JAL,
     PE_STK_JALR, PE_STK_SERIAL, PE_STK_LOADUSE, PE_STK_MULDIV, PE_STK_CRYPTO, PE_STK_FPU,
     PE_STK_VEC, PE_STK_DC_LAT, PE_STK_DC_MISS, PE_STK_IO, PE_STK_DC_CLEAN,
-    PE_STK_DTLB, PE_STK_VLS, PE_STK_TRAP, PE_STK_OTHER,
+    PE_STK_DTLB, PE_STK_PMP, PE_STK_VLS, PE_STK_TRAP, PE_STK_OTHER,
     // Totals.
     PE_CYCLES, PE_INSTRET,
     // Retired instructions by class (PE_RET_ALU + class code).
@@ -155,7 +157,8 @@
   // Bubble causes (perf_ev_e PE_STK_* indices; all < 32).
   logic [4:0] perf_ftag, perf_rtag, perf_xtag, perf_stk;
   always_comb begin
-    if (!u_core.mmu_if_ok)                           perf_ftag = 5'(PE_STK_FETCH_ITLB);
+    if (!u_core.mmu_if_xl)                           perf_ftag = 5'(PE_STK_FETCH_ITLB);
+    else if (!u_core.mmu_if_ok)                      perf_ftag = 5'(PE_STK_FETCH_PMP);
     else if (u_core.fencei_block)                    perf_ftag = 5'(PE_STK_SERIAL);
     else if (perf_ic_miss_q || u_icache.perf_miss)   perf_ftag = 5'(PE_STK_FETCH_MISS);
     else if (perf_ic_unc_q)                          perf_ftag = 5'(PE_STK_FETCH_UNC);
@@ -243,7 +246,7 @@
       perf_stk = 5'(PE_STK_CRYPTO);
     end else if (u_core.mem_stall) begin
       if (u_core.data_access && !u_core.mmu_d_ok && !u_core.mmu_d_fault)
-        perf_stk = 5'(PE_STK_DTLB);
+        perf_stk = u_core.mmu_d_xl ? 5'(PE_STK_PMP) : 5'(PE_STK_DTLB);
       else if (u_core.vls_is)
         perf_stk = 5'(PE_STK_VLS);
       else if (u_core.mem_fencei)
