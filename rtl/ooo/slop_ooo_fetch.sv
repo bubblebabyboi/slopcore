@@ -10,22 +10,22 @@
 //
 //   F1  what does the step at pc_q meet, and where does it lead? The predictors
 //       hear of it. The I$ gets the request
-//   F2  the I$ answers. So does the second level of the table, if the first one
-//       did not know the step: then F1 makes the step again
-//   D1  the bytes say what the step really meets. If F1 thought otherwise, the
-//       step and all behind it are taken back, and F1 makes it again with what
-//       is known now. Otherwise the parcels (16 bits) go into the queue: there
-//       they lie behind each other as the program runs, without gaps
-//   D2  two instructions leave the queue for slop_ooo_decode
+//   F2  the I$ answers. So does the second level of the table: if the first one
+//       did not know the step, F1 makes it again
+//   D1  the bytes say what the step really meets. The parcels (16 bits) go into
+//       the queue: there they lie behind each other as the program runs, without
+//       gaps. If F1 was wrong, steps are taken back
+//   D2  two instructions leave the queue for slop_ooo_decode. If nothing waits
+//       there, they come from D1 in the same cycle
 //
 // So nothing that a table says can do harm: it holds addresses, never code, and
 // nobody has to empty it. A wrong entry costs a few cycles.
 //
 // The predictors are asked in F1 and know what every step before it did. To take
-// steps back, fetch uses what they have for wrong guesses: every step leaves a
-// mark there, a branch or JALR under its number, any other step under one of the
-// numbers from NUM_BRANCHES on. Taking back a step is a wrong guess of the step
-// before it, whose outcome was right.
+// steps back, fetch uses what they have for wrong guesses: a branch or JALR
+// leaves a mark there under its number, any other jump under one of the numbers
+// from NUM_BRANCHES on. Taking back steps is a wrong guess of the last one with a
+// mark before them, whose outcome was right.
 `default_nettype none
 /* verilator lint_off UNUSEDSIGNAL */     // of structs and addresses many use only some bits
 
@@ -41,11 +41,22 @@ package slop_ooo_fetch_pkg;
     logic       wide;                   // it has 32 bits
     logic       more;                   // a branch, and another one or a jump ends behind it
   } meets_t;
-  // A place to which the predictors can go back: behind this step.
+  // Guessed targets are Sv39 addresses. Another one is a wrong guess.
+  typedef logic [38:1] target_t;
+  function automatic logic [63:1] address(input target_t to);
+    return {{25{to[38]}}, to};
+  endfunction
+  // What decode gets with it.
   typedef struct packed {
-    logic [4:0] no;                     // under this number,
-    logic       taken;                  // and it went on somewhere else
-  } mark_t;
+    logic                  taken;
+    target_t               to;          // of a JALR
+    slop_ooo_pkg::branch_t no;
+  } jump_t;
+  // a + one. Synthesis makes a carry chain of a +, three levels for one bit.
+  function automatic logic [7:0] up(input logic [7:0] a, input logic one);
+    up[0] = a[0] ^ one;
+    for (int i = 1; i < 8; i++) up[i] = a[i] ^ (one && (&(a | ~8'((1 << i) - 1))));
+  endfunction
   function automatic logic has_number(input kind_e kind);
     return (kind == BRANCH) || kind[2];
   endfunction
@@ -59,6 +70,7 @@ endpackage
 //   moves_i  pc_i will be another one
 //   empty_i  with moves_i: translation, PMP or privilege may be others from
 //            now on, and fetch goes on at next_i
+//   look_i   only a look: is the page of this one here, and not split?
 module slop_ooo_fetch_pages #(
     parameter int unsigned PAGES = 16
 ) (
@@ -74,6 +86,9 @@ module slop_ooo_fetch_pages #(
     output wire         split_o,        // only the word at pc_i is allowed
     output wire         fault_o,
     output wire         fault_page_o,   // a page fault, not an access fault
+    input  wire  [63:1] look_i,
+    output wire         look_ok_o,
+    output wire  [43:0] look_page_o,
     // MMU and PMP, as in slop_fetch
     output wire  [63:0] va_o,
     input  wire         pa_ok_i,
@@ -92,17 +107,18 @@ module slop_ooo_fetch_pages #(
   } entry_t;
   (* ram_style = "distributed" *) entry_t ram [PAGES];
   logic [PAGES-1:0] valid_q;
-  entry_t           e;
-  logic             hit;
+  entry_t           e, l;
   logic             ask_q, judge_q;     // the MMU is asked; the PMP says how much of the page is allowed
   logic             word_q, fault_q, fault_page_q;  // answers for pc_i
   logic [63:2]      va_q;
   logic [43:0]      page_q;
   assign e = ram[pc_i[12+:AW]];
-  assign hit = valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]);
-  assign ok_o = hit && (!e.split || word_q);
+  assign ok_o = valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]) && (!e.split || word_q);
   assign page_o = e.page;
   assign split_o = e.split;
+  assign l = ram[look_i[12+:AW]];
+  assign look_ok_o = valid_q[look_i[12+:AW]] && (l.tag == look_i[63:12+AW]) && !l.split;
+  assign look_page_o = l.page;
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;
   assign va_o = {va_q, 2'b00};
@@ -144,22 +160,21 @@ module slop_ooo_fetch_pages #(
   end
 endmodule
 
-// What a step meets, from its bytes, and where a direct jump in it leads.
+// What a step meets, from its bytes, and whether that is what F1 said.
 module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
     input  wire [3:0][15:0] parcel_i,
-    input  wire [63:3]      pc_i,       // of the doubleword
     input  wire [1:0]       start_i,    // the step begins with this parcel,
     input  wire             word_i,     // and ends with this word
-    input  wire             half_i,     // which is the second half of an instruction:
-    input  wire [15:0]      low_i,      // its first half,
-    input  wire [63:1]      low_pc_i,   // and its address
+    input  wire             half_i,     // it begins with the second half of an instruction:
+    input  wire [15:0]      low_i,      // the first half
+    input  wire meets_t     said_i,
+    output logic            right_o,
     output meets_t          meets_o,
-    output wire  [3:0]      opens_o,    // by parcel: a 32-bit instruction begins here
-    input  wire meets_t     jump_i,     // the one whose target is wanted
-    output wire  [63:1]     to_o
+    output wire  [3:0]      ends_o,     // by parcel: an instruction ends here,
+    output wire  [3:0]      wide_o,     // and it has 32 bits
+    output logic [3:0][15:0] prior_o,   // the parcel in front
+    output wire  [3:0]      opens_o     // a 32-bit instruction begins here
 );
-  // As a 16-bit instruction, and as the first half of a 32-bit one with the
-  // rest of rs1 behind it.
   function automatic logic links(input logic [4:0] r);
     return (r == 5'd1) || (r == 5'd5);
   endfunction
@@ -170,6 +185,7 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
       return p[12] ? INDIRECT_CALL : links(p[11:7]) ? RETURN : INDIRECT;
     return NOTHING;
   endfunction
+  // p is the first half. The second one has the rest of rs1.
   function automatic kind_e wide_kind(input logic [15:0] p, input logic [3:0] rs1);
     if ((p[6:0] == 7'b1100011) && (p[14:13] != 2'b01)) return BRANCH;
     if (p[6:0] == 7'b1101111) return links(p[11:7]) ? CALL : JUMP;
@@ -178,209 +194,334 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
     return NOTHING;
   endfunction
 
-  logic [3:0]       in, begins, long_p, ends;
-  kind_e [3:0]      kind;
-  logic [3:0]       met;
+  logic [3:0]  in, begins, long_p, met, same;
+  kind_e [3:0] kind_s, kind_w, kind;
+  logic        others, more;
   assign opens_o = in & begins & long_p;
+  assign ends_o = in & ~(begins & long_p);
+  assign wide_o = ~begins;
   always_comb begin
     for (int i = 0; i < 4; i++) begin
       in[i] = (2'(i) >= start_i) && !(word_i && (i >= 2) && !start_i[1]);
       long_p[i] = parcel_i[i][1:0] == 2'b11;
-      if (2'(i) == start_i) begins[i] = !half_i;
-      else begins[i] = (i == 0) || !(in[i-1] && begins[i-1] && long_p[i-1]);
-      ends[i] = in[i] && !(begins[i] && long_p[i]);
-      kind[i] = begins[i] ? short_kind(parcel_i[i]) :
-                wide_kind(((i == 0) || (2'(i) == start_i)) ? low_i : parcel_i[(i+3)%4], parcel_i[i][3:0]);
-      met[i] = ends[i] && (kind[i] != NOTHING);
+      prior_o[i] = ((i == 0) || (2'(i) == start_i)) ? low_i : parcel_i[(i+3)%4];
+      kind_s[i] = short_kind(parcel_i[i]);
+      kind_w[i] = wide_kind(prior_o[i], parcel_i[i][3:0]);
     end
+    // Does an instruction begin here? Not behind the first half of one.
+    begins[0] = !half_i;
+    begins[1] = (start_i == 2'd1) ? !half_i : !(long_p[0] && begins[0]);
+    begins[2] = (start_i == 2'd2) ? !half_i : !(long_p[1] && begins[1]);
+    begins[3] = (start_i == 2'd3) ? !half_i : !(long_p[2] && begins[2]);
+    for (int i = 0; i < 4; i++) begin
+      kind[i] = begins[i] ? kind_s[i] : kind_w[i];      // a first half is of no kind
+      met[i] = in[i] && (begins[i] ? kind_s[i] != NOTHING : kind_w[i] != NOTHING);
+      same[i] = (begins[i] ? kind_s[i] == said_i.kind : kind_w[i] == said_i.kind) && (said_i.wide != begins[i]);
+    end
+    // Parcel by parcel: nothing in front, the right one there, and more behind it?
+    others = 1'b0;
+    more = 1'b0;
+    for (int i = 0; i < 4; i++) begin
+      if ((said_i.kind == NOTHING) || (2'(i) < said_i.last)) others |= met[i];
+      else if (2'(i) == said_i.last) others |= !(met[i] && same[i]);
+      else more |= met[i];
+    end
+    right_o = !others && (said_i.more == (more && (said_i.kind == BRANCH)));
+
     meets_o = '0;
     for (int i = 3; i >= 0; i--)
       if (met[i]) meets_o = '{kind: kind[i], last: 2'(i), wide: !begins[i],
                               more: (kind[i] == BRANCH) && (meets_o.kind != NOTHING)};
   end
-
-  // The target. Low bits first: an instruction of 32 bits begins one parcel before its last one.
-  logic [31:0] code;
-  logic [20:0] imm;
-  logic [63:1] at;
-  logic [1:0]  first;                   // its first parcel
-  logic        split;                   // which came with the step before
-  assign first = jump_i.last - 2'(jump_i.wide);
-  assign split = jump_i.wide && (jump_i.last == start_i);
-  always_comb begin
-    code[31:16] = parcel_i[jump_i.last];
-    code[15:0] = split ? low_i : parcel_i[first];
-    if (jump_i.wide && (jump_i.kind == BRANCH))
-      imm = {{9{code[31]}}, code[7], code[30:25], code[11:8], 1'b0};
-    else if (jump_i.wide)
-      imm = {code[31], code[19:12], code[20], code[30:21], 1'b0};
-    else if (jump_i.kind == BRANCH)
-      imm = {{13{code[12]}}, code[6:5], code[2], code[11:10], code[4:3], 1'b0};
-    else
-      imm = {{10{code[12]}}, code[8], code[10:9], code[6], code[7], code[2], code[11], code[5:3], 1'b0};
-    at = split ? low_pc_i : {pc_i, first};
-  end
-  assign to_o = at + {{43{imm[20]}}, imm[20:1]};
 endmodule
 
-// The queue of parcels, and the two oldest instructions in it. If it is empty, D1
-// offers its step directly to decode, before it knows whether F1 was right. If F1
-// was not, take_back_o says so one cycle later.
+// Where a branch or JAL leads, and whether that is said_i.
+module slop_ooo_fetch_target import slop_ooo_fetch_pkg::*; (
+    input  wire kind_e  kind_i,
+    input  wire         wide_i,
+    input  wire  [31:0] code_i,         // 16 bits: in the upper half
+    input  wire  [63:1] pc_i,
+    input  wire  [63:1] said_i,
+    output wire  [63:1] to_o,
+    output wire         right_o
+);
+  logic        branch;
+  logic [31:0] c;
+  logic [20:1] imm;
+  assign c = code_i;
+  assign branch = !kind_i[1];           // not JUMP, CALL
+  always_comb
+    if (wide_i && branch) imm = {{9{c[31]}}, c[7], c[30:25], c[11:8]};
+    else if (wide_i)      imm = {c[31], c[19:12], c[20], c[30:21]};
+    else if (branch)      imm = {{13{c[28]}}, c[22:21], c[18], c[27:26], c[20:19]};
+    else                  imm = {{10{c[28]}}, c[24], c[26:25], c[22], c[23], c[18], c[27], c[21:19]};
+  logic [63:1] offset, carry;
+  assign offset = {{43{imm[20]}}, imm};
+  assign to_o = pc_i + offset;
+  // Without waiting for the sum: if it is said_i, the carry into each bit follows
+  // from the bits below it (Cortadella and Llaberia, 1992).
+  assign carry = {(pc_i[62:1] & offset[62:1]) | ((pc_i[62:1] | offset[62:1]) & ~said_i[62:1]), 1'b0};
+  assign right_o = (pc_i ^ offset ^ said_i) == carry;
+endmodule
+
+// The queue of whole instructions. It takes every step from D1 before D1 knows
+// whether F1 was right, and if nothing waits, decode gets the step's first two
+// instructions in the same cycle. If F1 was wrong, bad_i says so one cycle later:
+// the step leaves the queue again, and take_back_o says the same to decode.
 module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
-    parameter int unsigned PARCELS = 32,
-    localparam int unsigned AW = $clog2(PARCELS)
+    parameter int unsigned PLACES = 32,
+    localparam int unsigned AW = $clog2(PLACES)
 ) (
     input  wire              clk_i,
     input  wire              rst_ni,
     input  wire              clear_i,
-    // A step: its parcels from first_i to last_i
-    input  wire              offer_i,
-    input  wire              put_i,     // and it is right
+    // The step in D1
+    input  wire              here_i,    // there is one, and room for four instructions
     input  wire [3:0][15:0]  parcel_i,
-    input  wire [63:3]       pc_i,
-    input  wire [1:0]        first_i,
-    input  wire [1:0]        last_i,
-    input  wire              jumps_i,   // a branch or jump ends in it,
-    input  wire [1:0]        jump_i,    // here:
-    input  wire              taken_i,
-    input  wire [63:1]       to_i,
-    input  wire branch_t     no_i,
-    input  wire              fault_i,   // instead: the parcel first_i could not be fetched
+    input  wire [3:0][15:0]  prior_i,   // the parcel in front of each
+    input  wire [3:0]        ends_i,    // an instruction ends here,
+    input  wire [3:0]        wide_i,    // and it has 32 bits
+    input  wire [63:1]       pc_i,
+    input  wire [1:0]        last_i,    // its last parcel
+    input  wire              half_i,    // it begins with the second half of an instruction, which is here:
+    input  wire [15:0]       low_i,
+    input  wire [63:1]       low_pc_i,
+    input  wire              jumps_i,   // the instruction that ends at jump_i is a branch or jump
+    input  wire [1:0]        jump_i,
+    input  wire jump_t       to_i,
+    input  wire              fault_i,   // instead of all that: pc_i could not be fetched
     input  wire              fault_page_i,
+    // One cycle later, and for as long as D1 has no other step
+    input  wire              bad_i,
+    input  wire              late_i,    // with bad_i: it was right, but for this one, which F1 did not know:
+    input  wire [1:0]        late_jump_i,
+    input  wire              late_ends_i,       // the step ends behind it
+    input  wire jump_t       late_to_i,
     output wire [AW:0]       used_o,
-    output wire              idle_o,    // no whole instruction is here
+    output wire              idle_o,
     // Decode
     input  wire              room_i,
     output wire  [1:0]       give_o,
-    output logic             take_back_o,
+    output wire              take_back_o,
     output slop_pkg::fetched_t [1:0] instr_o,
     output branch_t          branch_o,
     output wire              fault_o,
     output wire              fault_page_o,
     output wire  [63:0]      fault_addr_o
 );
-  typedef logic [AW:0]   at_t;          // a place, with a lap bit
+  typedef logic [AW:0] at_t;            // with a lap bit
   typedef struct packed {
-    logic [15:0]   bits;                // of a fault: is it a page fault?
-    logic [AW-1:0] step;                // of its step
-    logic [1:0]    offset;              // in the doubleword
-    logic          jumps;
-    logic          fault;
-  } parcel_t;
-  typedef struct packed {
-    logic        taken;
-    logic [63:1] to;
-    branch_t     no;
-  } jump_t;
-  // Neighbours are in different RAMs. The first of the next parcels is in RAM
-  // at_q[1:0], and those before it have wrapped around into the next row.
-  at_t           put_q, take_q;
-  logic [AW-1:0] step_q;                // the next step
-  parcel_t [3:0] read, p;
-  function automatic logic [AW-3:0] row(input logic [AW-1:0] at, input logic [1:0] ram);
-    return at[AW-1:2] + (AW-2)'(ram < at[1:0]);
+    logic [15:0] high;                  // of a 32-bit instruction
+    logic [15:0] low;
+    logic        wide;
+    logic        fault;
+    logic [AW:0] step;                  // its address is in this doubleword,
+    logic [1:0]  offset;                // here
+  } entry_t;
+  // Neighbours are in different RAMs. The place at is in RAM at[1:0], and the RAMs
+  // below that one have the places of the next row.
+  function automatic logic [AW-3:0] row(input at_t at, input logic [1:0] ram);
+    return (AW-2)'(up(8'(at[AW-1:2]), ram < at[1:0]));
   endfunction
+  function automatic logic [2:0] count(input logic [3:0] ends, input logic [1:0] last);
+    logic [3:0] e;
+    for (int i = 0; i < 4; i++) e[i] = ends[i] && (2'(i) <= last);
+    count[0] = ^e;
+    count[1] = ((e[0] || e[1]) && (e[2] || e[3])) || (e[0] && e[1]) || (e[2] && e[3]);
+    count[2] = &e;
+    if (count[2]) count[1] = 1'b0;
+  endfunction
+
+  // at + n, up to 4, without a carry chain
+  function automatic at_t add(input at_t at, input logic [2:0] n);
+    logic [1:0] low, both;
+    low = at[1:0] ^ n[1:0];
+    both = at[1:0] & n[1:0];
+    return {(AW-1)'(up(8'(at[AW:2]), n[2] || both[1] || (low[1] && both[0]))), low ^ {both[0], 1'b0}};
+  endfunction
+
+  at_t           put_q, take_q, before_q;           // before_q: put_q before the last step
+  at_t           end_at;                            // what is sure to be right ends here
+  logic [3:0][AW-3:0] take_row_q;                   // row(take_q, ram)
+  logic [AW:0]   step_q, step_before_q;
+  logic [AW:0]   step_before;
+  assign step_before = step_q - (AW + 1)'(1);
+  logic [AW-1:0] jump_put_q, jump_before_q, jump_take_q;
+  logic [3:0]    ends_q;                            // of the last step
+  entry_t [3:0]  read;
+  logic   [3:0]  read_jumps;
+  logic   [3:0]  ends;
+  logic   [1:0]  start;
+  assign start = pc_i[2:1];
+  assign ends = fault_i ? 4'd1 << start : ends_i;
   for (genvar b = 0; b < 4; b++) begin : g_ram
-    (* ram_style = "distributed" *) parcel_t ram [PARCELS/4];
-    logic [1:0] i;                      // the parcel that goes into this RAM
-    assign i = 2'(b) - put_q[1:0] + first_i;
-    // Always four: what lies behind the new ones does not matter, and there is room.
-    always_ff @(posedge clk_i) if (put_i)
-      ram[row(put_q[AW-1:0], 2'(b))] <= '{bits: fault_i ? 16'(fault_page_i) : parcel_i[i], step: step_q,
-                                          offset: i, jumps: jumps_i && (i == jump_i), fault: fault_i};
-    assign read[b] = ram[row(take_q[AW-1:0], 2'(b))];
+    (* ram_style = "distributed" *) entry_t ram [PLACES/4];
+    (* ram_style = "distributed" *) logic   jumps_ram [PLACES/4];
+    logic [1:0] k, sel, sel_q;          // it gets instruction k of the step, which ends with this parcel
+    logic       wide, across;
+    entry_t     put;
+    assign k = 2'(b) - put_q[1:0];
+    always_comb begin
+      logic [1:0] n;
+      n = '0;
+      sel = '0;
+      for (int i = 0; i < 4; i++)
+        if (ends[i]) begin
+          if (n == k) sel = 2'(i);
+          n++;
+        end
+    end
+    assign wide = fault_i ? half_i : wide_i[sel];
+    assign across = half_i && (sel == start);
+    assign put = '{high: parcel_i[sel], low: wide_i[sel] ? prior_i[sel] : parcel_i[sel], wide: wide,
+                   fault: fault_i, step: across ? step_before : step_q,
+                   offset: across ? low_pc_i[2:1] : sel - 2'(wide)};
+    // Always four: what lies behind the last one does not matter.
+    always_ff @(posedge clk_i) begin
+      if (here_i) ram[row(put_q, 2'(b))] <= put;
+      if (here_i || bad_i)
+        jumps_ram[row(end_at, 2'(b))] <= bad_i ? sel_q == late_jump_i : jumps_i && (sel == jump_i);
+      if (here_i) sel_q <= sel;
+    end
+    assign read[b] = ram[take_row_q[b]];
+    assign read_jumps[b] = jumps_ram[take_row_q[b]];
+    always_ff @(posedge clk_i or negedge rst_ni)
+      if (!rst_ni) take_row_q[b] <= '0;
+      else if (clear_i) take_row_q[b] <= '0;
+      else if (take_back_o) take_row_q[b] <= row(before_q, 2'(b));
+      else take_row_q[b] <= (AW-2)'(up(8'(take_row_q[b]), (give_o[0] && (take_q[1:0] == 2'(b))) ||
+                                                          (give_o[1] && (take_q[1:0] == 2'(b - 1)))));
   end
-  (* ram_style = "distributed" *) logic [63:3] pc_ram [PARCELS];
-  (* ram_style = "distributed" *) jump_t       jump_ram [PARCELS];
-  always_ff @(posedge clk_i) if (put_i) begin
-    pc_ram[step_q] <= pc_i;
-    jump_ram[step_q] <= '{taken: taken_i, to: to_i, no: no_i};
+  // Two steps in a row have at least one instruction, so there are twice as many.
+  (* ram_style = "distributed" *) logic [63:3] pc_ram [2*PLACES];
+  // Branches and jumps leave one after the other: they have a ring of their own.
+  (* ram_style = "distributed" *) jump_t       jump_ram [PLACES];
+  logic        fault_page_q;            // there is one fault at a time: fetch stops behind it
+  logic [63:1] fault_pc_q;
+  always_ff @(posedge clk_i) begin
+    if (here_i) pc_ram[step_q] <= pc_i[63:3];
+    if (here_i || bad_i) jump_ram[jump_put_q] <= bad_i ? late_to_i : to_i;
+    if (here_i) ends_q <= ends;
+    if (here_i && fault_i) begin
+      fault_pc_q <= pc_i;
+      fault_page_q <= fault_page_i;
+    end
   end
 
-  // The first instruction begins with parcel 0, the second one with 1 or 2.
-  logic [3:0]        long_p, there;
-  logic              wide1, wide2, jumps1, jumps2, bad1, bad2, give1, give2;
-  parcel_t           end1, begin2, end2;
-  logic [2:0][31:0]  whole;
-  logic [2:0]        taken_away;
-  jump_t             jump;
-  logic [AW:0]       used;
-  logic              direct;            // from D1
-  logic [2:0]        count;             // parcels of its step
-  logic [1:0][63:1]  pc;
-  assign used = put_q - take_q;
-  assign used_o = used;
-  assign direct = used == '0;
-  assign count = fault_i ? 3'd1 : 3'(2'(last_i - first_i)) + 3'd1;
-  for (genvar i = 0; i < 4; i++) begin : g_parcel
-    logic [1:0] n;
-    assign n = first_i + 2'(i);
-    assign p[i] = !direct ? read[2'(take_q[1:0] + 2'(i))] :
-                  '{bits: fault_i ? 16'(fault_page_i) : parcel_i[n], step: step_q, offset: n,
-                    jumps: jumps_i && (n == jump_i), fault: fault_i};
-    assign long_p[i] = (p[i].bits[1:0] == 2'b11) && !p[i].fault;
-    assign there[i] = direct ? offer_i && (3'(i) < count) : used > (AW + 1)'(i);
+  // Two instructions from the queue, or the first two of the step
+  logic         empty, direct, gave_q;  // gave_q: the last step has gone to decode directly
+  logic         from_step;              // empty, or nothing goes
+  logic         gives, one, two;
+  entry_t [1:0] w;
+  logic   [1:0] w_jumps, d_jumps, d_whole, d_wide, wide, jumps;
+  logic   [1:0][15:0] low, high;
+  logic   [1:0][63:1] pc;
+  logic   [3:0][15:0] p;                // the parcels of the step, from its first one
+  logic         second;                 // the second one begins at p[2], not at p[1]
+  logic   [1:0] length, jump_at;        // its last parcel, and that with the end of the jump, in p
+  logic   [1:0][1:0] d_end;
+  jump_t        jump;
+  assign end_at = bad_i ? before_q : put_q;
+  assign empty = end_at == take_q;
+  assign from_step = put_q == take_q;   // (with bad_i there is no step)
+  assign direct = here_i && !fault_i;
+  assign length = last_i - start;
+  assign jump_at = jump_i - start;
+  for (genvar i = 0; i < 4; i++) begin : g_first
+    assign p[i] = parcel_i[2'(start + 2'(i))];
   end
-  for (genvar i = 0; i < 3; i++) begin : g_expand
+  assign second = !half_i && (p[0][1:0] == 2'b11);
+  assign d_wide[0] = half_i || (p[0][1:0] == 2'b11);
+  assign d_wide[1] = second ? p[2][1:0] == 2'b11 : p[1][1:0] == 2'b11;
+  assign d_end[0] = {1'b0, second};
+  assign d_end[1] = {second || d_wide[1], second == d_wide[1]};
+  assign d_whole[0] = !second || (length != 2'd0);
+  assign d_whole[1] = length >= d_end[1];
+  for (genvar l = 0; l < 2; l++) begin : g_lane
     logic [31:0] expanded;
     logic        illegal;
-    slop_rvc u_rvc (.in_i(p[i].bits), .out_o(expanded), .illegal_o(illegal));
-    assign whole[i] = long_p[i] ? {p[i+1].bits, p[i].bits} : illegal ? 32'd0 : expanded;
+    assign w[l] = read[2'(take_q[1:0] + 2'(l))];
+    assign w_jumps[l] = read_jumps[2'(take_q[1:0] + 2'(l))];
+    assign d_jumps[l] = jumps_i && (jump_at == d_end[l]);
+    assign wide[l] = from_step ? d_wide[l] : w[l].wide;
+    assign jumps[l] = from_step ? d_jumps[l] : w_jumps[l];
+    slop_rvc u_rvc (.in_i(low[l]), .out_o(expanded), .illegal_o(illegal));
+    assign instr_o[l] = '{pc: {pc[l], 1'b0}, instr: wide[l] ? {high[l], low[l]} : illegal ? 32'd0 : expanded,
+                          rvc: !wide[l], parcel: low[l], pred: jumps[l] && jump.taken, ptgt: {address(jump.to), 1'b0}};
   end
-  assign wide1 = long_p[0];
-  assign end1 = wide1 ? p[1] : p[0];
-  assign bad1 = p[0].fault || (wide1 && p[1].fault);
-  assign jumps1 = end1.jumps && !bad1;
-  assign begin2 = (wide1 && !bad1) ? p[2] : p[1];   // of a fault: its parcel
-  assign wide2 = wide1 ? long_p[2] : long_p[1];
-  assign end2 = wide1 ? (long_p[2] ? p[3] : p[2]) : (long_p[1] ? p[2] : p[1]);
-  assign bad2 = begin2.fault || end2.fault;
-  assign jumps2 = end2.jumps;
-  assign idle_o = !there[0] || (wide1 && !there[1]);
-  assign give1 = room_i && !idle_o && !clear_i;
-  // At most one with a number in a cycle, and one RAM port for its guess.
-  assign give2 = give1 && !bad1 && !bad2 && !(jumps1 && jumps2) &&
-                     (wide1 ? (wide2 ? there[3] : there[2]) : (wide2 ? there[2] : there[1]));
-  assign give_o = {give2, give1};
-  assign taken_away = !give1 ? 3'd0 : 3'd1 + 3'(wide1) + (give2 ? 3'd1 + 3'(wide2) : 3'd0);
-  assign jump = direct ? '{taken: taken_i, to: to_i, no: no_i} : jump_ram[jumps1 ? end1.step : end2.step];
-  assign pc[0] = {direct ? pc_i : pc_ram[p[0].step], p[0].offset};
-  assign pc[1] = {direct ? pc_i : pc_ram[begin2.step], begin2.offset};
+  assign low[0] = !from_step ? w[0].low : half_i ? low_i : p[0];
+  assign high[0] = !from_step ? w[0].high : half_i ? p[0] : p[1];
+  assign low[1] = !from_step ? w[1].low : second ? p[2] : p[1];
+  assign high[1] = !from_step ? w[1].high : second ? p[3] : p[2];
+  assign pc[0] = !from_step ? {pc_ram[w[0].step], w[0].offset} : half_i ? low_pc_i : pc_i;
+  assign pc[1] = !from_step ? {pc_ram[w[1].step], w[1].offset} : {pc_i[63:3], start + {second, !second}};
+  assign jump = from_step ? to_i : jump_ram[jump_take_q];
   assign branch_o = jump.no;
-  assign instr_o[0] = '{pc: {pc[0], 1'b0}, instr: whole[0], rvc: !wide1,
-                        parcel: p[0].bits, pred: jumps1 && jump.taken, ptgt: {jump.to, 1'b0}};
-  assign instr_o[1] = '{pc: {pc[1], 1'b0}, instr: wide1 ? whole[2] : whole[1],
-                        rvc: !wide2, parcel: begin2.bits, pred: jumps2 && jump.taken, ptgt: {jump.to, 1'b0}};
-  assign fault_o = bad1;
-  assign fault_page_o = p[0].fault ? p[0].bits[0] : p[1].bits[0];
-  assign fault_addr_o = p[0].fault ? instr_o[0].pc : instr_o[1].pc;
+  // At most one branch or jump in a cycle, and a fault alone.
+  assign one = empty ? direct && d_whole[0] : 1'b1;
+  assign two = empty ? direct && d_whole[1]
+                     : (at_t'(up(8'(take_q), 1'b1)) != end_at) && !(w_jumps[0] && w_jumps[1]) &&
+                       !w[0].fault && !w[1].fault;
+  assign gives = room_i && !clear_i && !take_back_o;
+  assign give_o = {gives && two, gives && one};
+  assign take_back_o = bad_i && gave_q;
+  assign fault_o = !from_step && w[0].fault;
+  assign fault_page_o = fault_page_q;
+  assign fault_addr_o = {fault_pc_q, 1'b0};
+  assign used_o = put_q - take_q;
+  assign idle_o = put_q == take_q;
 
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      put_q <= '0;
-      take_q <= '0;
-      step_q <= '0;
-      take_back_o <= 1'b0;
+      {put_q, take_q, before_q, step_q, step_before_q, jump_put_q, jump_before_q, jump_take_q} <= '0;
+      gave_q <= 1'b0;
     end else if (clear_i) begin
-      put_q <= '0;
-      take_q <= '0;
-      take_back_o <= 1'b0;
+      {put_q, take_q, before_q, jump_put_q, jump_before_q, jump_take_q} <= '0;
+      gave_q <= 1'b0;
     end else begin
-      if (put_i) begin
-        put_q <= put_q + (AW + 1)'(count);
-        step_q <= step_q + 1'b1;
+      if (bad_i) begin
+        put_q <= !late_i ? before_q : late_ends_i ? add(before_q, count(ends_q, late_jump_i))
+                                                  : add(before_q, count(ends_q, 2'd3));
+        step_q <= (AW + 1)'(up(8'(step_before_q), late_i));
+        jump_put_q <= AW'(up(8'(jump_before_q), late_i));
+      end else begin
+        before_q <= put_q;
+        step_before_q <= step_q;
+        jump_before_q <= jump_put_q;
+        if (here_i) begin
+          put_q <= add(put_q, count(ends, last_i));
+          step_q <= (AW + 1)'(up(8'(step_q), 1'b1));
+          jump_put_q <= AW'(up(8'(jump_put_q), jumps_i && !fault_i));
+        end
       end
-      if (put_i || !direct) take_q <= take_q + (AW + 1)'(taken_away);
-      take_back_o <= direct && give1 && !put_i;
+      gave_q <= gives && empty && one;
+      if (take_back_o) begin
+        take_q <= before_q;
+        jump_take_q <= jump_before_q;
+      end else begin
+        if (gives && one) take_q <= two ? {AW'(up(8'(take_q[AW:1]), 1'b1)), take_q[0]} : at_t'(up(8'(take_q), 1'b1));
+        if (gives && one) jump_take_q <= AW'(up(8'(jump_take_q), jumps[0] || (two && jumps[1])));
+      end
     end
+`ifndef SYNTHESIS
+  always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
+    if (here_i && (32'(used_o) + 4 > PLACES)) $error("slop_ooo_fetch_queue: a step without room");
+    if (here_i && bad_i) $error("slop_ooo_fetch_queue: a step while another one is taken back");
+    if (!bad_i && (32'(used_o) > PLACES)) $error("slop_ooo_fetch_queue: more taken than put");
+    for (int b = 0; b < 4; b++)
+      if (take_row_q[b] != row(take_q, 2'(b))) $error("slop_ooo_fetch_queue: RAM %0d reads the wrong row", b);
+    if (give_o[1] && (jumps == 2'b11)) $error("slop_ooo_fetch_queue: two branches or jumps");
+    if ((give_o != 2'b00) && fault_o && (give_o != 2'b01)) $error("slop_ooo_fetch_queue: a fault is not alone");
+  end
+`endif
 endmodule
 
 module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_pkg::*; #(
     parameter int unsigned NEAR    = 256,   // steps that the table of F1 knows,
     parameter int unsigned FAR     = 4096,  // and its second level in block RAM. 0: there is none
-    parameter int unsigned TAG     = 14,    // bits of an address that the tables compare
+    parameter int unsigned TAG     = 13,    // bits of an address that the tables compare
     parameter int unsigned PAGES   = 16,
-    parameter int unsigned PARCELS = 32     // places in the queue: at least 16 instructions
+    parameter int unsigned PLACES  = 32     // for instructions in the queue. Every step on its way has four
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -425,17 +566,25 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   typedef struct packed {
     logic [63:1] pc;
     meets_t      meets;                     // what F1 thought
-    logic        word;                      // it ends with the word
+    logic        word;                      // it is over at the end of a word
+    logic [1:0]  last;                      // its last parcel
     logic        taken;                     // it goes on
-    logic [63:1] to;                        // here
+    target_t     to;                        // here
     logic        fault, fault_page;         // instead of all that: pc could not be fetched
+    branch_t     no;                        // of its branch or jump, if F1 knew it
   } step_t;
   typedef struct packed {                   // the tables
     meets_t      meets;
-    logic [38:1] to;                        // bit 38 is the sign (Sv39)
+    target_t     to;
   } entry_t;
-  function automatic logic [63:1] address(input logic [38:1] to);
-    return {{25{to[38]}}, to};
+  // A row of the first table is for one parcel at which steps start. Its number
+  // has that in its two upper bits, too, and they have a register beside pc_q.
+  localparam int unsigned NW = $clog2(NEAR/4);
+  function automatic logic [1:0] hash(input logic [63:1] pc);
+    return pc[4+NW-:2] ^ pc[2:1];
+  endfunction
+  function automatic logic [64:0] hashed(input logic [63:1] pc);
+    return {hash(pc), pc};
   endfunction
 
   // ------------------------------------------------------------
@@ -448,87 +597,114 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        late;                        // D1 found a branch or jump that F1 did not know, in time:
   logic        late_moves;                  // it is guessed now, and here it goes on somewhere else
   logic        known_far;                   // F2: the step was not what F1 thought
-  logic        go;                          // the step at pc_q is made
+  logic        late_go;                     // it is guessed in this cycle
+  logic        go;                          // F1 makes the step at pc_q
   assign steer = flush_i.valid && flush_i.steer;
-  assign wrong_guess = resolve_i.valid && resolve_i.redirect && !flush_i.valid;
-  assign clear = steer || wrong_guess;
+  assign wrong_guess = resolve_i.redirect && !flush_i.valid;       // (redirect only comes with valid)
+  assign clear = flush_i.valid ? flush_i.steer : resolve_i.redirect;
 
   // ------------------------------------------------------------
   // F1: the path
   // ------------------------------------------------------------
-  logic        boot_q;                      // pc_q comes from a strap in the first cycle: no flip-flop with a loaded reset
-  logic        leave_mark_q;                // behind a steer: a mark for the predictors, for the first steps to come back to
+  logic        boot_q;                      // the first cycle: pc_q comes from a strap, so its reset is no constant
+  logic        leave_mark_q;                // behind a steer: a mark for the predictors, to come back to
   logic        stop_q;                      // behind a fault
-  logic [63:1] pc_q, pc_d;
+  logic [63:1] pc_q;
+  logic [1:0]  hash_q;                      // hash(pc_q)
   logic        redo_q;                      // this step was made before. Now it is known
   logic        redo_word_q;
   meets_t      redo_meets_q;
-  logic [63:1] redo_to_q;
+  target_t     redo_to_q;
   number_t     next_q, oldest_q;            // numbers
   logic [3:0]  mark_q;                      // the next mark without a number
   logic [18:1] went_q;                      // where the code went on after the last branch or jump
   // Pages
-  logic        page_ok, page_split, page_fault, page_fault_page;
-  logic [43:0] page;
-  // The step. In a cycle with bad_q it is that of D1 (d1), else that at pc_q.
-  logic        bad_q;
-  step_t       d1;
-  meets_t      really_q;                    // what D1 found
+  logic        page_ok, page_split, page_fault, page_fault_page, look_ok;
+  logic [43:0] page, look_page;
+  // What D1 found in the last cycle
+  logic        bad_q;                       // F1 was wrong
+  meets_t      really_q;                    // that is what the step meets,
   logic        really_word_q;
-  logic [63:1] d1_to;
+  logic [63:1] really_pc_q;
+  logic [63:1] really_to;                   // and where that leads, if it is a branch or JAL
+  // Where a branch or jump leads
+  typedef struct packed {
+    logic taken;
+    logic ends;                             // the step ends behind it
+    logic waits;                            // it cannot be guessed yet
+  } guess_t;
+  logic [1:0]  guesses;                     // for a branch at pc_q, at really_pc_q
+  logic        jump_known, jump_busy, no_number;
+  target_t     return_to, jump_to;
+  function automatic guess_t guess(input meets_t m, input logic branch_taken, input logic known, input logic busy,
+                                   input logic none);
+    guess.taken = (m.kind == BRANCH) ? branch_taken :
+                  ((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) ? known : m.kind != NOTHING;
+    guess.ends = (m.kind == BRANCH) ? branch_taken || m.more : m.kind != NOTHING;
+    guess.waits = (has_number(m.kind) && none) || (((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) && busy);
+  endfunction
+  // The step at pc_q
   entry_t      near;
-  logic        near_hit;
-  meets_t      meets;
-  logic [63:1] at;
-  logic        word, is_branch, is_direct, is_return, is_indirect, met, numbered, taken, waits, rest;
-  logic [63:1] to, behind, next_block;
-  logic [1:0]  guesses;                     // for a branch at pc_q, at d1.pc
-  logic        guess, jump_known, jump_busy;
-  logic [38:1] return_to, jump_to;
+  logic        near_hit, stored;            // stored: near or the registers for a step made again know it
+  meets_t      info, meets;                 // what is known; and does it count?
+  logic        fits, known, word, taken, ends;
+  logic        can_go, meets_one;           // the step can be made; it is, and has a branch or jump
+  guess_t      f1_guess, late_guess;
+  logic [63:3] at, after;                   // the doubleword of the step, and the next one
+  logic [1:0]  last;
+  logic [63:1] behind, next, late_to;
+  target_t     to;
+  assign no_number = next_q == {!oldest_q[BRANCH_W], oldest_q[BRANCH_W-1:0]};
   always_comb begin
-    at = bad_q ? d1.pc : pc_q;
-    word = bad_q ? really_word_q : redo_q ? redo_word_q : page_split;
-    meets = bad_q ? really_q : redo_q ? redo_meets_q : near_hit ? near.meets : '0;
-    // Behind the word that this step ends with, or pc_q lies there: no matter
-    if ((page_fault && !bad_q) || (word && meets.last[1] && !at[2])) meets = '0;
-    is_branch = meets.kind == BRANCH;
-    is_direct = (meets.kind == JUMP) || (meets.kind == CALL);
-    is_return = meets.kind == RETURN;
-    is_indirect = (meets.kind == INDIRECT) || (meets.kind == INDIRECT_CALL);
-    met = meets.kind != NOTHING;
-    numbered = has_number(meets.kind);
-    guess = guesses[bad_q];
-    taken = is_direct || is_return || (is_branch && guess) || (is_indirect && jump_known);
-    waits = (numbered && (next_q == {!oldest_q[BRANCH_W], oldest_q[BRANCH_W-1:0]})) ||
-            (is_indirect && jump_busy);
-    to = is_return ? address(return_to) : is_indirect ? address(jump_to) :
-         bad_q ? d1_to : redo_q ? redo_to_q : address(near.to);
-    next_block = {at[63:3] + 61'd1, 2'b00};
-    behind = (meets.last == 2'd3) ? next_block : {at[63:3], meets.last + 2'd1};
-    rest = meets.more || is_indirect;       // it ends behind the branch or jump
-    pc_d = taken ? to : rest ? behind : (word && !at[2]) ? {at[63:3], 2'b10} : next_block;
+    word = redo_q ? redo_word_q : page_split;
+    info = redo_q ? redo_meets_q : near.meets;
+    // Behind the word that this step ends with: no matter
+    fits = !page_fault && !(word && info.last[1] && !pc_q[2]);
+    known = stored && fits;
+    f1_guess = guess(info, guesses[0], jump_known, jump_busy, 1'b0);
+    late_guess = guess(really_q, guesses[1], jump_known, jump_busy, no_number);
+    at = bad_q ? really_pc_q[63:3] : pc_q[63:3];
+    after = at + 61'd1;
+    last = bad_q ? really_q.last : info.last;
+    behind = {(last == 2'd3) ? after : at, 2'(last + 2'd1)};
+    next = (word && !pc_q[2]) ? {at, 2'b10} : {after, 2'b00};
+    to = (info.kind == RETURN) ? return_to : info.kind[2] ? jump_to : redo_q ? redo_to_q : near.to;
+    late_to = !late_guess.taken ? behind : (really_q.kind == RETURN) ? address(return_to) :
+              really_q.kind[2] ? address(jump_to) : really_to;
+    meets = known ? info : '0;
+    taken = known && f1_guess.taken;
+    ends = known && f1_guess.ends;                // behind the branch or jump
+    // What F1 knows needs nothing from the second level.
+    meets_one = stored && can_go && !known_far && fits && ((info.kind != NOTHING) && !f1_guess.waits);
   end
 
   // Steps on their way: put_q is the place of the next one, take_q that of the one in D1.
   step_no_t    put_q, take_q;
   logic        room, runs, hold;
   logic        commit_waits_q;              // the last wrong guess has not committed
-  // The last branch or jump that D1 has let pass: what F1 goes back to
+  // The last branch or jump before that step: what F1 goes back to
   number_t     sure_no_q;                   // the next number,
   logic [3:0]  sure_mark_q;                 // the next mark without one,
   logic [4:0]  sure_at_q;                   // its mark,
   logic        sure_taken_q;                // its guess,
   logic [18:1] sure_went_q;                 // where the code went on
-  logic        late_q, bad_target_q;        // bad_q: F1 knew nothing of a jump there; F1 went on at the wrong address
-  logic [63:1] checked_to_q;                // this is the right one
-  assign late = bad_q && late_q && (next_q == sure_no_q) && (mark_q == sure_mark_q);
-  assign undo = bad_q && !late && !commit_waits_q && !clear;
-  assign late_moves = late && go && (taken || rest);
-  assign runs = !boot_q && !leave_mark_q && !stop_q && !clear && !bad_q && !known_far && room;
-  assign go = (late ? !clear : runs && !hold && (page_ok || page_fault)) && !waits;
+  // bad_q: F1 knew nothing of a jump there, and has met none since; F1 went on at the wrong address
+  logic        late_q, bad_target_q;
+  assign late = bad_q && late_q;
+  // (Until the last wrong guess commits, flush_i has nothing else to say.)
+  assign undo = bad_q && !late_q && !commit_waits_q && !flush_i.valid && !resolve_i.redirect;
+  assign late_go = late && !clear && !late_guess.waits;
+  assign late_moves = late_go && late_guess.ends;
+  // (Without a number left, F1 does not look whether this step needs one.)
+  assign runs = !boot_q && !leave_mark_q && !stop_q && !clear && !bad_q && room && !no_number;
+  assign can_go = runs && (page_ok || page_fault);
+  assign go = can_go && !known_far && !hold && !(known && f1_guess.waits);
 
   logic        f2_new_q;                    // the last step: the table of F1 did not know it
   logic [63:1] f2_pc_q;
+  number_t     resolved;                    // the number behind the wrong guess
+  assign resolved = {oldest_q[BRANCH_W] ^ (resolve_i.branch < oldest_q[BRANCH_W-1:0]), resolve_i.branch} +
+                    number_t'(1);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       boot_q <= 1'b1;
@@ -543,48 +719,47 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     end else begin
       boot_q <= 1'b0;
       leave_mark_q <= steer;
-      oldest_q <= oldest_q + number_t'(commit_i);
-      f2_new_q <= go && !bad_q && !page_fault && !redo_q && !near_hit;
+      oldest_q <= number_t'(up(8'(oldest_q), commit_i));
+      f2_new_q <= go && !page_fault && !stored;
       if (wrong_guess) commit_waits_q <= 1'b1;
       else if (flush_i.valid) commit_waits_q <= 1'b0;
       if (steer) next_q <= oldest_q;
-      else if (wrong_guess)
-        next_q <= {oldest_q[BRANCH_W] ^ (resolve_i.branch < oldest_q[BRANCH_W-1:0]), resolve_i.branch} + number_t'(1);
+      else if (wrong_guess) next_q <= resolved;
       else if (undo) next_q <= sure_no_q;
-      else if (go) next_q <= next_q + number_t'(numbered);
+      else next_q <= number_t'(up(8'(next_q), (late_go && has_number(really_q.kind)) ||
+                                              (meets_one && has_number(info.kind))));
       if (undo) mark_q <= sure_mark_q;
-      else if ((leave_mark_q && !clear) || (go && met && !numbered)) mark_q <= mark_q + 4'd1;
+      else mark_q <= 4'(up(8'(mark_q), (leave_mark_q && !clear) || (late_go && !has_number(really_q.kind)) ||
+                                       (meets_one && !has_number(info.kind))));
       if (clear || undo || late_moves || known_far) stop_q <= 1'b0;
-      else if (go && !bad_q) stop_q <= page_fault;
+      else if (go) stop_q <= page_fault;
       if (clear) redo_q <= 1'b0;
       else if (undo) redo_q <= !bad_target_q;
-      else if (late_moves || known_far || (go && !bad_q)) redo_q <= 1'b0;
+      else if (late_moves || known_far || go) redo_q <= 1'b0;
     end
   always_ff @(posedge clk_i) begin
-    if (boot_q) pc_q <= boot_pc_i[63:1];
-    else if (steer) pc_q <= flush_i.pc[63:1];
-    else if (wrong_guess) pc_q <= resolve_i.pc[63:1];
-    else if (undo) pc_q <= bad_target_q ? checked_to_q : d1.pc;
-    else if (late_moves) pc_q <= pc_d;
-    else if (known_far) pc_q <= f2_pc_q;
-    else if (go && !bad_q) pc_q <= pc_d;
+    if (boot_q) {hash_q, pc_q} <= hashed(boot_pc_i[63:1]);
+    else if (steer) {hash_q, pc_q} <= hashed(flush_i.pc[63:1]);
+    else if (wrong_guess) {hash_q, pc_q} <= hashed(resolve_i.pc[63:1]);
+    else if (undo) {hash_q, pc_q} <= hashed(bad_target_q ? really_to : really_pc_q);
+    else if (late_moves) {hash_q, pc_q} <= hashed(late_to);
+    else if (known_far) {hash_q, pc_q} <= hashed(f2_pc_q);
+    else if (go) {hash_q, pc_q} <= !ends ? hashed(next) : f1_guess.taken ? hashed(address(to)) : hashed(behind);
     if (undo) begin
       redo_meets_q <= really_q;
       redo_word_q <= really_word_q;
-      redo_to_q <= d1_to;
+      redo_to_q <= really_to[38:1];
     end
     if (go) f2_pc_q <= pc_q;
   end
 
-  // After a wrong guess the I$ is asked at once, one cycle before F1 makes the step.
-  logic [63:1] look_pc;
-  assign look_pc = wrong_guess ? resolve_i.pc[63:1] : pc_q;
   slop_ooo_fetch_pages #(.PAGES(PAGES)) u_pages (
-      .clk_i, .rst_ni, .pc_i(look_pc), .wants_i(!boot_q && !stop_q && !clear),
-      .moves_i(clear || undo || late_moves || known_far || (go && !bad_q) || boot_q),
+      .clk_i, .rst_ni, .pc_i(pc_q), .wants_i(!boot_q && !stop_q),
+      .moves_i(clear || undo || late_moves || known_far || go || boot_q),
       .empty_i(steer && !flush_i.to_head), .next_i(flush_i.pc[63:1]), .ok_o(page_ok), .page_o(page),
-      .split_o(page_split), .fault_o(page_fault), .fault_page_o(page_fault_page), .va_o, .pa_ok_i, .pa_i, .fault_i,
-      .fault_page_i, .allow_i, .ask_page_o(page_o), .page_allow_i);
+      .split_o(page_split), .fault_o(page_fault), .fault_page_o(page_fault_page),
+      .look_i(resolve_i.pc[63:1]), .look_ok_o(look_ok), .look_page_o(look_page), .va_o, .pa_ok_i, .pa_i,
+      .fault_i, .fault_page_i, .allow_i, .ask_page_o(page_o), .page_allow_i);
 
   // ------------------------------------------------------------
   // The tables: what a step meets, by its address
@@ -597,7 +772,6 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // row of the second level into the first one. It reads the row of a step that
   // comes behind a jump, and then those of the code behind it (they start with
   // parcel 0), before F1 gets there.
-  localparam int unsigned NW = $clog2(NEAR/4);
   localparam int unsigned FW = (FAR != 0) ? $clog2(FAR/4) : NW;
   localparam int unsigned LW = FW + TAG;    // address bits of a line that count
   typedef struct packed {
@@ -617,16 +791,12 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        learn_q;
   logic [63:1] learn_pc_q;
   entry_t      learn_entry_q;
-  meets_t      checked_meets_q;
-  logic [63:1] checked_pc_q;
-  logic        checked_word_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) learn_q <= 1'b0;
-    else learn_q <= (undo || (late && go)) && (bad_target_q ? !checked_word_q : !really_word_q);
+    else learn_q <= (undo || late_go) && !really_word_q;
   always_ff @(posedge clk_i) begin
-    learn_pc_q <= bad_target_q ? checked_pc_q : d1.pc;
-    learn_entry_q <= bad_target_q ? '{meets: checked_meets_q, to: checked_to_q[38:1]}
-                                  : '{meets: really_q, to: d1_to[38:1]};
+    learn_pc_q <= really_pc_q;
+    learn_entry_q <= '{meets: really_q, to: really_to[38:1]};
   end
   // The row that has come from the second level
   logic         fill_q, fill_own_q;         // there is one; for the last step of F1
@@ -647,11 +817,12 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
         ram[near_at(put)] <= learns ? learn_entry_q : fill[b];
         tag_ram[near_at(put)] <= near_tag(put);
       end
-    assign near_read[b] = ram[near_at(row_of(pc_q))];
-    assign near_read_tag[b] = tag_ram[near_at(row_of(pc_q))];
+    assign near_read[b] = ram[{hash_q, pc_q[5+:NW-2]}];
+    assign near_read_tag[b] = tag_ram[{hash_q, pc_q[5+:NW-2]}];
   end
   assign near = near_read[pc_q[4:3]];
   assign near_hit = near_read_tag[pc_q[4:3]] == near_tag(row_of(pc_q));
+  assign stored = redo_q || near_hit;
 
   if (FAR != 0) begin : g_far
     typedef struct packed {
@@ -680,7 +851,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       end else begin
         if (clear || undo || late_moves || boot_q) fresh_q <= 1'b1;
         else if (known_far) fresh_q <= 1'b0;
-        else if (go && !bad_q) fresh_q <= taken || rest;
+        else if (go) fresh_q <= ends;
         fill_q <= fresh_q || reads_ahead;
         fill_own_q <= fresh_q;
       end
@@ -703,7 +874,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     end
     // F1 has made a step, or is about to make one, without the entry that comes now.
     assign known_far = f2_new_q && fill_own_q && fill_hit[f2_pc_q[4:3]] && !clear;
-    assign hold = fill_q && !fresh_q && !redo_q && !near_hit && fill_hit[pc_q[4:3]] &&
+    assign hold = fill_q && !fresh_q && !stored && fill_hit[pc_q[4:3]] &&
                   (fill_row_q.line[1:0] == pc_q[6:5]) && (fill_row_q.start == pc_q[2:1]);
   end else begin : g_no_far
     assign {fill_q, fill_own_q, fill_row_q, fill, fill_hit, known_far, hold} = '0;
@@ -715,36 +886,56 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // Steps that meet nothing change nothing in them.
   logic [4:0]  mark;                        // for this step
   logic        leaves_mark;                 // behind a steer
+  // What the predictors hear of the branch or jump of this cycle
+  typedef struct packed {
+    logic any, branch, call, ret, indirect;
+    logic taken;
+  } sort_t;
+  function automatic sort_t sort(input kind_e kind, input logic is_taken);
+    sort.any = 1'b1;
+    sort.branch = kind == BRANCH;
+    sort.call = (kind == CALL) || (kind == INDIRECT_CALL);
+    sort.ret = kind == RETURN;
+    // For slop_jpred a direct call is one, too: only then does its mark know of the call.
+    sort.indirect = (kind == INDIRECT) || (kind == INDIRECT_CALL) || (kind == CALL);
+    sort.taken = is_taken;
+  endfunction
+  sort_t       gives;
   logic        redirect, back_taken;
   logic [4:0]  back_no;
   assign leaves_mark = leave_mark_q && !clear;
-  assign mark = (numbered && !leave_mark_q) ? 5'(next_q[BRANCH_W-1:0]) : {1'b1, mark_q};
+  assign gives = (late_go ? sort(really_q.kind, late_guess.taken) : '0) |
+                 (meets_one ? sort(info.kind, f1_guess.taken) : '0);
+  assign mark = (has_number(bad_q ? really_q.kind : info.kind) && !leave_mark_q) ? 5'(next_q[BRANCH_W-1:0])
+                                                                                 : {1'b1, mark_q};
   assign redirect = clear || undo;
-  assign back_no = wrong_guess ? 5'(resolve_i.branch) : sure_at_q;
-  assign back_taken = wrong_guess ? resolve_i.taken : sure_taken_q;
+  // (A trap needs neither of them.)
+  assign back_no = resolve_i.redirect ? 5'(resolve_i.branch) : sure_at_q;
+  assign back_taken = resolve_i.redirect ? resolve_i.taken : sure_taken_q;
   always_ff @(posedge clk_i)
     if (steer) went_q <= flush_i.pc[18:1];
     else if (wrong_guess) went_q <= resolve_i.pc[18:1];
-    else if (undo) went_q <= bad_target_q ? checked_to_q[18:1] : sure_went_q;
-    else if (go && met) went_q <= taken ? to[18:1] : behind[18:1];
+    else if (undo) went_q <= bad_target_q ? really_to[18:1] : sure_went_q;
+    else if (late_go) went_q <= late_to[18:1];
+    else if (meets_one) went_q <= f1_guess.taken ? to[18:1] : behind[18:1];
   slop_bpred #(.IW(BPRED_IW), .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES), .PLACES(32)) u_bpred (
-      .clk_i, .rst_ni, .pc_i(went_q[15:1]), .pc2_i({d1.pc[6:1], pc_q[6:1]}), .br_i(1'b0),
+      .clk_i, .rst_ni, .pc_i(went_q[15:1]), .pc2_i({really_pc_q[6:1], pc_q[6:1]}), .br_i(1'b0),
       /* verilator lint_off PINCONNECTEMPTY */
       .taken_o(),
       /* verilator lint_on PINCONNECTEMPTY */
-      .taken2_o(guesses), .give_i(1'b0), .give2_i(go && is_branch), .give2_taken_i(guess),
+      .taken2_o(guesses), .give_i(1'b0), .give2_i(gives.branch),
+      .give2_taken_i(bad_q ? late_guess.taken : f1_guess.taken),
       .redirect_i(redirect), .trap_i(steer), .taken_i(back_taken), .done_i(1'b0), .wrong_i(1'b0),
-      .mem_go_i(1'b1), .mem_pc_i('0), .jalr_i(leaves_mark || (go && met && !is_branch)), .no_i(mark),
-      .no_pc_i(at[6:1]), .wrong_no_i(back_no), .commit_i, .commit_wrong_i(flush_i.valid && !flush_i.steer),
-      .oldest_i(5'(oldest_q[BRANCH_W-1:0])));
+      .mem_go_i(1'b1), .mem_pc_i('0), .jalr_i(leaves_mark || (gives.any && !gives.branch)), .no_i(mark),
+      .no_pc_i(bad_q ? really_pc_q[6:1] : pc_q[6:1]), .wrong_no_i(back_no), .commit_i,
+      .commit_wrong_i(flush_i.valid && !flush_i.steer), .oldest_i(5'(oldest_q[BRANCH_W-1:0])));
   slop_jpred #(.IW(JPRED_IW), .ANY_ORDER(1'b1), .BRANCHES(32)) u_jpred (
-      .clk_i, .rst_ni, .pc_i(went_q), .jump_i(go && taken),
-      .call_i(go && ((meets.kind == CALL) || (meets.kind == INDIRECT_CALL))), .after_i(behind[38:1]),
-      .ret_i(go && is_return), .ind_i(go && is_indirect), .ret_o(return_to), .known_o(jump_known),
-      .to_o(jump_to), .busy_o(jump_busy), .ex_jump_i(back_taken),
-      .ex_to_i(wrong_guess ? resolve_i.pc[38:1] : checked_to_q[38:1]),
+      .clk_i, .rst_ni, .pc_i(went_q), .jump_i(gives.taken),
+      .call_i(gives.call), .after_i(behind[38:1]), .ret_i(gives.ret), .ind_i(gives.indirect), .ret_o(return_to),
+      .known_o(jump_known), .to_o(jump_to), .busy_o(jump_busy), .ex_jump_i(back_taken),
+      .ex_to_i(resolve_i.pc[38:1]),         // only a wrong guess learns something
       .done_i(1'b0), .ex_call_i(1'b0), .ex_ret_i(1'b0), .ex_ind_i(1'b0), .ex_guessed_i(1'b0),
-      .ex_wrong_i(1'b0), .mem_go_i(1'b1), .give_i(leaves_mark || (go && met)), .no_i(mark), .wrong_no_i(back_no),
+      .ex_wrong_i(1'b0), .mem_go_i(1'b1), .give_i(leaves_mark || gives.any), .no_i(mark), .wrong_no_i(back_no),
       .none_i(next_q == oldest_q), .oldest_i(5'(oldest_q[BRANCH_W-1:0])), .commit_i,
       .commit_wrong_i(flush_i.valid && !flush_i.steer), .calls_i, .redirect_i(redirect), .trap_i(steer));
 
@@ -753,137 +944,165 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // ------------------------------------------------------------
   // F1 does not wait for the I$. What it does not take at once waits in pa_ram.
   // Of these steps the bytes are wanted, have been asked for, and have come. If F1
-  // makes a step again, the first one is ahead of put_q: once is enough.
+  // makes a step again, the first one is ahead of put_q: once is enough. After a
+  // wrong guess the I$ is asked at once, one cycle before F1 makes the step.
   step_no_t    want_q, ask_q, got_q;
   logic        waiting, asks, sent;
+  logic        full;                        // no place for another step
   logic        out_q, out_old_q;            // an answer is to come; nobody wants it any more
-  logic [55:2] pa;
-  step_no_t    kept;                        // behind a redirect in here
+  logic [55:2] pa, pa_new;
+  step_no_t    d1_at_q, kept;               // bad_q: the place of the step; the first one without bytes
+  logic        d1_there;
   (* ram_style = "distributed" *) logic [55:2] pa_ram [STEPS];
   (* ram_style = "distributed" *) logic [64:0] bytes_ram [STEPS];   // {wide, data}
   (* ram_style = "distributed" *) step_t       step_ram [STEPS];
+  assign full = step_no_t'(put_q - take_q) == step_no_t'(STEPS);
   assign waiting = (ask_q != want_q) && !clear;
-  assign asks = wrong_guess ? page_ok && !page_split : runs && page_ok && (want_q == put_q);
-  assign pa = waiting ? pa_ram[ask_q[SW-1:0]] : {page, look_pc[11:2]};
+  assign asks = wrong_guess ? look_ok : runs && !known_far && page_ok && (want_q == put_q);
+  assign pa_new = wrong_guess ? {look_page, resolve_i.pc[11:2]} : {page, pc_q[11:2]};
+  assign pa = waiting ? pa_ram[ask_q[SW-1:0]] : pa_new;
   assign ireq_valid_o = (waiting || asks) && !block_i && !(bad_q && !clear) && !steer;
   assign ireq_addr_o = {8'd0, pa, 2'b00};
   assign sent = ireq_valid_o && ireq_ready_i;
   always_ff @(posedge clk_i) begin
-    if (asks) pa_ram[clear ? '0 : want_q[SW-1:0]] <= {page, look_pc[11:2]};
+    if (asks) pa_ram[clear ? '0 : want_q[SW-1:0]] <= pa_new;
     if (irsp_valid_i) bytes_ram[got_q[SW-1:0]] <= {irsp_wide_i, irsp_rdata_i};
-    if (go && !bad_q)
+    if (!bad_q && !full)                    // a step, if F1 makes one
       step_ram[put_q[SW-1:0]] <= '{pc: pc_q, meets: meets, word: word, taken: taken, to: to, fault: page_fault,
-                                   fault_page: page_fault_page};
+                                   last: page_fault ? pc_q[2:1] : ends ? info.last : {!word || pc_q[2], 1'b1},
+                                   fault_page: page_fault_page, no: next_q[BRANCH_W-1:0]};
   end
-  logic d1_leaves;
-  assign kept = take_q + step_no_t'(!bad_target_q);
+  assign kept = step_no_t'(up(8'(d1_at_q), !bad_target_q));
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      {put_q, take_q, want_q, ask_q, got_q} <= '0;
+      {put_q, take_q, want_q, ask_q, got_q, d1_at_q} <= '0;
       out_q <= 1'b0;
       out_old_q <= 1'b0;
     end else begin
       out_q <= sent || (out_q && !irsp_valid_i);
       if (sent) out_old_q <= 1'b0;
       else if ((clear || undo || late_moves) && !irsp_valid_i) out_old_q <= out_q;
-      take_q <= take_q + step_no_t'(d1_leaves);
+      if (!bad_q) d1_at_q <= take_q;
+      take_q <= undo ? d1_at_q : step_no_t'(up(8'(take_q), d1_there));
       if (clear) begin
         {put_q, take_q, got_q} <= '0;
         want_q <= step_no_t'(asks);
         ask_q <= step_no_t'(sent);
       end else if (undo || late_moves) begin
         // The bytes of a step that is made again stay: uncached memory is read once.
-        put_q <= take_q + step_no_t'(late);
+        put_q <= step_no_t'(up(8'(d1_at_q), late));
         {want_q, ask_q, got_q} <= {3{kept}};
       end else begin
         if (known_far) put_q <= put_q - step_no_t'(1);
-        else if (go && !bad_q) put_q <= put_q + step_no_t'(1);
-        want_q <= want_q + step_no_t'(asks);
-        ask_q <= ask_q + step_no_t'(sent);
-        got_q <= got_q + step_no_t'(irsp_valid_i && !out_old_q);
+        else if (go) put_q <= step_no_t'(up(8'(put_q), 1'b1));
+        want_q <= step_no_t'(up(8'(want_q), asks));
+        ask_q <= step_no_t'(up(8'(ask_q), sent));
+        got_q <= step_no_t'(up(8'(got_q), irsp_valid_i && !out_old_q));
       end
     end
 
   // ------------------------------------------------------------
   // D1: was F1 right?
   // ------------------------------------------------------------
+  // The answer is late in the cycle, so it only goes into bad_q. All else goes on
+  // as if F1 was right, and the next cycle puts it back if not.
+  //
   // If F1 knew nothing of a branch or jump here, and has met none since, the
   // predictors have not moved on. Then it is not too late: it is guessed now, and if
   // it is not taken, nothing is lost.
-  logic [3:0][15:0] parcel;
-  logic             wide_answer, d1_may, d1_there, d1_word, d1_right, wrong_target;
-  logic             checked_direct_q;       // the last step had a direct jump, or a branch guessed taken,
-  logic [63:1]      checked_said_q;         // and F1 went on here
-  meets_t           really, d1_meets;
-  logic [3:0]       opens;
-  logic [1:0]       d1_last;
-  logic             d1_taken;
-  logic [63:1]      d1_goes;
-  logic             half_q;                 // the last parcel is the first half of an instruction:
-  logic [15:0]      low_q;
-  logic [63:1]      low_pc_q;
-  logic [$clog2(PARCELS):0] used;
-  logic             queue_idle;
+  logic [3:0][15:0] parcel, prior;
+  logic             wide_answer, d1_may, d1_word, d1_right, right, right_target, wrong_target;
+  meets_t           really;
+  logic [3:0]       ends_at, wide_at, opens;
+  logic             checked_q, taken_q;     // there was a step; with a jump, as F1 said
+  logic [2:0]       ahead_q;                // steps with a branch or jump that F1 knew, and D1 has not let pass
+  logic             none_ahead;             // there is none in the next cycle
+  target_t          said_q;                 // F1 went on here behind it
+  logic [31:0]      code_q;                 // the branch or jump of really_q,
+  logic [63:1]      code_pc_q;              // and its address
+  logic             drop_q;                 // F1 has made the step of the last cycle again
+  // What the step before this one ends with. The other place gets that of this one.
+  typedef struct packed {
+    logic [15:0] low;                       // its last parcel: the first half of an instruction, if half_q
+    logic [63:1] pc;
+  } low_t;
+  low_t             low_ram [2];
+  low_t             low;
+  logic             low_at_q, low_was_q;
+  logic [1:0]       half_q;
+  logic             half;
+  logic [$clog2(PLACES):0] used;
+  logic             queue_idle, room_q;
+  logic             leaves, passes;         // the step of really_q has a branch or jump, and was right; or it is now
+  step_t            d1;
   assign d1 = step_ram[take_q[SW-1:0]];
   assign {wide_answer, parcel} = bytes_ram[take_q[SW-1:0]];
   assign d1_word = d1.word || !wide_answer;
-  assign d1_meets = bad_q ? really_q : d1.meets;
-  assign d1_taken = bad_q ? taken : d1.taken;
-  assign d1_goes = bad_q ? to : d1.to;
+  assign low = low_ram[low_at_q];
+  assign half = half_q[low_at_q];
   slop_ooo_fetch_look u_look (
-      .parcel_i(parcel), .pc_i(d1.pc[63:3]), .start_i(d1.pc[2:1]), .word_i(d1_word), .half_i(half_q),
-      .low_i(low_q), .low_pc_i(low_pc_q), .meets_o(really), .opens_o(opens), .jump_i(d1_meets), .to_o(d1_to));
+      .parcel_i(parcel), .start_i(d1.pc[2:1]), .word_i(d1_word), .half_i(half), .low_i(low.low),
+      .said_i(d1.meets), .right_o(right), .meets_o(really), .ends_o(ends_at), .wide_o(wide_at), .prior_o(prior),
+      .opens_o(opens));
+  slop_ooo_fetch_target u_target (
+      .kind_i(really_q.kind), .wide_i(really_q.wide), .code_i(code_q), .pc_i(code_pc_q),
+      .said_i(address(said_q)), .to_o(really_to), .right_o(right_target));
   assign d1_may = (take_q != put_q) && (d1.fault || (got_q != take_q)) && !bad_q;
   assign d1_there = d1_may && !(known_far && (step_no_t'(take_q + step_no_t'(1)) == put_q));
-  assign d1_right = d1.fault || ((d1.meets == really) && (d1.word == d1_word));
-  assign wrong_target = checked_direct_q && (checked_said_q != checked_to_q);
-  assign d1_leaves = bad_q ? late && go : d1_there && d1_right && !wrong_target;
-  // It ends with a branch or jump, or with the word or doubleword.
-  assign d1_last = (d1_taken || d1_meets.more || d1_meets.kind[2]) ? d1_meets.last : {!d1_word || d1.pc[2], 1'b1};
+  assign d1_right = d1.fault || (right && (d1.word || wide_answer));
+  assign wrong_target = checked_q && taken_q && !really_q.kind[2] && !right_target;
+  assign leaves = checked_q && !bad_q && (really_q.kind != NOTHING);
+  assign passes = late_go || leaves;
+  assign none_ahead = !meets_one && ((ahead_q == 3'd0) || ((ahead_q == 3'd1) && leaves));
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       bad_q <= 1'b0;
       bad_target_q <= 1'b0;
-      checked_direct_q <= 1'b0;
-      half_q <= 1'b0;
+      checked_q <= 1'b0;
+      drop_q <= 1'b0;
+      {low_at_q, low_was_q} <= '0;
+      half_q <= '0;
       sure_no_q <= '0;
       sure_mark_q <= '0;
+      ahead_q <= '0;
     end else begin
-      checked_direct_q <= !clear && !bad_q && d1_leaves && d1.taken && !d1.meets.kind[2];
-      if (clear || undo || (late && go)) begin
+      if (clear || undo || late_go) ahead_q <= '0;
+      else if (meets_one && !leaves) ahead_q <= ahead_q + 3'd1;
+      else if (!meets_one && leaves) ahead_q <= ahead_q - 3'd1;
+      if (steer) sure_no_q <= oldest_q;
+      else if (wrong_guess) sure_no_q <= resolved;
+      else sure_no_q <= number_t'(up(8'(sure_no_q), passes && has_number(really_q.kind)));
+      if (clear) sure_mark_q <= mark_q;
+      else sure_mark_q <= 4'(up(8'(sure_mark_q), leave_mark_q || (passes && !has_number(really_q.kind))));
+      checked_q <= d1_there && !clear;
+      drop_q <= d1_may && !d1_there && !clear;
+      if (clear || undo || late_go) begin
         bad_q <= 1'b0;
         bad_target_q <= 1'b0;
       end else if (!bad_q) begin
         bad_q <= wrong_target || (d1_there && !d1_right);
         bad_target_q <= wrong_target;
       end
-      if (clear) half_q <= 1'b0;
-      else if (d1_leaves) half_q <= !d1.fault && opens[d1_last];
-      if (steer) sure_no_q <= oldest_q;
-      else if (wrong_guess)
-        sure_no_q <= {oldest_q[BRANCH_W] ^ (resolve_i.branch < oldest_q[BRANCH_W-1:0]), resolve_i.branch} + number_t'(1);
-      else if (d1_leaves) sure_no_q <= sure_no_q + number_t'(has_number(d1_meets.kind));
-      if (clear) sure_mark_q <= mark_q;
-      else if (leave_mark_q || (d1_leaves && (d1_meets.kind != NOTHING) && !has_number(d1_meets.kind)))
-        sure_mark_q <= sure_mark_q + 4'd1;
+      if (!bad_q) low_was_q <= low_at_q;
+      if (undo) low_at_q <= low_was_q;
+      else if (d1_there) low_at_q <= !low_at_q;
+      if (clear) half_q <= '0;
+      else if (late_moves) half_q[low_at_q] <= 1'b0;
+      else if (d1_there) half_q[!low_at_q] <= !d1.fault && opens[d1.last];
     end
   always_ff @(posedge clk_i) begin
-    if (!bad_q) begin
+    if (!bad_q && !wrong_target) begin
       really_q <= really;
       really_word_q <= d1_word;
-      late_q <= !wrong_target && (d1.meets.kind == NOTHING) && (d1.word == d1_word);
-      if (!wrong_target) begin
-        checked_pc_q <= d1.pc;
-        checked_meets_q <= d1.meets;
-        checked_word_q <= d1.word;
-        checked_said_q <= d1.to;
-        checked_to_q <= d1_to;
-      end
+      really_pc_q <= d1.pc;
+      late_q <= (d1.meets.kind == NOTHING) && (d1.word || wide_answer) && none_ahead;
+      taken_q <= d1.taken;
+      said_q <= d1.to;
+      code_q <= {parcel[really.last], prior[really.last]};
+      code_pc_q <= (really.wide && (really.last == d1.pc[2:1])) ? low.pc
+                                                                 : {d1.pc[63:3], really.last - 2'(really.wide)};
     end
-    if (d1_leaves) begin
-      low_q <= parcel[d1_last];
-      low_pc_q <= {d1.pc[63:3], d1_last};
-    end
+    if (d1_there) low_ram[!low_at_q] <= '{low: parcel[d1.last], pc: {d1.pc[63:3], d1.last}};
     if (wrong_guess) begin
       sure_at_q <= 5'(resolve_i.branch);
       sure_taken_q <= resolve_i.taken;
@@ -893,28 +1112,62 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       sure_taken_q <= 1'b0;
       sure_went_q <= went_q;
     end else if (undo && bad_target_q) begin
-      sure_went_q <= checked_to_q[18:1];
-    end else if (d1_leaves && (d1_meets.kind != NOTHING)) begin
-      sure_at_q <= has_number(d1_meets.kind) ? 5'(sure_no_q[BRANCH_W-1:0]) : {1'b1, sure_mark_q};
-      sure_taken_q <= d1_taken;
-      sure_went_q <= d1_taken ? d1_goes[18:1] : {d1.pc[18:3], 2'b00} + 18'(d1_meets.last) + 18'd1;
+      sure_went_q <= really_to[18:1];
+    end else if (passes) begin
+      sure_at_q <= has_number(really_q.kind) ? 5'(sure_no_q[BRANCH_W-1:0]) : {1'b1, sure_mark_q};
+      sure_taken_q <= bad_q ? late_guess.taken : taken_q;
+      sure_went_q <= bad_q ? late_to[18:1] : taken_q ? said_q[18:1]
+                                                    : {really_pc_q[18:3], 2'b00} + 18'(really_q.last) + 18'd1;
     end
   end
 
   // ------------------------------------------------------------
   // D2: two instructions
   // ------------------------------------------------------------
-  // What D1 guesses late comes too late to go to decode at once.
-  slop_ooo_fetch_queue #(.PARCELS(PARCELS)) u_queue (
-      .clk_i, .rst_ni, .clear_i(clear), .offer_i(d1_may), .put_i(d1_leaves), .parcel_i(parcel), .pc_i(d1.pc[63:3]),
-      .first_i(d1.pc[2:1]), .last_i(d1_last), .jumps_i(d1_meets.kind != NOTHING), .jump_i(d1_meets.last),
-      .taken_i(d1_taken), .to_i(d1_goes), .no_i(sure_no_q[BRANCH_W-1:0]), .fault_i(d1.fault),
-      .fault_page_i(d1.fault_page), .used_o(used), .idle_o(queue_idle), .room_i, .give_o, .take_back_o,
-      .instr_o, .branch_o, .fault_o, .fault_page_o, .fault_addr_o);
-  // Every step on its way finds room for four parcels.
-  assign room = (32'(used) + 4 * 32'(step_no_t'(put_q - take_q)) + 4 <= PARCELS) &&
-                (step_no_t'(put_q - take_q) != step_no_t'(STEPS));
+  jump_t d1_jump, late_jump;
+  assign d1_jump = '{taken: d1.taken, to: d1.to, no: d1.no};
+  assign late_jump = '{taken: late_guess.taken, to: late_to[38:1], no: sure_no_q[BRANCH_W-1:0]};
+  slop_ooo_fetch_queue #(.PLACES(PLACES)) u_queue (
+      .clk_i, .rst_ni, .clear_i(clear), .here_i(d1_may), .parcel_i(parcel), .prior_i(prior), .ends_i(ends_at),
+      .wide_i(wide_at), .pc_i(d1.pc), .last_i(d1.last), .half_i(half), .low_i(low.low), .low_pc_i(low.pc),
+      .jumps_i(d1.meets.kind != NOTHING), .jump_i(d1.meets.last), .to_i(d1_jump), .fault_i(d1.fault),
+      .fault_page_i(d1.fault_page), .bad_i(bad_q || drop_q), .late_i(late_go), .late_jump_i(really_q.last),
+      .late_ends_i(late_guess.ends), .late_to_i(late_jump), .used_o(used), .idle_o(queue_idle), .room_i, .give_o,
+      .take_back_o, .instr_o, .branch_o, .fault_o, .fault_page_o, .fault_addr_o);
+  // Every step on its way finds room for four instructions. One more may come in
+  // the cycle in which this is counted.
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) room_q <= 1'b1;
+    else room_q <= clear || (32'(used) + 4 * 32'(step_no_t'(put_q - take_q)) + 8 <= PLACES);
+  assign room = room_q && !full;
   assign ireq_first_o = queue_idle && (ask_q == take_q) && !clear;
+
+`ifndef SYNTHESIS
+  // The steps in D1 lie behind each other, as F1 said.
+  logic        begun_q;
+  logic [63:1] goes_on_q;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begun_q <= 1'b0;
+    else begun_q <= (begun_q || d1_there) && !clear && !undo && !late_moves;
+  always_ff @(posedge clk_i)
+    if (d1_there) goes_on_q <= d1.taken ? address(d1.to) : {d1.pc[63:3], d1.last} + 63'd1;
+  number_t numbers;
+  assign numbers = next_q - oldest_q;
+  always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
+    if (resolve_i.redirect && !resolve_i.valid) $error("slop_ooo_fetch: a redirect without a branch");
+    if (flush_i.valid && !flush_i.steer && !commit_waits_q)
+      $error("slop_ooo_fetch: a wrong guess commits that nobody has found");
+    if (32'(numbers) > NUM_BRANCHES) $error("slop_ooo_fetch: too many branches on their way");
+    if (d1_there && begun_q && (d1.pc != goes_on_q)) $error("slop_ooo_fetch: the path has a gap at %h", {d1.pc, 1'b0});
+    if (late && ((next_q != sure_no_q) || (mark_q != sure_mark_q)))
+      $error("slop_ooo_fetch: a late guess, but the predictors have moved on");
+    if (right_target != (address(said_q) == really_to)) $error("slop_ooo_fetch: wrong about a target");
+    if (irsp_valid_i && !out_q) $error("slop_ooo_fetch: an answer without a request");
+    if (hash_q != hash(pc_q)) $error("slop_ooo_fetch: hash_q does not belong to pc_q");
+    if (asks && (step_no_t'(want_q - take_q) >= step_no_t'(STEPS)) && !clear)
+      $error("slop_ooo_fetch: a request without a place for its bytes");
+  end
+`endif
 endmodule
 /* verilator lint_on UNUSEDSIGNAL */
 `default_nettype wire

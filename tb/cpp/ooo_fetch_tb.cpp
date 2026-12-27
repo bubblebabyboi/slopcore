@@ -532,10 +532,12 @@ int main(int argc, char** argv) {
   Happened("indirect jumps with a guess", b.indirect_guessed);
   std::printf("  guessed right: %ld of %ld branches, %ld of %ld returns\n", b.branches_right, b.branches,
               b.returns_right, b.returns);
+  // The return stack comes back right from wrong guesses and D1's repairs.
+  Check("returns guessed right: at least 95%", 0, b.returns_right * 100 >= b.returns * 95, 1);
 
   // Two per cycle over 16 and 32 bits, lines and pages, once the pages are known.
   const uint64_t base = Bench::kBase[0];
-  b.Write(base, base + Bench::kBytes, 0);
+  b.Write(base + 6, base + Bench::kBytes, 0);
   const uint64_t straight = b.Speed(base + 6);
   std::printf("  straight code: %.2f instructions per cycle\n", double(straight) / 100);
   Check("two instructions per cycle: at least 1.98", 0, straight >= 198, 1);
