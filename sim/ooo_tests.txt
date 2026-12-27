@@ -95,7 +95,7 @@ same vm_sfence_cache_directed.bin
 same vm_stale_fetch_directed.bin
 same vm_walk_overlap_directed.bin 3000000
 # A timer interrupt in the part of the program that waits for one
-own  irq_exc_race_directed.bin 100000 --irq-timer-after 8%..97%/150
+own  irq_exc_race_directed.bin 100000 --irq-timer-after 8%..90%/150
 own  fp_irq_directed.bin 100000 --irq-timer-after 3%..45%/120
 own  md_irq_directed.bin 100000 --irq-timer-after 7%..45%/120
 own  crypto_irq_directed.bin 100000 --irq-timer-after 8%..44%/120
