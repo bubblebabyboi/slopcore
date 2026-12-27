@@ -45,7 +45,7 @@ string at(int offset, const string& base) { return to_string(offset) + "(" + bas
 string l(int label) { return "L" + to_string(label); }
 
 struct Generator : Writer {
-  bool device, fv;       // fv: with FP arithmetic
+  bool device;
   string tables = {};    // data and code that nothing runs into
   bool with_fp = false;  // this block
 
@@ -157,7 +157,7 @@ struct Generator : Writer {
   // Two divides, one after the other, and behind them instructions that do
   // not need the result: the window fills up.
   void fill() {
-    const bool fp = std::exchange(with_fp, chance(15) && fv);
+    const bool fp = std::exchange(with_fp, chance(15));
     divide("tp", "s2");
     divide("tp", "tp");
     mixed(12, 28);
@@ -385,7 +385,7 @@ struct Generator : Writer {
   void block() {
     // Not in all of them: in the planned core FP waits until the window is
     // empty, so that it would never fill.
-    with_fp = chance(30) && fv;
+    with_fp = chance(30);
     int kind = from(0, device ? 122 : 112);
     if ((kind -= 10) < 0) chain();
     else if ((kind -= 14) < 0) slow();
@@ -482,16 +482,16 @@ trap_handler:
 
 }  // namespace
 
-string GenerateWindow(uint64_t seed, bool device, bool with_fv) {
+string GenerateWindow(uint64_t seed, bool device) {
   constexpr int kBlocks = 60, kLoops = 8;
-  Generator g{{std::mt19937_64(seed), kStart}, device, with_fv};
+  Generator g{{std::mt19937_64(seed), kStart}, device};
   g.put({"li", "s2", to_string(g.random() | 1)});
   g.put({"li", "s11", to_string(kLoops)});
   for (const string& r : kPool)
     g.put({"li", r, g.chance(50) ? to_string(int64_t(g.random())) : g.number(-64, 64)});
   for (int i = 0; i < 32; i++) {
     g.put({"ld", "t0", at(8 * i, "s1")});
-    if (with_fv) g.put({i % 2 ? "fmv.d.x" : "fcvt.d.l", "f" + to_string(i), "t0"});
+    g.put({i % 2 ? "fmv.d.x" : "fcvt.d.l", "f" + to_string(i), "t0"});
   }
   if (device) g.out += "\tli t0, 0x80\n\tcsrs mie, t0\n";  // the timer
   g.out += "\tcsrsi mstatus, 8\nmain_loop:\n";
