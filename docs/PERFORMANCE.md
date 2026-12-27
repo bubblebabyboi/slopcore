@@ -210,12 +210,15 @@ instructions of each program:
 | and 1 MiB of second-level cache | 0.424 | 0.371 | 0.378 | 0.463 | 0.538 | 0.431 |
 | L1 caches of 32 KiB each (#176) | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 |
 | and 1 MiB | 0.528 | 0.493 | 0.563 | 0.562 | 0.658 | 0.558 |
-| and 2,048 pages in a second level of the TLB (#177), as now | 0.565 | 0.535 | 0.629 | 0.584 | 0.681 | 0.599 |
+| and 2,048 pages in a second level of the TLB (#177) | 0.565 | 0.535 | 0.629 | 0.584 | 0.681 | 0.599 |
+| and PMP tables with blocks of any size (#327), as now | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 |
+| the same, if the PMP never had to be waited for | 0.598 | 0.581 | 0.720 | 0.616 | 0.719 | 0.647 |
 
 The model promises a little more: +91% for the first step to 1 MiB (RTL +88%), +69% for the
 larger L1 caches (RTL +64%), +8% for the TLB (RTL +7%), and its speeds are 3 to 15% too high
-for the F2 build. With the second level the programs walk the page tables 0.1 to 0.5 times
-per 1,000 instructions, before 9 to 34 times.
+for the F2 build, but right within 1.3% since the new PMP tables. With the second level of
+the TLB the programs walk the page tables 0.1 to 0.5 times per 1,000 instructions, before
+9 to 34 times.
 
 What to know when building the rest:
 
@@ -240,9 +243,10 @@ What to know when building the rest:
 - **Direction:** the 64 counters behind the tables are too few, not the tables. The model
   reads the 4,096 counters in the cycle of the guess; the hardware has to look them up
   early as well.
-- **PMP tables of the F2 build (#151):** they have room for four blocks each, which seems too
-  few for real programs. Python runs 12% faster in simulation without them (0.63 instead of
-  0.56 instructions per cycle), so larger ones are worth a try. Only Python was tried.
+- **PMP tables of the F2 build (#327, built):** the old ones kept four blocks of at most 2 MiB
+  each for code, data and page tables. All five programs lost 5 to 13% to them. Now a block
+  is as large as the PMP allows, and they lose 0 to 1.7%, with a third of the LUTs
+  ([sizes](CORE.md#pmp-tables-of-the-f2-build)).
 - **What the numbers depend on:** every program is measured in five windows of 10 million
   instructions. Four other windows move the gains of single parts by up to 4 percentage
   points, that of the second-level cache by 7, and all sizes together by up to 22 (2.4x
@@ -443,6 +447,7 @@ single-issue and in order, so the slot is read at WB:
    | Category | Sub-cause |
    |---|---|
    | `stk_dtlb` | data translation walk |
+   | `stk_pmp` | a PMP verdict that the table does not know, F2 build only (#327; older runs count it as `stk_dtlb`) |
    | `stk_vls` | vector load/store sequencing |
    | `stk_dc_clean` | FENCE.I D$ clean |
    | `stk_io` | uncached device access (UART, CLINT, crypto, ...) |
@@ -462,6 +467,7 @@ single-issue and in order, so the slot is read at WB:
    | `stk_fetch_miss` | IF waited for an I$ refill |
    | `stk_fetch_unc` | IF waited for an uncached fetch (boot ROM) |
    | `stk_fetch_itlb` | IF waited for the page-table walker |
+   | `stk_fetch_pmp` | IF waited for a PMP verdict, F2 build only (#327; older runs count it as `stk_fetch_itlb`) |
    | `stk_branch`, `stk_jal`, `stk_jalr` | a wrong-path instruction in ID or IF was squashed by a taken branch, a `jal` or a `jalr` |
    | `stk_serial` | squashed by xRET, FENCE.I, SFENCE or a write to `satp` or the PMP, IF was blocked by a FENCE.I in MEM, or ID waited a cycle behind a write of a privileged CSR |
    | `stk_loaduse` | load-use interlock |
