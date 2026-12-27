@@ -29,10 +29,12 @@ else
   "$REFERENCE" "$@" +slop_trace=$t.old > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why="fails on today's core"
   "$CORE_TB" "$@" +slop_trace=$t.new > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why=${why:-fails}
   trace $t.old; trace $t.new
-  # They stop at another place behind the end of the program.
+  # They stop at another place behind the end of the program: in a loop there, of at
+  # most 8 instructions.
   n=$(($(wc -l < $t.old.cut))) m=$(($(wc -l < $t.new.cut)))
-  [ $((m - n)) -le 8 ] && [ $((n - m)) -le 8 ] || why=${why:-"retires more or less"}
   [ $m -lt $n ] && n=$m
+  [ $(awk -v n=$n 'FNR > n && !seen[$3]++ { k++ } END { print k + 0 }' $t.old.cut $t.new.cut) -le 8 ] ||
+    why=${why:-"retires more or less"}
   cmp -s <(head -$n $t.old.cut) <(head -$n $t.new.cut) ||
     { why=${why:-"retires something else"}; diff $t.old.cut $t.new.cut | head -8 >> $t.log; }
 fi
