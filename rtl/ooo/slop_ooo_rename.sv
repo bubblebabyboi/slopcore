@@ -11,14 +11,16 @@
 //   places_i  what leaves the ALU queues, up to two of each; its place is free.
 //             *_gone_i: one instruction leaves this queue
 //   left_i    store: the oldest place in the store queue that is not free
-//   over_i    the head has finished the access of the instruction in this place
+//   over_i    the head has finished the access, or the CSR, of the instruction in
+//             this place, and there will be no flush
 //   empty_o   in the last cycle nothing was left between here and commit, and
 //             nothing waited in dec_i
 //
 // What is given out here comes back in two ways only: commit_i gives back what
 // the oldest instructions had, and a flush all the rest. Rename is closed
 //   - behind a wrong branch, until the flush
-//   - behind a stop instruction, until it has left
+//   - behind a stop instruction, until it is over: it has read and written its
+//     CSR, but its result may still be on its way. Or until its flush
 //   - for loads, as long as an access of the head before them is not over
 `default_nettype none
 
@@ -350,8 +352,8 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   logic  [QUEUES-1:0] gone_q;                          // and one more in the next cycle,
   logic  [LANES-1:0]  gone2_q;                         // or two
   logic               wrong_q;                         // closed until the flush
-  logic               stop_q;                          // closed until the window is empty
-  logic               bar_q;                           // closed for loads until this access is over
+  logic               stop_q;                          // closed until the last stop instruction is over
+  logic               bar_q;                           // closed for loads until the last access of the head is over
   rob_t               bar_rob_q;
   logic               first_q;                         // the next instruction is done again: flush_t.to_head
   logic [5:0]         fill_q;                          // after the reset: fills the tables
@@ -437,7 +439,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   assign empty = rob_give_q == rob_take_q;
   always_comb begin
     logic closed, rob_full, store_full;
-    closed = !fill_q[5] || flush_i.valid || wrong_q || (stop_q && !empty);
+    closed = !fill_q[5] || flush_i.valid || wrong_q || stop_q;
     rob_full = 1'b0;
     store_full = 1'b0;
     rob = {(LANES+1){rob_give_q}};
@@ -556,7 +558,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
     end
   end
   always_ff @(posedge clk_i)
-    for (int l = 0; l < LANES; l++) if (go[l] && d[l].bars) bar_rob_q <= rob[l];
+    for (int l = 0; l < LANES; l++) if (go[l] && (d[l].bars || (d[l].unit == U_STOP))) bar_rob_q <= rob[l];
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       fill_q <= '0;
@@ -580,8 +582,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       gone2_q <= gone2;
       free_q <= free;
       if (resolve_i.valid && resolve_i.redirect) wrong_q <= 1'b1;
-      if (empty) stop_q <= 1'b0;
-      if (over_i.valid && (over_i.rob == bar_rob_q)) bar_q <= 1'b0;
+      if (over_i.valid && (over_i.rob == bar_rob_q)) {stop_q, bar_q} <= '0;
       for (int l = 0; l < LANES; l++)
         if (go[l]) begin
           rob_give_q <= rob[l+1];

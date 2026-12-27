@@ -410,7 +410,7 @@ module slop_ooo_core
       .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .report_o(head_report),
       .next_o(head_next),
-      .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata),
+      .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata), .mstatus_i(mstatus),
       .csr_illegal_i(csr_illegal), .csr_intent_o(csr_intent), .csr_we_o(csr_we),
       .csr_wdata_o(csr_wdata), .sys_op_o(sys_op), .sys_illegal_i(sys_illegal), .ret_o(ret),
       .ret_pc_i(ret_pc), .priv_i(priv), .irq_i(irq), .irq_cause_i(irq_cause),

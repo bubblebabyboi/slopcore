@@ -45,12 +45,13 @@ struct Insn {
   uint64_t f[kDecFields] = {};
   int unit() const { return int(f[dUnit]); }
   bool writes(int fp) const { return f[dWrites] && int(f[dFpd]) == fp; }
+  bool has_over() const { return f[dBars] || unit() == kStop; }
 };
 struct InFlight {
   Insn d;
   Reg dst;
   int rob = 0, queue = -1;
-  bool over = false;                  // its access, if it bars loads
+  bool over = false;                  // its access or CSR, if others wait for it
   uint64_t since = 0;
 };
 struct Inputs {
@@ -71,7 +72,7 @@ static int next_rob = 0, next_store = 0;
 static std::deque<int> unwritten;     // stores that have committed but are not in the cache
 static std::vector<uint64_t> freed[kQueues];  // cycles in which an instruction left
 static bool wrong = false, stopped = false, first = false, barred = false, filling = true;
-static int bar_rob = 0;
+static int bar_rob = 0;                // the newest one whose access or CSR has to be over
 
 static struct {
   long renamed = 0, pairs = 0, one_of_two = 0, markers = 0, redone = 0, flushes = 0, flushed_full = 0,
@@ -102,7 +103,7 @@ struct Expect {
 // What goes in in this cycle. Only the registers are missing.
 static Expect Rename(const Inputs& in) {
   Expect e;
-  if (filling || in.flush || wrong || (stopped && !window.empty()) || shown == 0) return e;
+  if (filling || in.flush || wrong || stopped || shown == 0) return e;
   int places[kQueues];
   for (int q = 0; q < kQueues; q++) places[q] = Places(q);
   int stores = kStores - ((next_store - OldestStore()) & 15);
@@ -221,9 +222,9 @@ static void CheckUops(Expect* e) {
       writers[1] = fp;
     }
     x.since = cycle;
+    if (x.d.has_over()) bar_rob = x.rob;
     if (x.d.f[dBars]) {
       barred = true;
-      bar_rob = x.rob;
       seen.bars++;
     }
     if (x.d.unit() == kStop) stopped = true;
@@ -286,16 +287,13 @@ static void Cycle(const Inputs& in) {
   Expect e = Rename(in);
   Check("take", 0, dut->take_o, (1u << e.take) - 1);
   const bool nothing_left = window.empty() && shown == 0;
-  const bool was_empty = window.empty();
   Clock(dut);
   Check("empty", 0, dut->empty_o, nothing_left);
   seen.empties += nothing_left;
 
-  if (stopped && was_empty) {
-    stopped = false;
-    seen.stop_left += !e.out.empty();
-  }
-  if (barred && in.over && in.over_rob == bar_rob) barred = false;
+  if (in.over && in.over_rob == bar_rob) stopped = barred = false;
+  if (!e.out.empty())
+    for (const InFlight& x : window) seen.stop_left += x.d.unit() == kStop;
   if (!e.out.empty()) first = false;
   seen.renamed += long(e.out.size());
   seen.pairs += e.out.size() == 2;
@@ -316,7 +314,7 @@ static void Cycle(const Inputs& in) {
     }
   }
   if (in.over)
-    for (InFlight& x : window) if (x.d.f[dBars] && x.rob == in.over_rob) x.over = true;
+    for (InFlight& x : window) if (x.d.has_over() && x.rob == in.over_rob) x.over = true;
   if (in.commits == 2 && window[0].d.f[dWrites] && window[1].d.f[dWrites] &&
       window[0].d.f[dFpd] == window[1].d.f[dFpd])
     seen.com_same += window[0].d.f[dRd] == window[1].d.f[dRd];
@@ -398,7 +396,7 @@ static Inputs NextInputs(const Mix& mix) {
   while (in.commits < kLanes && in.commits < int(window.size()) && Percent(mix.commit)) {
     const InFlight& x = window[size_t(in.commits)];
     fs += x.d.writes(1);
-    if (x.queue >= 0 || fs == 2 || (x.d.f[dBars] && !x.over)) break;
+    if (x.queue >= 0 || fs == 2 || (x.d.has_over() && !x.over)) break;
     in.commits++;
   }
   if (in.flush) {                     // the failed one commits alone, or not at all
@@ -418,7 +416,7 @@ static Inputs NextInputs(const Mix& mix) {
   }
   if (Percent(mix.over)) {            // the head works in program order
     for (const InFlight& x : window)
-      if (x.d.f[dBars] && !x.over) {
+      if (x.d.has_over() && !x.over) {
         in.over = true;
         in.over_rob = x.rob;
         seen.right_away += x.since == cycle;
@@ -509,7 +507,7 @@ int main(int argc, char** argv) {
   Happened("wrong branches", seen.wrong);
   Happened("wrong branches after a younger one", seen.wrong_twice);
   Happened("stop instructions", seen.stops);
-  Happened("groups in the cycle after a stop has left", seen.stop_left);
+  Happened("instructions behind a stop that is still in the window", seen.stop_left);
   Happened("interrupt markers", seen.markers);
   Happened("loads and stores done again at the head", seen.redone);
   Happened("flushes by a wrong branch that say to_head", seen.no_redo);
