@@ -18,10 +18,12 @@
 //     was written to it
 //   - loads are aligned, and those with a page and the stores of the queue are cacheable
 //   - a store of the queue stays until it is taken, and next_i names the next one
-//   - the head asks when the queue is empty and keeps its request until the answer
+//   - the head asks when the queue is empty and keeps its request until the answer. Only
+//     in the cycle after an answer to the walker it may be gone (pause_i): the MMU has
+//     no translation then
 //   - the walker keeps its request, too, until the answer or until it drops it. It
-//     writes only what it has just read, with walk_lock_i. The PMP says the same
-//     during the whole walk
+//     writes only what it has just read, with walk_lock_i. The PMP says the same as
+//     long as the request stays
 //   - cache_en_i does not change (a strap)
 `default_nettype none
 module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
@@ -53,6 +55,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     input wire        walk_write_i,        // it writes what it has read
     input wire [63:0] walk_data_i,
     input wire        walk_drop_i,
+    input wire        pause_i,
     input wire        bus_ready_i,
     input wire        bus_go_i,
     input wire [63:0] bus_any_i,           // what memory returns elsewhere
@@ -124,6 +127,9 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   } access_t;
   access_t head_q, walk_q, gone_q, now;    // now: whose turn it is
   logic    walk_ends, does, busy;          // does: a store, or an access to a device, happens
+  logic    paused_q, head_req;
+  assign head_req = head_q.on && !(paused_q && (head_q.op != DOP_CLEAN));
+  always_ff @(posedge clk_i) paused_q <= rst_ni && walk_grant && pause_i;
   assign busy = dut.side_q != '0;
   assign walk_ends = walk_drop_i || walk_grant;
   always_comb begin
@@ -164,7 +170,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
                     allow: walk_allow_i, done: 1'b0};
         if (walk_q.on && !walk_drop_i && walk_q.allow && (walk_q.op == DOP_LOAD) && walk_write_i)
           walk_q <= '{on: 1'b1, addr: walk_q.addr, op: DOP_STORE, bytes: 8'hFF, data: walk_data_i,
-                      allow: 1'b1, done: 1'b0};
+                      allow: walk_allow_i, done: 1'b0};
       end
     end
 
@@ -178,7 +184,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   ) dut (
       .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .page_i(page), .tell_o(tell),
       .put_i(put_q), .next_i({3'd0, put_n.addr[8:3]}), .put_ready_o(put_ready),
-      .head_req_i(head_q.on), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
+      .head_req_i(head_req), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
       .head_bytes_i(head_q.bytes), .head_data_i(head_q.data), .head_rsp_o(head_rsp),
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
@@ -239,12 +245,13 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (m2_q.valid && page.other && bytes_of(m2_q)[LANE])
       a_other: assert (tell.data[8*at+:8] == page_data_i[LANE*8+:8]);
     if (head_rsp) begin
-      a_head: assert (head_q.on);
+      a_head: assert (head_req);
       if ((head_q.op == DOP_LOAD) && (head_q.addr[8:3] == watch))
         a_head_load: assert (side_data[LANE*8+:8] == arch_q);
       if (head_q.op == DOP_CLEAN) a_clean: assert (mem_q == arch_q);
       else a_head_done: assert (head_q.done || ((head_q.op == DOP_LOAD) && cache_en && head_q.addr[8]));
     end
+    if (busy && !dut.walker_q) a_head_stays: assert (head_req);
     if (walk_grant && !walk_drop_i) begin
       a_walk: assert (walk_q.on);
       if (walk_q.allow) begin
@@ -470,6 +477,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       h_way:  assert (!(side inside {DEVICE, ANSWER}) || !dut.cached_q);
     end
     if (busy && (!dut.walker_q || dut.dropped_q)) h_lock: assert (!(walk_q.on && (walk_q.op == DOP_STORE)));
+    if (paused_q) h_paused: assert (!busy);
     if (side == LOOK) h_look: assert (!dut.wrote_q && ((now.op != DOP_LOAD) || dut.m1_lost_q || !m1_q.valid));
     if (!busy || dut.walker_q) h_head_new: assert (!head_q.on || !head_q.done);
     if (!busy || !dut.walker_q || dut.dropped_q) h_walk_new: assert (!walk_q.on || !walk_q.done);
@@ -522,6 +530,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     c_dropped:    cover (store && dut.walker_q && dut.dropped_q);
     c_walk_write: cover (walk_grant && !walk_drop_i && (walk_q.op == DOP_STORE) && cache_en && walk_q.addr[8]);
     c_refused:    cover (walk_grant && !walk_q.allow);
+    c_no_write:   cover (walk_grant && !walk_q.allow && (walk_q.op == DOP_STORE));
+    c_paused:     cover (head_q.on && !head_req);
   end
 endmodule
 `default_nettype wire

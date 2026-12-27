@@ -321,6 +321,8 @@ const vector<Proof> kProofs = {
        "load_misses = page_i.ok && !page_i.other && !m2_hit"},
       {"the answer to a walk that was dropped goes to the next one",
        "(side_q == DONE) && walker_q && !dropped_q", "(side_q == DONE) && walker_q"},
+      {"a walk that the PMP forbids is answered in a cycle in which the head asks",
+       "(walk_lock_i || !head_req_i));", "1'b1);"},
       {"the walker reads what the PMP does not allow", "walk_req_i && walk_ok_i && walk_allow_i &&",
        "walk_req_i && walk_ok_i &&"},
       {"sets are not empty after the reset", "valid: line_q != INIT,", "valid: 1'b1,"}}},
