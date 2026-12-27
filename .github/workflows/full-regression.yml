@@ -131,17 +131,25 @@ jobs:
           verilator --version
 
       # Everything the ELFs depend on: the core's configuration and suites, the
-      # ACT and Sail pins (setup.sh) and the compiler.
+      # programs that write and build the tests, the ACT and Sail pins (setup.sh)
+      # and the compiler.
       - name: Restore the generated ELFs
         id: elfs
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.ELFS }}
-          key: act-elfs-${{ matrix.shard }}-${{ hashFiles('sw/act4-core/*', '!sw/act4-core/README.md', '!sw/act4-core/waivers.txt', 'scripts/build_act4_core.sh', 'scripts/setup.sh', '.github/actions/*/action.yml') }}
+          key: act-elfs-${{ matrix.shard }}-${{ hashFiles('sw/act4-core/*', '!sw/act4-core/README.md', '!sw/act4-core/waivers.txt', 'scripts/build_act4_core.sh', 'scripts/generate_act_tests.sh', 'tools/act-tests/*', 'scripts/setup.sh', '.github/actions/*/action.yml') }}
 
       - name: Install the ACT4 tools
         if: steps.elfs.outputs.cache-hit != 'true'
         uses: ./.github/actions/act4
+
+      # Installs Python, but only when its cache is empty. It goes with #255.
+      - name: Get the tests that are not in riscv-arch-test
+        if: steps.elfs.outputs.cache-hit != 'true'
+        uses: ./.github/actions/act4-generated
+        with:
+          shard: ${{ matrix.shard }}
 
       - name: Generate the ELFs
         if: steps.elfs.outputs.cache-hit != 'true'

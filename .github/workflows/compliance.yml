@@ -32,19 +32,12 @@ jobs:
       - name: Install the ACT4 tools
         uses: ./.github/actions/act4
 
-      - name: Run ACT4 harness on Sail
+      - name: Build the tests and run them on Sail
         shell: bash
         run: |
           set -o pipefail
           make compliance 2>&1 | tee build-ci-act4.log
-          summary=third_party/riscv-arch-test/work/sail-RVI20U64/summary.log
-          passed=$(grep -c "TEST PASSED" "$summary")
-          echo "ACT4 Sail tests passed: $passed" >> "$GITHUB_STEP_SUMMARY"
-          if grep -q "TEST FAILED" "$summary"; then
-            echo "ACT4 failures found" >&2
-            exit 1
-          fi
-          test "$passed" -gt 0
+          grep "^ACT on Sail" build-ci-act4.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload ACT4 evidence
         if: always()
@@ -53,6 +46,6 @@ jobs:
           name: act4-sail-${{ github.sha }}
           path: |
             build-ci-act4.log
-            third_party/riscv-arch-test/work/sail-RVI20U64/summary.log
+            build/act-sail.log
           if-no-files-found: warn
           retention-days: 30

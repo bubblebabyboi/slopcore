@@ -1,0 +1,47 @@
+name: Generated ACT4 tests
+description: >-
+  For the tests of a shard that are not files in riscv-arch-test: takes them
+  from the cache, or installs mise, with which scripts/generate_act_tests.sh
+  writes them. Run it after the action act4. It goes when our own generator in
+  C++ (#255) replaces the one of riscv-arch-test, which needs Python.
+inputs:
+  shard:
+    description: A line of sw/act4-core/suites.txt
+    required: true
+runs:
+  using: composite
+  steps:
+    # Only the version of riscv-arch-test and the suites: a change of the
+    # core's configuration must not start the generator.
+    - name: Name the cache
+      id: name
+      shell: bash
+      run: |
+        set -euo pipefail
+        suites=$(grep "^${{ inputs.shard }} " sw/act4-core/suites.txt | sha256sum | cut -c-16)
+        echo "key=act-generated-$(git -C third_party/riscv-arch-test rev-parse HEAD)-$suites" >> "$GITHUB_OUTPUT"
+
+    - name: Cache the generated tests
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          third_party/riscv-arch-test/tests/priv
+          third_party/riscv-arch-test/tests/rv64i/V*
+          third_party/riscv-arch-test/work/generated-*
+        key: ${{ steps.name.outputs.key }}
+
+    - name: Install mise and the generator's tools
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        curl -fsSL --retry 5 "https://github.com/jdx/mise/releases/download/v2026.12.18/mise-v2026.12.18-linux-x64.tar.gz" \
+          -o /tmp/mise.tar.gz
+        echo "242c1857896a8784cc23591a21edbd31cfe868e362946e01e5afee5106bb7b23  /tmp/mise.tar.gz" | sha256sum -c
+        mkdir -p "$HOME/.local"
+        tar -xzf /tmp/mise.tar.gz -C "$HOME/.local" --strip-components=1 mise/bin/mise
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        cd third_party/riscv-arch-test
+        "$HOME/.local/bin/mise" trust
+        "$HOME/.local/bin/mise" install

@@ -1,6 +1,5 @@
 # Tests without an ELF: the Sail run that computes the expected results stops
-# with "Trap signature overflow in sig mode". One failure blocks every other
-# ELF of the build, so scripts/build_act4_core.sh removes these sources first.
+# with "Trap signature overflow in sig mode". tools/act-tests leaves them out.
 Vls8-vloxei16.v-00
 Vls8-vloxei32.v-00
 Vls8-vloxei64.v-00

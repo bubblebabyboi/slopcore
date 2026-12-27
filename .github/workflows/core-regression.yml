@@ -8,7 +8,7 @@ name: In-house core regression
 #   Every merge to main, weekly and by hand: the whole directed suite, with
 #     random memory timing and with the caches off, on both versions of the
 #     core.
-#   Weekly and by hand: ACT I+M (Sail-side generation is slow).
+#   Weekly and by hand: ACT I+M.
 # Full ACT, random programs against Spike (riscv-dv.yml, nightly) and the Linux boot
 # stay outside pull requests.
 

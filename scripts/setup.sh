@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== Host tools =="
-for t in verilator python3 docker make git yosys mise; do
+for t in verilator python3 docker make git yosys; do
   if command -v "$t" >/dev/null; then echo "  ok       $t"; else
     echo "  MISSING  $t"; fi
 done
@@ -21,9 +21,11 @@ else
 fi
 cat <<'EOF'
 Install on macOS (Linux: use your distro equivalents):
-  brew install verilator yosys riscv64-elf-gcc mise z3 gh openssl@3
-  # Ubuntu CI: apt-get install verilator yosys z3 \
+  brew install verilator yosys riscv64-elf-gcc gh openssl@3
+  # Ubuntu CI: apt-get install verilator yosys \
   #   gcc-riscv64-unknown-elf curl git make python3 libssl-dev zlib1g-dev
+  # Only for the official tests that have to be generated: mise
+  # (scripts/generate_act_tests.sh)
 
 Pinned third-party sources (Phase 1, not needed for `make test`):
   riscv-arch-test 6af53584adc8b944fdc34c361988674870146d91

@@ -7,8 +7,7 @@
 # paged physical memory, boot_pc_i = ELF entry at 0x8000_0000).
 # Every value below was read out of the RTL in this repository
 # (citations name the file). Declared for the stage-3d
-# I,M suites first; privileged suites are generated too
-# (test_config include_priv_tests) and reported separately.
+# I,M suites first; privileged suites are built too.
 # One known deliberate imperfection, invisible to I/M but
 # recorded here so priv results are read honestly:
 # - Misaligned-vs-page-fault priority is misaligned-first

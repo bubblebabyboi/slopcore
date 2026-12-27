@@ -125,9 +125,12 @@ sram-models: $(BUILD)/gen_fakeram45_1r1w $(BUILD)/gen_openram_models ## Write th
 $(BUILD)/tools/%: scripts/%.cpp
 	@mkdir -p $(@D)
 	$(HOST_CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $<
+$(BUILD)/tools/act-tests: tools/act-tests/main.cpp
+	@mkdir -p $(@D)
+	$(HOST_CXX) -std=c++17 -O2 -Wall -Wextra -Werror -pthread -o $@ $<
 
 .PHONY: host-tools host-tools-check
-host-tools: $(patsubst scripts/%.cpp,$(BUILD)/tools/%,$(wildcard scripts/*.cpp)) ## Build all of them
+host-tools: $(patsubst scripts/%.cpp,$(BUILD)/tools/%,$(wildcard scripts/*.cpp)) $(BUILD)/tools/act-tests ## Build all of them
 
 # Tools whose output is a stream must fail when they cannot write it: a disk
 # that fills up would otherwise leave a short vector file that passes.

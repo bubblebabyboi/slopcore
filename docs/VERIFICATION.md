@@ -10,7 +10,7 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 |---|---|---|
 | Unit and directed core tests | each RTL unit, then directed asm on the core (`sw/core-tests`) with coverage | `make core-test` |
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-` on the core, random bus timing | `make riscv-tests` |
-| ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` |
+| ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
 | **Full regression** | Linux boot, all of ACT and the whole directed suites with the caches on and off, on the default core and on the FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
 | **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml` when one of them changes |
@@ -33,14 +33,16 @@ Its summary page lists the jobs with their times.
 | Job | Fails when |
 |---|---|
 | `Linux boot` (default, fpga) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
-| `ACT` (one job per shard) | a test outside `waivers.txt` fails, a generated test did not run, or a listed suite has no test. Each shard runs on both cores |
+| `ACT` (one job per shard) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on both cores |
 | `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the default core and on the FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
 
 `sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
-one more extension, add it there. The generated ELFs are cached until
-the list, the core's ACT configuration or a tool version changes. A cache
+one more extension, add it there. The ELFs are cached until the list, the
+core's ACT configuration, `tools/act-tests` or a tool version changes. A cache
 made on `main` serves every branch, so after such a change run the
-workflow once on `main`.
+workflow once on `main`. The tests that riscv-arch-test has to generate first
+have a cache of their own
+([`sw/act4-core`](../sw/act4-core/README.md#generated-tests)).
 
 ## Formal proofs
 

@@ -2,9 +2,7 @@
 
 DUT configuration for running riscv-arch-test (ACT4) against
 the in-house RV64 core in `rtl/core/` (issue #18 stage 3d).
-The canonical copies live here; `scripts/build_act4_core.sh`
-syncs them into `third_party/riscv-arch-test/config/cores/
-slop-core/` before generating ELFs, and
+`scripts/build_act4_core.sh` builds the tests for it, and
 `sim/run_act_core_par.sh` executes them on the core through
 `tb/cpp/core_tb.cpp` (ELF/HTIF mode).
 
@@ -36,13 +34,12 @@ slop-core/` before generating ELFs, and
 
 - `suites.txt` — the ACT suites the core claims, in shards. The only
   list: CI and the build script read it.
-- `no_elf.txt` — 34 vector tests that Sail cannot generate; the build
-  script leaves them out, because one failure blocks every other ELF.
+- `no_elf.txt` — 34 vector tests that Sail cannot generate; they are left
+  out of the build.
 - `waivers.txt` — tests that may fail on the core, with the reason.
 
-Generate and run one shard (`vector-fp` takes about 2 minutes to
-generate on 4 CPUs), or some suites with `EXTENSIONS=Zba,Zbb` instead of
-`SHARD`:
+Build and run one shard, or some suites with `EXTENSIONS=Zba,Zbb` instead
+of `SHARD`:
 
 ```bash
 SHARD=vector-fp ./scripts/build_act4_core.sh
@@ -54,13 +51,39 @@ bash sim/run_act_core_par.sh build/sim/core_tb act.csv \
 The `full-regression.yml` workflow does this for every shard on both
 cores ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
 
-Warning: the ACT make does not track DUT config files as
-dependencies. After changing `slop-core.yaml`/`sail.json`
-in a way that alters architectural parameters (e.g. adding
-C changes IALIGN 32→16 and every trap-signature
-expectation), delete the affected suites under
-`third_party/riscv-arch-test/work/slop-core/{build,elfs}/`
-and regenerate, or stale ELFs will silently test the old
-configuration. This bit stage 5: `ExceptionsSv` appeared to
-fail against pre-C signatures until `build/priv` and
-`elfs/priv` were regenerated.
+## How the tests are built
+
+riscv-arch-test brings a framework in Python and Ruby. We do not use it:
+`tools/act-tests`, one C++ file, does what it did for our core. It
+
+1. reads the first lines of every test in the wanted suites, where the test
+   says which extensions and parameters it needs, and compares them with
+   `slop-core.yaml`. A listed suite without a test for our core is an error;
+2. builds each chosen test for Sail, which writes down the expected results;
+3. builds it again with these results inside.
+
+It chooses the same tests as the framework of the pinned version and makes
+the same ELFs, byte for byte, except for the random name of a temporary file
+that GCC writes into the symbol table. Every build starts from nothing, so
+no ELF of an older configuration is left.
+
+One thing is gone with the framework: it checked `slop-core.yaml` against
+the RISC-V configuration schema (that D needs F, for example). The present
+file passed that check. After a change, look at the list of tests:
+
+```bash
+build/tools/act-tests third_party/riscv-arch-test sw/act4-core Sm,Zba
+```
+
+## Generated tests
+
+574 of our 2,729 tests are files in riscv-arch-test. The others, all vector
+suites and 26 privileged ones, are not: only its own generator, in Python,
+writes them. `scripts/generate_act_tests.sh` runs it, with `mise`, for the
+suites that are missing. For suites like I and M it does nothing, and no
+Python is needed.
+
+CI keeps the generated tests in a cache (`.github/actions/act4-generated`).
+Only a new version of riscv-arch-test or a change of the shard's suites starts
+the generator again. Our own generator in C++ will replace this step
+([#255](https://github.com/bubblebabyboi/slopcore/issues/255)).

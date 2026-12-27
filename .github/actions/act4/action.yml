@@ -1,31 +1,16 @@
 name: ACT4 tools
 description: >-
-  What the ACT4 scripts need: the RISC-V toolchain and mise on PATH, z3, and
-  the pinned riscv-arch-test and Sail in third_party/.
+  What scripts/build_act4_core.sh needs: the RISC-V toolchain on PATH, and the
+  pinned riscv-arch-test and Sail in third_party/. No Python.
 runs:
   using: composite
   steps:
+    - name: Without Python
+      uses: ./.github/actions/no-python
+
     - name: Install the RISC-V toolchain
       uses: ./.github/actions/riscv-toolchain
 
-    - name: Install z3 and mise
-      shell: bash
-      run: |
-        set -euo pipefail
-        sudo apt-get update
-        sudo apt-get install -y z3
-        curl -fsSL --retry 5 "https://github.com/jdx/mise/releases/download/v2026.12.18/mise-v2026.12.18-linux-x64.tar.gz" \
-          -o /tmp/mise.tar.gz
-        echo "242c1857896a8784cc23591a21edbd31cfe868e362946e01e5afee5106bb7b23  /tmp/mise.tar.gz" | sha256sum -c
-        mkdir -p "$HOME/.local"
-        tar -xzf /tmp/mise.tar.gz -C "$HOME/.local" --strip-components=1 mise/bin/mise
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
     - name: Fetch ACT4 and Sail
       shell: bash
-      run: |
-        set -euo pipefail
-        ./scripts/setup.sh --fetch-act
-        cd third_party/riscv-arch-test
-        mise trust
-        mise install
+      run: ./scripts/setup.sh --fetch-act
