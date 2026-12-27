@@ -97,6 +97,7 @@ bool paced = false;           // and says it one cycle ahead, not while it waits
 std::deque<Access> devices;   // what has to reach them, in this order
 bool cached = true, dropping = false;
 bool answered = false;                    // the walker, in the last cycle
+u64 back_at = 0;                          // until then the head has no translation
 bool one_by_one = false;      // no load gets its data from somewhere else
 bool filling = false, writing = false;    // what is on the bus: a line,
 bool reading = false;                     // or one word that is read
@@ -124,7 +125,7 @@ std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
   long hits, no_page, two_loads, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
-      quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, dropped, device_reads,
+      quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, gone, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
 } n;
 
@@ -334,9 +335,12 @@ void Inputs(const Mix& mix) {
   // Said in every cycle: the line may be gone again before it is used.
   if (head.on && head.op != CLEAN && head.addr >= kCached) asked.insert(LineOf(head.addr));
   // An answer to the walker changes the TLB. So the MMU has no translation for the head
-  // in the next cycle (FPGA_TIMING), and its request goes away. CLEAN has no address.
-  dut->head_req_i = head.on && (!answered || head.op == CLEAN);
+  // in the next cycle (FPGA_TIMING), and its request goes away. In a program with
+  // many pages it was gone for up to 19 cycles. CLEAN has no address.
+  if (head.on && stream < 0 && !paced && Percent(3)) back_at = cycle + 1 + Rnd(20);
+  dut->head_req_i = head.on && (head.op == CLEAN || (!answered && (cycle >= back_at || dut->head_works_o)));
   n.paused += head.on && !dut->head_req_i;
+  n.gone += head.on && !dut->head_req_i && !answered;
   dut->head_addr_i = head.addr;
   dut->head_op_i = head.op;
   dut->head_bytes_i = head.bytes;
@@ -760,6 +764,7 @@ int main(int argc, char** argv) {
   Happened("walks that the PMP refuses", n.refused);
   Happened("writes of the walker that it refuses", n.refused_writes);
   Happened("requests of the head that go away for a cycle", n.paused);
+  Happened("cycles in which they are gone for longer", n.gone);
   Happened("walks that nobody wants any more", n.dropped);
   Happened("devices read", n.device_reads);
   Happened("devices written", n.device_writes);

@@ -721,6 +721,7 @@ module slop_ooo_dcache
 `ifndef SYNTHESIS
   // What this block promises (docs/VERIFICATION.md) and what it relies on.
   logic  chk_live_q, chk_old_q;                   // an old line is on its way to memory
+  logic  chk_asked_q;                             // the head asked in the last cycle
   ways_t chk_same;                                // ways with the PART bits of the line that goes in
   initial chk_live_q = 1'b0;
   always_comb
@@ -731,7 +732,9 @@ module slop_ooo_dcache
     if (!rst_ni) begin
       chk_live_q <= 1'b1;
       chk_old_q  <= 1'b0;
+      chk_asked_q <= 1'b0;
     end else if (chk_live_q) begin
+      chk_asked_q <= head_req_i;
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= 1'b1;
       else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
       if (swaps && (chk_same != '0))
@@ -755,8 +758,9 @@ module slop_ooo_dcache
       if (bus_rsp_valid_i && !((line_q == FILL) ? bus_rsp_last_i == last_word
                                : bus_rsp_last_i && ((old_state_q == ACK) || (side_q == ANSWER))))
         $error("slop_ooo_dcache: an answer of memory that nobody waits for");
-      if ((head_req_i || ahead_q) && put_i.valid && (side_q == FREE))
-        $error("slop_ooo_dcache: the head asks before the older stores are written");
+      // In the cycle after a request the tags are those of the word behind it (guess_at).
+      if ((head_req_i || chk_asked_q || ahead_q) && put_i.valid && (side_q == FREE))
+        $error("slop_ooo_dcache: the head asks before the older stores are written, or a store follows at once");
       if ((side_q != FREE) && !walker_q && !head_req_i)
         $error("slop_ooo_dcache: the head has given up its request");
       if ((side_q != FREE) && walker_q && !dropped_q &&

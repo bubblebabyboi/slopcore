@@ -19,9 +19,10 @@
 //     was written to it
 //   - loads are aligned, and those with a page and the stores of the queue are cacheable
 //   - a store of the queue stays until it is taken, and next_i names the next one
-//   - the head asks when the queue is empty and keeps its request until the answer. Only
-//     in the cycle after an answer to the walker it may be gone (pause_i): the MMU has
-//     no translation then
+//   - the head asks when the queue is empty and wants the same until the answer. Its request
+//     goes away while the MMU has no translation: in the cycle after an answer to the
+//     walker (pause_i), whatever the cache does, and for any time while the cache does not
+//     work on it (gone_i). No store of the queue comes in the cycle after a request
 //   - it says a cycle ahead that it asks for a word (pre_i), and may be wrong. But then no
 //     store of the queue comes in the next cycle
 //   - the walker keeps its request, too, until the answer or until it drops it. It
@@ -59,6 +60,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     input wire [63:0] walk_data_i,
     input wire        walk_drop_i,
     input wire        pause_i,
+    input wire        gone_i,
     input wire        pre_i,
     input wire [8:3]  pre_word_i,
     input wire        bus_ready_i,
@@ -133,7 +135,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   access_t head_q, walk_q, gone_q, now;    // now: whose turn it is
   logic    walk_ends, does, busy, walks;   // does: a store, or an access to a device, happens
   logic    paused_q, head_req;
-  assign head_req = head_q.on && !(paused_q && (head_q.op != DOP_CLEAN));
+  assign head_req = head_q.on && !((paused_q || (gone_i && !(busy && !walks))) && (head_q.op != DOP_CLEAN));
   always_ff @(posedge clk_i) paused_q <= rst_ni && walk_grant && pause_i;
   assign busy = dut.side_q != '0;
   assign walks = busy && dut.walker_q;     // the turn of the walker
