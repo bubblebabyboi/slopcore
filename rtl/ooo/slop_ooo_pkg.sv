@@ -138,8 +138,8 @@ package slop_ooo_pkg;
   } dec_t;
 
   // Slow is always right: each of these may be 1 in any cycle, also for single
-  // instructions at random. For the first steps of the core, and to find the
-  // class that makes a program fail (#193).
+  // instructions at random. For tests, and to find the class that makes a program
+  // fail (#193).
   typedef struct packed {
     logic bet;                    // in the cycle of its X no load wakes its users early (wake_t.bet)
     logic load;                   // to the head: loads of x registers,
