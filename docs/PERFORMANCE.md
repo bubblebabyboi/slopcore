@@ -291,6 +291,16 @@ The out-of-order core (`+define+SLOP_OOO`), with the same binary and memory:
 
 It retires 1.44 instructions per cycle there, the in-order core 1.04.
 
+To run it on both cores (`make perf` cannot do the second yet, #346):
+
+```sh
+make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc
+make -C sim ../build/sim/soc_rtl_tb_ooo
+build/sim/soc_rtl_tb_ooo 200000000 --mem-lat 1:1 --mem-gap 0 --mem-ready 100 \
+  --load 0x80000000=build/perf/run/bin/coremark-scalar/coremark.bin \
+  --exit-string "SLOP TEST PASS coremark" | grep COREMARK
+```
+
 #207 and #209 are losses, accepted for a smaller core. GCC 16 computes
 CoreMark's checksum with `clmul`. Since #207 the next instruction waits one
 cycle for the result (all 18,800 cycles of that row), and since #209 every
