@@ -85,10 +85,11 @@ jobs:
 
       # Built like this, the FPGA version boots about a quarter faster than
       # with the GCC build of the other jobs.
+      # UNOPTTHREADS: two threads may not get equal shares. That is only slower.
       - name: Build the SoC
         run: |
           make -C sim BJOBS=4 ../build/sim/${{ matrix.tb }} \
-            VERILATOR="verilator --threads 2 --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++"
+            VERILATOR="verilator --threads 2 -Wno-UNOPTTHREADS --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++"
 
       - name: Boot
         shell: bash
