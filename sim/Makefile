@@ -664,25 +664,25 @@ ooo-levels_core:
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
 # All that this core passes, against today's (sim/ooo_tests.txt), and random programs
-# without vectors. +slop_slower=<slower_t in hex>: ff, the default, runs every
-# instruction alone; 1f lets loads and stores into the window, 00 all; 80 is 00
-# without the early wakeup of loads.
+# without vectors. +slop_slower=<slower_t in hex>: 00, the default, lets everything into
+# the window; ff runs every instruction alone; 1f lets loads and stores into the window;
+# 80 is 00 without the early wakeup of loads.
 .PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
 ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
 ooo-riscv-tests: $(BUILD)/core_tb_ooo
 	CORE_TB=build/sim/core_tb_ooo bash $(ROOT)/sim/run_riscv_tests.sh
 ooo-alone ooo-open ooo-fpga: ooo-riscv-tests directed-bins $(BUILD)/core_tb
 ooo-alone:
-	CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh alone
+	CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh alone +slop_slower=ff
 ooo-open:
-	CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh open $(CORE_RAND_ARGS) +slop_slower=00
+	CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh open $(CORE_RAND_ARGS)
 ooo-fpga: $(BUILD)/core_tb_ooo_fpga
 	CORE_TB=./core_tb_ooo_fpga JOBS=$(JOBS) bash run_ooo.sh fpga $(CORE_RAND_ARGS) \
 	  +slop_slower_random +verilator+seed+1
 ooo-random: $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga random-programs)
 	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) v=0 \
-	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb $(BUILD)/core_tb_ooo "$(BUILD)/core_tb_ooo +slop_slower=1f" \
-	  "$(BUILD)/core_tb_ooo +slop_slower=00" "$(BUILD)/core_tb_ooo_fpga +slop_slower=00"
+	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb "$(BUILD)/core_tb_ooo +slop_slower=ff" "$(BUILD)/core_tb_ooo +slop_slower=1f" \
+	  $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga
 
 ## ---- RVC decompressor unit test --------------------------------------------
 $(BUILD)/rvc_tb: $(ROOT)/tb/cpp/rvc_tb.cpp $(RTL)/slop_rvc.sv | $(BUILD) $(OBJ)

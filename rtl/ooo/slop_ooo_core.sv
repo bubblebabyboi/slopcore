@@ -11,8 +11,8 @@
 //                                              |
 //                               commit_t, flush_t to everybody
 //
-// SLOWER (slower_t) says which classes of instructions still run at the head
-// or alone in the window: for now all of them.
+// SLOWER (slower_t) sends classes of instructions to the head or makes them run
+// alone in the window. 0: every instruction goes the fast way.
 `default_nettype none
 module slop_ooo_core
   import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::TLB2_SETS,
@@ -24,7 +24,7 @@ module slop_ooo_core
     parameter logic [63:0] C1_SIZE = 64'h0,
     parameter int unsigned DC_SETS = 64,
     parameter int unsigned DC_WAYS = 8,
-    parameter slower_t     SLOWER  = '1
+    parameter slower_t     SLOWER  = '0
 ) (
     // As in slop_core
     input  wire         clk_i,
