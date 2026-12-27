@@ -237,6 +237,28 @@ A program that jumps through much code loses, because today's fetch finds the ta
 direct jump in the bytes by itself, and this one has to have seen it before. 512 steps
 in the first level bring that piece of gcc 0.5%, 128 cost it 0.5%.
 
+In the RTL the five programs of `sw/bench/programs`, with the early wakeup, take:
+
+| Program | Today's fetch | New front end | |
+|---|---:|---:|---:|
+| Quicksort | 737,794 | 753,992 | +2.2% |
+| Search in a tree | 785,207 | 813,789 | +3.6% |
+| Bytecode interpreter | 965,116 | 772,950 | -19.9% |
+| Compression | 377,832 | 355,603 | -5.9% |
+| Hash table | 87,105 | 83,568 | -4.1% |
+
+The first two are full of branches that nobody can guess, and there it loses:
+
+- After a wrong guess today's fetch gives the next instruction one cycle later in 84% of
+  the cases: its path of 17 levels. The new one needs two in 86%, and four if a 32-bit
+  instruction starts in the last two bytes of a doubleword, as in the inner loop of
+  quicksort.
+- 3% more guesses are wrong (64,997 instead of 62,864), in the tree 9%. In four other
+  layouts of the same programs it is 2.5% to 4.5%, in the tree 4% to 9%, so it is not chance.
+
+Tried: asking the I$ one doubleword ahead of F1 makes the four cycles three. It brings
+quicksort 0.9%, changes the others and CoreMark by at most 0.3%, and costs a ninth level.
+
 ## Renaming, and going back
 
 There are 64 x and 64 f registers: 32 names plus one for each place in the window.
