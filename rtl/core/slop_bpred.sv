@@ -30,7 +30,10 @@ module slop_bpred #(
     parameter bit          ANY_ORDER = 1'b0,
     // Branches on their way at a time, with ANY_ORDER = 1 branches and JALR
     parameter int unsigned BRANCHES = ANY_ORDER ? 16 : 4,
-    localparam int unsigned BW = $clog2(BRANCHES)
+    // Numbers to go back to. The ones above BRANCHES never commit: slop_ooo_fetch
+    // uses them for places where there is no branch
+    parameter int unsigned PLACES = BRANCHES,
+    localparam int unsigned BW = $clog2(PLACES)
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -209,8 +212,8 @@ module slop_bpred #(
       logic       taken;                // the guess
       logic [6:1] pc;
     } oldest_t;
-    (* ram_style = "distributed" *) wrong_t  wrong_ram [BRANCHES];
-    (* ram_style = "distributed" *) oldest_t oldest_ram [BRANCHES];
+    (* ram_style = "distributed" *) wrong_t  wrong_ram [PLACES];
+    (* ram_style = "distributed" *) oldest_t oldest_ram [PLACES];
     wrong_t  wrong;
     oldest_t oldest;
     assign wrong = wrong_ram[wrong_no_i];
