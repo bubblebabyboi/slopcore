@@ -109,6 +109,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
 TESTS    += write_back_buffer_directed
 TESTS    += bpred_irq_directed
 TESTS    += load_chain_directed store_starved_directed
+TESTS    += fetch_queue_directed judge_directed verdict_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -665,11 +666,7 @@ ooo-lint_core:
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
 	  $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
-<<<<<<< HEAD
-	  $(OOO_CPU_ooo_dcache_fpga) $(OOO_CPU_RTL)
-=======
-	  $(OOO_CPU_ooo_fetch_fpga) $(OOO_CPU_RTL)
->>>>>>> a784a93 (Out-of-order core: four mistakes of the new front end)
+	  $(OOO_CPU_ooo_new_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(OOO_CPU_ooo_fpga) \
 	  $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(FPGA_RTL))
 .PHONY: ooo-lint_core
