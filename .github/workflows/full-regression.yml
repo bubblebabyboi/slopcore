@@ -2,7 +2,8 @@ name: Full regression
 
 # The checks that are too long for every pull request: a Linux boot, all ACT
 # suites and the whole directed suites with the caches on and off, each on the
-# default core and on the FPGA version. By hand for any branch
+# default core and on the FPGA version. Linux and ACT also on the out-of-order
+# core and its FPGA version. By hand for any branch
 #   gh workflow run full-regression.yml --ref <branch>
 # or on a pull request with the label `full-regression`, when the label is set
 # and on every push while it is there. docs/VERIFICATION.md, "Full regression".
@@ -56,6 +57,12 @@ jobs:
             threads: 2
           - core: fpga
             tb: soc_rtl_tb_fpga
+            threads: 1
+          - core: ooo
+            tb: soc_rtl_tb_ooo
+            threads: 2
+          - core: ooo-fpga
+            tb: soc_rtl_tb_ooo_fpga
             threads: 1
     steps:
       - name: Check out Slopcore
@@ -112,7 +119,7 @@ jobs:
           retention-days: 30
 
   act:
-    name: ACT (${{ matrix.shard }})
+    name: ACT (${{ matrix.shard }}, ${{ matrix.core }})
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -120,6 +127,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        core: [core_tb, core_tb_ooo]          # and its FPGA version
     env:
       ELFS: third_party/riscv-arch-test/work/slop-core/elfs
       COV: "0"
@@ -174,15 +182,15 @@ jobs:
           key: ccache-core-
           restore-keys: ccache-core-
 
-      - name: Build both core harnesses
-        run: make -C sim ../build/sim/core_tb ../build/sim/core_tb_fpga
+      - name: Build both harnesses
+        run: make -C sim ../build/sim/${{ matrix.core }} ../build/sim/${{ matrix.core }}_fpga
 
-      # Both cores run even if the first one fails.
-      - name: Run on the default core and on the FPGA version
+      # Both run even if the first one fails.
+      - name: Run on the core and on its FPGA version
         shell: bash
         run: |
           status=0
-          for tb in core_tb core_tb_fpga; do
+          for tb in ${{ matrix.core }} ${{ matrix.core }}_fpga; do
             bash sim/run_act_core_par.sh build/sim/$tb act-$tb.csv "$ELFS" "$(nproc)" > act-$tb.log || status=1
             cat act-$tb.log
             grep -E "^(ACT|FAIL)|mismatch|no ELFs" act-$tb.log | sed "s/^/- $tb: /" >> "$GITHUB_STEP_SUMMARY"
@@ -193,7 +201,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: act-${{ matrix.shard }}-${{ github.sha }}
+          name: act-${{ matrix.shard }}-${{ matrix.core }}-${{ github.sha }}
           path: act-*
           if-no-files-found: warn
           retention-days: 30
