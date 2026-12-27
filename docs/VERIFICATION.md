@@ -721,11 +721,12 @@ Findings:
 ## The tests of the out-of-order core
 
 `+define+SLOP_OOO` builds the out-of-order core (#185) in the place of today's, with the
-same ports and the same retire trace. It cannot do FP arithmetic and vector
-instructions yet; a simulation stops at the first one.
+same ports and the same retire trace. It cannot do vector instructions yet; a
+simulation stops at the first one.
 
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request
+make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
@@ -736,8 +737,8 @@ make -C sim ooo-core          # all that it passes so far: CI runs this for ever
 - **Interrupts after a number of cycles** hit today's core and this one at different
   places. So the list says in which part of a program they have to come, in per cent of
   the cycles that it takes without one.
-- **Random programs** ([below](#our-own-random-programs)) with `fv=0`, which leaves out
-  FP arithmetic and vectors.
+- **Random programs** ([below](#our-own-random-programs)) with `v=0`, which leaves out
+  the vectors.
 - **How much runs side by side** is a switch: `+slop_slower=` and the bits of `slower_t`
   ([`slop_ooo_pkg.sv`](../rtl/ooo/slop_ooo_pkg.sv)) in hex. `7f`, the default: every
   instruction alone, loads and stores at the head. `1f`: loads and stores go through
@@ -847,8 +848,8 @@ queue have theirs already, the rest comes with each ticket.
 | Only an instruction that nothing older can remove asks for a page, and only one at a time | load pipe (#191) | done, `fv_ooo_mem.sv` |
 | No two lines of a set have the same 8 tag bits that pick the way | new data cache (#191) | yes |
 | A device sees an access only from an instruction that nothing older can remove any more, exactly once, in program order. Fetch and the page walks for fetch obey the same rule | head: done, `slop_ooo_head.sv` (#188). Fetch: done, `ireq_spec_o`. A page walk for fetch does not wait yet, as in today's core (#191) | no |
-| CSRs, `fflags`, `instret`, the LR reservation and the D bits of page tables change only for instructions that retire. A bits may also change for a page walk of fetch | CSRs, `instret`, reservation: done, `slop_ooo_head.sv`. D bits: done, `slop_ooo_core.sv`. `fflags` comes with the FPU (#192) | no |
-| The result of the head stays until the load pipe has read it, also when a slow unit took its cycle | head: done, `slop_ooo_head.sv` (#188) | no |
+| CSRs, `fflags`, `instret`, the LR reservation and the D bits of page tables change only for instructions that retire. A bits may also change for a page walk of fetch | CSRs, `instret`, reservation: done, `slop_ooo_head.sv`. D bits: done, `slop_ooo_core.sv`. `fflags`: done, the FPU starts only for an instruction that nothing older can remove, `slop_ooo_head.sv` (#192) | no |
+| The load pipe reads the result of the head: it is there in time, also when the FPU has booked before it was done, and it stays, also when a slow unit took its cycle | head: done, `slop_ooo_head.sv` (#188, #192) | no |
 | Something retires at least every 100,000 cycles. WFI does not sleep | reorder buffer (#188) | no |
 
 A new block is ready when bugs planted in it are found: by its proof, by its
