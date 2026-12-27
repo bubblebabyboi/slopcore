@@ -1,7 +1,7 @@
 // The return stack of the out-of-order core (rtl/core/slop_jpred.sv with
-// ANY_ORDER = 1), as it has to look at any time. The testbenches of slop_jpred
-// and slop_fetch compare the RTL with it. (The model of that core has no wrong
-// paths: there the simple stack in jpred.h is exact.)
+// ANY_ORDER = 1), as it has to look at any time. The testbench of slop_jpred
+// compares the RTL with it. (The model of that core has no wrong paths: there
+// the simple stack in jpred.h is exact.)
 //
 // Every instruction on its way keeps a whole copy of the calls that are open
 // behind it. Going back takes that copy, so it is exact whatever the wrong path

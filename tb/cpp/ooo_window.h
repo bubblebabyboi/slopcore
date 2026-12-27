@@ -1,6 +1,6 @@
 // The out-of-order core behind its fetch unit (docs/OOO_DESIGN.md), as the
-// predictors see it. For the testbenches of slop_bpred, slop_jpred and
-// slop_fetch with ANY_ORDER = 1.
+// predictors see it. For the testbenches of slop_ooo_fetch, and of slop_bpred
+// and slop_jpred with ANY_ORDER = 1.
 //
 // What IF hands over waits in program order. Branches and JALR (`numbered`)
 // find out in any order whether their guess was wrong, and up to two

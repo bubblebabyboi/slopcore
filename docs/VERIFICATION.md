@@ -64,7 +64,7 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 |---|---|
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | transactions of the two caches never mix; every answer goes to the cache that asked |
-| `slop_dcache` | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; a `DOP_LOOK` gets the same or no answer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
+| `slop_dcache` | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch |
 | `slop_bpred` with 16 branches | the same when they turn out wrong in any order, one inside the other; a branch that commits trains with its real direction and its own address ([what is assumed](#the-direction-predictor-in-both-cores)) |
 | `slop_tlb2` | a hit is what the last walk of this page found, and no SFENCE.VMA for the page came since, whatever comes in between in whatever cycle; a store never gets a page without D; an answer takes at most 4 cycles |
