@@ -312,7 +312,8 @@ Pipeline behaviour:
   that covers the access, one bound per cycle. That takes 4 to 34 cycles, 2 if
   all are off, and the core waits as for a translation. A write to a PMP
   register empties the tables. Every verdict is compared with the direct
-  check in simulation, and with a model of the specification in `csr_tb`.
+  check in simulation, and with a model of the specification in `csr_tb`,
+  which checks these waiting times, too.
   Sizes and speed: [below](#pmp-tables-of-the-f2-build).
 - **Uncached fetches are never speculative** (#131). `ireq_spec_o`
   is high while any older instruction is in the pipeline, and the I$
