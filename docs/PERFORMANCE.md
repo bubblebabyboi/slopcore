@@ -186,7 +186,7 @@ with all other parts at the chosen size:
 | Second-level cache (#160) | off | 4 MiB, 8 ways | 23 → 1.2 | +49% (e) | +43% (e) | +45% (e) |
 | L1 instruction cache (#176, built) | 8 KiB, 2 ways | 32 KiB, 8 ways | 18.6 → 6.4 | +11% | +11% | +16% |
 | L1 data cache (#176, built) | 16 KiB, 4 ways | 32 KiB, 8 ways | 30.0 → 19.6 | +7% | +7% | +7% |
-| TLB (#177) | 32 entries | 64, then 1,024 (4 ways) in block RAM | 17.4 → 0.2 | +8% | +5% | +8% |
+| TLB (#177, built with 32, then 2,048) | 32 entries | 64, then 1,024 (4 ways) in block RAM | 17.4 → 0.2 | +8% | +5% | +8% |
 | Target buffer (#181) | 16 entries | 16, then 4,096 (4 ways) in block RAM | 56.5 → 2.6 | +3% | +2% | +9% |
 | Direction | 2 tables of 2,048 and 64 counters | the same tables and 4,096 counters | 9.7 → 6.2 | +1% | +3% | +5% |
 | Indirect jumps | 3 tables of 512 | stays | 0.9 | | | |
@@ -200,7 +200,7 @@ simulated with 1 MiB, because the recorded windows are too short to fill more; w
 adds is estimated from the misses of the long runs. With 1 MiB: +47%, +40%, +40%, and
 2.4x, 2.3x, 2.4x for all together.)
 
-**The RTL confirms the caches.** The simulated F2 can go on where QEMU stopped
+**The RTL confirms the caches and the TLB.** The simulated F2 can go on where QEMU stopped
 ([how](CORE_MODEL.md#real-programs-in-the-rtl)). Instructions per cycle, 8 million
 instructions of each program:
 
@@ -208,11 +208,14 @@ instructions of each program:
 |---|---:|---:|---:|---:|---:|---:|
 | L1 caches of 8 and 16 KiB, as before #176 | 0.243 | 0.184 | 0.190 | 0.231 | 0.319 | 0.229 |
 | and 1 MiB of second-level cache | 0.424 | 0.371 | 0.378 | 0.463 | 0.538 | 0.431 |
-| L1 caches of 32 KiB each, as now | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 |
+| L1 caches of 32 KiB each (#176) | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 |
 | and 1 MiB | 0.528 | 0.493 | 0.563 | 0.562 | 0.658 | 0.558 |
+| and 2,048 pages in a second level of the TLB (#177), as now | 0.565 | 0.535 | 0.629 | 0.584 | 0.681 | 0.599 |
 
 The model promises a little more: +91% for the first step to 1 MiB (RTL +88%), +69% for the
-larger L1 caches (RTL +64%), and its speeds are 3 to 15% too high for the F2 build.
+larger L1 caches (RTL +64%), +8% for the TLB (RTL +7%), and its speeds are 3 to 15% too high
+for the F2 build. With the second level the programs walk the page tables 0.1 to 0.5 times
+per 1,000 instructions, before 9 to 34 times.
 
 What to know when building the rest:
 
@@ -225,6 +228,7 @@ What to know when building the rest:
 - **L1 caches:** a way must stay at 4 KiB, so 32 KiB needs 8 ways and 64 KiB would need 16.
   64 KiB would bring another 3 to 4% for code and 5 to 7% for data (gzip 21%).
 - **TLB:** SFENCE.VMA should drop only what it names; emptying everything costs 0.7 to 1.0%.
+  As built it drops the [sets of the address](CORE.md#second-level-tlb).
   If 64 entries are too slow for the clock, 32 in front of the 1,024 cost the planned cores
   1.3%.
 - **Target buffer:** the second level should hold addresses, not code. Then nothing has to
@@ -269,6 +273,8 @@ memory, same binary throughout. Release notes quote this table.
 | Branches guessed from the ones before them (#180) | 5,095,855 | 3.92 | 1.043x | 2.81x |
 | Indirect jumps guessed, return stack of 8 (#182) | 5,082,976 | 3.93 | 1.003x | 2.82x |
 | Caches of 32 KiB (#176) | 5,082,976 | 3.93 | unchanged | 2.82x |
+| Fetch reads on behind a jump that lies across two doublewords (#330) | 5,060,066 | 3.95 | 1.005x | 2.83x |
+| 2,048 more pages in a second level of the TLB (#331) | 5,060,078 | 3.95 | unchanged | 2.83x |
 
 #207 and #209 are losses, accepted for a smaller core. GCC 16 computes
 CoreMark's checksum with `clmul`. Since #207 the next instruction waits one
