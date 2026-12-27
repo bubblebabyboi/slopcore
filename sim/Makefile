@@ -633,18 +633,22 @@ ooo: ooo_chain
 
 # The whole out-of-order core (#188): slop_cpu with +define+SLOP_OOO. Today's
 # core stays the default. core_tb_ooo_fpga: with the structures of the FPGA build.
-# ooo_dcache, ooo_dcache_fpga: with the data cache of step 9 (#191) in place of
-# slop_dcache. `make ooo-core OOO=ooo_dcache` runs all tests with it.
+# With the new parts in place of today's, for `make ooo-core OOO=...`:
+#   ooo_dcache  the data cache of step 9 (#191) for slop_dcache
+#   ooo_fetch   the front end of step 11 (#155) for slop_fetch
+#   ooo_new     both
 OOO ?= ooo
+OOO_BUILDS := ooo ooo_dcache ooo_fetch ooo_new
 OOO_CPU_RTL := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv \
                $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
-                 sq.sv slow.sv mem.sv decode.sv vec.sv head.sv dport.sv dcache.sv core.sv) \
+                 sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv dport.sv dcache.sv core.sv) \
                $(filter-out $(addprefix $(RTL)/slop_,pkg.sv bext_pkg.sv cache_pkg.sv core.sv),$(CPU_RTL))
-OOO_CPU_ooo       = +define+SLOP_OOO
-OOO_CPU_ooo_fpga  = +define+SLOP_OOO $(SRAM_DEF_fpga)
-OOO_CPU_ooo_dcache      = $(OOO_CPU_ooo) +define+SLOP_OOO_DCACHE
-OOO_CPU_ooo_dcache_fpga = $(OOO_CPU_ooo_fpga) +define+SLOP_OOO_DCACHE
-$(addprefix $(BUILD)/core_tb_,ooo ooo_fpga ooo_dcache ooo_dcache_fpga): $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp \
+OOO_CPU_ooo        = +define+SLOP_OOO
+OOO_CPU_ooo_dcache = $(OOO_CPU_ooo) +define+SLOP_OOO_DCACHE
+OOO_CPU_ooo_fetch  = $(OOO_CPU_ooo) +define+SLOP_OOO_FETCH
+OOO_CPU_ooo_new    = $(OOO_CPU_ooo) +define+SLOP_OOO_DCACHE +define+SLOP_OOO_FETCH
+$(foreach b,$(OOO_BUILDS),$(eval OOO_CPU_$(b)_fpga = $$(OOO_CPU_$(b)) $$(SRAM_DEF_fpga)))
+$(foreach b,$(OOO_BUILDS),$(BUILD)/core_tb_$(b) $(BUILD)/core_tb_$(b)_fpga): $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp \
     $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu +define+SLOP_COMMIT_TRACE \
 	  $(OOO_CPU_$*) "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
@@ -655,6 +659,8 @@ ooo-lint_core:
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_dcache_fpga) $(OOO_CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_fetch_fpga) $(OOO_CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_new_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
 	  $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
@@ -1405,7 +1411,7 @@ $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 
 # The SoC with the out-of-order core
-$(BUILD)/soc_rtl_tb_ooo $(BUILD)/soc_rtl_tb_ooo_dcache: $(BUILD)/soc_rtl_tb_%: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) $(SOC_RTL) | $(BUILD) $(OBJ)
+$(addprefix $(BUILD)/soc_rtl_tb_,$(OOO_BUILDS)): $(BUILD)/soc_rtl_tb_%: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) $(SOC_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl_$* --top-module slop_soc_top "-GRAM_CACHE_SIZE=$(SOC_RAM)" \
 	  $(OOO_CPU_$*) +define+SLOP_COMMIT_TRACE -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(SOC_RTL)) \

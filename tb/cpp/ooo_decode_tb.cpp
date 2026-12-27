@@ -762,13 +762,15 @@ struct Mix {                      // chances in percent
   int retire;                     // an instruction leaves the window
   int fault, flush, resolve;
   int slower;                     // one of the classes is made slow
+  int take_back;                  // fetch says that the last group was a mistake
 };
-constexpr Mix kFast = {100, 100, 100, 100, 0, 0, 0, 0};
+constexpr Mix kFast = {100, 100, 100, 100, 0, 0, 0, 0, 0};
 
 struct Inputs {
   std::vector<Fetched> group;
   int take = 0;
   bool alone = false;             // from rename
+  bool take_back = false;
   bool flush = false, steer = false, resolve = false, redirect = false;
   uint64_t steer_pc = 0;
   unsigned fs = 1, vs = 1, slower = 0;
@@ -797,6 +799,7 @@ struct Model {
   }
   void Step(const Inputs& in) {
     const bool room = Room(), moves = rows.size() < 2;
+    if (in.take_back) came.clear();
     for (int i = 0; i < in.take; i++) {
       behind = rows.front().front().alone;
       rows.front().pop_front();
@@ -817,7 +820,7 @@ struct Model {
 
 static uint64_t fetch_pc = 0x80000000;
 static long taken = 0, by_unit[8], illegal = 0, faults[2], over_rows = 0, no_room = 0, nothing = 0;
-static long dropped[2], kept = 0, resolved_late = 0, late_give = 0, late_take = 0, alone_ones = 0, left_one = 0;
+static long dropped[2], kept = 0, resolved_late = 0, late_give = 0, late_take = 0, taken_back = 0, alone_ones = 0, left_one = 0;
 
 // Fetch hands over the instruction at fetch_pc, and goes on.
 static Fetched Give(uint32_t bits) {
@@ -866,6 +869,7 @@ static void Drive(const Inputs& in) {
   }
   dut->take_i = in.take == 2 ? 3 : in.take;
   dut->alone_i = in.alone;
+  dut->take_back_i = in.take_back;
   dut->flush_valid_i = in.flush;
   dut->flush_steer_i = in.steer;
   dut->resolve_valid_i = in.resolve;
@@ -896,7 +900,7 @@ static void Run(const Mix& mix, const Source& source, unsigned fs, unsigned vs, 
     const int shown = m.Shown(in.alone);
     const std::vector<Want> oldest = m.Oldest();
     Check("room_o", 0, dut->room_o, m.Room());
-    Check("empty_o", 0, dut->empty_o, m.Empty());
+    Check("empty_o", 0, dut->empty_o, in.take_back ? m.rows.empty() : m.Empty());
     for (int l = 0; l < kLanes; l++) {
       Check("valid", l, Get(dut->dec_o, l * DecLsb(-1) + DecLsb(dValid), 1), l < shown);
       if (l < shown) Compare(l, oldest[size_t(l)]);
@@ -941,6 +945,11 @@ static void Run(const Mix& mix, const Source& source, unsigned fs, unsigned vs, 
     next.steer_pc = rng() & ~uint64_t(1);
     if (!next.flush)              // rename is closed then
       while (next.take < m.Shown(next.alone) && Percent(unsigned(mix.take))) next.take++;
+    if (!m.came.empty() && !in.group.empty() && Percent(unsigned(mix.take_back))) {
+      next.take_back = true;
+      fetch_pc = m.came.front().pc;
+      taken_back++;
+    }
     if (more && m.Room() && Percent(unsigned(mix.give))) {
       if (Percent(unsigned(mix.fault))) {
         Fetched x;
@@ -1034,12 +1043,12 @@ int main(int argc, char** argv) {
   }
   std::printf("  %ld instructions one after the other\n", taken);
   const Mix mixes[] = {
-      {90, 80, 70, 40, 2, 3, 10, 5},     // everything
-      {100, 100, 100, 50, 0, 0, 0, 0},   // full speed
-      {100, 80, 40, 40, 1, 1, 2, 0},     // rename takes little
-      {30, 60, 90, 40, 1, 2, 5, 0},      // fetch gives little
-      {100, 90, 80, 40, 2, 50, 50, 5},   // a flush or a branch in most cycles
-      {100, 90, 95, 30, 2, 2, 5, 60},    // most run alone
+      {90, 80, 70, 40, 2, 3, 10, 5, 10},     // everything
+      {100, 100, 100, 50, 0, 0, 0, 0, 0},    // full speed
+      {100, 80, 40, 40, 1, 1, 2, 0, 30},     // rename takes little
+      {30, 60, 90, 40, 1, 2, 5, 0, 50},      // fetch gives little
+      {100, 90, 80, 40, 2, 50, 50, 5, 20},   // a flush or a branch in most cycles
+      {100, 90, 95, 30, 2, 2, 5, 60, 5},     // most run alone
   };
   for (const Mix& mix : mixes) Run(mix, AnyInsn, 4, 4, 60000);
   for (const Insn& x : listing) {
@@ -1062,6 +1071,7 @@ int main(int argc, char** argv) {
   Happened("of them with a wrong branch in the same cycle", resolved_late);
   Happened("groups that came too late", late_give);
   Happened("times rename took something in such a cycle", late_take);
+  Happened("groups that fetch took back", taken_back);
   Happened("instructions that ran alone", alone_ones);
   return Finish(dut, "decode");
 }
