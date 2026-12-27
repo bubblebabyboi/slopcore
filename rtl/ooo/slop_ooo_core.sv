@@ -15,8 +15,8 @@
 // unit are not here yet.
 `default_nettype none
 module slop_ooo_core
-  import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::pma_cacheable,
-         slop_cache_pkg::DOP_LOAD, slop_cache_pkg::DOP_STORE;
+  import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::TLB2_SETS,
+         slop_cache_pkg::pma_cacheable, slop_cache_pkg::DOP_LOAD, slop_cache_pkg::DOP_STORE;
 #(
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
@@ -161,7 +161,7 @@ module slop_ooo_core
   logic [63:0] ret_pc, irq_cause;
   logic        trap, trap_halted;
   logic [63:0] trap_cause, trap_pc, trap_tval, trap_target;
-  logic [24:0] events;
+  logic [25:0] events;
   logic [NUM_LANES-1:0] retire;
   logic        fp_written;
   assign data_priv = ((priv == 2'b11) && mstatus[17]) ? mstatus[12:11] : priv;  // MPRV
@@ -217,16 +217,18 @@ module slop_ooo_core
   logic [63:0] fetch_va, head_va, data_va;
   logic        fetch_mmu_fault, fetch_mmu_page, data_fault, data_fault_page, data_ok;
   logic        head_access, head_soon, head_write, head_wide, asks;
-  logic        sfence, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
+  logic [63:0] sfence_va;
+  logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
+  logic        tlb2_hit;
   assign asks = page_ask.valid && !page.valid &&
                 (!page_ask.is_store || (page_ask.store == mem_left.store));
   assign data_on = head_access || asks;
   assign data_va = (head_access || head_soon) ? head_va : {page_ask.vpage, 12'd0};
   assign data_write = (head_access || head_soon) ? head_write : page_ask.is_store;
   assign data_ok = data_xlate && pmp_ready[1];
-  slop_mmu #(.FPGA_TIMING(FPGA_TIMING)) u_mmu (
-      .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr),
-      .flush_i(sfence), .abort_i(trap || context_changes),
+  slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
+      .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit),
+      .flush_i(sfence), .flush_one_i(sfence_one), .flush_va_i(sfence_va), .abort_i(trap || context_changes),
       .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
       .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page),
       .d_va_i(data_va), .d_write_i(data_write), .d_priv_i(data_priv), .d_valid_i(data_on),
@@ -377,7 +379,7 @@ module slop_ooo_core
       .ret_pc_i(ret_pc), .priv_i(priv), .irq_i(irq), .irq_cause_i(irq_cause),
       .trap_o(trap), .trap_cause_o(trap_cause), .trap_pc_o(trap_pc), .trap_tval_o(trap_tval),
       .trap_target_i(trap_target), .trap_halt_i, .trap_halted_o(trap_halted),
-      .sfence_o(sfence), .context_o(context_changes),
+      .sfence_o(sfence), .sfence_one_o(sfence_one), .sfence_va_o(sfence_va), .context_o(context_changes),
       .access_o(head_access), .access_soon_o(head_soon), .va_o(head_va), .write_o(head_write),
       .wide_o(head_wide), .pa_ok_i(data_ok), .pa_i(data_pa), .pa_fault_i(data_fault),
       .pa_fault_page_i(data_fault_page), .pa_allow_i(pmp_data),
@@ -417,7 +419,7 @@ module slop_ooo_core
   } kind_t;
   kind_t [WINDOW-1:0]    kind_q;
   kind_t [NUM_LANES-1:0] kind;
-  logic  [24:1]          ev_q, ev;
+  logic  [25:1]          ev_q, ev;
   logic                  fetch_waits, data_waits, fetch_waits_q, data_waits_q;
   always_ff @(posedge clk_i)
     for (int l = 0; l < int'(NUM_LANES); l++)
@@ -452,6 +454,7 @@ module slop_ooo_core
     ev[22] = data_waits && !data_waits_q;
     ev[23] = trap && !trap_cause[63];
     ev[24] = trap && trap_cause[63];
+    ev[25] = tlb2_hit;
     // 17 and 20, cache misses, come registered from the caches.
   end
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -464,7 +467,7 @@ module slop_ooo_core
       fetch_waits_q <= fetch_waits;
       data_waits_q  <= data_waits;
     end
-  assign events = {ev_q, 1'b0} | (25'(ev_imiss_i) << 17) | (25'(ev_dmiss_i) << 20);
+  assign events = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss_i) << 20);
 
 `ifndef SYNTHESIS
   // ------------------------------------------------------------

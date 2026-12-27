@@ -129,7 +129,7 @@ static std::vector<Insn> listing = {
     {"0001000 00010 00000 000 00000 1110011", kStop, kInsn, ""},       // SRET
     {"0011000 00010 00000 000 00000 1110011", kStop, kInsn, ""},       // MRET
     {"0001000 00101 00000 000 00000 1110011", kStop, kInsn, ""},       // WFI
-    {"0001001 ----- ----- 000 00000 1110011", kStop, kInsn, ""},       // SFENCE.VMA: flushes everything
+    {"0001001 ----- ----- 000 00000 1110011", kStop, kInsn, "1"},      // SFENCE.VMA: for all address spaces
     // M
     {"0000001 ----- ----- 000 ----- 0110011", kSlow, 0, "d12"},        // MUL
     {"0000001 ----- ----- 001 ----- 0110011", kSlow, 1, "d12"},        // MULH
