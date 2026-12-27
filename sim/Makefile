@@ -616,6 +616,7 @@ OOO_fetch := NEAR=256
 OOO_fetch_small := NEAR=32 FAR=64 TAG=1 PAGES=2
 $(foreach s,fetch fetch_small,$(eval $(call OOO_RULE,$(s),fetch)))
 $(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: $(ROOT)/tb/cpp/ooo_window.h
+$(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: VFLAGS := +define+SLOP_RANDOM_TABLES $(VFLAGS)
 .PHONY: ooo_fetch ooo_fetch_small
 ooo: ooo_fetch ooo_fetch_small
 ooo-lint: ooo-lint_fetch
@@ -664,7 +665,11 @@ ooo-lint_core:
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
 	  $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
+<<<<<<< HEAD
 	  $(OOO_CPU_ooo_dcache_fpga) $(OOO_CPU_RTL)
+=======
+	  $(OOO_CPU_ooo_fetch_fpga) $(OOO_CPU_RTL)
+>>>>>>> a784a93 (Out-of-order core: four mistakes of the new front end)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(OOO_CPU_ooo_fpga) \
 	  $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(FPGA_RTL))
 .PHONY: ooo-lint_core

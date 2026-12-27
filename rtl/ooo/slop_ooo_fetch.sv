@@ -65,7 +65,8 @@ endpackage
 // The pages that fetch may read: where they are, and whether the PMP allows
 // all of each. A new one is asked for from a register and the answer goes into a
 // register, so neither the MMU nor the PMP has to be fast. In a page that the PMP
-// splits every word is asked for.
+// splits every word is asked for. Address and verdicts are from one cycle: in the
+// next one the MMU may know another page for this address, or none.
 //   pc_i     fetch waits here until ok_o or fault_o
 //   moves_i  pc_i will be another one
 //   empty_i  with moves_i: translation, PMP or privilege may be others from
@@ -95,9 +96,8 @@ module slop_ooo_fetch_pages #(
     input  wire  [63:0] pa_i,
     input  wire         fault_i,
     input  wire         fault_page_i,
-    input  wire         allow_i,
-    output wire  [43:0] ask_page_o,
-    input  wire         page_allow_i
+    input  wire         allow_i,        // the word at pa_i
+    input  wire         page_allow_i    // all of its page
 );
   localparam int unsigned AW = $clog2(PAGES);
   typedef struct packed {
@@ -108,10 +108,11 @@ module slop_ooo_fetch_pages #(
   (* ram_style = "distributed" *) entry_t ram [PAGES];
   logic [PAGES-1:0] valid_q;
   entry_t           e, l;
-  logic             ask_q, judge_q;     // the MMU is asked; the PMP says how much of the page is allowed
+  logic             ask_q, keep_q;      // the MMU is asked; its answer goes into the table
   logic             word_q, fault_q, fault_page_q;  // answers for pc_i
   logic [63:2]      va_q;
   logic [43:0]      page_q;
+  logic             split_q;
   assign e = ram[pc_i[12+:AW]];
   assign ok_o = valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]) && (!e.split || word_q);
   assign page_o = e.page;
@@ -122,28 +123,25 @@ module slop_ooo_fetch_pages #(
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;
   assign va_o = {va_q, 2'b00};
-  assign ask_page_o = page_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       valid_q <= '0;
-      {ask_q, judge_q, word_q, fault_q} <= '0;
+      {ask_q, keep_q, word_q, fault_q} <= '0;
     end else begin
+      keep_q <= 1'b0;
       if (ask_q) begin
         // Physical addresses have 56 bits.
-        judge_q <= pa_ok_i && allow_i && !(|pa_i[63:56]) && !fault_i;
+        keep_q <= pa_ok_i && allow_i && !(|pa_i[63:56]) && !fault_i;
         fault_q <= fault_i || (pa_ok_i && (!allow_i || (|pa_i[63:56])));
         ask_q <= !fault_i && !pa_ok_i;
-      end else if (judge_q) begin
-        if (pa_ok_i) begin
-          valid_q[va_q[12+:AW]] <= 1'b1;
-          word_q <= 1'b1;
-          judge_q <= 1'b0;
-        end
+      end else if (keep_q) begin
+        valid_q[va_q[12+:AW]] <= 1'b1;
+        word_q <= 1'b1;
       end else begin
         ask_q <= wants_i && !ok_o && !fault_q;
       end
       if (moves_i) begin
-        {ask_q, judge_q, word_q, fault_q} <= '0;
+        {ask_q, keep_q, word_q, fault_q} <= '0;
         ask_q <= empty_i;
       end
       if (empty_i) valid_q <= '0;
@@ -151,12 +149,12 @@ module slop_ooo_fetch_pages #(
   always_ff @(posedge clk_i) begin
     if (ask_q) begin
       page_q <= pa_i[55:12];
+      split_q <= !page_allow_i;
       fault_page_q <= fault_i && fault_page_i;
     end
-    if (judge_q && pa_ok_i)
-      ram[va_q[12+:AW]] <= '{tag: va_q[63:12+AW], page: page_q, split: !page_allow_i};
+    if (keep_q) ram[va_q[12+:AW]] <= '{tag: va_q[63:12+AW], page: page_q, split: split_q};
     if (empty_i) va_q <= next_i[63:2];
-    else if (!ask_q && !judge_q) va_q <= pc_i[63:2];
+    else if (!ask_q && !keep_q) va_q <= pc_i[63:2];
   end
 endmodule
 
@@ -226,7 +224,7 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
       else if (2'(i) == said_i.last) others |= !(met[i] && same[i]);
       else more |= met[i];
     end
-    right_o = !others && (said_i.more == (more && (said_i.kind == BRANCH)));
+    right_o = !others && ((said_i.kind != BRANCH) || (said_i.more == more));
 
     meets_o = '0;
     for (int i = 3; i >= 0; i--)
@@ -293,6 +291,7 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     input  wire              fault_page_i,
     // One cycle later, and for as long as D1 has no other step
     input  wire              bad_i,
+    input  wire              stays_i,   // with bad_i: the step was right, but not where fetch went on behind it
     input  wire              late_i,    // with bad_i: it was right, but for this one, which F1 did not know:
     input  wire [1:0]        late_jump_i,
     input  wire              late_ends_i,       // the step ends behind it
@@ -352,6 +351,9 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   logic   [3:0]  read_jumps;
   logic   [3:0]  ends;
   logic   [1:0]  start;
+  // For a late guess, but late_i is late itself. With stays_i nobody keeps four places free.
+  logic writes;
+  assign writes = here_i || (bad_i && !stays_i);
   assign start = pc_i[2:1];
   assign ends = fault_i ? 4'd1 << start : ends_i;
   for (genvar b = 0; b < 4; b++) begin : g_ram
@@ -376,10 +378,10 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     assign put = '{high: parcel_i[sel], low: wide_i[sel] ? prior_i[sel] : parcel_i[sel], wide: wide,
                    fault: fault_i, step: across ? step_before : step_q,
                    offset: across ? low_pc_i[2:1] : sel - 2'(wide)};
-    // Always four: what lies behind the last one does not matter.
+    // Always four: what lies behind the last one does not matter. But all four must be free.
     always_ff @(posedge clk_i) begin
       if (here_i) ram[row(put_q, 2'(b))] <= put;
-      if (here_i || bad_i)
+      if (writes)
         jumps_ram[row(end_at, 2'(b))] <= bad_i ? sel_q == late_jump_i : jumps_i && (sel == jump_i);
       if (here_i) sel_q <= sel;
     end
@@ -400,7 +402,7 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   logic [63:1] fault_pc_q;
   always_ff @(posedge clk_i) begin
     if (here_i) pc_ram[step_q] <= pc_i[63:3];
-    if (here_i || bad_i) jump_ram[jump_put_q] <= bad_i ? late_to_i : to_i;
+    if (writes) jump_ram[jump_put_q] <= bad_i ? late_to_i : to_i;
     if (here_i) ends_q <= ends;
     if (here_i && fault_i) begin
       fault_pc_q <= pc_i;
@@ -505,7 +507,10 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     end
 `ifndef SYNTHESIS
   always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
-    if (here_i && (32'(used_o) + 4 > PLACES)) $error("slop_ooo_fetch_queue: a step without room");
+    if (writes && !take_back_o && (32'(at_t'(end_at - take_q)) + 4 > PLACES))
+      $error("slop_ooo_fetch_queue: a step without room");
+    if (late_i && !bad_i) $error("slop_ooo_fetch_queue: a late guess for nothing");
+    if (32'(AW'(jump_put_q - jump_take_q)) + 1 >= PLACES) $error("slop_ooo_fetch_queue: no place for a jump");
     if (here_i && bad_i) $error("slop_ooo_fetch_queue: a step while another one is taken back");
     if (!bad_i && (32'(used_o) > PLACES)) $error("slop_ooo_fetch_queue: more taken than put");
     for (int b = 0; b < 4; b++)
@@ -547,8 +552,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     input  wire         fault_i,            // the translation failed:
     input  wire         fault_page_i,       // with a page fault, not an access fault
     input  wire         allow_i,            // the PMP allows the word
-    output wire  [43:0] page_o,             // the page of the last pa_i,
-    input  wire         page_allow_i,       // and the PMP allows all of it
+    input  wire         page_allow_i,       // and all of its page, both in the cycle of pa_i
     // I$
     input  wire         block_i,            // no requests
     output wire         ireq_valid_o,
@@ -759,7 +763,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       .empty_i(steer && !flush_i.to_head), .next_i(flush_i.pc[63:1]), .ok_o(page_ok), .page_o(page),
       .split_o(page_split), .fault_o(page_fault), .fault_page_o(page_fault_page),
       .look_i(resolve_i.pc[63:1]), .look_ok_o(look_ok), .look_page_o(look_page), .va_o, .pa_ok_i, .pa_i,
-      .fault_i, .fault_page_i, .allow_i, .ask_page_o(page_o), .page_allow_i);
+      .fault_i, .fault_page_i, .allow_i, .page_allow_i);
 
   // ------------------------------------------------------------
   // The tables: what a step meets, by its address
@@ -989,7 +993,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
         want_q <= step_no_t'(asks);
         ask_q <= step_no_t'(sent);
       end else if (undo || late_moves) begin
-        // The bytes of a step that is made again stay: uncached memory is read once.
+        // The bytes of a step that is made again stay, so uncached memory is not read
+        // again for it. (Two steps in one word, with a branch between them, read it twice.)
         put_q <= step_no_t'(up(8'(d1_at_q), late));
         {want_q, ask_q, got_q} <= {3{kept}};
       end else begin
@@ -1131,9 +1136,9 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       .clk_i, .rst_ni, .clear_i(clear), .here_i(d1_may), .parcel_i(parcel), .prior_i(prior), .ends_i(ends_at),
       .wide_i(wide_at), .pc_i(d1.pc), .last_i(d1.last), .half_i(half), .low_i(low.low), .low_pc_i(low.pc),
       .jumps_i(d1.meets.kind != NOTHING), .jump_i(d1.meets.last), .to_i(d1_jump), .fault_i(d1.fault),
-      .fault_page_i(d1.fault_page), .bad_i(bad_q || drop_q), .late_i(late_go), .late_jump_i(really_q.last),
-      .late_ends_i(late_guess.ends), .late_to_i(late_jump), .used_o(used), .idle_o(queue_idle), .room_i, .give_o,
-      .take_back_o, .instr_o, .branch_o, .fault_o, .fault_page_o, .fault_addr_o);
+      .fault_page_i(d1.fault_page), .bad_i(bad_q || drop_q), .stays_i(bad_target_q), .late_i(late_go),
+      .late_jump_i(really_q.last), .late_ends_i(late_guess.ends), .late_to_i(late_jump), .used_o(used),
+      .idle_o(queue_idle), .room_i, .give_o, .take_back_o, .instr_o, .branch_o, .fault_o, .fault_page_o, .fault_addr_o);
   // Every step on its way finds room for four instructions. One more may come in
   // the cycle in which this is counted.
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -1159,6 +1164,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     if (!rst_ni) core_q <= 1'b0;
     else if (redirect) core_q <= clear;
   always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
+    if (boot_q && clear) $error("slop_ooo_fetch: a redirect before anything was fetched");
     if (resolve_i.redirect && !resolve_i.valid) $error("slop_ooo_fetch: a redirect without a branch");
     if (flush_i.valid && !flush_i.steer && !commit_waits_q)
       $error("slop_ooo_fetch: a wrong guess commits that nobody has found");
@@ -1166,8 +1172,9 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       $error("slop_ooo_fetch: the predictors would learn from a redirect of D1");
     if (32'(numbers) > NUM_BRANCHES) $error("slop_ooo_fetch: too many branches on their way");
     if (d1_there && begun_q && (d1.pc != goes_on_q)) $error("slop_ooo_fetch: the path has a gap at %h", {d1.pc, 1'b0});
-    if (late && ((next_q != sure_no_q) || (mark_q != sure_mark_q)))
+    if (late && ((next_q != sure_no_q) || (mark_q != sure_mark_q) || (went_q != sure_went_q)))
       $error("slop_ooo_fetch: a late guess, but the predictors have moved on");
+    if (late_go && (really_q.kind == NOTHING)) $error("slop_ooo_fetch: a late guess for nothing");
     if (right_target != (address(said_q) == really_to)) $error("slop_ooo_fetch: wrong about a target");
     if (irsp_valid_i && !out_q) $error("slop_ooo_fetch: an answer without a request");
     if (hash_q != hash(pc_q)) $error("slop_ooo_fetch: hash_q does not belong to pc_q");

@@ -357,9 +357,10 @@ module slop_ooo_core
       .instr_o(fetched), .branch_o(fetch_no), .fault_o(fetch_fault), .fault_page_o(fetch_fault_page),
       .fault_addr_o(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .commit_i(branch_commits),
       .calls_i(calls), .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
-      .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch), .page_o(fetch_page),
+      .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch),
       .page_allow_i(pmp_fetch_page), .block_i(clean), .ireq_valid_o, .ireq_ready_i, .ireq_addr_o,
       .ireq_first_o(fetch_first), .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
+  assign fetch_page = fetch_pa[55:12];
   assign fetch_cause = fetch_fault_page ? 64'd12 : 64'd1;
   assign fetch_stall = room && !give1;
 `else
@@ -391,7 +392,7 @@ module slop_ooo_core
   assign ireq_spec_o = !(rename_empty && decode_empty && fetch_first);
 
   slop_ooo_decode u_decode (
-      .clk_i, .rst_ni, .room_o(room), 
+      .clk_i, .rst_ni, .room_o(room),
       .give_i({give2, give1}), .take_back_i(take_back), .instr_i(fetched),
       .branch_i({fetch_no, fetch_no}), .fault_i(fetch_fault), .fault_page_i(fetch_cause == 64'd12),
       .fault_addr_i(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .fs_i(fs), .vs_i(vs),
