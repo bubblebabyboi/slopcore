@@ -21,6 +21,10 @@ module slop_ooo_core
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
     parameter logic [63:0] C1_SIZE = 64'h0,
+`ifdef SLOP_OOO_DCACHE
+    parameter int unsigned DC_SETS = 64,
+    parameter int unsigned DC_WAYS = 8,
+`endif
     parameter slower_t     SLOWER  = '1
 ) (
     // As in slop_core
@@ -39,6 +43,24 @@ module slop_ooo_core
     input  wire  [63:0] irsp_rdata_i,
     input  wire         irsp_wide_i,
     output wire         icache_inval_o,
+`ifdef SLOP_OOO_DCACHE
+    // The data cache is in here: its memory bus, and the stores for dbg_st_*
+    output wire         dbus_req_valid_o,
+    input  wire         dbus_req_ready_i,
+    output wire  [63:0] dbus_req_addr_o,
+    output wire         dbus_req_write_o,
+    output wire   [7:0] dbus_req_len_o,
+    output wire  [63:0] dbus_req_wdata_o,
+    output wire   [7:0] dbus_req_be_o,
+    output wire         dbus_req_last_o,
+    input  wire         dbus_rsp_valid_i,
+    input  wire  [63:0] dbus_rsp_rdata_i,
+    input  wire         dbus_rsp_last_i,
+    output wire         store_o,
+    output wire  [63:0] store_addr_o,
+    output wire   [7:0] store_bytes_o,
+    output wire  [63:0] store_data_o,
+`else
     output logic        dreq_valid_o,
     input  wire         dreq_ready_i,
     output logic [63:0] dreq_addr_o,
@@ -52,6 +74,8 @@ module slop_ooo_core
     output wire  [11:0] dpre_addr_o,
     input  wire         drsp_valid_i,
     input  wire  [63:0] drsp_rdata_i,
+    input  wire         ev_dmiss_i,
+`endif
     output wire         trap_o,
     output wire  [63:0] trap_cause_o,
     output wire  [63:0] trap_pc_o,
@@ -62,7 +86,6 @@ module slop_ooo_core
     input  wire         irq_m_ext_i,
     input  wire         irq_s_timer_i,
     input  wire         ev_imiss_i,
-    input  wire         ev_dmiss_i,
     input  wire         irq_s_ext_i
 );
   // ------------------------------------------------------------
@@ -117,7 +140,9 @@ module slop_ooo_core
   page_t                         page;
   store_put_t                    store_put;
   logic                          store_put_ready;
+  /* verilator lint_off UNUSEDSIGNAL */      // the data cache of its own does not need it
   logic                          store_next_valid;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic                   [11:3] store_next;
   /* verilator lint_off UNUSEDSIGNAL */      // its store is 0
   mem_left_t                     load_left;
@@ -208,6 +233,7 @@ module slop_ooo_core
   logic        pmp_fetch, pmp_fetch_page, pmp_data, pmp_data_page, pmp_walk;
   logic [43:0] fetch_page;
   logic [63:0] fetch_pa, data_pa, walk_addr, walk_wdata;
+  logic [63:0] side_data;                      // what head or walker have read
   logic        fetch_xlate, data_xlate, walk_req, data_on, data_write;
   logic [1:0]  walk_acc;
   slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
@@ -271,7 +297,7 @@ module slop_ooo_core
       .dl_ld_i(!data_on || (!data_ok && !data_fault)), .dl_vld_i(data_on || head_soon),
       .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
       .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
-      .walk_grant_i(walk_grant), .walk_rdata_i(drsp_rdata_i),
+      .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
       // A read that comes back was allowed when it was sent.
       .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
 
@@ -403,7 +429,10 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Head
   // ------------------------------------------------------------
-  logic        head_may, head_req, head_rsp, head_pre, head_pre_load;
+  /* verilator lint_off UNUSEDSIGNAL */      // may, pre: only for today's data cache
+  logic        head_may, head_pre, head_pre_load;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic        head_req, head_rsp;
   logic [1:0]  head_op;
   logic [7:0]  head_bytes;
   logic [63:0] head_data;
@@ -424,7 +453,7 @@ module slop_ooo_core
       .wide_o(head_wide), .pa_ok_i(data_ok), .pa_i(data_pa), .pa_fault_i(data_fault),
       .pa_fault_page_i(data_fault_page), .pa_allow_i(pmp_data),
       .req_may_o(head_may), .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
-      .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(drsp_rdata_i), .pre_o(head_pre),
+      .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(side_data), .pre_o(head_pre),
       .pre_load_o(head_pre_load), .put_i(store_put), .put_ready_i(store_put_ready),
       .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .ctrl_o(head_ctrl), .fpu_rm_o(fpu_rm),
       .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
@@ -461,11 +490,39 @@ module slop_ooo_core
       .mul_prod_i(vec_mul_prod),
       .access_o(vec_tell), .access_req_o(vec_req), .access_done_o(vec_over), .access_fault_o(vec_fault),
       .pa_ok_i(data_ok), .pa_i(data_pa), .pa_allow_i(pmp_data),
-      .pa_fault_i(data_fault), .rsp_i(head_rsp), .rsp_data_i(drsp_rdata_i));
+      .pa_fault_i(data_fault), .rsp_i(head_rsp), .rsp_data_i(side_data));
 
   // ------------------------------------------------------------
   // Data cache, commit
   // ------------------------------------------------------------
+  // +define+SLOP_OOO_DCACHE: the data cache with hits under a miss. Else today's,
+  // outside, and who may use its port.
+  logic ev_load, ev_store, ev_dmiss;
+`ifdef SLOP_OOO_DCACHE
+  slop_ooo_dcache #(
+      .SETS(DC_SETS), .WAYS(DC_WAYS),
+      .C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)
+  ) u_dcache (
+      .clk_i, .rst_ni, .cache_en_i,
+      .ask_i(cache_ask), .page_i(cache_page), .tell_o(cache_tell),
+      .put_i(store_put), .next_i(store_next), .put_ready_o(store_put_ready),
+      .head_req_i(head_req), .head_addr_i(data_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
+      .head_data_i(head_data), .head_rsp_o(head_rsp),
+      .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
+      .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
+      .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant), .side_data_o(side_data),
+      .load_o(ev_load), .store_o, .store_addr_o, .store_bytes_o, .store_data_o, .miss_o(ev_dmiss),
+      .bus_req_valid_o(dbus_req_valid_o), .bus_req_ready_i(dbus_req_ready_i),
+      .bus_req_addr_o(dbus_req_addr_o), .bus_req_write_o(dbus_req_write_o),
+      .bus_req_len_o(dbus_req_len_o), .bus_req_wdata_o(dbus_req_wdata_o), .bus_req_be_o(dbus_req_be_o),
+      .bus_req_last_o(dbus_req_last_o), .bus_rsp_valid_i(dbus_rsp_valid_i),
+      .bus_rsp_rdata_i(dbus_rsp_rdata_i), .bus_rsp_last_i(dbus_rsp_last_i));
+  assign ev_store = store_o;
+`else
+  assign side_data = drsp_rdata_i;
+  assign ev_load = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_LOAD);
+  assign ev_store = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_STORE);
+  assign ev_dmiss = ev_dmiss_i;
   slop_ooo_dport u_dport (
       .clk_i, .rst_ni,
       .head_may_i(head_may), .head_req_i(head_req), .head_addr_i(data_pa), .head_op_i(head_op),
@@ -479,6 +536,7 @@ module slop_ooo_core
       .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant),
       .dreq_valid_o, .dreq_ready_i, .dreq_addr_o, .dreq_op_o, .dreq_wdata_o, .dreq_be_o, .dreq_may_o,
       .dreq_fast_o, .dpre_valid_o, .dpre_load_o, .dpre_addr_o, .drsp_valid_i, .drsp_rdata_i);
+`endif
   slop_ooo_rob u_rob (
       .clk_i, .rst_ni, .uop_i(uop),
       .report_i({head_report, store_report, load_report, alu_report}), .head_runs_i(head_runs),
@@ -541,8 +599,8 @@ module slop_ooo_core
     ev[14] = holds.fp;
     ev[15] = holds.vec;
     ev[16] = ireq_valid_o && ireq_ready_i;
-    ev[18] = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_LOAD);
-    ev[19] = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_STORE);
+    ev[18] = ev_load;
+    ev[19] = ev_store;
     ev[21] = fetch_waits && !fetch_waits_q;
     ev[22] = data_waits && !data_waits_q;
     ev[23] = trap && !trap_cause[63];
@@ -560,7 +618,7 @@ module slop_ooo_core
       fetch_waits_q <= fetch_waits;
       data_waits_q  <= data_waits;
     end
-  assign events = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss_i) << 20);
+  assign events = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss) << 20);
 
 `ifndef SYNTHESIS
   // ------------------------------------------------------------

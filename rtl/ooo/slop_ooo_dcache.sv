@@ -24,7 +24,8 @@
 //
 // Stores of the store queue come one per cycle: tags for next_i, compare, taken.
 // The write follows one cycle later (w_q). A load in X then reads the old word and
-// does not find the store in the queue any more, so it has to try again.
+// does not find the store in the queue any more. It gets the data of the store, as if
+// there were one more way (m2_new_q), or tries again if it needs other bytes, too.
 //
 // Head and walker: one access at a time, in the state side_q. LOOK compares the
 // tags, DATA picks the word, DONE answers. They read the RAMs when no load is in X, or
@@ -201,6 +202,7 @@ module slop_ooo_dcache
   logic             w_q;
   ways_t            w_way_q;
   logic [AT_W-1:0]  w_at_q;
+  logic [PART-1:0]  w_part_q;
   logic [7:0]       w_bytes_q;
   logic [63:0]      w_data_q;
 
@@ -249,14 +251,28 @@ module slop_ooo_dcache
   logic [11:0] m1_offset_q, m2_offset_q;
   logic [2:0]  m1_funct3_q, m2_funct3_q;
   logic        m1_ones_q, m2_ones_q;
-  logic        wrote_q;                           // w_q one cycle ago
-  logic [AT_W-1:0] wrote_at_q;
+  logic             wrote_q;                      // w_q and the rest, one cycle ago
+  ways_t            wrote_ram_q;
+  logic [AT_W-1:0]  wrote_at_q;
+  logic [PART-1:0]  wrote_part_q, m2_new_part_q;
+  logic [7:0]       wrote_bytes_q, m1_bytes;
+  logic [63:0]      wrote_data_q, m2_new_data_q;
+  logic             m1_clash, m1_covers, m2_new_q;
   logic [WAYS-1:0][PART-1:0] m2_part_q;           // by RAM, not by way
   ways_t       m2_there_q;
   ways_t       m1_there;
   logic [WAYS-1:0][PART-1:0] m1_part;
   assign m1_set = m1_offset_q[3+WORD_W+:SET_W];
+  assign m1_clash = wrote_q && (wrote_at_q == m1_offset_q[3+:AT_W]);
+  assign m1_covers = (m1_bytes & ~wrote_bytes_q) == '0;
   always_comb begin
+    unique case (m1_funct3_q[1:0])
+      2'd0: m1_bytes = 8'h01;
+      2'd1: m1_bytes = 8'h03;
+      2'd2: m1_bytes = 8'h0f;
+      2'd3: m1_bytes = 8'hff;
+    endcase
+    m1_bytes <<= m1_offset_q[2:0];
     m1_there = '0;
     m1_part = '0;
     for (int i = 0; i < int'(WAYS); i++)
@@ -281,23 +297,33 @@ module slop_ooo_dcache
     m1_offset_q <= ask_i.offset;
     m1_funct3_q <= ask_i.funct3;
     m1_ones_q   <= ask_i.ones;
-    wrote_at_q  <= w_at_q;
-    m2_lost_q   <= m1_lost_q || (line_q == INIT) || (wrote_q && (wrote_at_q == m1_offset_q[3+:AT_W]));
+    wrote_ram_q   <= w_ram;
+    wrote_at_q    <= w_at_q;
+    wrote_part_q  <= w_part_q;
+    wrote_bytes_q <= w_bytes_q;
+    wrote_data_q  <= w_data_q;
+    m2_new_q      <= m1_clash && (side_q != LOOK);  // in DATA the words are for head or walker
+    if (m1_clash) begin                           // (with this if no tool makes a shift register of them)
+      m2_new_part_q <= wrote_part_q;
+      m2_new_data_q <= wrote_data_q;
+    end
+    m2_lost_q   <= m1_lost_q || (line_q == INIT) || (m1_clash && !m1_covers);
     m2_offset_q <= m1_offset_q;
     m2_funct3_q <= m1_funct3_q;
     m2_ones_q   <= m1_ones_q;
     m2_tags_q   <= m1_tags;
-    m2_there_q  <= m1_there;
+    m2_there_q  <= m1_there & ~({WAYS{m1_clash}} & wrote_ram_q);
     m2_part_q   <= m1_part;
   end
 
   addr_t       m2_addr;
   ways_t       m2_match, m2_same, pick, side_pick_q;
-  logic        m2_hit;
+  logic        m2_hit, pick_new;
   logic [63:0] picked, word;
   assign m2_addr = {page_i.page, m2_offset_q[11:3]};
+  assign pick_new = m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
   always_comb begin
-    picked = '0;
+    picked = {64{pick_new}} & m2_new_data_q;
     for (int k = 0; k < int'(WAYS); k++) begin
       m2_match[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag ^ m2_addr.tag));
       m2_same[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag[PART-1:0] ^ m2_addr.tag[PART-1:0]));
@@ -406,6 +432,7 @@ module slop_ooo_dcache
     else if (side_q == ANSWER) side_rdata_q <= bus_rsp_rdata_i;
     w_way_q   <= look_match;
     w_at_q    <= {look.set, look.word};
+    w_part_q  <= look.tag[PART-1:0];
     w_bytes_q <= (side_q == LOOK) ? side_bytes_q : put_i.bytes;
     w_data_q  <= (side_q == LOOK) ? side_wdata_q : put_i.data;
   end
@@ -630,7 +657,7 @@ module slop_ooo_dcache
       else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
       if (swaps && !cleans_q && (chk_same != '0))
         $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
-      if (m2_load_q && !m2_lost_q && !$onehot0(pick) && (side_q != DATA))
+      if (m2_load_q && !m2_lost_q && !$onehot0({pick, pick_new}) && (side_q != DATA))
         $error("slop_ooo_dcache: two ways for one load");
       if (swaps && (w_q || put_ready_o || side_hits))
         $error("slop_ooo_dcache: a store and a line go in at once");
