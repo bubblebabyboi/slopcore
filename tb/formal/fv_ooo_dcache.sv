@@ -148,7 +148,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
         head_q.on <= !head_rsp;
         if (does && !dut.walker_q) head_q.done <= 1'b1;
       end else if (head_i && !put_n.valid) begin
-        head_q <= '{on: 1'b1, addr: head_addr_i, op: (head_op_i == DOP_LOOK) ? DOP_CLEAN : head_op_i,
+        head_q <= '{on: 1'b1, addr: head_addr_i, op: (head_op_i == 2'd3) ? DOP_CLEAN : head_op_i,
                     bytes: head_bytes_i, data: head_data_i, allow: 1'b1, done: 1'b0};
       end
       if (does && dut.walker_q) begin
@@ -457,7 +457,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
 
     // Head and walker
     if (put_q.valid) h_put: assert (cache_en && (put_q.addr[55:8] == 48'd1));
-    if (head_q.on) h_head: assert (!put_q.valid && (head_q.op != DOP_LOOK) && head_q.allow);
+    if (head_q.on) h_head: assert (!put_q.valid && (head_q.op != 2'd3) && head_q.allow);
     h_walks: assert ((!walk_q.on || ((walk_q.op inside {DOP_LOAD, DOP_STORE}) && (walk_q.bytes == 8'hFF))) &&
                      (!gone_q.on || ((gone_q.op inside {DOP_LOAD, DOP_STORE}) && (gone_q.bytes == 8'hFF))));
     if (busy) begin

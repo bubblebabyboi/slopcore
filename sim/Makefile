@@ -424,18 +424,6 @@ jpred: $(BUILD)/jpred_tb
 jpred_16: $(BUILD)/jpred_16_tb
 	cd $(BUILD) && COV_FILE=nocov_jpred_16.dat ./jpred_16_tb
 
-## ---- slop_fetch with ANY_ORDER = 1 (#295), which no core uses -------------
-FETCH_RTL := $(addprefix $(RTL)/,slop_pkg.sv slop_cache_pkg.sv slop_rvc.sv slop_bpred.sv slop_jpred.sv slop_fetch.sv)
-$(BUILD)/fetch_ooo_tb: $(ROOT)/tb/cpp/fetch_ooo_tb.cpp $(ROOT)/tb/cpp/ooo_window.h $(ROOT)/tb/cpp/ooo_tb.h \
-                       $(addprefix $(ROOT)/tools/core-model/,bpred.h jpred.h returns.h) $(FETCH_RTL) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/fetch_ooo "-GANY_ORDER=1'b1" --top-module slop_fetch \
-	  -CFLAGS -I$(abspath $(ROOT)/tools/core-model) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
-	  -o $(abspath $@) $(FETCH_RTL) $(abspath $<)
-.PHONY: fetch_ooo
-all: fetch_ooo
-fetch_ooo: $(BUILD)/fetch_ooo_tb
-	cd $(BUILD) && COV_FILE=nocov_fetch_ooo.dat ./fetch_ooo_tb
-
 # LUT levels and sizes of the predictors with 16 branches. Block RAMs count like
 # registers.
 PREDICT_16 := $(addprefix ooo-levels_,bpred_16 jpred_16)
@@ -444,7 +432,7 @@ ooo-levels_jpred_16: PREDICT_TOP := slop_jpred
 $(PREDICT_16):
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
 	@printf '%-9s' $(@:ooo-levels_%=%)
-	@$(ROOT)/build/tools/ooo_levels $(PREDICT_TOP) ANY_ORDER=1 $(FETCH_RTL)
+	@$(ROOT)/build/tools/ooo_levels $(PREDICT_TOP) ANY_ORDER=1 $(RTL)/$(PREDICT_TOP).sv
 .PHONY: $(PREDICT_16)
 ooo-levels: $(PREDICT_16)
 

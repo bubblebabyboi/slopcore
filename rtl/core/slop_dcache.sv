@@ -11,10 +11,6 @@
 //   responds when memory is up to date. The page-table walker
 //   and the core's AMO/LR/SC read and write phases are plain
 //   LOAD/STORE requests, so they are coherent by construction.
-//   LOOK (the out-of-order core) is a LOAD that may not change
-//   anything: a look-ahead hit answers in the accept cycle, and in
-//   any other case nothing happens and no response comes. It does
-//   not need req_may_i.
 //
 // Look-ahead (#110): pre_valid_i/pre_load_i/pre_addr_i name the
 // access expected in the NEXT cycle (the core: EX's address). When
@@ -347,7 +343,7 @@ module slop_dcache import slop_cache_pkg::*; #(
                        (state_q == S_UNC_DONE) ||
                        ((state_q == S_CLEAN) && buf_empty && !sc_dirty && sc_last);
   assign rsp_rdata_o = (state_q == S_UNC_DONE) ? unc_rdata_q : hit_rdata;
-  assign req_ready_o = (state_q == S_IDLE);  // not in the block below: look-aheads may depend on it
+  assign req_ready_o = (state_q == S_IDLE);
   always_comb begin
     tag_en = '0;
     tag_we = '0;
@@ -462,7 +458,7 @@ module slop_dcache import slop_cache_pkg::*; #(
   // and for the line that CLEAN writes back.
   // Used: set by every hit, and the lookup after a refill is one.
   logic lk_miss, wrote_back;
-  assign lk_miss = lk_act && !hit && (lk_op != DOP_LOOK);
+  assign lk_miss = lk_act && !hit;
   assign wrote_back = (state_q == S_CLEAN_TAG);
   always_ff @(posedge clk_i) begin
     for (int w = 0; w < int'(WAYS); w++) begin
@@ -548,8 +544,7 @@ module slop_dcache import slop_cache_pkg::*; #(
             if (req_op_i == DOP_CLEAN) begin
               state_q <= S_CLEAN;
               da_q <= '0;
-            end else if (req_op_i == DOP_LOOK) state_q <= S_IDLE;
-            else if (lk_fast) state_q <= hit ? S_IDLE : miss_next;
+            end else if (lk_fast) state_q <= hit ? S_IDLE : miss_next;
             else if (req_cacheable) state_q <= S_RD_NEXT;
             else state_q <= S_UNC_REQ;
           end
@@ -653,7 +648,7 @@ module slop_dcache import slop_cache_pkg::*; #(
       !buf_empty |-> !((state_q == S_FILL) || (state_q == S_UNC_RSP)))
     else $error("dcache: a write-back is not alone on the bus");
   a_req_may: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      (req_valid_i && (req_op_i != DOP_LOOK)) |-> req_may_i)
+      req_valid_i |-> req_may_i)
     else $error("dcache: request without req_may_i");
   a_sb_over: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       sb_push |-> (!sb_valid_q || sb_drain))

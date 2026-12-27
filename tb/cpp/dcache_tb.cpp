@@ -16,8 +16,6 @@
 //   - every load returns the golden (architectural) word;
 //   - exactly one response per request, in the accept cycle only
 //     when req_fast_i allows it (look-ahead hits);
-//   - a LOOK is answered in the accept cycle or not at all, never for a
-//     line that is not there, and then changes nothing;
 //   - look-ahead hints (pre_*) that are right, wrong, stale, of the
 //     other kind (load/store) or missing never change an answer;
 //   - the bus carries exactly the transactions that a model of the
@@ -58,7 +56,7 @@ constexpr uint64_t kC0Base = 0x1000, kC0Size = 0x2000;
 // C1 is the upper half of the 56-bit PA space so random lines
 // in it toggle every tag bit.
 constexpr uint64_t kC1Base = 0x0080000000000000ULL, kC1Size = 0x0080000000000000ULL;
-constexpr int kOpLoad = 0, kOpStore = 1, kOpClean = 2, kOpLook = 3;
+constexpr int kOpLoad = 0, kOpStore = 1, kOpClean = 2;
 
 bool Cacheable(uint64_t a) {
   return (a >= kC0Base && a - kC0Base < kC0Size) ||
@@ -164,7 +162,7 @@ int main(int argc, char** argv) {
   std::map<std::string, long> seen;
   for (const char* what : {"load hit", "store hit", "load of the old line", "store to the old line",
                            "miss, dirty victim", "miss, clean victim", "device load",
-                           "device store", "clean", "look"})
+                           "device store", "clean"})
     for (const char* when : {"sent", "ack"}) seen[std::string(when) + ": " + what] = 0;
   for (const char* what : {"refill", "write-back", "acknowledgement"})
     seen[std::string("reset during ") + what] = 0;
@@ -174,9 +172,6 @@ int main(int argc, char** argv) {
                              "dirty victim", "clean victim", "written back by clean"})
       seen[way(w) + what] = 0;
   seen["victim with a store in the store buffer"] = 0;
-  seen["look: the line is not there"] = 0;
-  seen["look: the line is there, no answer"] = 0;
-  seen["look: answer"] = 0;
   seen["first word of the new line one cycle after the request"] = 0;
 
   // Address pool: lines that alias onto the 4 sets (stride 4*32)
@@ -194,7 +189,7 @@ int main(int argc, char** argv) {
   // High PA bits: tag/index extraction must ignore nothing it
   // should not (all pool addresses are below 2^56).
 
-  long checks = 0, n_load = 0, n_store = 0, n_clean = 0, n_look = 0, n_io = 0, n_fast = 0;
+  long checks = 0, n_load = 0, n_store = 0, n_clean = 0, n_io = 0, n_fast = 0;
   for (int phase = 0; phase < 24; ++phase) {
     MbusConfig cfg;
     cfg.seed = 100 + phase;
@@ -293,7 +288,7 @@ int main(int argc, char** argv) {
           cur.be = uint8_t(1u << rnd(8));
           cur.wdata = rng();
         } else {
-          cur.op = (r < 45) ? kOpLoad : (r < 55) ? kOpLook : kOpStore;
+          cur.op = (r < 55) ? kOpLoad : kOpStore;
           // Half of the accesses stay on the previous one's line, so
           // buffered stores meet loads of the same and nearby words.
           static uint64_t line = lines[0];
@@ -319,8 +314,8 @@ int main(int argc, char** argv) {
       const Req& pq = (have_req && !dut_fast_hint(rng)) ? cur : next;
       dut->pre_valid_i = pr < 9;
       dut->pre_addr_i = uint16_t((pr < 8 ? pq.addr : rng()) & 0xFFF);
-      dut->pre_load_i = (rnd(16) == 0) ? rnd(2) : (pq.op == kOpLoad || pq.op == kOpLook);
-      dut->req_may_i = (have_req && cur.op != kOpLook) || rnd(8) == 0;
+      dut->pre_load_i = (rnd(16) == 0) ? rnd(2) : (pq.op == kOpLoad);
+      dut->req_may_i = have_req || rnd(8) == 0;
       dut->req_fast_i = rnd(8) != 0;
       dut->req_valid_i = have_req;
       dut->req_addr_i = cur.addr;
@@ -351,18 +346,7 @@ int main(int argc, char** argv) {
           when = expect[0].sent < expect[0].data.size() ? "sent: " : "ack: ";
         }
         hit = false;
-        if (cur.op == kOpLook) {
-          what = "look";
-          ++n_look;
-          Tags::Line* l = c ? tags.Find(cur.addr) : nullptr;
-          pending = hit = dut->rsp_valid_o;  // now or never
-          expect_load = golden.Get(cur.addr);
-          CHECK(l || !hit, "phase %d look at 0x%llx is answered without the line", phase,
-                (unsigned long long)cur.addr);
-          if (l && hit) l->used = true;
-          seen[hit ? "look: answer" : l ? "look: the line is there, no answer"
-                                        : "look: the line is not there"]++;
-        } else if (cur.op == kOpClean) {
+        if (cur.op == kOpClean) {
           ++n_clean;
           what = "clean";
           for (auto& set : tags.line)
@@ -428,7 +412,7 @@ int main(int argc, char** argv) {
                 cyc - fill_cyc);
         pending = false;
       }
-      if (dut->rsp_valid_o && (inflight.op == kOpLoad || inflight.op == kOpLook)) {
+      if (dut->rsp_valid_o && inflight.op == kOpLoad) {
         CHECK(dut->rsp_rdata_o == expect_load,
               "phase %d load 0x%llx got 0x%016llx want 0x%016llx", phase,
               (unsigned long long)inflight.addr,
@@ -488,14 +472,13 @@ int main(int argc, char** argv) {
       bus->Edge(br);
     }
   }
-  if (n_fast == 0) seen.erase("look: answer");  // SRAM_OREG: never in the accept cycle
   for (const auto& [what, n] : seen) {
     if (what.rfind("way", 0) != 0) std::printf("  %-60s %ld\n", what.c_str(), n);
     CHECK(n != 0, "never happened: %s", what.c_str());
   }
-  std::printf("dcache_tb: %ld checks, %ld loads, %ld stores, %ld cleans, %ld looks, %ld I/O, "
+  std::printf("dcache_tb: %ld checks, %ld loads, %ld stores, %ld cleans, %ld I/O, "
               "%ld same-cycle hits, %d errors\n",
-              checks, n_load, n_store, n_clean, n_look, n_io, n_fast, g_errors);
+              checks, n_load, n_store, n_clean, n_io, n_fast, g_errors);
   dut->final();
   if (const char* cov = std::getenv("COV_FILE")) context.coveragep()->write(cov);
   if (g_errors != 0) {

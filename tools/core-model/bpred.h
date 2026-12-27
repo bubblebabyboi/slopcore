@@ -6,8 +6,8 @@
 // what comes out of looking back at them.
 //
 // Clock() is one cycle of today's core. The out-of-order core (ANY_ORDER = 1 in
-// the RTL) finds out about branches in any order, so its testbenches call the
-// parts of Clock() themselves: LookUpAndTrain(), Retire(), GoBack().
+// the RTL) finds out about branches in any order, so its testbench calls the
+// parts of Clock() itself: LookUpAndTrain(), Retire(), GoBack().
 #ifndef SLOP_CORE_MODEL_BPRED_H_
 #define SLOP_CORE_MODEL_BPRED_H_
 

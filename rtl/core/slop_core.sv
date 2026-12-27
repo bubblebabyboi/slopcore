@@ -2044,13 +2044,6 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .flush_jump_i  (idex_ctrl_q.branch || idex_ctrl_q.jal || idex_ctrl_q.jalr),
       .outcome_i     (ex_outcome),
       .mem_pc_i      (exmem_pc_q[6:1]),
-      .wrong_no_i    ('0),                   // the out-of-order core
-      .commit_i      (1'b0),
-      .commit_wrong_i(1'b0),
-      .calls_i       (2'b00),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .no_o          (),
-      /* verilator lint_on PINCONNECTEMPTY */
       .va_o          (fetch_va),
       .pa_ok_i       (mmu_if_ok),
       .pa_i          (mmu_if_pa),
