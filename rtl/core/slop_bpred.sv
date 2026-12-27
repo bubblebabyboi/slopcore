@@ -97,6 +97,10 @@ module slop_bpred #(
   // ------------------------------------------------------------
   // Branch numbers and directions
   // ------------------------------------------------------------
+  // One more, without a carry chain
+  function automatic num_t more(num_t no, logic one);
+    for (int i = 0; i < $bits(num_t); i++) more[i] = no[i] ^ (one && (&(no | ~num_t'((1 << i) - 1))));
+  endfunction
   // At most BRANCHES are on their way. In today's core that is four (two in
   // ID, EX, MEM). In the cycle in which an interrupt is taken it can be five:
   // the branch whose place it took in ID still counts. The trap throws all of
@@ -107,7 +111,9 @@ module slop_bpred #(
   logic [2:0] dirs_q;                   // last directions given, newest lowest
   logic       moved_q, replay_q;        // last cycle: branch or redirect / redirect
   logic       look;
+  logic [1:0] waits;                    // wait_q without this one
   assign look = (wait_q != 2'd0) && !replay_q;
+  assign waits = wait_q - 2'(look);
 
   // What comes back from EX and MEM.
   // A redirect: the branches before `keep` stay, and if one was just found
@@ -116,7 +122,7 @@ module slop_bpred #(
   num_t            keep;
   logic            found, keep_dir;
   logic            late;                // redirects so close that block `keep` was not looked up yet
-  assign late = ANY_ORDER && !found && (block_q + num_t'(look) == keep);
+  assign late = ANY_ORDER && !found && (more(block_q, look) == keep);
   // The oldest one retires: nothing can throw it away any more.
   logic            retire, old_taken, old_wrong;
   logic [6:1]      old_pc;
@@ -142,14 +148,14 @@ module slop_bpred #(
       replay_q <= redirect_i;
       if (redirect_i) begin
         // After a wrong guess the block behind that branch starts now.
-        next_q <= keep + num_t'(found);
-        block_q <= keep + num_t'(!late);
+        next_q <= more(keep, found);
+        block_q <= more(keep, !late);
         wait_q <= {1'b0, found || late};
         dirs_q[0] <= keep_dir;
       end else begin
-        next_q <= next_q + num_t'(give_i) + num_t'(give2_i);
-        block_q <= block_q + num_t'(look);
-        wait_q <= wait_q - 2'(look) + 2'(give_i) + 2'(give2_i);
+        next_q <= (give_i && give2_i) ? next_q + num_t'(2) : more(next_q, give_i || give2_i);
+        block_q <= more(block_q, look);
+        wait_q <= (give_i && give2_i) ? waits + 2'd2 : (give_i || give2_i) ? waits + 2'd1 : waits;
         if (give_i && give2_i) dirs_q <= {dirs_q[0], 1'b0, give2_taken_i};
         else if (give_i)       dirs_q <= {dirs_q[1:0], taken_o};
         else if (give2_i)      dirs_q <= {dirs_q[1:0], give2_taken_i};
