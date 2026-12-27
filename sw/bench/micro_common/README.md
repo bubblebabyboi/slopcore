@@ -18,7 +18,7 @@ Measured numbers are in [`docs/evidence/`](../../../docs/evidence/README.md)
 | [`micro_units`](../micro_units) | M unit and FPU latency (dependent chain) and back-to-back throughput (independent ops) | one instruction | 1,024 |
 | [`micro_dmem`](../micro_dmem) | pointer-chase latency over working sets of 1 KiB to 2 MiB (random and address order); load and store streams; copies | one load or store, or one copied doubleword | 4,096 |
 | [`micro_imem`](../micro_imem) | instruction fetch over straight-line code footprints of 1 KiB to 32 KiB | one instruction | 49,152 |
-| [`micro_vec`](../micro_vec) | `vsetvli`; `vadd.vv`, `vle8.v`, `vse8.v` versus VL (1 to 512); e64 `vadd`/`vmul`/`vfadd`/`vredsum` | one vector instruction | 256 |
+| [`micro_vec`](../micro_vec) | `vsetvli`; `vadd.vv`, `vle8.v`, `vse8.v` versus VL (1 to 512); e64 `vadd`/`vmul`/`vfadd`/`vredsum`; e64 loads and stores: unit-stride, strided, segment, indexed | one vector instruction | 256 |
 
 Every region of a benchmark runs exactly `iterations` operations
 (`bench.json`), so the harness's *cycles/iter* is cycles per operation.
@@ -146,6 +146,9 @@ adds 4 instructions (`jalr`, `ret`, `addi`, `bnez`). The check is the
 - **`vle8` and `vse8`** hit in the D$. The warm-up `vle8` loads a
   different buffer than the region does, so the check proves the
   region's loads ran.
+- **The e64 loads and stores** of eight elements hit, too. The strided
+  ones use every other doubleword, the indexed ones jump. Their warm-up
+  works on another buffer, and C checks v8 and all of the memory.
 
 **Determinism.** The programs have no input. Their data comes from a
 fixed-seed xorshift generator, and both memory models are
