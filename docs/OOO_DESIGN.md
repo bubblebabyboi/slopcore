@@ -464,21 +464,25 @@ an f register, and at most one is a branch or JALR, for the predictors learn one
 | + an FPU that takes an instruction every cycle | 0.78 | + a rebuilt FPU |
 
 **The bold line is built (#192).** The C kernels of `sw/bench/kernels`, compiled without
-vectors, in the simulated SoC, memory that answers after one cycle, 4 calls each. The new
-core has everything in the window that can go there (`+slop_slower=00`):
+vectors, in the simulated SoC, memory that answers after one cycle, 4 calls each:
 
 | Cycles | Today's core | New core | |
 |---|---:|---:|---:|
-| `dgemm`, `sgemm` | 1,479,173; 1,475,375 | 1,144,088; 1,141,238 | 1.29x |
-| `fir_f32` | 741,473 | 549,310 | 1.35x |
-| `ddot` | 22,598 | 16,534 | 1.37x |
-| `daxpy`, `saxpy` | 24,643; 49,207 | 16,533; 32,901 | 1.49x; 1.50x |
-| All six, instructions per cycle | 0.564 | **0.737** | 1.31x |
+| `dgemm`, `sgemm` | 1,479,173; 1,475,375 | 1,259,632; 1,264,383 | 1.17x |
+| `fir_f32` | 741,473 | 549,589 | 1.35x |
+| `ddot` | 22,598 | 16,522 | 1.37x |
+| `daxpy`, `saxpy` | 24,643; 49,207 | 16,555; 32,919 | 1.49x |
+| All six, instructions per cycle | 0.564 | **0.681** | 1.21x |
 
-That is what the model expects of its own FP kernels. The first version (#334) reached
-only 0.384, and its matrix multiply took 2,192,509 cycles, 1.48 times as many as today's
-core. Each instruction had the head for itself until its result was written, and a
-multiply-add that needs the one before started 16 cycles behind it. What the head does now:
+The model expects 0.74 of its own FP kernels. What is missing is in the matrix loops, and
+the front end loses it, about one cycle per step of the inner loop. The benchmark runs
+the same `dgemm` code again, and then it takes 1,143,299 cycles (1.29x); with today's
+fetch in this core it did so both times. Why is still open.
+
+The first version (#334) reached only 0.384, and its matrix multiply took 2,192,509
+cycles, 1.48 times as many as today's core. Each instruction had the head for itself
+until its result was written, and a multiply-add that needs the one before started 16
+cycles behind it. What the head does now:
 
 - It reports "cannot fail any more" when the FPU starts, not when it is done.
 - The FPU takes its operands straight from the registers and the bypass, in X.
