@@ -832,19 +832,22 @@ int main(int argc, char** argv) {
     };
     uint8_t cfg[16];
     uint64_t adr[16];
+    auto covers = [&](int i, uint64_t word) {
+      const int mode = (cfg[i] >> 3) & 3;
+      uint64_t lo = 0, hi = 0;
+      if (mode == 1) { lo = i ? adr[i - 1] : 0; hi = adr[i]; }
+      if (mode == 2) { lo = adr[i]; hi = lo + 1; }
+      if (mode == 3) {
+        uint64_t size = 2;
+        for (uint64_t a = adr[i]; a & 1; a >>= 1) size *= 2;
+        lo = adr[i] & ~(size - 1); hi = lo + size;
+      }
+      return word >= lo && word < hi;
+    };
     auto model = [&](uint64_t pa, int acc, bool m, bool wide) {
       const uint64_t w0 = wide ? (pa >> 3) << 1 : pa >> 2, w1 = wide ? w0 + 1 : w0;
       for (int i = 0; i < 16; ++i) {
-        const int mode = (cfg[i] >> 3) & 3;
-        uint64_t lo = 0, hi = 0;
-        if (mode == 1) { lo = i ? adr[i - 1] : 0; hi = adr[i]; }
-        if (mode == 2) { lo = adr[i]; hi = lo + 1; }
-        if (mode == 3) {
-          uint64_t size = 2;
-          for (uint64_t a = adr[i]; a & 1; a >>= 1) size *= 2;
-          lo = adr[i] & ~(size - 1); hi = lo + size;
-        }
-        const bool h0 = w0 >= lo && w0 < hi, h1 = w1 >= lo && w1 < hi;
+        const bool h0 = covers(i, w0), h1 = covers(i, w1);
         if (!h0 && !h1) continue;
         if (h0 != h1) return false;
         if (m && !(cfg[i] & 0x80)) return true;
@@ -861,6 +864,34 @@ int main(int argc, char** argv) {
       return (a + rnd(5) - 2) & kWords;
     };
     auto next = [&](uint64_t last) { return rnd(2) ? near() : last ^ (1ull << rnd(54)); };
+    // How long one access to empty tables waits, with no other going on. With
+    // FPGA_TIMING (no verdict is known after a reset): 2 cycles if all entries
+    // are off, else 3 and one for each bound of the entries that are on, up to
+    // the first that covers the access. TOR has two bounds, but entry 0 begins
+    // at 0. If this gets longer, programs start later (#338).
+    d->pmp_vld_i = 0;
+    d->rst_ni = 0; d->eval(); tick(); d->rst_ni = 1; d->eval();
+    const bool table = d->pmp_rdy_o == 0;
+    uint64_t alone = 0, all_off = 0;
+    auto first_miss = [&]() {
+      const uint64_t word = near(), port = rnd(3);
+      int bounds = 0, want = 0, n = 0;
+      for (int i = 0; i < 16; ++i) {
+        const int mode = (cfg[i] >> 3) & 3;
+        if (mode != 0) bounds += (mode == 1 && i != 0) ? 2 : 1;
+        if (covers(i, word)) break;
+      }
+      if (table) want = bounds ? 3 + bounds : 2;
+      ++alone;
+      all_off += bounds == 0;
+      d->pmp_addr_a_i = d->pmp_addr_b_i = d->pmp_addr_c_i = word * 4;
+      d->pmp_wide_b_i = d->pmp_wide_c_i = !(word & 1);
+      d->pmp_vld_i = static_cast<uint8_t>(1u << port);
+      d->eval();
+      for (; n < 40 && !((d->pmp_rdy_o >> port) & 1); ++n) tick();
+      d->pmp_vld_i = 0;
+      return n == want;
+    };
     // A miss goes through at most 16 upper and 15 lower bounds. One of an
     // access that is gone, then one for each port.
     const int kWait = 4 * 40;
@@ -869,10 +900,12 @@ int main(int argc, char** argv) {
       if (round % 4 == 0) {  // a reset also drops the lock bits
         d->rst_ni = 0; d->eval(); tick(); d->rst_ni = 1; d->eval();
         for (int i = 0; i < 16; ++i) cfg[i] = 0, adr[i] = 0;
+        CHECK(first_miss());
       }
       // Half of the time an access is waiting while the PMP changes: its
       // verdict must be of the new state.
-      if (rnd(2)) {
+      const bool waiting = rnd(2);
+      if (waiting) {
         d->pmp_vld_i = 7;
         d->pmp_addr_a_i = near() * 4;
         d->pmp_addr_b_i = near() * 4;
@@ -897,6 +930,7 @@ int main(int argc, char** argv) {
           if (!locked) cfg[i] = c;
         }
       }
+      if (!waiting) CHECK(first_miss());
       for (int k = 0; k < 12; ++k) {
         // 8-byte accesses are aligned: misaligned ones trap before this.
         const bool keep = k == 0 && rnd(4) != 0;  // the access that was waiting
@@ -957,6 +991,9 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(checks), static_cast<unsigned long long>(waits),
                 static_cast<unsigned long long>(held));
     CHECK(held > 1000);
+    std::printf("CSR TB PMP: %llu misses on their own took the right time, %llu with all entries off\n",
+                static_cast<unsigned long long>(alone), static_cast<unsigned long long>(all_off));
+    CHECK(all_off > 500);
 
     // A TOR entry 0 begins at 0, also right after an access whose TOR entry
     // began in the middle of its 8 bytes.
