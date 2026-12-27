@@ -418,6 +418,10 @@ stores. In M2 it gets one of three answers, always after the same time:
   8: a miss replaces the one that has. A second miss at once needs numbers on the
   [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs 11%, or 6 to 7%
   with a second-level cache.
+- **The head's port of the D$** has to be as fast as today's, or vector loops lose: with 3
+  to 4 cycles for each access they took 1.78 times as long. The head says one cycle ahead
+  where it goes, and the D$ guesses what a vector load wants after that
+  ([circuit](OOO_CIRCUITS.md#data-cache)). So an access takes no longer than today.
 - **Eight ways at a high clock,** learned from [today's D$](CORE.md#32-kib-at-the-same-clock):
   comparing eight whole tags and joining the words with an AND-OR takes one level more
   than four ways, as long as nothing waits for the number of the way. So the store
@@ -555,7 +559,7 @@ those that only the test puts around a block.
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 834 + 280 | 802 | 7 |
 | Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,923 | 1,417 | 10 |
 | Head, with its queue | 3,210 | 1,951 | 7 |
-| D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 3,680 + 1,024 | 3,863 with those around it | 8 |
+| D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 4,054 + 1,024 | 3,897 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,407 + 1,208 | 1,934 | 8 |
 | Today's fetch with its predictors, and 10 of these block RAMs | 4,099 + 312 | 676 | 17 |
 | Slow queue and rest of load pipe (e), and the 308 that the front end has more | about 1,500 | | |

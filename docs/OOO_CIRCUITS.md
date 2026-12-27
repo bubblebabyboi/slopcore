@@ -48,7 +48,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 7 / 3,210 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 4,704 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 5,078 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -405,6 +405,13 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   gets the bytes of the store, as if from a ninth way. Without that CoreMark lost 0.7%.
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place.
+- **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
+  store that hits is answered in the cycle of its request, a load one cycle later.
+- **While a load of the head is answered, the cache reads what a vector load wants next:**
+  the same word if its last byte was not asked for yet, else the next one. If the head
+  comes for that, it gets its answer at once. If not, or if a load of the window needed
+  the RAMs, it takes one cycle more. A guess counts only if the tags, read again, say
+  that its way was right and no line and no store has gone in since.
 
 It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of an
 address that a page leaves alone, so more memory means more ways. A second miss at once
@@ -432,6 +439,22 @@ loses is the hash table, 516 of 50,256 cycles with memory after 1 cycle. Probabl
 the first store to each line: it waits for the whole line, and today's D$ keeps it in a
 buffer. The core model expects 1.6% for small programs and 3.2% for real ones. Real ones
 need Linux and are not measured yet.
+
+Vector loads and stores run at the head. The 15 vector loops of
+[`sw/bench/kernels`](../sw/bench/kernels/README.md), 4 calls each, memory after 1 cycle:
+
+| Cycles | Today's core | Without the last two points above | With them |
+|---|---:|---:|---:|
+| All 15 | 1,161,846 | 2,063,115 | 1,176,178 |
+| `dgemm` | 468,973 | 870,334 | 473,300 |
+| `sgemm` | 333,795 | 534,450 | 337,975 |
+| `fir_f32`, data not aligned to 8 bytes | 180,161 | 331,979 | 181,050 |
+| `memcpy` | 8,438 | 18,887 | 8,683 |
+| `memset` | 4,570 | 8,915 | 4,820 |
+
+Measured in #353: an access costs what it costs today. The cycles that were still lost
+between two vector instructions are [the head's](OOO_DESIGN.md), and #354 saves most of
+them. The scalar versions of these loops do not change.
 
 ## Run it
 
