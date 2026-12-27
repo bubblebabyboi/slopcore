@@ -2,6 +2,8 @@
 // parts that it shares with today's core (slop_core.sv): fetch, CSRs, MMU,
 // decoder, units. The ports are those of slop_core, and so is all that software
 // can see, so either core fits into slop_cpu (+define+SLOP_OOO takes this one).
+// With +define+SLOP_OOO_DCACHE the data cache is inside, and its memory bus takes
+// the place of the data port.
 // docs/OOO_DESIGN.md explains the stages and the blocks.
 //
 //   slop_fetch -> slop_ooo_decode -> slop_ooo_rename -> queues -> registers, units
