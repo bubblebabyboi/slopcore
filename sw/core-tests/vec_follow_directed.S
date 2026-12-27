@@ -11,6 +11,7 @@
 //  7: legal or not depends on the vset* just before, not on the one before that
 //  8: a wrong guess removes a vector instruction that has read its operands
 //  9: scalar stores, a vector load of them, a vector store, scalar loads of it
+// 10: vector FP raises a flag: FS is Dirty. Without a flag only the trace shows it
 // t0 = test; exit store 0 = pass.
     .option norvc
     .option arch, +v
@@ -206,6 +207,29 @@
     IS a2, 1
 .endm
 
+.macro CASE10 n
+    vsetivli x0, 2, e64, m1, ta, ma
+    vfmv.v.f v8, fs1
+    li t2, 0x6000               // FS
+    li t3, 0x2000
+    .irp other, fs2, fs1        // 1.0 + 1e300, 1.0 + 1.0
+    csrw fflags, x0
+    csrc mstatus, t3            // Clean
+    GAP \n
+    vfadd.vf v9, v8, \other
+    GAP \n
+    csrr a1, mstatus
+    csrr a2, fflags
+    .ifc \other, fs2
+    and a1, a1, t2
+    bne a1, t2, fail
+    IS a2, 1
+    .else
+    IS a2, 0
+    .endif
+    .endr
+.endm
+
 .macro TEST number, macro
     li t0, \number
     li s11, 3
@@ -260,6 +284,7 @@ _start:
     vmv.v.i v10, 0
     TEST 8, CASE8
     TEST 9, CASE9
+    TEST 10, CASE10
     li t0, 0
     j exit
 
