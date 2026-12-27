@@ -59,6 +59,7 @@ struct Load {
   bool lent = false;          // or because the head or the walker has waited for long,
   long near = 0;              // or because the old line is read while the last three words of this one come
   int gap = 4;                // cycles between two loads that lose their turn for it
+  bool no_page = false;       // the MMU does not have it yet
   bool other = false;         // the data come from somewhere else:
   u64 data = 0;
 };
@@ -97,7 +98,8 @@ std::deque<Access> devices;   // what has to reach them, in this order
 bool cached = true, dropping = false;
 bool answered = false;                    // the walker, in the last cycle
 bool one_by_one = false;      // no load gets its data from somewhere else
-bool filling = false, writing = false;    // what is on the bus
+bool filling = false, writing = false;    // what is on the bus: a line,
+bool reading = false;                     // or one word that is read
 u64 coming = 0, came_at = 0;              // the line, and when its last word came
 bool arrives = false;                     // it has come, but the tags do not say so yet
 int words = 0;                            // of it, so far
@@ -113,9 +115,14 @@ u64 lent_at = 0;
 u64 nobody_at = 0;                        // the last cycle in which neither head nor walker wanted something
 bool pulse = false;
 u64 pulse_at = 0;
+struct {
+  bool valid, counted, read;
+} last{};                                 // did load_o say something in the last cycle, and was there a load?
+u64 lost_until = 0;                       // a word may be read until then for a walk that was dropped
+int misses = 0;                           // counted since the last line was fetched
 std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
-  long hits, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
+  long hits, no_page, two_loads, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
       quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
@@ -123,6 +130,7 @@ struct {
 
 // ---- What goes over the bus ----
 u64 BusRead(u64 addr, uint8_t bytes, bool, bool burst) {
+  reading = !burst;
   if (addr < kCached) {
     Check("one word of a device, whole for a table", 0, !burst && (addr < kTable || bytes == 0xFF), 1);
     if (addr >= kTable) {
@@ -144,6 +152,8 @@ u64 BusRead(u64 addr, uint8_t bytes, bool, bool burst) {
     Check("a line that somebody wants", 0, asked.count(addr), 1);
     Check("a line that is not there", 0, there[addr] == IN, 0);
     Check("a load loses its turn only for a line that is written back", 0, read_for != n.fetches || back_for == read_for, 1);
+    Check("each line that is fetched is counted once", 0, misses, 1);
+    misses = 0;
     n.fetches++;
     filling = true;
     coming = addr;
@@ -270,13 +280,14 @@ void Inputs(const Mix& mix) {
   if (m1.valid) {
     m1.other = (!one_by_one && Percent(2)) || (took && ((last_put.addr ^ m1.addr) & 0xFF8) == 0);
     for (const Store& s : queue) m1.other |= ((s.addr ^ m1.addr) & 0xFF8) == 0;
+    m1.no_page = !one_by_one && Percent(2);
     m1.data = rng();
   }
-  dut->page_ok_i = m2.valid;
+  dut->page_ok_i = m2.valid && !m2.no_page;
   dut->page_i = (m2.valid ? m2.addr : Rnd(u64(1) << 56)) >> 12;
   dut->page_other_i = m2.valid && m2.other;
   dut->page_data_i = m2.data;
-  dut->page_fetch_i = m2.valid && m2.certain && !m2.other;
+  dut->page_fetch_i = m2.valid && m2.certain && !m2.other && !m2.no_page;
   if (dut->page_fetch_i) asked.insert(LineOf(m2.addr));
 
   // Stores. The port has what next_i named in the last cycle
@@ -369,6 +380,11 @@ u64 Extend(const Load& l, u64 word) {
 
 void CheckLoad() {
   if (!m2.valid) return;
+  if (m2.no_page) {
+    n.no_page++;
+    resting.push_back(m2);
+    return;
+  }
   if (m2.other) {
     Check("data from somewhere else", 0, dut->data_o, Extend(m2, m2.data));
     return;
@@ -413,9 +429,29 @@ void CheckHint() {
     Check("a hint that a load may try again", 0, pulse_at > news.front(), 1);
 }
 
+// load_o and miss_o, in every cycle (CheckAnswers has store_o). A word that the walker gets
+// from the cache is read one cycle before its answer, and the answer to a walk that was
+// dropped never comes.
+void CheckEvents() {
+  const auto from_cache = [](const Access& a) { return a.op == LOAD && cached && a.addr >= kCached; };
+  if (last.valid) {
+    const bool walked = dut->walk_grant_o && !walk.refused && from_cache(walk);
+    const bool lost = last.counted && !last.read && !walked && cycle <= lost_until;
+    if (lost) lost_until = 0;
+    Check("a load is counted when its word is read", 0, last.counted, last.read || walked || lost);
+  }
+  if (dropping && !walk.refused && from_cache(walk)) lost_until = cycle + 3;
+  const bool hit = dut->hit_o && m2.valid && !m2.other && !m2.no_page;
+  const bool side = (dut->head_rsp_o && from_cache(head)) || (reading && dut->bus_rsp_valid_i);
+  last = {true, bool(dut->load_o), hit || side};
+  n.two_loads += hit && side;
+  misses += dut->miss_o;
+}
+
 void CheckAnswers() {
   took = dut->put_ready_o;
   if (took) {
+    Check("a store that is taken is counted", 0, dut->store_o, 1);
     Check("a store is taken that is there", 0, put_valid && !head.on && !walk.lock, 1);
     last_put = queue.front();
     Check("it goes into a line that is there", 0, there[LineOf(last_put.addr)] != OUT, 1);
@@ -503,6 +539,7 @@ void Cycle(const Mix& mix) {
   dut->eval();
   CheckLoad();
   CheckHint();
+  CheckEvents();
   CheckAnswers();
   // Now it is known which store comes next.
   const bool same = put_valid && !took;
@@ -517,7 +554,7 @@ void Cycle(const Mix& mix) {
       came_at = cycle;
       news.push_back(cycle);
     }
-    filling = writing = false;
+    filling = writing = reading = false;
   }
   Clock(dut.get());
   bus->Edge(req);
@@ -539,7 +576,10 @@ void Reset(const MbusConfig& config) {
   read_for = back_for = 0;
   n.fetches++;                             // an unfinished one does not count
   nobody_at = cycle;
-  put_valid = took = dropping = answered = filling = writing = arrives = pulse = false;
+  put_valid = took = dropping = answered = filling = writing = reading = arrives = pulse = false;
+  last = {};
+  lost_until = 0;
+  misses = 0;
   changes.clear();
   dut->ask_valid_i = dut->page_ok_i = dut->page_fetch_i = dut->page_other_i = 0;
   dut->put_valid_i = dut->head_req_i = dut->head_pre_i = 0;
@@ -703,6 +743,8 @@ int main(int argc, char** argv) {
   Happened("loads of a word that was being written", n.taken_over);
   Happened("loads that needed more than was being written", n.clash);
   Happened("loads whose cycle the head or the walker got", n.lent);
+  Happened("loads whose page was not there", n.no_page);
+  Happened("loads that hit in the cycle of one of the head, counted as one", n.two_loads);
   Happened("stores of the queue", n.puts);
   if (WAYS > 2) Happened("of them while a line was on its way", n.puts_filling);
   Happened("while a line was written back", n.puts_writing);

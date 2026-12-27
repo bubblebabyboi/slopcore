@@ -3,7 +3,8 @@
 // a line comes and an old one goes; FENCE.I leaves memory up to date; no store comes
 // between the two halves of a walk that writes; an access to a device reaches the bus
 // exactly once, and behind the write-back of every line that has left the cache; and
-// only a line that somebody is allowed to ask for is fetched.
+// only a line that somebody is allowed to ask for is fetched. The events for the counters
+// say what happened.
 //
 // One byte of the address space, any one, is watched, as in fv_dcache: watch_word is
 // chosen freely during the first reset, LANE is its place in the 8 bytes. arch_q is
@@ -183,7 +184,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   logic [63:0] bus_addr, bus_wdata, bus_rdata, side_data, store_addr, store_data;
   logic [7:0]  bus_len, bus_be, store_bytes;
   logic [8:0]  bus_rsp_addr;
-  logic        store, load_unused, miss_unused;
+  logic        store, load, miss;
   slop_ooo_dcache #(
       .SETS(2), .WAYS(2), .PART(2), .C0_BASE(64'h100), .C0_SIZE(64'h100)
   ) dut (
@@ -195,8 +196,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
       .walk_we_i(walk_q.op == DOP_STORE), .walk_data_i(walk_q.data), .walk_grant_o(walk_grant),
-      .side_data_o(side_data), .load_o(load_unused), .store_o(store), .store_addr_o(store_addr),
-      .store_bytes_o(store_bytes), .store_data_o(store_data), .miss_o(miss_unused),
+      .side_data_o(side_data), .load_o(load), .store_o(store), .store_addr_o(store_addr),
+      .store_bytes_o(store_bytes), .store_data_o(store_data), .miss_o(miss),
       .bus_req_valid_o(bus_valid), .bus_req_ready_i(bus_ready), .bus_req_addr_o(bus_addr),
       .bus_req_write_o(bus_write), .bus_req_len_o(bus_len), .bus_req_wdata_o(bus_wdata),
       .bus_req_be_o(bus_be), .bus_req_last_o(bus_last), .bus_rsp_valid_i(bus_rsp),
@@ -234,6 +235,19 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     end
     if (rst_ni && bus_beat && bus_write && (bus_addr[8:3] == watch) && bus_be[LANE])
       mem_q <= bus_wdata[LANE*8+:8];
+  end
+
+  // ---- What is counted ----
+  // A word that the walker gets from the cache is read in the cycle before its answer.
+  logic gets, takes_line, load_q, for_walk_q, miss_q;   // miss_q: a line that is not fetched yet
+  assign gets = (page.ok && !page.other && tell.hit) ||
+                (head_rsp && (head_q.op == DOP_LOAD) && cache_en && head_q.addr[8]) ||
+                (bus_rsp && bus_rsp_read && !(cache_en && bus_rsp_addr[8]));
+  assign takes_line = bus_beat && !bus_write && !one;
+  always_ff @(posedge clk_i) begin
+    load_q <= rst_ni && load;
+    for_walk_q <= rst_ni && load && !gets;
+    miss_q <= rst_ni && (miss || miss_q) && !takes_line;
   end
 
   // The watched byte among those that a load gets
@@ -287,6 +301,14 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       if (bus_write && (bus_addr[8:3] == watch)) a_write_back: assert (bus_wdata[LANE*8+:8] == arch_q);
       if (!bus_write && (bus_addr[8:4] == watch[8:4])) a_asked: assert (asked_q);
     end
+    if (gets) a_count: assert (load);
+    else if (load) a_count_walk: assert (walks && now.allow && (now.op == DOP_LOAD) && cache_en && now.addr[8] &&
+                                         !for_walk_q);
+    if (walk_grant && walk_q.allow && (walk_q.op == DOP_LOAD) && cache_en && walk_q.addr[8])
+      a_count_walked: assert (load_q);
+    if (bus_beat && bus_write && one) a_count_store: assert (store);
+    if (miss) a_count_miss: assert (!miss_q);
+    if (takes_line) a_count_line: assert (miss || miss_q);
   end
 
   // ---- How the cache keeps it, for the induction ----
@@ -519,6 +541,11 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
         ((side == LOOK) && dut.cached_q && (now.addr[8:4] == watch[8:4])))
       h_asked: assert (asked_q);
 
+    // What was counted
+    if ((side == DONE) && dut.cached_q && (now.op == DOP_LOAD)) h_counted: assert (walks && load_q);
+    if (for_walk_q) h_for_walk: assert (side == DONE);
+    h_miss: assert ((miss == (line == PICK)) && (miss_q == (line == ASK)));
+
     // Where the bus is
     h_owes:  assert ((bus.owes_q == ((line == FILL) || (old == ACK) || (side == ANSWER))) &&
                      (bus.burst_q == ((old == SEND) && (line != FILL) && (dut.count_q != '0))));
@@ -526,7 +553,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
                                       (bus.addr_q == {dut.old_tag_q[3:0], dut.old_set_q, 1'b0, 3'd0}));
     if (line == FILL) h_beats: assert (bus.read_q && (bus.left_q == 8'd1 - 8'(dut.count_q)) &&
                                        (bus.addr_q == {dut.tag_q[3:0], dut.set_q, dut.count_q, 3'd0}));
-    if (old == ACK) h_ack: assert (bus.left_q == '0);
+    if (old == ACK) h_ack: assert ((bus.left_q == '0) && !bus.read_q);
     if (side == ANSWER) h_device: assert ((bus.left_q == '0) && (bus.addr_q == now.addr) &&
                                           (bus.read_q == (now.op == DOP_LOAD)));
   end
