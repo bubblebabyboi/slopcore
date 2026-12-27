@@ -1,10 +1,10 @@
 # The hard circuits of the out-of-order core
 
-The planned out-of-order core (#185) gains its speed from a few circuits
+The out-of-order core (#185) gains its speed from a few circuits
 that must finish within one clock cycle. If they take two, much of the gain
-is lost. So they are built first, each alone, in [`rtl/ooo`](../rtl/ooo), to
-see whether 300 MHz is possible before the core is written (#187). Nothing
-here is part of today's core. [OOO_DESIGN.md](OOO_DESIGN.md) says how the core
+is lost. So they were built first, each alone, in [`rtl/ooo`](../rtl/ooo), to
+see whether 300 MHz is possible (#187). Nothing
+here is part of the in-order core. [OOO_DESIGN.md](OOO_DESIGN.md) says how the core
 is built and what it changes in these circuits.
 
 **The clock is not measured yet.** [`ooo_clock.tcl`](../fpga/scripts/ooo_clock.tcl)
@@ -431,7 +431,7 @@ Where all data fit, the same programs take between 1.0% less and 1.0% more. The 
 loses is the hash table, 516 of 50,256 cycles with memory after 1 cycle. Probably that is
 the first store to each line: it waits for the whole line, and today's D$ keeps it in a
 buffer. The core model expects 1.6% for small programs and 3.2% for real ones. Real ones
-need the vector unit and Linux, so they are not measured yet.
+need Linux and are not measured yet.
 
 ## Run it
 

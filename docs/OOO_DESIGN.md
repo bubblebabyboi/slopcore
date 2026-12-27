@@ -7,8 +7,8 @@ effect in program order, so no program, trap or debugger can tell the difference
 
 This page says how it is built and in which steps, so that several people can work at
 once. The structs between its parts are in
-[`slop_ooo_pkg.sv`](../rtl/ooo/slop_ooo_pkg.sv). So far only some blocks exist,
-each alone ([OOO_CIRCUITS.md](OOO_CIRCUITS.md)). No code of another core was used; published ideas
+[`slop_ooo_pkg.sv`](../rtl/ooo/slop_ooo_pkg.sv). The hard circuits have a page
+of their own ([OOO_CIRCUITS.md](OOO_CIRCUITS.md)). No code of another core was used; published ideas
 are named. (m): measured with the core model or Yosys, (e): an
 [estimate](#how-the-numbers-were-made).
 
@@ -73,7 +73,7 @@ CoreMark are named where they differ much.
 
 | | Decision | Reason | Not taken |
 |---|---|---|---|
-| 1 | A new core file with the ports of `slop_core.sv`; `+define+SLOP_OOO` picks it in `slop_cpu.sv`. Logic that both cores need has files of its own (#274) | Today's pipeline stops as a whole (`mem_stall`, `ex_hold`), and that wire rules out a fast clock. No tested logic exists twice | Changing `slop_core.sv` step by step: more work per cycle, but no better clock |
+| 1 | A new core file with the ports of `slop_core.sv`, but with its data cache inside; `+define+SLOP_OOO` picks it in `slop_cpu.sv`. Logic that both cores need has files of its own (#274) | Today's pipeline stops as a whole (`mem_stall`, `ex_hold`), and that wire rules out a fast clock. No tested logic exists twice | Changing `slop_core.sv` step by step: more work per cycle, but no better clock |
 | 2 | The reorder buffer holds status (done, open, failed, `rd`, PC), no results and no exceptions | Results are in the registers; a redo finds the exception again | A record of the exception: one more thing that can belong to the wrong instruction |
 | 3 | No copies of the register map (snapshots): the window is emptied when the wrong branch commits | Costs 0.8%, real programs 0.6%, FP kernels 5.5%. Saves about 1,250 LUTs and a second kind of flush in every queue | 8 snapshots |
 | 4 | Two ALU queues of 6 with one pick each | Costs 0.8%, CoreMark 2.1%. 2,207 LUTs and 5 levels instead of 3,802 and 7 | One queue of 12 that picks two |
@@ -565,8 +565,8 @@ those that only the test puts around a block.
 RAM not counted, and the two decoders only once. Vector unit, FPU, CSRs and MMU stay and
 are 34,000 of them (m).
 
-Measured, the whole `slop_cpu` with its caches in the F2 build. The vector unit is still
-missing in the new core and is part of today's:
+Measured, the whole `slop_cpu` with its caches in the F2 build, before the new core had
+its vector unit, front end and data cache. In today's core the vector unit is counted:
 
 | | LUTs + as RAM | Registers | Block RAMs of 18 Kb | Levels |
 |---|---:|---:|---:|---:|

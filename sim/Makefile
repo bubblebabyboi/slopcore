@@ -641,6 +641,9 @@ OOO_CPU_RTL := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv \
                $(filter-out $(addprefix $(RTL)/slop_,pkg.sv bext_pkg.sv cache_pkg.sv core.sv),$(CPU_RTL))
 OOO_CPU_ooo      = +define+SLOP_OOO
 OOO_CPU_ooo_fpga = $(OOO_CPU_ooo) $(SRAM_DEF_fpga)
+# Without this another name builds today's core, by the rules for core_tb_% below.
+$(BUILD)/core_tb_ooo_% $(BUILD)/soc_rtl_tb_ooo_%:
+	@echo "$(@F): there is no such build" >&2; exit 1
 $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp \
     $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu +define+SLOP_COMMIT_TRACE \
