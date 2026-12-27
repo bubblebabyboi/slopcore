@@ -249,6 +249,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   // every prediction (flush_i), so the state here is only a hint and
   // needs no invalidation.
   logic        jp_known;                // a target for the next indirect jump
+  logic        jp_busy, ind_waits;      // is still looked up
   logic [38:1] jp_ret_va, jp_ind_va;    // bit 38 is the sign (Sv39)
   logic [63:0] jp_ret, jp_ind;
   assign jp_ret = {{25{jp_ret_va[38]}}, jp_ret_va, 1'b0};
@@ -329,7 +330,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   end
   assign f2_v = DUAL && !straddle_q && !fault_o && !stall_o && pg_ok &&
                 !straddle_enter && !bp_taken && !bp_jalr && f2c_ok[parcel_long] &&
-                !(ANY_ORDER && bp_br && (f2_br || f2_ret || f2_ind));
+                !(ANY_ORDER && ((bp_br && (f2_br || f2_ret || f2_ind)) || (f2_ind && jp_busy)));
   assign f2_taken = f2c_taken[parcel_long];
   assign f2_br = f2c_br[parcel_long];
   assign f2_call = f2c_call[parcel_long];
@@ -345,7 +346,11 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   // Next PC
   logic if_room;         // IF can hand over an instruction
   logic no_number;       // but all numbers are given out
-  assign if_room = (fault_o ? room2_i : room1_i) && !no_number;
+  // The tables answer in the second cycle of a block and the guess is there in the
+  // third. An indirect jump that comes sooner waits: two cycles, and a wrong guess
+  // costs many. In today's core few come so soon.
+  assign ind_waits = ANY_ORDER && bp_jalr && !bp_ret && jp_busy && !fault_o;
+  assign if_room = (fault_o ? room2_i : room1_i) && !no_number && !ind_waits;
   always_comb begin
     if (flush_i)                           pc_d = flush_pc_i;
     else if (!if_room || stall_o || straddle_enter)
@@ -503,6 +508,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .ret_o         (jp_ret_va),
       .known_o       (jp_known),
       .to_o          (jp_ind_va),
+      .busy_o        (jp_busy),
       .ex_jump_i     (outcome_i.jumped),
       .ex_to_i       (outcome_i.to),
       .done_i        (outcome_i.done),

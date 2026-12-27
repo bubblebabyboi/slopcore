@@ -44,6 +44,7 @@ module slop_jpred #(
     output wire [38:1] ret_o,           // where the next return goes
     output logic       known_o,         // where the next indirect jump goes,
     output logic [38:1] to_o,           // if known
+    output wire        busy_o,          // the tables have not answered for this block yet
     // The instruction in EX, or number wrong_no_i:
     input  wire        ex_jump_i,       // it goes on somewhere else: to
     input  wire [38:1] ex_to_i,
@@ -296,6 +297,8 @@ module slop_jpred #(
       end
     end
 
+    assign busy_o = start_q || comp_q;
+
     // ----------------------------------------------------------
     // Learning, in the cycle after a jump without a right guess left EX, or
     // with ANY_ORDER = 1 committed
@@ -345,6 +348,7 @@ module slop_jpred #(
   end else begin : g_no_tables
     assign known_o = 1'b0;
     assign to_o = '0;
+    assign busy_o = 1'b0;
   end
 
 `ifndef SYNTHESIS
