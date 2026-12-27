@@ -21,6 +21,7 @@ then the logic levels below are the only hint.
 - [Memory queue and load pipe](#memory-queue-and-load-pipe)
 - [Decode](#decode)
 - [Head and data port](#head-and-data-port)
+- [Front end](#front-end)
 - [Run it](#run-it)
 - [What is left out](#what-is-left-out)
 
@@ -45,6 +46,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Memory queue and load pipe | 8 places, 64 pages | 6 / 1,840 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 7 / 3,210 | | | |
+| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
 | Data port, in front of today's D$ | | 3 / 410 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
@@ -351,6 +353,28 @@ of today's D$: head, loads, stores that have committed, page walker.
 
 Both have no testbench of their own. The whole core tests them, with
 [programs](VERIFICATION.md#the-tests-of-the-out-of-order-core), and so do their assertions.
+
+## Front end
+
+[`slop_ooo_fetch.sv`](../rtl/ooo/slop_ooo_fetch.sv) (#155, #181) makes the path of the
+program from tables and checks it against the bytes two cycles later.
+[OOO_DESIGN.md](OOO_DESIGN.md#front-end) explains it with an example. Today's fetch,
+with the same predictors, has 17 levels and 4,411 LUTs.
+
+What keeps it fast:
+
+- The loop that must close in one cycle is only: read the table, compare the tag, pick
+  the next address. MMU, PMP and I$ answer into registers.
+- D1 says whether a step was right after everything else has gone on. The verdict goes
+  into a register, and the next cycle puts the pointers back. The first version waited
+  for it and had 17 levels.
+- Whether a branch leads where the table said needs no adder: if it does, the carry into
+  each bit follows from the bits below it (Cortadella and Llabería, 1992).
+- A `+ 1` that comes late is written without a carry chain, which costs three levels here
+  even for one bit. With the chains the longest paths, into the counters of
+  `slop_jpred`, have 9.
+- The queue has four RAMs with a read address each, so four instructions go in and two
+  come out at any place without a shifter in front of the RAM.
 
 ## Run it
 
