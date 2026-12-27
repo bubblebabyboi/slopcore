@@ -1,8 +1,8 @@
 // The head of the out-of-order core (#188, #192; docs/OOO_DESIGN.md, "A window
 // and a head"): all that must not be undone runs here, one instruction at a
 // time and in program order. CSRs, xRET, WFI, SFENCE.VMA, FENCE.I, traps and
-// interrupts; atomics; loads and stores that the load pipe cannot do, or that
-// slower_t sends here. FP arithmetic and the vector unit are still missing.
+// interrupts; atomics; FP arithmetic; loads and stores that the load pipe cannot
+// do, or that slower_t sends here. The vector unit is still missing.
 //
 //   Q      uop_i     go into the queue
 //   S      pause_o   the oldest one starts when it has its operands and when
@@ -13,6 +13,8 @@
 //   G, X   go_o      reads its operands; the address
 //   EXEC             all but memory accesses is done here
 //   MEM    req_o     translation, PMP, and the data port, twice for an AMO
+//   FPU    fpu_req_o until the result is there. Nothing older can fail, so its
+//                    flags are final, too
 //   BOOK   book_o    a result goes through the load pipe
 //   FAIL             a trap, or whatever makes all younger ones wrong, has been
 //                    reported, and waits for the flush
@@ -105,6 +107,16 @@ module slop_ooo_head
     input  wire store_put_t                     put_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire                                 put_ready_i,
+    // FPU: the request stays until done
+    output wire                                 fpu_req_o,
+    output wire               [63:0]            fpu_a_o,
+    output wire               [63:0]            fpu_b_o,
+    output wire               [63:0]            fpu_c_o,
+    output slop_pkg::ctrl_t                     fpu_ctrl_o,
+    output wire                [2:0]            fpu_rm_o,
+    input  wire                                 fpu_done_i,
+    input  wire               [63:0]            fpu_result_i,
+    input  wire                [2:0]            frm_i,
     // FENCE.I
     output wire                                 clean_o,       // no fetches: the cache writes everything back
     output wire                                 inval_o        // now it has
@@ -168,7 +180,7 @@ module slop_ooo_head
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ---- S ----
-  typedef enum logic [3:0] {IDLE, READ, OPND, EXEC, MEM, TRAP, BOOK, TOLD, FAIL} state_e;
+  typedef enum logic [3:0] {IDLE, READ, OPND, EXEC, MEM, FPU, TRAP, BOOK, TOLD, FAIL} state_e;
   state_e state_q;
   item_t  first;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -215,28 +227,27 @@ module slop_ooo_head
   end
 
   // ---- G, X ----
-  logic [63:0] va_q, a_q, b_q;        // the address, rs1, rs2
+  logic [63:0] va_q, a_q, b_q, c_q;   // the address, rs1, rs2, rs3
   assign go_o = '{valid: state_q == READ, src: run_q.src};
   always_ff @(posedge clk_i)
     if (state_q == OPND) begin
       va_q <= opnd_i[0] + run_q.konst;
       a_q  <= opnd_i[0];
       b_q  <= opnd_i[1];
+      c_q  <= opnd_i[2];
     end
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_c;
-  assign unused_c = ^opnd_i[2];       // for a fused multiply-add
-  /* verilator lint_on UNUSEDSIGNAL */
 
   // ---- EXEC ----
   slop_pkg::ctrl_t c;
-  logic            fence_i, system, missing;
+  logic            fence_i, system, missing, bad_rm;
   logic            csr_writes, csr_steers;
   assign c = run_q.c;
   // FENCE.I decodes as nothing: today's core looks at the bits, too.
   assign fence_i = run_q.stop && c.valid && (run_q.insn[6:0] == 7'b0001111);
   assign system = c.mret || c.sret || c.wfi || c.sfence;
-  assign missing = c.fp_op || c.vec;  // still to come (#192)
+  assign missing = c.vec;             // still to come (#192)
+  // A rounding mode from frm that does not exist. The decoder knows the others.
+  assign bad_rm = c.fp_rm && (c.funct3 == 3'b111) && (frm_i > 3'd4);
   assign csr_addr_o = run_q.konst[11:0];
   assign csr_intent_o = (c.funct3[1:0] == 2'b01) || (run_q.insn[19:15] != 5'd0);
   assign csr_writes = c.csr && csr_intent_o;
@@ -286,7 +297,7 @@ module slop_ooo_head
       exec_cause = c.mem_write ? slop_pkg::CAUSE_STORE_MISALIGN : slop_pkg::CAUSE_LOAD_MISALIGN;
       exec_tval = va_q;
     end else begin
-      exec_traps = !c.valid || missing || (c.csr && csr_illegal_i) || (system && sys_illegal_i);
+      exec_traps = !c.valid || missing || bad_rm || (c.csr && csr_illegal_i) || (system && sys_illegal_i);
     end
   end
 
@@ -372,6 +383,14 @@ module slop_ooo_head
     if (c.sc) loaded = {63'd0, !sc_ok};
   end
 
+  // ---- FPU ----
+  assign fpu_req_o = state_q == FPU;
+  assign fpu_a_o = a_q;
+  assign fpu_b_o = b_q;
+  assign fpu_c_o = c_q;
+  assign fpu_ctrl_o = c;
+  assign fpu_rm_o = (c.funct3 == 3'b111) ? frm_i : c.funct3;
+
   // ---- What becomes of it ----
   typedef enum logic [2:0] {
     NOTHING,                          // it only sends fetch to next_o
@@ -423,6 +442,8 @@ module slop_ooo_head
             {report_o.valid, report_o.fail} <= '1;
           end else if (c.mem_read || c.mem_write || fence_i)
             state_q <= MEM;
+          else if (c.fp_op)
+            state_q <= FPU;
           else if (run_q.writes)
             state_q <= BOOK;
           else begin
@@ -442,6 +463,12 @@ module slop_ooo_head
             report_o.shut <= !fence_i;
             report_o.fail <= fence_i;
             over_o.valid <= 1'b1;
+          end
+        FPU:
+          if (fpu_done_i) begin
+            state_q <= run_q.writes ? BOOK : IDLE;
+            {report_o.valid, report_o.shut} <= '1;
+            report_o.done <= !run_q.writes;
           end
         TRAP:                         // trap_target_i belongs to cause_q now
           if (!trap_halt_i) begin
@@ -475,6 +502,7 @@ module slop_ooo_head
       if (run_q.stop && (run_q.what == STOP_IRQ)) next_o <= '{to_head: 1'b1, pc: run_q.pc};
     end
     if ((state_q == MEM) && done) result_q <= loaded;
+    if (fpu_req_o && fpu_done_i) result_q <= fpu_result_i;
     if (traps) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
       tval_q   <= va_q;
