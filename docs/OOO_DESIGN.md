@@ -52,13 +52,10 @@ are named. (m): measured with the core model or Yosys, (e): an
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
 That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.436
-instructions per cycle, 5.48 CoreMark/MHz,** with everything in the window that it can
-take today (`+slop_slower=00`), the [new front end](#front-end) and the new data cache.
-With today's fetch and D$ it is 1.296 and 4.94. Quicksort gets slower per cycle,
-because a wrong guess costs 9 cycles instead of 3. **The larger part must come from
-the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
-as many as 300 MHz allows (#149). Joined, [one path has 9, and one through today's D$ has 12](#size-and-longest-paths) until the new one takes its place,
-and today's divider has 10; today's longest path has 31. **And real programs need the
+instructions per cycle, 5.48 CoreMark/MHz.** Quicksort gets slower per cycle, because a
+wrong guess costs 9 cycles instead of 3. **The larger part must come from the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
+as many as 300 MHz allows (#149). Joined, [one path has 9](#size-and-longest-paths), and
+today's divider has 10; today's longest path has 31. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
 
@@ -83,11 +80,11 @@ CoreMark are named where they differ much.
 | 5 | One result port for loads and everything slow | Costs nothing, CoreMark 0.5%. Saves a write port and a wake port | Results through ALU 1: -0.9%, CoreMark -2.0% |
 | 6 | A load wakes its users before it knows that it hits: 3 cycles instead of 5. [ALU queues and memory queue take that bet](#the-early-wakeup-of-loads), slow units and head do not | Brings 8%, real programs 2%, CoreMark 12% with today's fetch, 9% in the RTL. It is the only guess inside the window | Multiplies that bet: 0.04% on CoreMark in the RTL |
 | 7 | Only an instruction that can no longer be removed asks the MMU for a page | Costs 0.1%, real programs 0.7%. No page walk for a wrong path, the D bit is exact, the MMU stays as it is | Walks for everybody that only read, and the head sets the A and D bits |
-| 8 | In the first release a load waits in the same way before it asks memory for a line | Costs 0.7%, real programs 1.4%. Today's D$ gives no hits for about 50 cycles after a miss, and a wrong path must not cause that | Every load asks at once: from step 9 on, with the new D$ |
+| 8 | A load waits in the same way before it asks memory for a line (`LINES_EARLY = 0`) | A wrong path must not fill the D$ with junk. Costs 0.7%, real programs 1.4%, see [risk 2](#risks) | Every load asks at once |
 | 9 | No load queue | Only this core writes memory: one hart, no DMA ([PROGRAMMING.md](PROGRAMMING.md)). A second hart (#60) needs one | |
 | 10 | The store queue is searched by the low 12 address bits | They are the same before and after translation, so the search runs beside it. 633 LUTs and 184 as RAM instead of 1,334, 6 levels instead of 7 | Full addresses, bytes of several stores put together |
 | 11 | FP loads and stores in the window, FP arithmetic at the head | 0.74 instead of 0.13 for about 700 LUTs (e) | The [other ways](#floating-point-and-vector) |
-| 12 | The first release keeps today's fetch | One new thing less at a time. The new front end is needed for the clock, and brings CoreMark 14%: today's fetch gives two instructions per cycle at most, and none from the next doubleword in the first cycle in one ([numbers](#how-the-numbers-were-made)). [It is built](#front-end), with a switch | |
+| 12 | [A front end](#front-end) and a [D$](#memory) of its own | The front end is needed for the clock, and brings CoreMark 14%: today's fetch gives two instructions per cycle at most, and none from the next doubleword in the first cycle in one ([numbers](#how-the-numbers-were-made)). Today's D$ gives no hits for about 50 cycles after a miss | Today's `slop_fetch` and `slop_dcache` |
 
 Sizes: a window of 24 costs 2.3%, one of 48 brings 0.4%. ALU queues of 4 cost 3.5%,
 CoreMark 10%; of 8 bring 0.2%. A memory queue of 6 costs 2.5%, one of 10 brings 0.3%.
@@ -152,10 +149,10 @@ page says which have one.
 | 11 | A result counts only if all its operands were there | units, P (needed from step 10) |
 
 - **What a wrong path may do:** run ALU instructions, read the D$, and fetch, with all
-  that belongs to it: lines for the I$, page walks, and A bits, as RISC-V allows. From
-  step 9 on it may also bring lines into the D$ that the program itself may read. It
-  never writes memory, CSRs, vector registers or `fflags`, and the predictors learn
-  only at commit. A load that is not allowed gives no data to anything behind it.
+  that belongs to it: lines for the I$, page walks, and A bits, as RISC-V allows. With
+  `LINES_EARLY = 1` it may also bring lines into the D$ that the program itself may
+  read. It never writes memory, CSRs, vector registers or `fflags`, and the predictors
+  learn only at commit. A load that is not allowed gives no data to anything behind it.
 - **Side channels.** Wrong paths leave traces in the caches, as in every out-of-order
   core. Any CSR instruction stops them: nothing behind it runs before it has committed.
   All programs and the kernel share the [jump predictor](CORE.md#jump-predictor) and
@@ -165,10 +162,9 @@ page says which have one.
 
 ## Front end
 
-`slop_ooo_fetch.sv` (#155, #181), built with `+define+SLOP_OOO +define+SLOP_OOO_FETCH`.
-Without the second define the core has today's fetch. That one looks at the bytes to find
-the next PC, which takes 17 LUT levels from register to register. The new one knows the
-next PC before the bytes are there, and has 8.
+`slop_ooo_fetch.sv` (#155, #181). Today's fetch looks at the bytes to find the next PC,
+which takes 17 LUT levels from register to register. This one knows the next PC before the
+bytes are there, and has 8.
 
 **It goes in steps.** A step starts at some address and ends with that doubleword, or
 behind the first branch or jump that is taken. A table says for the start of a step what
@@ -225,13 +221,13 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-Measured in the RTL, all classes in the window (`+slop_slower=00`):
+In the RTL 20 iterations of CoreMark take **3,652,360** cycles, that is 5.48 CoreMark/MHz.
+Measured in #336, before the early wakeup, with today's fetch and with this one:
 
-| CoreMark, 20 iterations | Cycles | Instructions per cycle | CoreMark/MHz |
-|---|---:|---:|---:|
-| Today's fetch | 4,426,984 | 1.185 | 4.52 |
-| New front end | 4,042,894 | 1.298 | 4.95 |
-| New front end, [early wakeup](#build-order) and new data cache | **3,652,360** | **1.436** | **5.48** |
+| CoreMark, 20 iterations | Cycles | Instructions per cycle |
+|---|---:|---:|
+| Today's fetch | 4,426,984 | 1.185 |
+| This front end | 4,042,894 | 1.298 |
 
 In the model (m), against today's fetch in the same new core, it brings Dhrystone 5.0%, CoreMark
 3.4%, five small programs 1.5%, pieces of gcc 1.0% and -1.2%, Python 0.5%, Linux boot -0.1%.
@@ -359,45 +355,42 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **Who waits tries again,** the oldest first, as soon as anything happens that may
   help: a line, a page or a store is done, store data came, the D$ becomes free, or
   the load has become certain. And every 16 cycles in any case, so a forgotten event
-  costs time but never stops the core. A hint of the D$ that stays on counts once.
-  Else loads that try again could take every cycle, and today's D$ writes stores only in
-  cycles without a load. The first try that finds the page keeps it, so the others
-  cannot fault.
+  costs time but never stops the core. A hint of the D$ that stays on counts once, else
+  loads could try again in every cycle. The first try that finds the page keeps it, so
+  the others cannot fault.
 - **A page** that the small TLB does not have is asked for only by a load or store that
   is certain. So there is never more than one question, no flush comes before its
-  answer, and the walker sets A and D bits at once, as today. In the first release a
-  missing line waits in the same way (`LINES_EARLY`).
+  answer, and the walker sets A and D bits at once, as today. A missing line waits
+  in the same way, unless `LINES_EARLY` is 1.
 - **The D bit** changes in program order for a program that reads its own page table:
   the privileged architecture asks for that. So a store asks when all older stores are
   in the D$. If the walk then writes an entry, a younger load may have read the old one
   already: the head does the store again, behind a flush.
 - **A store** leaves its offset in M1 and its page in M2. Its data follow in program
   order. It commits with both, and only then is it written to the D$, in order, in
-  cycles without a load (with the new D$ in any cycle). The store queue names the next one a cycle ahead, so that the
-  D$ has its tags and takes it in one cycle. Its place is free one cycle after the write.
+  any cycle. The store queue names the next one a cycle ahead, so that the D$ has its
+  tags and takes it in one cycle. Its place is free one cycle after the write.
 - **The small TLB** has 64 entries, direct-mapped, each for a whole page (#78) that is
   cacheable and that page table and PMP allow, for reading and for writing. It is
   asked in machine mode too. The flush after a trap or a [*stop*](#commit) instruction
   empties it, so it needs no mode bits.
 - **The head's accesses** (AMO, LR, SC, vector, devices, redone ones) wait until
   older loads have their data and older stores are written. Rename holds younger loads
-  back until such an access is over, except behind a vector load. They use today's data
-  port, with today's checks of every byte. AMO, LR and SC always act as `.aqrl`.
+  back until such an access is over, except behind a vector load. They have a port of
+  their own at the D$, with today's checks of every byte. AMO, LR and SC always act as
+  `.aqrl`.
 - **Page walks.** The walker serves one at a time. A question for data stops a walk for
   fetch, as today, and so do a trap, SFENCE.VMA and a write to `satp` or the PMP. A walk
   for fetch that finds its table in uncached memory waits until nothing older is left in
   the core. Else a wrong path could read a device through a wrong table entry.
-- **Today's D$** gives no hits during a miss. Steps 6 to 8 live with that: an adapter
-  gives it the offset one cycle ahead, as MEM does now. A load that may not ask for its
-  line yet uses a [command that only looks](CORE.md#d-look-ahead-and-store-buffer), so a
-  miss changes nothing.
-- **The new D$** of step 9 ([circuit](OOO_CIRCUITS.md#data-cache), model: +1.6%, real
-  programs 3.2%) goes on with loads and stores that hit while it fetches one line and
-  writes one back. A load for the line that is coming gets *later*, too, and a hint when
-  it is there. To be fast it picks the way by 8 bits of the tag, so no two
-  lines of a set may have the same 8: a miss replaces the one that has. A second miss at
-  once needs numbers on the [memory bus](CORE.md#second-level-cache). It brings 0.9%,
-  real programs 11%, or 6 to 7% with a second-level cache.
+- **The D$** ([circuit](OOO_CIRCUITS.md#data-cache); against today's, in the model: +1.6%,
+  real programs 3.2%) goes on with loads and stores that hit while it fetches one line and
+  writes one back. For a load that may not ask for its line yet nothing is fetched. A
+  load for the line that is coming gets *later*, too, and a hint when it is there. To be
+  fast it picks the way by 8 bits of the tag, so no two lines of a set may have the same
+  8: a miss replaces the one that has. A second miss at once needs numbers on the
+  [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs 11%, or 6 to 7%
+  with a second-level cache.
 - **Eight ways at a high clock,** learned from [today's D$](CORE.md#32-kib-at-the-same-clock):
   comparing eight whole tags and joining the words with an AND-OR takes one level more
   than four ways, as long as nothing waits for the number of the way. So the store
@@ -486,7 +479,7 @@ holds the wires between them and today's modules.
 
 | File in `rtl/ooo` | Gets | Gives |
 |---|---|---|
-| `slop_ooo_fetch.sv` (with `+define+SLOP_OOO_FETCH`; else today's `slop_fetch.sv`) | `resolve_t`, `flush_t`, which branches and direct calls commit, "room for two" from decode | two instructions, PC, guess, branch number, fault; "what I gave in the last cycle was wrong" |
+| `slop_ooo_fetch.sv`: front end, with its predictors | `resolve_t`, `flush_t`, which branches and direct calls commit, "room for two" from decode | two instructions, PC, guess, branch number, fault; "what I gave in the last cycle was wrong" |
 | `slop_ooo_decode.sv` around two `slop_decoder` | two instructions; `resolve_t`, FS and VS, `slower_t`, how many instructions rename took, "nothing is left" from rename | `dec_t` x2, and today's `ctrl_t` for the head; "room for two" and "nothing waits here" for fetch |
 | `slop_ooo_rename.sv` | `dec_t` x2, `commit_t` x2, `resolve_t`, `places_t`, `mem_left_t`, one bit from each other queue ("one has left"), "access over" from the head (`head_runs_t`), interrupt | `uop_t` x2; "nothing is left" for fetch and walker |
 | `slop_ooo_iq.sv`: ALU queues | `uop_t` x2, `wake_t`, `pause_t`, `came_t` | `alu_go_t` x2; `wait_t`, `places_t` and `won_t` for all queues |
@@ -494,7 +487,7 @@ holds the wires between them and today's modules.
 | `slop_ooo_slow.sv`: multiply, divide, crypto | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `wake_t`, operands | `slow_go_t`, `pause_t`, `book_t`, results |
 | `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
 | `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, "taken" from the D$ | `found_t`, `report_t`, `store_put_t`, `mem_left_t` for stores |
-| `slop_ooo_dport.sv`: adapter to today's D$; from step 9 `slop_ooo_dcache.sv` | `cache_ask_t`, `cache_page_t`, `store_put_t`; today's data port for head and walker | `cache_tell_t`; today's answers |
+| `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
 | `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
 
@@ -503,10 +496,10 @@ holds the wires between them and today's modules.
 | `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_vregfile`, `slop_crypto_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb`, `slop_vlegal`, `slop_vls` | unchanged. FPU and vector unit are never killed |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data, which it computes and drops today |
-| `slop_mmu`, `slop_dcache` | answers `page_ask_t` with `page_t`, and a walk for fetch waits before it reads uncached memory; the command that only looks |
-| `slop_bpred`, `slop_jpred`, `slop_fetch` | 16 numbers (8 and 4 today), learn at commit. The new front end uses the first two with 16 more marks for jumps without a number |
+| `slop_mmu` | answers `page_ask_t` with `page_t`, and a walk for fetch waits before it reads uncached memory |
+| `slop_bpred`, `slop_jpred` | 16 numbers (8 and 4 today), and 16 more marks for jumps without a number; learn at commit |
 | `slop_mul_pipe` | more registers inside (#154). `slop_vec`, which expects the product after two cycles, learns the number |
-| `slop_alu`, `slop_bext`, `slop_regfile`, `slop_fpregfile` | replaced |
+| `slop_fetch`, `slop_dcache`, `slop_alu`, `slop_bext`, `slop_regfile`, `slop_fpregfile` | replaced |
 
 **The circuits of #187** change in step 1, and their proofs (#269) with them. Queue (done): two
 of 6 with one pick each, no branch bits, one outside result per cycle. Rename: two maps
@@ -531,8 +524,7 @@ those that only the test puts around a block.
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 811 + 280 | 800 | 6 |
 | Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,677 | 1,411 | 10 |
 | Head, with its queue | 3,210 | 1,951 | 7 |
-| Who uses the port of the D$ | 410 | 37 | 3 |
-| New D$, 32 KiB in 16 block RAMs, in place of that port and of today's D$ (2,995 + 368, 9 levels, 16 block RAMs) | 3,680 + 1,024 | 3,863 with those around it | 8 |
+| D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 3,680 + 1,024 | 3,863 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,407 + 1,208 | 1,934 | 8 |
 | Today's fetch with its predictors, and 10 of these block RAMs | 4,099 + 312 | 676 | 17 |
 | Slow queue and rest of load pipe (e), and the 308 that the front end has more | about 1,500 | | |
@@ -559,8 +551,7 @@ tool maps it in another way each time, so one level more or less says little.
 |---|---|---|
 | Operand, ALU, bypass, operand | 8, also [behind the real queues](OOO_CIRCUITS.md#registers-alus-and-branches) | the 14 rarest operations in two cycles: -0.2%; all shifts in two: -1.5% |
 | M2: tags, way, store data, align, bypass | 7 | load in 4 cycles: -3.8%, CoreMark -8% |
-| M2: a load has its data, and all queues hear it, steps 6 to 9 | 9 from the answer of the store queue, also with the new D$ (`ooo-levels_load`). 3 of them in the queues | the early wakeup takes this path away |
-| M2: search in the store queue or page of a load, then today's D$: does it take the request, address of its tags. Steps 6 to 8 | 12 | gone with the new D$: it takes a load in every cycle |
+| M2: a load has its data, and all queues hear it, steps 6 to 9 | 9 from the answer of the store queue (`ooo-levels_load`). 3 of them in the queues | the early wakeup takes this path away |
 | M1: small TLB, page number, allowed or not | 6 | the compare ends in M2, beside the hit |
 | Q: a new store takes its place in the ring of the store data | 6 | |
 | Search in the store queue | 6 | one more stage in front of it |
@@ -581,7 +572,7 @@ step 13. The new core gets its own list of tests in CI, and that list only grows
 | 3 | The whole core, every instruction alone. Four pull requests: integer and traps; A, F, D; vector; Linux | #188, #192, #193 | `slop_ooo_core.sv`, `slop_ooo_head.sv`, `slop_cpu.sv`; counters and checkers that look into the core (`slop_perf.svh`, `slop_fpga_top.sv`, `tb/sv`) | riscv-tests, ACT, directed suites, random programs, Linux boot, vector kernels | 1 | 2, 9, 11 |
 | 4 | ALU and branches in the window | #189, #190 | core | as 3; N additions in a chain take N cycles; wrong guesses inside wrong guesses | 2, 3, choice 2 | 9, 11 |
 | 5 | Multiply, divide, crypto | #190, #154 | core, `slop_mul_pipe.sv`, `slop_vec.sv` | as 3; `md_*`, `crypto_*` | 4 | 9, 11 |
-| 6 | Loads; stores still at the head | #191 | `slop_ooo_mem.sv`, `slop_ooo_dport.sv`, `slop_dcache.sv`, `slop_mmu.sv`, `slop_csr.sv`, `slop_pmp.sv`, `slop_jpred.sv` | as 3; `ptw_*`, `pmp_*`, `spec_fetch_io`; wrong paths that read a device, a forbidden page, a table entry that points to a device | 4 | 9, 11 |
+| 6 | Loads; stores still at the head | #191 | `slop_ooo_mem.sv`, `slop_mmu.sv`, `slop_csr.sv`, `slop_pmp.sv`, `slop_jpred.sv` | as 3; `ptw_*`, `pmp_*`, `spec_fetch_io`; wrong paths that read a device, a forbidden page, a table entry that points to a device | 4 | 9, 11 |
 | 7 | Stores | #191 | `slop_ooo_sq.sv`, core | as 3; overlapping addresses at random | 6 | 9, 11 |
 | 8 | FP loads and stores. **First release** | #192 | rename, core | as 3; `fp_*`, `fs_dirty_load` | 7 | 9, 11 |
 | 9 | New D$ with hits under a miss | #191, #178 | `slop_ooo_dcache.sv` | own testbench and proof, then as 3 | 7 to plug in | 1 to 8, 10 to 12 |
@@ -591,12 +582,8 @@ step 13. The new core gets its own list of tests in CI, and that list only grows
 | 13 | Default core, F2 image, Debian | #194 | `slop_cpu.sv`, docs | everything, nightly runs clean for a week | 8 | |
 | 14 | Second miss; third lane | #178, #195 | parameters, bus | everything | 9, 13, #160 | |
 
-- **Now:** steps 1 and 2 are done, and of step 3 everything but the vector unit and
-  Linux: integer code, traps, atomics, loads and stores, floating point. Step 10 is
-  done, too.
-  `+define+SLOP_OOO` builds the core. A simulation stops at the first vector instruction.
-  Steps 9 and 11 are built and pass the same tests, but are not the default yet:
-  `make -C sim ooo-core OOO=ooo_new`.
+- **Now:** steps 1 to 11 are built, and `+define+SLOP_OOO` gives the core with all of
+  them. A Linux boot is not among its tests yet.
 - Up to eight people can work in step 1. Steps 3 to 8 share the core file and go one
   after another. Nobody else needs the files of the second-level cache (#160).
 - With every instruction alone the core does 0.13x the work per cycle (m, short
@@ -662,8 +649,8 @@ cd build/core-model
 to four instructions. Today's takes two at most, and none from the next doubleword in the
 first cycle in one. With that added to a copy of the model (not in the repository) and the
 carry-less multiply as it is built, CoreMark gets 1.21 in the first release, 1.36 with the
-early wakeup, and 1.56 with the new fetch of step 11. The RTL had 1.185 without the early
-wakeup (`+slop_slower=80`) and has 1.296 with it. The mean of
+early wakeup, and 1.56 with the new fetch of step 11. The RTL with today's fetch had 1.185
+without the early wakeup and 1.296 with it (#343). The mean of
 the small programs is 1.08 instead of 1.14 in the first release and 1.15 instead of 1.25 with
 the early wakeup. Real programs were not run that way.
 

@@ -20,7 +20,7 @@ then the logic levels below are the only hint.
 - [Slow units](#slow-units)
 - [Memory queue and load pipe](#memory-queue-and-load-pipe)
 - [Decode](#decode)
-- [Head and data port](#head-and-data-port)
+- [Head](#head)
 - [Front end](#front-end)
 - [Data cache](#data-cache)
 - [Run it](#run-it)
@@ -48,8 +48,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 7 / 3,210 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
-| Data port, in front of today's D$ | | 3 / 410 | | | |
-| Data cache, in place of both | 32 KiB, 8 ways | 8 / 4,704 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 4,704 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -334,7 +333,7 @@ About 1,200 of the LUTs are the two decoders, which today's core has as well.
 Rename says in the same cycle what it takes. Decode and rename joined, without
 registers between them, have 7 levels, too (measured once by hand).
 
-## Head and data port
+## Head
 
 [`slop_ooo_head.sv`](../rtl/ooo/slop_ooo_head.sv) (#188, #192) runs what must not be
 undone, one instruction at a time and in program order: CSRs, xRET, traps, interrupts,
@@ -353,11 +352,8 @@ instructions that need the result.
   go into LUT RAM. It adds an address of 64 bits, and has the arithmetic of the atomics
   and the shifter for its loads, as MEM of today's core.
 
-[`slop_ooo_dport.sv`](../rtl/ooo/slop_ooo_dport.sv) (#191) decides who uses the one port
-of today's D$: head, loads, stores that have committed, page walker.
-
-Both have no testbench of their own. The whole core tests them, with
-[programs](VERIFICATION.md#the-tests-of-the-out-of-order-core), and so do their assertions.
+It has no testbench of its own. The whole core tests it, with
+[programs](VERIFICATION.md#the-tests-of-the-out-of-order-core), and so do its assertions.
 
 ## Front end
 
@@ -383,12 +379,10 @@ What keeps it fast:
 
 ## Data cache
 
-[`slop_ooo_dcache.sv`](../rtl/ooo/slop_ooo_dcache.sv) (#191, #178) takes the place of
-today's D$ and of the data port in front of it, with `+define+SLOP_OOO_DCACHE` until all
-is tested. While it fetches one line and writes another one back, loads and stores that
-hit go on. A load can come in every cycle and gets its answer always at the same time,
-so nothing has to ask first whether the cache is free. That took away the path with 12
-levels.
+[`slop_ooo_dcache.sv`](../rtl/ooo/slop_ooo_dcache.sv) (#191, #178): while it fetches
+one line and writes another one back, loads and stores that hit go on. A load can come in
+every cycle and gets its answer always at the same time, so nothing has to ask first
+whether the cache is free. In front of today's D$ that question took 12 levels.
 
 - **Eight bits of the tag pick the way,** and the whole tag, compared beside it, says
   whether it is a hit. For that a set never holds two lines with the same eight bits.
@@ -409,7 +403,10 @@ It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of 
 address that a page leaves alone, so more memory means more ways. A second miss at once
 is step 14 of the [design](OOO_DESIGN.md#build-order).
 
-| Cycles, everything in the window | Today's D$ | New | |
+Measured in #340 against today's D$ in the same core, which still had today's fetch and no
+early wakeup:
+
+| Cycles | Today's D$ | This one | |
 |---|---:|---:|---:|
 | CoreMark, 20 iterations | 4,426,984 | 4,426,926 | 0.0% |
 | [Programs](../sw/bench/programs/programs.c) with 10 to 20 times as much data, memory after 38 cycles: sort | 13,633,426 | 13,576,762 | -0.4% |
