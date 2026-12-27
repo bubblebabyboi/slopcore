@@ -949,14 +949,29 @@ come to light while older ones are still open. Today's core is built with
 - **An indirect jump waits for its table.** The guess is there in the third cycle
   of a block. A jump that comes sooner waits these one or two cycles, for a wrong
   guess costs many more. In today's core few jumps come so soon.
-- **Going back.** Each number has a row in small LUT RAMs: the history before
-  it, the pointer of the return stack, how many returns and indirect jumps came
-  before it. A wrong guess reads the row of its number, a trap that of the oldest
-  one that has not committed. The one entry that a wrong path has popped first is
-  put back on the return stack.
+- **Going back.** Each number has a row in small LUT RAMs: the history and the
+  number of indirect jumps before it, and which entry of the return stack was the
+  newest behind it. A wrong guess reads the row of its number, a trap that of the
+  oldest one that has not committed.
+- **Return stack** (#326). A wrong path can be long here: it returns twice and then
+  calls. In a simple stack that call writes over an entry that is still needed. So
+  every call gets a new place, in a ring of 32, and keeps the number of the entry
+  below it (Jourdan et al., "The effects of mispredicted-path execution on branch
+  prediction structures", 1996). A return only goes down to that one. Nothing is
+  written over, so to go back it is enough to know which entry was the newest:
+
+  | Code | Newest entry | What the ring holds, with the one below |
+  |---|---|---|
+  | `main` calls `f`, `f` calls `g` | 1 | 0: back to `main`; 1: back to `f`, below it 0 |
+  | wrong path: return, return, call | 2 | the same, and 2: below it nothing |
+  | the wrong guess is found | 1 | the same: `g` returns to `f`, `f` to `main` |
+
+  Once a call has committed, its entry moves to a stack of 8, one per cycle, and its
+  place in the ring is free again. A program can be deeper than 8, then the oldest
+  callers are lost, as in today's core.
 - **Direct calls** (`jal` that writes `ra` or `t0`) have no number, but they push,
   too. A trap can throw away some that no row knows about. So the core reports those that
-  commit (`calls_i`), and after a trap the pointer is the one behind the last
+  commit (`calls_i`), and after a trap the return stack is the one behind the last
   instruction that has committed.
 - **Learning** happens when an instruction commits, one per cycle: `commit_i`,
   and `commit_wrong_i` if the guess was wrong.
@@ -964,8 +979,8 @@ come to light while older ones are still open. Today's core is built with
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers |
 |---|---:|---:|---:|
 | `slop_bpred` today / with 16 | 5 / 6 | 252 / 298 | 156 / 138 |
-| `slop_jpred` today / with 16 | 3 / 7 | 262 / 331 | 231 / 165 |
-| all of `slop_fetch` today / with 16 | 17 to 18 / 18 | | 723 / 649 |
+| `slop_jpred` today / with 16 | 3 / 6 | 263 / 423 | 231 / 192 |
+| all of `slop_fetch` today / with 16 | 17 to 19 / 17 to 18 | | 723 / 676 |
 
 So the predictors stay within the 8 levels of the design. Fetch as a whole does not,
 today neither: it finds, expands and guesses two instructions in one cycle.
@@ -973,7 +988,10 @@ Four stages (#155) are to change that.
 
 Tests: `make -C sim bpred_16 jpred_16 fetch_ooo`. The first two compare each
 predictor with the C++ model, on random branches, wrong guesses inside wrong guesses and
-traps (`ooo_window.h` plays the core behind fetch). `fetch_ooo` runs random programs
+traps (`ooo_window.h` plays the core behind fetch). In the model of the return stack
+([`returns.h`](../tools/core-model/returns.h)) every instruction keeps a copy of the whole
+stack, so going back is exact there; `jpred_16` also runs every wrong path of up to eight
+calls and returns. `fetch_ooo` runs random programs
 through all of `slop_fetch` and checks every instruction, number and guess.
 
 ## Jump predictor
