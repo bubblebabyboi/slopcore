@@ -91,6 +91,7 @@ Store last_put{};
 Access head, walk, left;      // left: a walk that was dropped. It may still write
 std::deque<Access> devices;   // what has to reach them, in this order
 bool cached = true, dropping = false;
+bool answered = false;                    // the walker, in the last cycle
 bool one_by_one = false;      // no load gets its data from somewhere else
 bool filling = false, writing = false;    // what is on the bus
 u64 coming = 0, came_at = 0;              // the line, and when its last word came
@@ -108,7 +109,7 @@ u64 pulse_at = 0;
 std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
   long hits, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts, puts_filling, puts_writing,
-      puts_in_a_row, head_reads, head_writes, cleans, walk_reads, walk_writes, refused, dropped, device_reads,
+      puts_in_a_row, head_reads, head_writes, cleans, walk_reads, walk_writes, refused, refused_writes, paused, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
 } n;
 
@@ -297,7 +298,10 @@ void Inputs(const Mix& mix) {
   }
   // Said in every cycle: the line may be gone again before it is used.
   if (head.on && head.op != CLEAN && head.addr >= kCached) asked.insert(LineOf(head.addr));
-  dut->head_req_i = head.on;
+  // An answer to the walker changes the TLB. So the MMU has no translation for the head
+  // in the next cycle (FPGA_TIMING), and its request goes away. CLEAN has no address.
+  dut->head_req_i = head.on && (!answered || head.op == CLEAN);
+  n.paused += head.on && !dut->head_req_i;
   dut->head_addr_i = head.addr;
   dut->head_op_i = head.op;
   dut->head_bytes_i = head.bytes;
@@ -421,7 +425,7 @@ void CheckAnswers() {
     }
   }
   if (dut->head_rsp_o) {
-    Check("an answer that the head waits for", 0, head.on, 1);
+    Check("an answer that the head waits for", 0, dut->head_req_i, 1);
     if (head.op == LOAD) {
       Check("data for the head", 0, dut->side_data_o,
             head.addr < kCached ? DeviceWord(head.addr) : now.Read(head.addr));
@@ -435,13 +439,15 @@ void CheckAnswers() {
     }
     head.on = false;
   }
+  answered = dut->walk_grant_o;
   if (dut->walk_grant_o && !dropping) {
     left = Access();                       // one at a time: that one is over
     Check("an answer that the walker waits for", 0, walk.on, 1);
     const bool again = walk.op == LOAD && !walk.refused && Percent(40);
     const u64 data = dut->side_data_o;
     if (walk.refused) {
-      n.refused++;
+      Check("the PMP's no comes when the head does not ask, or cannot", 0, dut->head_req_i && !walk.lock, 0);
+      (walk.lock ? n.refused_writes : n.refused)++;
     } else if (walk.op == LOAD) {
       Check("data for the walker", 0, data, now.Read(walk.addr));
       n.walk_reads++;
@@ -456,6 +462,7 @@ void CheckAnswers() {
       walk.op = STORE;
       walk.addr = addr;
       walk.data = data ^ 0x40;
+      walk.refused = Percent(5);           // it may read the table and not write it
       walk.since = cycle;
     }
   }
@@ -505,7 +512,7 @@ void Reset(const MbusConfig& config) {
   read_for = back_for = 0;
   n.fetches++;                             // an unfinished one does not count
   nobody_at = cycle;
-  put_valid = took = dropping = filling = writing = arrives = changed = pulse = false;
+  put_valid = took = dropping = answered = filling = writing = arrives = changed = pulse = false;
   dut->ask_valid_i = dut->page_ok_i = dut->page_fetch_i = dut->page_other_i = 0;
   dut->put_valid_i = dut->head_req_i = dut->walk_req_i = dut->walk_ok_i = dut->walk_lock_i = dut->walk_drop_i = 0;
   dut->bus_rsp_valid_i = dut->bus_req_ready_i = 0;
@@ -647,6 +654,8 @@ int main(int argc, char** argv) {
   Happened("loads of the walker", n.walk_reads);
   Happened("stores of the walker", n.walk_writes);
   Happened("walks that the PMP refuses", n.refused);
+  Happened("writes of the walker that it refuses", n.refused_writes);
+  Happened("requests of the head that go away for a cycle", n.paused);
   Happened("walks that nobody wants any more", n.dropped);
   Happened("devices read", n.device_reads);
   Happened("devices written", n.device_writes);
