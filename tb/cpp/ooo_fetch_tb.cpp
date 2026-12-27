@@ -97,6 +97,22 @@ struct Fault {
   bool there = false, page = false;
 };
 
+// What fetch gives to decode in one cycle.
+struct Lane {
+  uint64_t pc;
+  uint32_t instr;
+  bool is_short;
+  uint32_t parcel;
+  bool guess;
+  uint64_t to;
+};
+struct Group {
+  int gives = 0;
+  bool fault = false, fault_page = false;
+  uint64_t fault_addr = 0, number = 0;
+  Lane lane[2] = {};
+};
+
 struct Bench {
   static constexpr int kPages = 6, kHalves = 2;
   static constexpr uint64_t kBytes = kPages * 4096;
@@ -105,7 +121,8 @@ struct Bench {
   Vslop_ooo_fetch* dut;
   Window<Op> window;
   Page pages[kHalves][kPages];
-  Program program;
+  Program program, trapped_program;   // now, and before the oldest one that has not committed
+  Group group;                  // from the last cycle
   uint64_t pc = 0;
   bool faulted = false;         // the last one could not be fetched
   bool asked = false, asked_wide = false;   // the I$ owes an answer
@@ -114,7 +131,7 @@ struct Bench {
   int silent = 0;
   bool ideal = false;           // no waits, and everything runs at once
   long given = 0, pairs = 0, numbered = 0, faults = 0, second_half = 0, uncached = 0, over_pages = 0;
-  long returns = 0, returns_right = 0, branches = 0, branches_right = 0, indirect_guessed = 0, split_words = 0;
+  long taken_back = 0, returns = 0, returns_right = 0, branches = 0, branches_right = 0, indirect_guessed = 0, split_words = 0;
 
   // ---- memory ----
   Page* Find(uint64_t va) {
@@ -264,26 +281,30 @@ struct Bench {
 
   // One lane, compared with what lies at pc. Gives the instruction.
   Insn See(int lane) {
-    const auto& port = dut->instr_o;
-    const int at = lane * 178;
+    const Lane& out = group.lane[lane];
     const Insn x = At(pc);
-    Check("pc", lane, Get(port, at + 114, 64), pc);
-    Check("short", lane, Get(port, at + 81, 1), x.length == 2);
+    Check("pc", lane, out.pc, pc);
+    Check("short", lane, out.is_short, x.length == 2);
     if (x.length == 2) {
-      Check("parcel", lane, Get(port, at + 65, 16), x.code);
+      Check("parcel", lane, out.parcel, x.code);
       if ((x.code & 0xff83) == 0x0501)          // c.addi a0, 1 to 31
-        Check("expanded", lane, Get(port, at + 82, 32), 0x00050513 | (x.code >> 2 & 31) << 20);
+        Check("expanded", lane, out.instr, 0x00050513 | (x.code >> 2 & 31) << 20);
     } else {
-      Check("instruction", lane, Get(port, at + 82, 32), x.code);
+      Check("instruction", lane, out.instr, x.code);
     }
-    const bool guess = Get(port, at + 64, 1);
-    if (x.kind == kPlain) Check("a jump out of nothing", lane, guess, 0);
-    if (x.kind == kJump || x.kind == kCall) Check("a jump without a guess", lane, guess, 1);
+    if (x.kind == kPlain) Check("a jump out of nothing", lane, out.guess, 0);
+    if (x.kind == kJump || x.kind == kCall) Check("a jump without a guess", lane, out.guess, 1);
     return x;
   }
 
   // Percent: commits, branches find out, traps (of 1,000), decode has no room, others are slow.
   void Cycle(int commit, int find, int trap_rate, int stall, int slow) {
+    // Decode has what came in the last cycle. It may have been too early.
+    if (group.gives && dut->take_back_o) taken_back++;
+    else if (group.gives) Take();
+    Check("takes back nothing", 0, dut->take_back_o && !group.gives, 0);
+    group.gives = 0;
+    trapped_program = window.items.empty() ? program : window.items.front().op.before;
     if (ideal) window.items.clear();
     else window.Plan(commit, find, faulted && window.items.empty() ? 50 : Percent(10) ? trap_rate : 0);
     const bool trap = window.trap, wrong = window.wrong >= 0;
@@ -363,8 +384,6 @@ struct Bench {
 
     // What comes out, after what happens to the core in this cycle.
     const int gives = dut->give_o;
-    const bool fault_out = dut->fault_o;
-    const uint64_t number = dut->branch_o;
     if (gives) {
       silent = 0;
       Check("something in a cycle with a redirect or without room", 0, trap || wrong || !room, 0);
@@ -373,7 +392,6 @@ struct Bench {
     } else if (room && !faulted && !trap && !wrong) {
       if (++silent == 3000) Check("nothing comes out for a long time: cycles", 0, uint64_t(silent), 0);
     }
-    const uint64_t next_number = uint64_t(window.Next());
     window.Apply();
     if (trap) {
       if (!window.items.empty()) std::abort();
@@ -389,33 +407,39 @@ struct Bench {
       faulted = false;
       read_once.clear();
       silent = 0;
-    } else if (gives & 1) {
-      Look2(gives, fault_out, number, next_number);
+    } else {
+      group = {gives, bool(dut->fault_o), bool(dut->fault_page_o), dut->fault_addr_o, dut->branch_o, {}};
+      for (int lane = 0; lane < 2; lane++) {
+        const int at = lane * 178;
+        group.lane[lane] = {Get(dut->instr_o, at + 114, 64), uint32_t(Get(dut->instr_o, at + 82, 32)),
+                            Get(dut->instr_o, at + 81, 1) != 0, uint32_t(Get(dut->instr_o, at + 65, 16)),
+                            Get(dut->instr_o, at + 64, 1) != 0, Get(dut->instr_o, at, 64)};
+      }
     }
-    trapped_program = window.items.empty() ? program : window.items.front().op.before;
     Clock(dut);
   }
-  Program trapped_program;      // before the oldest one that has not committed
 
-  void Look2(int gives, bool fault_out, uint64_t number, uint64_t next_number) {
+  // The group is right: compare it with the program.
+  void Take() {
+    const uint64_t next_number = uint64_t(window.Next());
     const Fault one = Look(pc);
     const bool long_one = !one.there && (Parcel(pc) & 3) == 3;
     const Fault two = long_one ? Look(pc + 2) : Fault();
     if (one.there || two.there) {
-      Check("a fault", 0, fault_out, 1);
-      Check("alone", 1, gives, 1);
-      Check("page fault", 0, dut->fault_page_o, one.there ? one.page : two.page);
-      Check("its address", 0, dut->fault_addr_o, one.there ? pc : pc + 2);
-      Check("pc of a fault", 0, Get(dut->instr_o, 114, 64), pc);
+      Check("a fault", 0, group.fault, 1);
+      Check("alone", 1, uint64_t(group.gives), 1);
+      Check("page fault", 0, group.fault_page, one.there ? one.page : two.page);
+      Check("its address", 0, group.fault_addr, one.there ? pc : pc + 2);
+      Check("pc of a fault", 0, group.lane[0].pc, pc);
       faulted = true;
       faults++;
       second_half += !one.there;
       return;
     }
-    Check("a fault", 0, fault_out, 0);
+    Check("a fault", 0, group.fault, 0);
     int numbers = 0;
     for (int lane = 0; lane < 2; lane++) {
-      if (!(gives >> lane & 1)) break;
+      if (!(group.gives >> lane & 1)) break;
       if (lane == 1) {
         const Fault a = Look(pc), b = (Parcel(pc) & 3) == 3 ? Look(pc + 2) : Fault();
         Check("a fault in the second lane", 1, a.there || b.there, 0);
@@ -423,13 +447,12 @@ struct Bench {
         pairs++;
       }
       const Insn x = See(lane);
-      const auto& port = dut->instr_o;
       if (HasNumber(x.kind)) {
         numbers++;
-        Check("number", lane, number, next_number & 15);
+        Check("number", lane, group.number, next_number & 15);
         Check("a number too many", lane, window.numbered < 16, 1);
       }
-      Run(x, Get(port, lane * 178 + 64, 1), Get(port, lane * 178, 64));
+      Run(x, group.lane[lane].guess, group.lane[lane].to);
     }
     read_once.clear();
     Check("two numbers in one cycle", 0, numbers < 2, 1);
@@ -450,6 +473,7 @@ struct Bench {
     window.commits = 0;
     window.committed = nullptr;
     asked = faulted = false;
+    group.gives = 0;
     program = trapped_program = Program();
     pc = to;
   }
@@ -499,6 +523,7 @@ int main(int argc, char** argv) {
   Happened("instructions", b.given);
   Happened("cycles with two of them", b.pairs);
   Happened("branches and JALR", b.numbered);
+  Happened("groups taken back", b.taken_back);
   Happened("faults", b.faults);
   Happened("faults in the second half of an instruction", b.second_half);
   Happened("instructions across two pages", b.over_pages);

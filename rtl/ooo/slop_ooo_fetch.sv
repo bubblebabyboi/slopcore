@@ -203,11 +203,13 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
   logic [31:0] code;
   logic [20:0] imm;
   logic [63:1] at;
-  logic        split;                   // it began in the step before
+  logic [1:0]  first;                   // its first parcel
+  logic        split;                   // which came with the step before
+  assign first = jump_i.last - 2'(jump_i.wide);
   assign split = jump_i.wide && (jump_i.last == start_i);
   always_comb begin
     code[31:16] = parcel_i[jump_i.last];
-    code[15:0] = split ? low_i : parcel_i[jump_i.last - 2'(jump_i.wide)];
+    code[15:0] = split ? low_i : parcel_i[first];
     if (jump_i.wide && (jump_i.kind == BRANCH))
       imm = {{9{code[31]}}, code[7], code[30:25], code[11:8], 1'b0};
     else if (jump_i.wide)
@@ -216,12 +218,14 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
       imm = {{13{code[12]}}, code[6:5], code[2], code[11:10], code[4:3], 1'b0};
     else
       imm = {{10{code[12]}}, code[8], code[10:9], code[6], code[7], code[2], code[11], code[5:3], 1'b0};
-    at = split ? low_pc_i : {pc_i, jump_i.last - 2'(jump_i.wide)};
+    at = split ? low_pc_i : {pc_i, first};
   end
   assign to_o = at + {{43{imm[20]}}, imm[20:1]};
 endmodule
 
-// The queue of parcels, and the two oldest instructions in it.
+// The queue of parcels, and the two oldest instructions in it. If it is empty, D1
+// offers its step directly to decode, before it knows whether F1 was right. If F1
+// was not, take_back_o says so one cycle later.
 module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     parameter int unsigned PARCELS = 32,
     localparam int unsigned AW = $clog2(PARCELS)
@@ -230,7 +234,8 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     input  wire              rst_ni,
     input  wire              clear_i,
     // A step: its parcels from first_i to last_i
-    input  wire              put_i,
+    input  wire              offer_i,
+    input  wire              put_i,     // and it is right
     input  wire [3:0][15:0]  parcel_i,
     input  wire [63:3]       pc_i,
     input  wire [1:0]        first_i,
@@ -247,6 +252,7 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     // Decode
     input  wire              room_i,
     output wire  [1:0]       give_o,
+    output logic             take_back_o,
     output slop_pkg::fetched_t [1:0] instr_o,
     output branch_t          branch_o,
     output wire              fault_o,
@@ -293,18 +299,27 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
 
   // The first instruction begins with parcel 0, the second one with 1 or 2.
   logic [3:0]        long_p, there;
-  logic              wide1, wide2, jumps1, jumps2, bad1, bad2;
+  logic              wide1, wide2, jumps1, jumps2, bad1, bad2, give1, give2;
   parcel_t           end1, begin2, end2;
   logic [2:0][31:0]  whole;
   logic [2:0]        taken_away;
   jump_t             jump;
   logic [AW:0]       used;
+  logic              direct;            // from D1
+  logic [2:0]        count;             // parcels of its step
+  logic [1:0][63:1]  pc;
   assign used = put_q - take_q;
   assign used_o = used;
+  assign direct = used == '0;
+  assign count = fault_i ? 3'd1 : 3'(2'(last_i - first_i)) + 3'd1;
   for (genvar i = 0; i < 4; i++) begin : g_parcel
-    assign p[i] = read[2'(take_q[1:0] + 2'(i))];
+    logic [1:0] n;
+    assign n = first_i + 2'(i);
+    assign p[i] = !direct ? read[2'(take_q[1:0] + 2'(i))] :
+                  '{bits: fault_i ? 16'(fault_page_i) : parcel_i[n], step: step_q, offset: n,
+                    jumps: jumps_i && (n == jump_i), fault: fault_i};
     assign long_p[i] = (p[i].bits[1:0] == 2'b11) && !p[i].fault;
-    assign there[i] = used > (AW + 1)'(i);
+    assign there[i] = direct ? offer_i && (3'(i) < count) : used > (AW + 1)'(i);
   end
   for (genvar i = 0; i < 3; i++) begin : g_expand
     logic [31:0] expanded;
@@ -322,16 +337,19 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   assign bad2 = begin2.fault || end2.fault;
   assign jumps2 = end2.jumps;
   assign idle_o = !there[0] || (wide1 && !there[1]);
-  assign give_o[0] = room_i && !idle_o && !clear_i;
+  assign give1 = room_i && !idle_o && !clear_i;
   // At most one with a number in a cycle, and one RAM port for its guess.
-  assign give_o[1] = give_o[0] && !bad1 && !bad2 && !(jumps1 && jumps2) &&
+  assign give2 = give1 && !bad1 && !bad2 && !(jumps1 && jumps2) &&
                      (wide1 ? (wide2 ? there[3] : there[2]) : (wide2 ? there[2] : there[1]));
-  assign taken_away = !give_o[0] ? 3'd0 : 3'd1 + 3'(wide1) + (give_o[1] ? 3'd1 + 3'(wide2) : 3'd0);
-  assign jump = jump_ram[jumps1 ? end1.step : end2.step];
+  assign give_o = {give2, give1};
+  assign taken_away = !give1 ? 3'd0 : 3'd1 + 3'(wide1) + (give2 ? 3'd1 + 3'(wide2) : 3'd0);
+  assign jump = direct ? '{taken: taken_i, to: to_i, no: no_i} : jump_ram[jumps1 ? end1.step : end2.step];
+  assign pc[0] = {direct ? pc_i : pc_ram[p[0].step], p[0].offset};
+  assign pc[1] = {direct ? pc_i : pc_ram[begin2.step], begin2.offset};
   assign branch_o = jump.no;
-  assign instr_o[0] = '{pc: {pc_ram[p[0].step], p[0].offset, 1'b0}, instr: whole[0], rvc: !wide1,
+  assign instr_o[0] = '{pc: {pc[0], 1'b0}, instr: whole[0], rvc: !wide1,
                         parcel: p[0].bits, pred: jumps1 && jump.taken, ptgt: {jump.to, 1'b0}};
-  assign instr_o[1] = '{pc: {pc_ram[begin2.step], begin2.offset, 1'b0}, instr: wide1 ? whole[2] : whole[1],
+  assign instr_o[1] = '{pc: {pc[1], 1'b0}, instr: wide1 ? whole[2] : whole[1],
                         rvc: !wide2, parcel: begin2.bits, pred: jumps2 && jump.taken, ptgt: {jump.to, 1'b0}};
   assign fault_o = bad1;
   assign fault_page_o = p[0].fault ? p[0].bits[0] : p[1].bits[0];
@@ -342,15 +360,18 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
       put_q <= '0;
       take_q <= '0;
       step_q <= '0;
+      take_back_o <= 1'b0;
     end else if (clear_i) begin
       put_q <= '0;
       take_q <= '0;
+      take_back_o <= 1'b0;
     end else begin
       if (put_i) begin
-        put_q <= put_q + (AW + 1)'(1) + (fault_i ? '0 : (AW + 1)'(last_i - first_i));
+        put_q <= put_q + (AW + 1)'(count);
         step_q <= step_q + 1'b1;
       end
-      take_q <= take_q + (AW + 1)'(taken_away);
+      if (put_i || !direct) take_q <= take_q + (AW + 1)'(taken_away);
+      take_back_o <= direct && give1 && !put_i;
     end
 endmodule
 
@@ -367,6 +388,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     // Decode
     input  wire         room_i,             // for two
     output wire  [1:0]  give_o,
+    output wire         take_back_o,        // what was given in the last cycle was wrong
     output slop_pkg::fetched_t [1:0] instr_o,
     output branch_t     branch_o,           // number of the branch or JALR, if one is given. Never two
     output wire         fault_o,            // lane 0, which is alone then, could not be fetched
@@ -789,7 +811,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // predictors have not moved on. Then it is not too late: it is guessed now, and if
   // it is not taken, nothing is lost.
   logic [3:0][15:0] parcel;
-  logic             wide_answer, d1_there, d1_word, d1_right, wrong_target;
+  logic             wide_answer, d1_may, d1_there, d1_word, d1_right, wrong_target;
   logic             checked_direct_q;       // the last step had a direct jump, or a branch guessed taken,
   logic [63:1]      checked_said_q;         // and F1 went on here
   meets_t           really, d1_meets;
@@ -811,8 +833,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   slop_ooo_fetch_look u_look (
       .parcel_i(parcel), .pc_i(d1.pc[63:3]), .start_i(d1.pc[2:1]), .word_i(d1_word), .half_i(half_q),
       .low_i(low_q), .low_pc_i(low_pc_q), .meets_o(really), .opens_o(opens), .jump_i(d1_meets), .to_o(d1_to));
-  assign d1_there = (take_q != put_q) && (d1.fault || (got_q != take_q)) && !bad_q &&
-                    !(known_far && (step_no_t'(take_q + step_no_t'(1)) == put_q));
+  assign d1_may = (take_q != put_q) && (d1.fault || (got_q != take_q)) && !bad_q;
+  assign d1_there = d1_may && !(known_far && (step_no_t'(take_q + step_no_t'(1)) == put_q));
   assign d1_right = d1.fault || ((d1.meets == really) && (d1.word == d1_word));
   assign wrong_target = checked_direct_q && (checked_said_q != checked_to_q);
   assign d1_leaves = bad_q ? late && go : d1_there && d1_right && !wrong_target;
@@ -882,12 +904,13 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // ------------------------------------------------------------
   // D2: two instructions
   // ------------------------------------------------------------
+  // What D1 guesses late comes too late to go to decode at once.
   slop_ooo_fetch_queue #(.PARCELS(PARCELS)) u_queue (
-      .clk_i, .rst_ni, .clear_i(clear), .put_i(d1_leaves), .parcel_i(parcel), .pc_i(d1.pc[63:3]),
+      .clk_i, .rst_ni, .clear_i(clear), .offer_i(d1_may), .put_i(d1_leaves), .parcel_i(parcel), .pc_i(d1.pc[63:3]),
       .first_i(d1.pc[2:1]), .last_i(d1_last), .jumps_i(d1_meets.kind != NOTHING), .jump_i(d1_meets.last),
       .taken_i(d1_taken), .to_i(d1_goes), .no_i(sure_no_q[BRANCH_W-1:0]), .fault_i(d1.fault),
-      .fault_page_i(d1.fault_page), .used_o(used), .idle_o(queue_idle), .room_i, .give_o, .instr_o, .branch_o,
-      .fault_o, .fault_page_o, .fault_addr_o);
+      .fault_page_i(d1.fault_page), .used_o(used), .idle_o(queue_idle), .room_i, .give_o, .take_back_o,
+      .instr_o, .branch_o, .fault_o, .fault_page_o, .fault_addr_o);
   // Every step on its way finds room for four parcels.
   assign room = (32'(used) + 4 * 32'(step_no_t'(put_q - take_q)) + 4 <= PARCELS) &&
                 (step_no_t'(put_q - take_q) != step_no_t'(STEPS));
