@@ -367,7 +367,10 @@ module slop_ooo_head
       .store_bytes_i (put_i.bytes),
       .sc_ok_o    (sc_ok)
   );
-  assign req_may_o = state_q inside {MEM, VLS};
+  // A vector access asks in every second cycle. In the one before it the data cache
+  // looks ahead, which it does not do in a cycle that may have a request.
+  assign req_may_o = (state_q == MEM) ||
+                     (vec_access_o && (vec_access_i.xlate || vec_access_i.misalign));
   assign req_o = uses_port || ((state_q == MEM) && fence_i) || (vec_access_o && vec_req_i);
   assign req_op_o = fence_i ? DOP_CLEAN
                   : (c.mem_write && (!c.amo || writing)) ? DOP_STORE : DOP_LOAD;
