@@ -49,6 +49,7 @@ same fetch_page_directed.bin
 own  tlb2_directed.bin
 same spec_fetch_io_directed.bin
 same fs_dirty_load_directed.bin
+same fp_flags_directed.bin
 same no_hyp_directed.bin 4000000
 # Traps
 same trap_ebreak.bin 100000 --expect-trap 3
