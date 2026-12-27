@@ -156,12 +156,16 @@ jobs:
         include:
           - part: alone, random programs
             targets: ooo-alone ooo-random
-          - part: window, FPGA build
-            targets: ooo-open ooo-fpga
+          - part: window
+            targets: ooo-open
+          - part: FPGA build
+            targets: ooo-fpga
           - part: new data cache and front end, alone, random programs
             targets: ooo-alone ooo-random OOO=ooo_new
-          - part: new data cache and front end, window, FPGA build
-            targets: ooo-open ooo-fpga OOO=ooo_new
+          - part: new data cache and front end, window
+            targets: ooo-open OOO=ooo_new
+          - part: new data cache and front end, FPGA build
+            targets: ooo-fpga OOO=ooo_new
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
