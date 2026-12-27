@@ -434,6 +434,8 @@ module slop_ooo_mem
     input  wire                               rst_ni,
     /* verilator lint_off UNUSEDSIGNAL */     // not every field is for this block
     input  wire flush_t                       flush_i,
+    input  wire                               forget_i,      // with flush_i: no page counts any more
+    input  wire  [3:0]                        mode_i,        // what decides if a page is allowed: privilege, SUM, MXR
     input  wire progress_t                    progress_i,
     // Q
     input  wire uop_t    [NUM_LANES-1:0]      uop_i,
@@ -555,19 +557,21 @@ module slop_ooo_mem
 
   // ---- M1: the page ----
   typedef struct packed {
+    logic [3:0]           mode;
     logic [VPN_W-1:IDX_W] tag;
     logic [43:0]          page;
     logic                 load_ok, store_ok, store_no;
   } entry_t;
   (* ram_style = "distributed" *) entry_t tlb_q [0:PAGES-1];
-  logic [PAGES-1:0] tlb_valid_q;
+  logic [PAGES-1:0] tlb_valid_q, tlb_good_q;     // good: whoever asked may use it
+  logic [3:0]       mode_q;
   logic [63:0]      addr_q;
   logic [7:0]       bytes_q;
   entry_t           entry;
   logic             whole, here, allowed, refused;
   always_comb begin
     entry = tlb_q[addr_q[12+:IDX_W]];
-    here = tlb_valid_q[addr_q[12+:IDX_W]] && !(|(entry.tag ^ addr_q[12+IDX_W+:VPN_W-IDX_W]));
+    here = tlb_valid_q[addr_q[12+:IDX_W]] && !(|({entry.mode, entry.tag} ^ {mode_q, addr_q[12+IDX_W+:VPN_W-IDX_W]}));
     allowed = here && (m1_q.is_store ? entry.store_ok : entry.load_ok);
     refused = here && (m1_q.is_store ? entry.store_no : !entry.load_ok);
     // Aligned, and an address of Sv39. In machine mode others are right, too,
@@ -584,13 +588,18 @@ module slop_ooo_mem
   end
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) tlb_valid_q <= '0;
-    else if (flush_i.valid && flush_i.steer && !flush_i.to_head) tlb_valid_q <= '0;
+    else if (flush_i.valid && flush_i.steer && !flush_i.to_head)
+      tlb_valid_q <= forget_i ? '0 : tlb_valid_q & tlb_good_q;
     else if (page_i.valid) tlb_valid_q[page_i.vpage[IDX_W-1:0]] <= 1'b1;
-  always_ff @(posedge clk_i)
-    if (page_i.valid)
-      tlb_q[page_i.vpage[IDX_W-1:0]] <= '{tag: page_i.vpage[VPN_W-1:IDX_W], page: page_i.page,
+  always_ff @(posedge clk_i) begin
+    mode_q <= mode_i;
+    if (page_i.valid) begin
+      tlb_good_q[page_i.vpage[IDX_W-1:0]] <= page_i.load_ok && !page_i.store_no;
+      tlb_q[page_i.vpage[IDX_W-1:0]] <= '{mode: mode_q, tag: page_i.vpage[VPN_W-1:IDX_W], page: page_i.page,
                                           load_ok: page_i.load_ok, store_ok: page_i.store_ok,
                                           store_no: page_i.store_no};
+    end
+  end
 
   // ---- M2: the answer ----
   logic             allowed_q, redo_q;           // it has its page; the head has to do it

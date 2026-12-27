@@ -349,9 +349,11 @@ instruction reads its operands, is checked, reaches memory if it has to, and han
 result to the load pipe. That takes 6 cycles or more, and nobody waits for them but the
 instructions that need the result.
 
-- What changes how others find their memory (privilege, `satp`, `mstatus`, PMP, the TLB)
-  changes in the cycle of the flush, in which fetch starts somewhere else. So no
-  instruction meets half of a change, and a trap needs no special case.
+- What changes how others are fetched or decoded, or which pages there are (privilege,
+  `satp`, PMP, the TLB, FS and VS) changes in the cycle of the flush, in which fetch
+  starts somewhere else. So no instruction meets half of a change, and a trap needs no
+  special case. SUM, MXR and MPRV change without a flush: rename is closed until the
+  CSR has its new value, and each page in the small TLB says for which mode it is.
 - An interrupt is an instruction of its own that rename puts in. The head asks again when
   it is the oldest one. So an interrupt can come in any cycle, also in one in which the
   program switches it off.

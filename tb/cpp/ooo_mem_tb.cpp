@@ -131,7 +131,7 @@ struct Reg {
   bool wins = false;                 // and wins; for the load pipe see m2_ok_o
 };
 struct PageEntry { uint64_t page; bool load_ok, store_ok; };
-struct SmallEntry { bool valid; uint64_t vpage; PageEntry e; bool for_store; };
+struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool for_store; };
 struct Queued {                      // a store in the store queue
   uint64_t number;
   uint32_t bytes = 0;
@@ -168,7 +168,7 @@ struct Mix {
 };
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
-      evicted, flushes, clears, thrown, booked, both, paused, two, full,
+      evicted, other_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
       written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet;
 };
 static Counts seen;
@@ -201,11 +201,14 @@ struct World {
   uint32_t alu_places = 0;           // taken
   int in_queue = 0;                  // places taken in the memory queue
   long flush_at = kNotYet;
-  bool flush_steer = false, flush_to_head = false, flushed = false;
+  bool flush_steer = false, flush_to_head = false, flush_forget = false, flushed = false;
   // Pages, cache, memory, store queue
   std::vector<uint64_t> vpages, words;
   const uint64_t physical = rng() >> 20;
-  std::map<uint64_t, PageEntry> table;
+  // Two modes that differ in one bit, each with its own pages, as machine and
+  // supervisor mode have them.
+  unsigned mode = unsigned(Rnd(16)), other_mode = mode ^ 1u << Rnd(4);
+  std::map<std::pair<unsigned, uint64_t>, PageEntry> table;
   std::array<SmallEntry, kPages> small{};
   bool asking = false, ask_store = false;
   uint64_t ask_vpage = 0;
@@ -249,8 +252,17 @@ struct World {
   // Half of them stand for the same memory, the others for a page that differs in
   // one bit.
   void NewTable() {
-    for (uint64_t v : vpages)
-      table[v] = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), !mix.odd || Percent(92), !mix.odd || Percent(88)};
+    for (unsigned m : {mode, other_mode})
+      for (uint64_t v : vpages)
+        table[{m, v}] = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), !mix.odd || Percent(92),
+                         !mix.odd || Percent(88)};
+  }
+  // A trap handler may allow what was refused, without telling anybody.
+  void Allow() {
+    for (auto& [at, e] : table) {
+      if (!e.load_ok) e = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), bool(Percent(50)), bool(Percent(50))};
+      else if (!e.store_ok) e.store_ok = Percent(50);
+    }
   }
   Inst* Find(long id) {
     for (Inst& i : window) if (i.id == id) return &i;
@@ -352,7 +364,7 @@ struct World {
       }
       i.offset = int(Rnd(4096)) - 2048;
       i.base = i.address - uint64_t(int64_t(i.offset));
-      const PageEntry& e = table[vpage];
+      const PageEntry& e = table[{mode, vpage}];
       i.redo = i.address != good || !(i.unit == kLoad ? e.load_ok : e.store_ok);
       i.paddr = e.page << 12 | (i.address & 4095);
       if (i.unit == kStore) {
@@ -460,6 +472,8 @@ struct World {
       }
     Randomize(dut->flush_i, flush::T::kBits);
     Set<flush::T>(dut->flush_i, flush::valid, flushing);
+    dut->forget_i = flushing ? flush_forget : Rnd(2);     // means nothing without a flush
+    dut->mode_i = CData(mode);
     if (flushing) {
       Set<flush::T>(dut->flush_i, flush::steer, flush_steer);
       Set<flush::T>(dut->flush_i, flush::to_head, flush_to_head);
@@ -469,7 +483,7 @@ struct World {
     Randomize(dut->page_i, page::T::kBits);
     Set<page::T>(dut->page_i, page::valid, page_comes);
     if (page_comes) {
-      const PageEntry& e = table[ask_vpage];
+      const PageEntry& e = table[{mode, ask_vpage}];
       Set<page::T>(dut->page_i, page::vpage, ask_vpage);
       Set<page::T>(dut->page_i, page::page, e.page);
       Set<page::T>(dut->page_i, page::load_ok, e.load_ok);
@@ -629,7 +643,8 @@ struct World {
     if (page_comes) {
       SmallEntry& e = small[ask_vpage % kPages];
       seen.evicted += e.valid && e.vpage != ask_vpage;
-      e = {true, ask_vpage, table[ask_vpage], ask_store};
+      seen.other_mode += e.valid && e.vpage == ask_vpage && e.mode != mode;
+      e = {true, mode, ask_vpage, table[{mode, ask_vpage}], ask_store};
       asking = false;
     }
     // A load beside it may have read the cache just before, so the store is found
@@ -817,7 +832,7 @@ struct World {
     Look l;
     const uint64_t vpage = i.address >> 12;
     const SmallEntry& e = small[vpage % kPages];
-    const bool here = e.valid && e.vpage == vpage;
+    const bool here = e.valid && e.mode == mode && e.vpage == vpage;
     l.was_known = l.known = i.page_found;
     l.certain = ToldCertain(i);
     if (!l.known) {
@@ -1102,6 +1117,7 @@ struct World {
         flush_at = now + 1;
         flush_steer = i.unit != kBranch;
         flush_to_head = Memory(i);
+        flush_forget = Percent(30);
         return;
       }
       if (!i.done || i.open) return;
@@ -1127,9 +1143,19 @@ struct World {
     }
     while (!stores.empty() && !stores.back().final) stores.pop_back();
     if (flush_steer && !flush_to_head) {
-      seen.clears++;
-      small = {};
-      NewTable();
+      if (flush_forget) {
+        seen.clears++;
+        small = {};
+        NewTable();
+      } else {
+        for (SmallEntry& e : small) {
+          const bool good = e.e.load_ok && (e.e.store_ok || !e.for_store);
+          seen.kept += e.valid && good;
+          e.valid = e.valid && good;
+        }
+        Allow();
+      }
+      if (Percent(50)) std::swap(mode, other_mode);
     }
     window.clear();
     results.clear();
@@ -1143,6 +1169,7 @@ struct World {
     flush_at = Percent(15) ? now + 1 : kNotYet;      // sometimes one more, for nothing
     flush_steer = Rnd(2);
     flush_to_head = Rnd(2);
+    flush_forget = Rnd(2);
   }
 };
 
@@ -1195,6 +1222,8 @@ int main(int argc, char** argv) {
   Happened("pages that replaced another one", seen.evicted);
   Happened("flushes", seen.flushes);
   Happened("of them all pages forgotten", seen.clears);
+  Happened("pages kept over a flush", seen.kept);
+  Happened("pages that replaced the one of the other mode", seen.other_mode);
   Happened("groups thrown away in the cycle of a flush", seen.thrown);
   Happened("results of slow units and head", seen.booked);
   Happened("of them two at once", seen.both);

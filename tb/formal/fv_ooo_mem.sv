@@ -34,6 +34,8 @@ module fv_ooo_mem
     input wire                        clk_i,
     input wire                        rst_ni,
     input wire flush_t                flush_i,
+    input wire                        forget_i,
+    input wire  [3:0]                 mode_i,
     input wire progress_t             progress_i,
     input wire uop_t    [1:0]         uop_i,
     input wire wait_t   [1:0][1:0]    wait_i,
@@ -72,7 +74,7 @@ module fv_ooo_mem
   page_ask_t   page_ask;
   mem_left_t   left;
   slop_ooo_mem #(.PLACES(PLACES), .STORES(STORES), .PAGES(PAGES), .EARLY(EARLY)) dut (
-      .clk_i, .rst_ni, .flush_i, .progress_i, .uop_i, .wait_i, .places_i, .won_i, .pause_i,
+      .clk_i, .rst_ni, .flush_i, .forget_i, .mode_i, .progress_i, .uop_i, .wait_i, .places_i, .won_i, .pause_i,
       .book_i, .no_bets_i, .go_o(go), .data_go_o(data_go), .came_i, .data_came_i, .base_i, .ask_o(ask), .search_o(search), .found_i,
       .book_data_i, .cache_page_o(cache_page), .cache_tell_i, .leave_o(leave), .gone_o(gone),
       .m2_ok_o(m2_ok), .wake_o(wake), .write_o(write), .report_o(report), .page_ask_o(page_ask), .page_i,

@@ -96,7 +96,7 @@ module slop_ooo_load_top
       .m2_ok_i(m2_ok), .load_write_i(load_write), .came_o(came), .slow_opnd_o(), .opnd_o(opnd), .write_o(), .report_o(report_o[1:0]),
       .resolve_o);
   slop_ooo_mem u_mem (
-      .clk_i, .rst_ni, .flush_i(flush_q), .progress_i(progress_q), .uop_i(uop_q),
+      .clk_i, .rst_ni, .flush_i(flush_q), .forget_i(1'b1), .mode_i('0), .progress_i(progress_q), .uop_i(uop_q),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(pause_q), .book_i(book_q),
       .no_bets_i(1'b0), .go_o(mem_go), .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]), .ask_o(ask), .search_o(search),
       .found_i(found), .book_data_i(book_data_q), .cache_page_o(cache_page), .cache_tell_i(tell),

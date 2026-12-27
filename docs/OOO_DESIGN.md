@@ -154,7 +154,8 @@ page says which have one.
   read. It never writes memory, CSRs, vector registers or `fflags`, and the predictors
   learn only at commit. A load that is not allowed gives no data to anything behind it.
 - **Side channels.** Wrong paths leave traces in the caches, as in every out-of-order
-  core. Any CSR instruction stops them: nothing behind it runs before it has committed.
+  core. Any CSR instruction stops them: it starts when nothing before it can fail any
+  more, and nothing behind it runs before it has read and written its CSR.
   All programs and the kernel share the [jump predictor](CORE.md#jump-predictor) and
   the return stack, and with loads on wrong paths one could steer the other (Spectre
   variant 2). So from step 6 on a jump entry counts only for the privilege level that
@@ -210,7 +211,7 @@ cycle if they lie one behind the other. In an order that jumps back and forth it
 | A jump that nobody knew is guessed in D1 | The predictors need no repair if F1 has met no other one since. This and the row above brought a piece of gcc that jumps through much code from -11.7% to -2.4% against today's fetch (m) |
 | D1 believes F1 | The queue takes every step at once. Whether it was right goes into a register, and the next cycle takes back the step and what it gave to decode (`take_back_o`). Waiting for the answer made paths of 17 levels |
 | If the queue is empty, D1 gives to decode directly | One cycle less after each wrong guess: the same piece of gcc then has -1.2% (m) |
-| Fetch has a table of 16 pages of its own | The MMU and the PMP answer into registers. A page that the PMP splits is asked for word by word. A trap, SFENCE.VMA, FENCE.I and writes to `satp`, `mstatus` or the PMP empty it: whenever fetch gets a new PC from the head. An entry gets its address and its permissions from the same cycle: if the program moves a page without SFENCE.VMA, the MMU may name another one in the next cycle |
+| Fetch has a table of 16 pages of its own | The MMU and the PMP answer into registers. A page that the PMP splits is asked for word by word. A trap, xRET, SFENCE.VMA, FENCE.I and writes to `satp`, the PMP, or FS and VS in `mstatus` empty it: whenever fetch gets a new PC from the head. An entry gets its address and its permissions from the same cycle: if the program moves a page without SFENCE.VMA, the MMU may name another one in the next cycle |
 
 **The predictors hear of a branch in F1**, long before it is decoded. Going back is what
 they do for wrong guesses anyway: a branch or JALR leaves a mark under its number, any
@@ -284,7 +285,7 @@ the reader knows which copy to take.
 | Done | Failed | It commits | Then |
 |---|---|---|---|
 | yes | no | once it is not open | |
-| yes | yes | alone | flush. A wrong branch steered fetch long ago; xRET, FENCE.I, SFENCE.VMA and writes to `satp`, `mstatus` or the PMP give the next PC now |
+| yes | yes | alone | flush. A wrong branch steered fetch long ago; xRET, FENCE.I, SFENCE.VMA and writes to `satp`, the PMP, or a new FS or VS in `mstatus` give the next PC now |
 | no | yes | no | flush. Trap: go on at the handler. Redo: at the same PC, and the load or store there goes to the head |
 
 - **A wrong branch** steers fetch at once and closes rename until the next flush. If
@@ -399,8 +400,10 @@ stores. In M2 it gets one of three answers, always after the same time:
   tags and takes it in one cycle. Its place is free one cycle after the write.
 - **The small TLB** has 64 entries, direct-mapped, each for a whole page (#78) that is
   cacheable and that page table and PMP allow, for reading and for writing. It is
-  asked in machine mode too. The flush after a trap or a [*stop*](#commit) instruction
-  empties it, so it needs no mode bits.
+  asked in machine mode too. Each entry says for which mode it is: privilege with MPRV,
+  SUM and MXR. So it stays over traps, xRET and most writes to `mstatus`. SFENCE.VMA and
+  writes to `satp` or the PMP empty it. Every flush from the head but a redo removes the
+  entries that refuse something, because a trap handler may have allowed it since.
 - **The head's accesses** (AMO, LR, SC, vector, devices, redone ones) wait until
   older loads have their data and older stores are written. Rename holds younger loads
   back until such an access is over, except behind a vector load. They have a port of
@@ -448,11 +451,11 @@ an f register, and at most one is a branch or JALR, for the predictors learn one
 | Case | What happens |
 |---|---|
 | Trap | only the head raises it, for the oldest instruction. That one is not counted, so `instret` is exact |
-| *Stop* class: CSR (#81, #82), xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal | rename closes behind it. It starts when nothing older is left, the last commit has taken effect and all stores are written. So no other instruction sees half a change. FENCE.I then cleans the D$, empties the I$ and fetches again; WFI only checks `TW`, as today |
+| *Stop* class: CSR (#81, #82), xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal | rename closes behind it, until it has read and written its CSR; behind those that end with a flush, until that. It starts when nothing older is left, the last commit has taken effect and all stores are written. So no other instruction sees half a change. FENCE.I then cleans the D$, empties the I$ and fetches again; WFI only checks `TW`, as today |
 | Fetch fault | travels as a stop instruction, with cause and address. The head only raises it |
 | Interrupt | rename puts a stop instruction as a marker before the next one. When it is the oldest, the head asks again. If the interrupt is still there: trap. If not, the marker leaves like a redo, and the next instruction comes in without one |
 | `fflags`, FS and VS Dirty | set at the head when the FPU is done, or at commit for a write to an f register. Never taken back |
-| `frm`, `vl`, `vtype`; FS, VS | the head reads the first three, in order, and finds what is illegal with them. Decode reads FS and VS: a write to `mstatus` ends with a flush |
+| `frm`, `vl`, `vtype`; FS, VS | the head reads the first three, in order, and finds what is illegal with them. Decode reads FS and VS: a write to `mstatus` or `sstatus` that changes them ends with a flush. One that changes other bits does not: a kernel switches SIE off and on around many of its locks |
 | `trap_halt_i` | holds commit, head and rename instead of taking the trap |
 | Retire trace | printed at commit in today's format. So Spike and today's core can both be the reference |
 
