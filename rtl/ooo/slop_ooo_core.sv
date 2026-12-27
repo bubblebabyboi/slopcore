@@ -395,9 +395,7 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Head
   // ------------------------------------------------------------
-  /* verilator lint_off UNUSEDSIGNAL */      // the data cache does not look ahead for the head
   logic        head_pre;
-  /* verilator lint_on UNUSEDSIGNAL */
   logic        head_req, head_rsp;
   logic [1:0]  head_op;
   logic [7:0]  head_bytes;
@@ -470,7 +468,7 @@ module slop_ooo_core
       .ask_i(cache_ask), .page_i(cache_page), .tell_o(cache_tell),
       .put_i(store_put), .next_i(store_next), .put_ready_o(store_put_ready),
       .head_req_i(head_req), .head_addr_i(data_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
-      .head_data_i(head_data), .head_rsp_o(head_rsp),
+      .head_data_i(head_data), .head_rsp_o(head_rsp), .head_pre_i(head_pre), .head_pre_addr_i(head_va[11:3]),
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
       .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
       .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant), .side_data_o(side_data),

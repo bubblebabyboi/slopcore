@@ -36,6 +36,8 @@ module slop_ooo_dcache_harness
     input  wire   [7:0] head_bytes_i,
     input  wire  [63:0] head_data_i,
     output wire         head_rsp_o,
+    input  wire         head_pre_i,
+    input  wire  [11:3] head_pre_addr_i,
     input  wire         walk_req_i,
     input  wire         walk_ok_i,
     input  wire         walk_allow_i,

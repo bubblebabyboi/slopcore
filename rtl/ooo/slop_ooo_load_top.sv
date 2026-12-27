@@ -21,6 +21,8 @@ module slop_ooo_load_top
     input  wire          [1:0]                head_op_i,
     input  wire          [7:0]                head_bytes_i,
     input  wire         [63:0]                head_data_i,
+    input  wire                               head_pre_i,
+    input  wire         [11:3]                head_pre_addr_i,
     input  wire                               walk_req_i,
     input  wire                               walk_ok_i,
     input  wire                               walk_allow_i,
@@ -111,8 +113,9 @@ module slop_ooo_load_top
   slop_ooo_dcache u_dcache (
       .clk_i, .rst_ni, .cache_en_i(1'b1), .ask_i(ask), .page_i(cache_page), .tell_o(tell), .put_i(put),
       .next_i(put_next), .put_ready_o(put_ready), .head_req_i, .head_addr_i, .head_op_i, .head_bytes_i,
-      .head_data_i, .head_rsp_o(), .walk_req_i, .walk_ok_i, .walk_allow_i, .walk_lock_i, .walk_drop_i,
-      .walk_addr_i, .walk_we_i, .walk_data_i(head_data_i), .walk_grant_o(), .side_data_o(), .load_o(),
+      .head_data_i, .head_rsp_o(), .head_pre_i, .head_pre_addr_i, .walk_req_i, .walk_ok_i, .walk_allow_i,
+      .walk_lock_i, .walk_drop_i, .walk_addr_i, .walk_we_i, .walk_data_i(head_data_i), .walk_grant_o(),
+      .side_data_o(), .load_o(),
       .store_o(), .store_addr_o(), .store_bytes_o(), .store_data_o(), .miss_o(), .bus_req_valid_o,
       .bus_req_ready_i, .bus_req_addr_o, .bus_req_write_o(), .bus_req_len_o(), .bus_req_wdata_o,
       .bus_req_be_o(), .bus_req_last_o(), .bus_rsp_valid_i, .bus_rsp_rdata_i, .bus_rsp_last_i);
