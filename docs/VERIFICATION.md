@@ -723,13 +723,11 @@ Findings:
 ## The tests of the out-of-order core
 
 `+define+SLOP_OOO` builds the out-of-order core (#185) in the place of today's, with the
-same ports and the same retire trace. It cannot do vector instructions yet; a
-simulation stops at the first one.
+same ports and the same retire trace.
 
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
-make -C sim ooo-core OOO=ooo_new      # the same with its new data cache (#191) and front end (#155)
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
@@ -742,17 +740,16 @@ make -C sim ooo-core OOO=ooo_new      # the same with its new data cache (#191) 
   the cycles that it takes without one.
 - **Random programs** ([below](#our-own-random-programs)) with `v=0`, which leaves out
   the vectors.
-- **The new front end** (#155) takes the place of today's fetch with `OOO=ooo_fetch`,
-  and with `OOO=ooo_new` together with the new data cache, as in CI. Three
-  programs are for what its tables may get wrong: a page that goes away
-  (`judge_directed`) or moves to a place with other permissions (`verdict_directed`) in
-  the very cycle in which fetch asks for it, both without SFENCE.VMA, and a jump with a
-  wrong target behind a full queue (`fetch_queue_directed`).
+- **The front end** (#155) has three programs for what its tables may get wrong: a page
+  that goes away (`judge_directed`) or moves to a place with other permissions
+  (`verdict_directed`) in the very cycle in which fetch asks for it, both without
+  SFENCE.VMA, and a jump with a wrong target behind a full queue (`fetch_queue_directed`).
 - **How much runs side by side** is a switch: `+slop_slower=` and the bits of `slower_t`
-  ([`slop_ooo_pkg.sv`](../rtl/ooo/slop_ooo_pkg.sv)) in hex. `ff`, the default: every
-  instruction alone, loads and stores at the head. `1f`: loads and stores go through
-  memory queue and store queue. `00`: everything that the window can take. `80`: the same,
-  but no user of a load starts [before the load has its data](OOO_DESIGN.md#the-early-wakeup-of-loads).
+  ([`slop_ooo_pkg.sv`](../rtl/ooo/slop_ooo_pkg.sv)) in hex. `00`, the default:
+  everything that the window can take. `ff`: every instruction alone, loads and stores at
+  the head. `1f`: loads and stores go through memory queue and store queue, all else is
+  alone. `80`: as `00`, but no user of a load starts
+  [before the load has its data](OOO_DESIGN.md#the-early-wakeup-of-loads).
   `+slop_slower_random` draws new bits in every cycle. The programs must pass with all of
   these; if one fails, setting bits finds the class that is to blame.
 
