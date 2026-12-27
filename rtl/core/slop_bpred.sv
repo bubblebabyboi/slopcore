@@ -115,6 +115,8 @@ module slop_bpred #(
   // `keep_dir`.
   num_t            keep;
   logic            found, keep_dir;
+  logic            late;                // redirects so close that block `keep` was not looked up yet
+  assign late = ANY_ORDER && !found && (block_q + num_t'(look) == keep);
   // The oldest one retires: nothing can throw it away any more.
   logic            retire, old_taken, old_wrong;
   logic [6:1]      old_pc;
@@ -141,8 +143,8 @@ module slop_bpred #(
       if (redirect_i) begin
         // After a wrong guess the block behind that branch starts now.
         next_q <= keep + num_t'(found);
-        block_q <= keep + num_t'(1);
-        wait_q <= {1'b0, found};
+        block_q <= keep + num_t'(!late);
+        wait_q <= {1'b0, found || late};
         dirs_q[0] <= keep_dir;
       end else begin
         next_q <= next_q + num_t'(give_i) + num_t'(give2_i);
@@ -502,7 +504,7 @@ module slop_bpred #(
       if (((ANY_ORDER || mem_go_i) && (num_t'(next_q - mem_q) > chk_most + num_t'(trap_i && !ANY_ORDER))) ||
           (3'(wait_q) + 3'(give_i) + 3'(give2_i) - 3'(look) > 3'd3))
         $error("slop_bpred: too many branches on their way");
-      if (redirect_i && (chk_done > chk_most + num_t'(trap_i && !ANY_ORDER)))
+      if (redirect_i && !late && (chk_done > chk_most + num_t'(trap_i && !ANY_ORDER)))
         $error("slop_bpred: a block was not looked up");
       if (trap_i && !redirect_i)
         $error("slop_bpred: a trap without a redirect");
