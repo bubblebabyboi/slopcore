@@ -48,14 +48,14 @@ entries, and where other indirect jumps go, with three tables in block RAM
 (#182, `docs/CORE.md`, "Jump predictor"). `tools/core-model/jpred.h` is the
 same predictor in C++.
 
-Both predictors and `slop_fetch.sv` also fit the out-of-order core, with 16
+Both predictors also fit the out-of-order core, with 16
 branches on their way that may turn out wrong in any order (`ANY_ORDER = 1`, #295;
 `docs/CORE.md`, "With 16 branches in any order").
 
-`slop_core.sv` is the pipeline. Four parts of it have files of their own,
-because the out-of-order core (#185) uses them too (#274): `slop_fetch.sv`
-(PC, fetch buffer, target buffer, predictors, up to two expanded
-instructions per cycle), `slop_vlegal.sv` (which vector instructions are
+`slop_core.sv` is the pipeline. Four parts of it have files of their own:
+`slop_fetch.sv` (PC, fetch buffer, target buffer, predictors, up to two expanded
+instructions per cycle), and three that the out-of-order core (#185) uses
+too (#274): `slop_vlegal.sv` (which vector instructions are
 illegal), `slop_vls.sv` (vector loads and stores, one access at a time) and
 `slop_amo.sv` (AMOs, and the reservation of LR and SC).
 
