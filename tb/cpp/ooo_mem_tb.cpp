@@ -1178,6 +1178,7 @@ int main(int argc, char** argv) {
                 seen.flushes - before.flushes);
   }
   Happened("loads with data", seen.loads);
+  Happened("of them from a store", seen.forwarded);
   Happened("loads in M2 without: bets that are lost", seen.load_lost);
   Happened("loads and results that did not bet", seen.quiet);
   Happened("addresses that bet and won", seen.bets_won);
@@ -1185,7 +1186,6 @@ int main(int argc, char** argv) {
   Happened("of them on an ALU", seen.alu_lost);
   Happened("store data that bet and won", seen.data_won);
   Happened("store data that bet and lost", seen.data_lost);
-  Happened("of them from a store", seen.forwarded);
   Happened("answers 'later' for a page", seen.pages_later);
   Happened("for a line", seen.lines_later);
   Happened("for a store", seen.stores_later);

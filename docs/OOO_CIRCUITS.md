@@ -32,19 +32,19 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 
 | Circuit | Sizes for 2 / 3 / 4 lanes | 2 lanes | 3 lanes | 4 lanes | 4 lanes as 2 pairs |
 |---|---|---:|---:|---:|---:|
-| Wake and pick | 2 queues of 6 | 5 / 2,391 | | | |
-| the same, with the early wakeup | 2 queues of 6 | 6 / 2,789 | | | |
+| Wake and pick | 2 queues of 6 | 5 / 3,514 | | | |
+| the same, before the early wakeup | 2 queues of 6 | 5 / 2,391 | | | |
 | before #190: one queue | 12 / 16 / 16 entries, pairs 8 each | 7 / 3,802 | 8 / 9,279 | 8 / 12,193 | 7 / 7,922 |
 | the same, smaller | 8 / 12 / 12 entries, pairs 6 each | 7 / 2,468 | 7 / 6,874 | 8 / 9,139 | 7 / 6,537 |
-| Rename, for x and f, and all places (#189) | 64 + 64 registers | 6 / 1,091 | | | |
+| Rename, for x and f, and all places (#189) | 64 + 64 registers | 7 / 1,114 | | | |
 | before #189: x only | 64 / 80 / 96 registers, 8 / 12 / 12 snapshots | 7 / 2,196 | 7 / 4,357 | 7 / 4,858 | |
 | Load against stores | 8 stores, 1 load per cycle | 6 / 817 | | | |
 | before #191 | 8 / 12 / 16 stores, 1 / 2 / 2 loads per cycle | 7 / 1,334 | 7 / 5,731 | 8 / 8,201 | |
-| Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,533 | **9** / 14,904 | **9** / 21,629 | |
+| Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,558 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,497 | | | |
-| Slow units, the queue with today's units | queue of 3 | **10** / 6,677 | | | |
-| Memory queue and load pipe | 8 places, 64 pages | 6 / 1,840 | | | |
+| Slow units, the queue with today's units | queue of 3 | **10** / 6,923 | | | |
+| Memory queue and load pipe | 8 places, 64 pages | 7 / 2,336 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 7 / 3,210 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
@@ -62,7 +62,7 @@ level more for the queue of 16 for four lanes, so 8 may be one too many here.
 
 **What this says.** With two lanes every circuit but the slow units, measured
 alone, stays within the 7 to 8 levels that 300 MHz allows. Joined, the ALU loop keeps
-its 8, but [a load that wakes the queues has 9](#registers-alus-and-branches). With three
+its 8, but [the way of a load has 9](#registers-alus-and-branches). With three
 or four lanes the ALU loop has 9 by itself. Two things brought the first version with
 four lanes to 8. One was to build the four lanes as two pairs, which also made the one
 queue a third smaller. The other was to give shift-and-add (`sh1add` to `sh3add`,
@@ -213,14 +213,18 @@ unless an older one has done so already.
 stand for the queues. Joined with the ALU queues, the slow queue without its units, the
 memory queue with its load pipe and the store queue (then a scratch copy; without the
 slow queue [`slop_ooo_load_top.sv`](../rtl/ooo/slop_ooo_load_top.sv) does the same), the
-longest way to an operand is still the ALU loop. The slow queue has to stay as it is for
-that. It reads through the ports of ALU 1 and keeps its instructions in registers. With
-LUT RAM there Yosys counts 9 levels for reading the registers.
+longest way to an operand was the ALU loop. With the data cache in the middle it is the
+way of a load, see below. The slow queue has to stay as it is for these 8 levels. It
+reads through the ports of ALU 1 and keeps its instructions in registers. With LUT RAM
+there Yosys counts 9 levels for reading the registers.
 
 **The way of a load through the joined blocks has 9 levels** with the new
-[data cache](#data-cache) in the middle (`make -C sim ooo-levels_load`). The early wakeup
-has taken away the one from the hit in M2 to all queues (step 10 of the
-[design](OOO_DESIGN.md#build-order)).
+[data cache](#data-cache) in the middle (`make -C sim ooo-levels_load`). It begins in the
+store queue, whose answer decides in M2 if a load has its data. It ends in the operand of
+an ALU, and in the decision if an instruction that has bet on this load goes into X. Before
+the early wakeup it went on to every instruction that waits in a queue. Now these hear it
+from a register, and a queue learns in the same cycle only if what it has started goes on:
+8 levels in the ALU queues, 9 in the memory queue.
 
 ## Reorder buffer
 
@@ -298,7 +302,10 @@ instruction: it is done, it tries again later, or the head has to do it.
 - Who has to try again remembers what it waits for: a page, the cache, or a
   store. Only that wakes it, or the clock that comes by every 16 cycles, or
   that nothing older can fail any more. What happened while it was in the
-  pipe counts, too.
+  pipe counts, too. Nobody comes back without a reason: loads that try in every
+  cycle would leave none for the store that they wait for.
+- An instruction that starts on a bet is on its way like the others. If its operand
+  does not come it is not, one cycle later, and it has not been tried either.
 - A place is free as soon as the answer is known, straight from the hit. That
   way has 3 levels in this block.
 - Offsets, numbers and pages are in LUT RAM, with one copy for each lane that
