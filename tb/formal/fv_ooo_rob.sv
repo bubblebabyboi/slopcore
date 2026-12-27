@@ -116,8 +116,8 @@ module fv_ooo_rob
       .clk_i, .rst_ni, .uop_i(uop), .report_i(report), .head_runs_i(head_runs), .head_next_i,
       .commit_o(commit), .flush_o(flush), .progress_o(progress));
 
-  function automatic logic can_fail(input unit_e unit);
-    return (unit != U_ALU) && (unit != U_SLOW) && (unit != U_NONE);
+  function automatic logic can_fail(input unit_e unit, input logic safe);
+    return (unit != U_ALU) && (unit != U_SLOW) && (unit != U_NONE) && !safe;
   endfunction
   always_ff @(posedge clk_i)
     if (!rst_ni) begin
@@ -144,7 +144,7 @@ module fv_ooo_rob
         for (int l = 0; l < int'(NUM_LANES); l++)
           if (!flush.valid && uop[l].d.valid && (at_t'(uop[l].rob) == at_t'(i))) begin
             is_done[i] <= uop[l].d.unit == U_NONE;
-            is_open[i] <= can_fail(uop[l].d.unit);
+            is_open[i] <= can_fail(uop[l].d.unit, uop[l].d.safe);
             is_f[i] <= uop[l].d.writes && uop[l].d.fpd;
             is_branch[i] <= uop[l].d.unit == U_BRANCH;
             if (at_t'(i) == watch) watched_q <= uop[l].d;
@@ -177,7 +177,7 @@ module fv_ooo_rob
     w_next_q <= head_next_i;
     w_open_q <= is_open;
     for (int l = 0; l < int'(NUM_LANES); l++)
-      if (uop[l].d.valid && can_fail(uop[l].d.unit)) w_open_q[at_t'(uop[l].rob)] <= 1'b1;
+      if (uop[l].d.valid && can_fail(uop[l].d.unit, uop[l].d.safe)) w_open_q[at_t'(uop[l].rob)] <= 1'b1;
     if (flush.valid || !rst_ni) w_open_q <= '0;
   end
 

@@ -29,12 +29,18 @@ module slop_ooo_vec
     input  wire [63:0]   imm_i,
     input  wire [63:0]   scalar_i,       // rs1, or f register rs1: with start_i
     input  wire [1:0][63:0] opnd_i,      // rs1, rs2: with vset_i, and as long as access_i
-    output wire          illegal_o,      // with the CSRs of now
+    // Is it legal? Or, with next_i, the one behind the instruction that runs
+    input  wire          next_i,
+    input  wire ctrl_t   next_ctrl_i,
+    input  wire [31:0]   next_insn_i,
+    input  wire [7:0]    next_imm_i,
+    output wire          illegal_o,
     input  wire          vset_i,
     input  wire          start_i,
     input  wire          access_i,
     // Arithmetic
     output wire          busy_o,         // from the cycle after start_i on
+    input  wire          wait_i,         // nobody can take the result yet
     output wire          done_o,         // its last cycle
     output wire [63:0]   scalar_o,       // for an x or f register
     // CSRs
@@ -94,9 +100,16 @@ module slop_ooo_vec
   logic [2:0] sew, lmul;
   assign sew = vtype_i[5:3];
   assign lmul = vtype_i[2:0];
+  ctrl_t       judged;
+  logic [31:0] judged_insn;
+  logic [63:0] judged_vstart;            // what runs leaves 0
+  assign judged = next_i ? next_ctrl_i : ctrl_i;
+  assign judged_insn = next_i ? next_insn_i : insn_i;
+  assign judged_vstart = next_i ? 64'd0 : vstart_i;
   slop_vlegal u_vlegal (
-      .ctrl_i, .instr_i(insn_i), .imm_i(imm_i[7:0]), .rd_i(insn_i[11:7]), .vill_i(vtype_i[63]),
-      .sew_i(sew), .lmul_i(lmul), .vstart_i, .vs_i, .fs_i, .frm_i, .illegal_o,
+      .ctrl_i(judged), .instr_i(judged_insn), .imm_i(next_i ? next_imm_i : imm_i[7:0]),
+      .rd_i(judged_insn[11:7]), .vill_i(vtype_i[63]), .sew_i(sew), .lmul_i(lmul),
+      .vstart_i(judged_vstart), .vs_i, .fs_i, .frm_i, .illegal_o,
       // The head has run all older instructions, so vstart is what it is.
       /* verilator lint_off PINCONNECTEMPTY */
       .vstart0_o());
@@ -160,7 +173,7 @@ module slop_ooo_vec
       scalar = 64'hFFFF_FFFF_7FC0_0000;
   end
   slop_vec u_vec (
-      .clk_i, .rst_ni, .kill_i(1'b0), .start_i, .ack_i(1'b1),
+      .clk_i, .rst_ni, .kill_i(1'b0), .start_i, .ack_i(!wait_i),
       .op_i(ctrl_i.bext_op), .form_i(ctrl_i.fpu_aux), .sew_i(sew), .vl_i, .vstart_i, .vlmax_i(vlmax),
       .vta_i(vtype_i[6]), .vma_i(vtype_i[7]), .vm_i(insn_i[25]), .vs2_i(insn_i[24:20]),
       .vs1_i(insn_i[19:15]), .vd_i(insn_i[11:7]), .nreg_i(4'd1 << copies), .scalar_i(scalar), .imm_i,
@@ -174,7 +187,7 @@ module slop_ooo_vec
       .fpu_req_o, .fpu_strm_o, .fpu_sdone_i, .mul_req_o, .mul_sgn_o, .mul_a_o, .mul_b_o, .mul_prod_i,
       .fpu_op_o, .fpu_fmt_d_o, .fpu_rm_o, .fpu_a_o(fpu_opnd_o[0]), .fpu_b_o(fpu_opnd_o[1]),
       .fpu_c_o(fpu_opnd_o[2]), .fpu_aux_o, .fpu_done_i, .fpu_result_i, .fpu_flags_i);
-  assign done_o = busy_o && vec_done;
+  assign done_o = busy_o && vec_done && !wait_i;
 
   // ---- Loads and stores ----
   logic trim, acc, unpack, refused, misalign, xlate, next, late, wide;
@@ -224,7 +237,7 @@ module slop_ooo_vec
     else if (chk_live_q) begin
       if ((vset_i && (start_i || busy_o || access_i)) || (start_i && (busy_o || access_i)) || (busy_o && access_i))
         $error("slop_ooo_vec: two vector instructions at a time");
-      if ((vset_i || start_i || access_i) && illegal_o)
+      if ((vset_i || start_i) && (illegal_o || next_i))
         $error("slop_ooo_vec: an illegal instruction runs");
     end
 `endif

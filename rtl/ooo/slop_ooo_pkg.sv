@@ -115,6 +115,7 @@ package slop_ooo_pkg;
                                   // Stop: stop_e
     logic            bars;        // U_HEAD: rename holds back younger loads until it is over. All that go to memory,
                                   // but not vector loads; and a FENCE that orders. Rename sets it for a redo, too
+    logic            safe;        // U_HEAD: it cannot fail. vset*: what may stop it is known here
     logic            uses1;       // reads rs1, and that is not x0
     logic            uses2;       // the same for rs2
     logic            uses3;       // the same for rs3, always an f register
@@ -288,7 +289,8 @@ package slop_ooo_pkg;
   } book_t;
 
   // What a vector load or store asks for (slop_ooo_vec to the head). Not from
-  // registers, but it does not depend on the answer.
+  // registers. Nothing in it depends on the answer of memory, and only wide on the
+  // translation: on the place of a byte in its doubleword.
   typedef struct packed {
     logic        misalign;        // it traps because of its address
     logic        xlate;           // va needs its translation

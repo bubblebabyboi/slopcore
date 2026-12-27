@@ -55,10 +55,10 @@ static void Randomize(Port& port, int bits) {
 }
 
 namespace uop {
-enum { valid, unit, op, bars, uses1, uses2, uses3, fp1, fp2, writes, fpd, rs1, rs2, rs3, rd,
+enum { valid, unit, op, bars, safe, uses1, uses2, uses3, fp1, fp2, writes, fpd, rs1, rs2, rs3, rd,
        use_konst, konst, offset, target, taken, branch, pc, half, insn, lane, rob, store,
        used2, pair2, src2, used1, pair1, src1, used0, pair0, src0, dst };
-using T = Packed<1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32, 2, 6, 4,
+using T = Packed<1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32, 2, 6, 4,
                  1, 1, 9, 1, 1, 9, 1, 1, 9, 9>;
 }
 namespace waits { enum { place, load }; using T = Packed<12, 1>; }

@@ -4,7 +4,7 @@
 //
 //   done    the result is there, or there is nothing to do
 //   open    it can still fail: loads, stores, branches and all that runs at
-//           the head, until a report shuts it
+//           the head but is not safe, until a report shuts it
 //   failed  it did fail. It stays open, so nothing behind it starts at the head
 //
 //   the oldest one is        then, one cycle later
@@ -103,7 +103,7 @@ module slop_ooo_rob
   always_comb
     for (int l = 0; l < int'(NUM_LANES); l++) begin
       in_done[l] = uop_i[l].d.unit == U_NONE;
-      in_open[l] = uop_i[l].d.unit inside {U_BRANCH, U_LOAD, U_STORE, U_HEAD, U_STOP};
+      in_open[l] = (uop_i[l].d.unit inside {U_BRANCH, U_LOAD, U_STORE, U_HEAD, U_STOP}) && !uop_i[l].d.safe;
       in[l].commit = '{valid: 1'b0, writes: uop_i[l].d.writes, fpd: uop_i[l].d.fpd,
                        rd: uop_i[l].d.rd, is_store: uop_i[l].d.unit == U_STORE,
                        is_branch: uop_i[l].d.unit == U_BRANCH, is_load: uop_i[l].d.unit == U_LOAD,
@@ -326,6 +326,8 @@ module slop_ooo_rob
         // A group fills the next places, and rename was told that they are free.
         for (int l = 0; l < int'(NUM_LANES); l++)
           if (uop_i[l].d.valid) begin
+            if (uop_i[l].d.safe && (uop_i[l].d.unit != U_HEAD))
+              $error("slop_ooo_rob: only what runs at the head is called safe");
             if ((uop_i[l].rob != next) || (chk_count(chk_told_q, next) >= PLACES))
               $error("slop_ooo_rob: an instruction in a wrong place, or in one that is not free");
             chk_could_q[at_t'(next)] <= in_open[l];

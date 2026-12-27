@@ -270,6 +270,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
       d[0].unit = U_STOP;
       d[0].op = OP_W'(STOP_IRQ);
       d[0].bars = 1'b0;
+      d[0].safe = 1'b0;
       d[0].uses1 = 1'b0;
       d[0].uses2 = 1'b0;
       d[0].uses3 = 1'b0;

@@ -179,6 +179,7 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     endcase
     dec_o.unit = legal ? unit : U_STOP;
     dec_o.bars = legal && bars;
+    dec_o.safe = legal && (unit == U_HEAD) && (opcode == OP_V) && (funct3 == 3'b111);
     alone_o = legal && alone;
     stop_o = !fault_i ? STOP_INSN : fault_page_i ? STOP_PAGE : STOP_ACCESS;
     dec_o.op = '0;                               // slop_ooo_decode_op
@@ -419,6 +420,8 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
                chk_c[l].mret || chk_c[l].sret || chk_c[l].wfi || chk_c[l].sfence || chk_c[l].amo ||
                chk_c[l].lr || chk_c[l].sc || chk_c[l].fp_op || chk_c[l].vec))
             $error("slop_ooo_decode: only the head can do %h", dec_o[l].insn);
+          if (dec_o[l].safe != ((dec_o[l].unit == U_HEAD) && chk_c[l].vset))
+            $error("slop_ooo_decode: can %h fail?", dec_o[l].insn);
           if (ctrl_o[l].valid ? (ctrl_o[l] != chk_c[l]) : (dec_o[l].unit != U_STOP))
             $error("slop_ooo_decode: ctrl_o belongs to another instruction than %h", dec_o[l].insn);
           if (ctrl_o[l].valid && (dec_o[l].unit inside {U_HEAD, U_STOP}) &&

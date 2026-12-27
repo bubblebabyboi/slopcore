@@ -34,9 +34,9 @@ constexpr int kWord = 8, kBop = 64;
 // slower_t, the last field first. Its first one, bet, is not for decode.
 enum Slower { sHead = 1, sSlow = 2, sBranch = 4, sAlu = 8, sFp = 16, sStore = 32, sLoad = 64 };
 // The fields of dec_t, the first one in the highest bits.
-enum Dec { dValid, dUnit, dOp, dBars, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
+enum Dec { dValid, dUnit, dOp, dBars, dSafe, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
            dRs3, dRd, dUseKonst, dKonst, dOffset, dTarget, dTaken, dBranch, dPc, dHalf, dInsn, kDecFields };
-constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
+constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
 constexpr int DecLsb(int field) {
   int lsb = 0;
   for (int f = field + 1; f < kDecFields; f++) lsb += kDecBits[f];
@@ -653,7 +653,7 @@ struct Want {
   const Insn* is = nullptr;       // null: a fault, or no such instruction
   Unit unit = kStop;
   int op = 0;
-  bool bars = false, writes = false, alone = false;
+  bool bars = false, safe = false, writes = false, alone = false;
 };
 static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   Want w;
@@ -670,6 +670,7 @@ static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   w.op = w.is->op;
   w.writes = w.is->Has("D") || (w.is->Has("d") && Field(insn, 11, 7) != 0);
   w.bars = w.unit == kHead && w.is->Has("m");
+  w.safe = w.unit == kHead && (insn & 0x707F) == 0x7057;  // vset*
   if ((w.unit == kAlu || w.unit == kSlow) && !w.writes) w.unit = kNone;
   if ((insn & 0x707f) == 0x000f) {                          // FENCE fm, pred, succ
     const bool store_before_load = Field(insn, 24, 24) && Field(insn, 21, 21);
@@ -706,6 +707,7 @@ static void Compare(int l, const Want& w) {
   const long before = fails;
   Check("unit", l, got(dUnit), uint64_t(w.unit));
   Check("bars", l, got(dBars), w.bars);
+  Check("safe", l, got(dSafe), w.safe);
   Check("writes", l, got(dWrites), w.writes);
   Check("pc", l, got(dPc), x.pc);
   Check("ctrl_o.valid", l, Get(dut->ctrl_o, l * kCtrl + kCtrlValid, 1), w.is != nullptr);
