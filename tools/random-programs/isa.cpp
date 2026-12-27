@@ -378,7 +378,6 @@ struct Generator : Writer {
   bool rvc = true;
   bool vector_fp = true;    // may use vector FP instructions
   bool vector_on = true;    // none of them traps
-  bool with_v = true;       // else all vector instructions trap
   int weights[8] = {};
   // vtype. frozen: it must stay, because a branch may jump over the change.
   int sew = 0, lmul = 0, frozen = 0;
@@ -1166,7 +1165,7 @@ struct Generator : Writer {
     // FS: Off, Dirty, or Initial or Clean to see what makes it Dirty. In the
     // core that is any vector FP instruction, in Spike only one with flags.
     const uint64_t fs = chance(8) ? 0 : chance(80) ? 3 : uint64_t(from(1, 3));
-    const uint64_t vs = !with_v || chance(8) ? 0 : uint64_t(from(1, 4));
+    const uint64_t vs = chance(8) ? 0 : uint64_t(from(1, 4));
     vector_fp = fs == 0 || fs == 3;
     vector_on = vs != 0 && fs != 0;
     status |= fs << 13 | vs << 9;
@@ -1212,7 +1211,6 @@ struct Generator : Writer {
 
   // ---- the program around the pieces ----
   void replace(string text) {  // $m0 and so on: their registers
-    for (size_t at; !with_v && (at = text.find("vl8re64.v v")) != string::npos;) text.replace(at, 11, "# no v");
     const std::pair<const char*, const string*> names[] = {
         {"$m0", &m0}, {"$m1", &m1}, {"$s0", &s0}, {"$s1", &s1}};
     for (const auto& [name, r] : names)
@@ -1410,11 +1408,10 @@ std::vector<string> IsaInstructions() {
   return names;
 }
 
-string GenerateIsa(uint64_t seed, bool with_v) {
+string GenerateIsa(uint64_t seed) {
   constexpr int kPieces = 24, kDecks = 10;
   Generator g;
   g.random.seed(seed);
-  g.with_v = with_v;
   // Registers for the roles; x1 stays free for calls, x2 is sp.
   std::vector<int> all;
   for (int i = 3; i < 32; i++) all.push_back(i);
@@ -1458,7 +1455,7 @@ string GenerateIsa(uint64_t seed, bool with_v) {
   for (int r : g.pool) g.li(X(r), g.chance(50) ? g.random() : uint64_t(int64_t(g.from(-64, 64))));
   g.li(g.m1, 0);
 
-  for (int i = 0; i < kPieces || (with_v && g.vector.next < last); i++) g.piece();
+  for (int i = 0; i < kPieces || g.vector.next < last; i++) g.piece();
   g.replace(kEnd);
   for (const bool machine : {true, false}) {
     string handler = kHandler;

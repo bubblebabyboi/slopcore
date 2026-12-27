@@ -15,13 +15,12 @@ inline const char kMarch[] =
     " -Wa,-march=rv64gcv_zba_zbb_zbc_zbs_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zcb";
 
 // Assembly programs, the same for the same seed.
-// with_v: with vector instructions that do not trap.
 // Fills the window of an out-of-order core. device: it uses the test device
 // of core_tb and may be interrupted by a timer at any time.
 std::string GenerateWindow(uint64_t seed, bool device);
 // Every instruction, in every mode, with page tables, PMP, traps and
 // interrupts that software makes pending.
-std::string GenerateIsa(uint64_t seed, bool with_v);
+std::string GenerateIsa(uint64_t seed);
 // The instructions GenerateIsa() draws from, as the disassembler names them,
 // and the CSRs it reads and writes.
 std::vector<std::string> IsaInstructions();
