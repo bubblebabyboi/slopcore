@@ -400,8 +400,11 @@ is step 14 of the [design](OOO_DESIGN.md#build-order).
 | compress | 4,314,629 | 4,289,553 | -0.6% |
 | hash table | 2,373,442 | 2,275,333 | -4.1% |
 
-The core model expects 1.6% for small programs and 3.2% for real ones. Real ones need the
-vector unit and Linux, so they are not measured yet.
+Where all data fit, the same programs take between 1.0% less and 1.0% more. The one that
+loses is the hash table, 516 of 50,256 cycles with memory after 1 cycle. Probably that is
+the first store to each line: it waits for the whole line, and today's D$ keeps it in a
+buffer. The core model expects 1.6% for small programs and 3.2% for real ones. Real ones
+need the vector unit and Linux, so they are not measured yet.
 
 ## Run it
 

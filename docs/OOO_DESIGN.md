@@ -533,7 +533,7 @@ step 13. The new core gets its own list of tests in CI, and that list only grows
 | | Risk | How to find out early | Way out, or stop |
 |---|---|---|---|
 | 1 | Wires: levels say nothing about the way from the D$ to the ALUs | place and route ALUs, queues and load pipe as one block (`fpga/scripts/ooo_clock.tcl`), before step 4 | the table of [longest paths](#size-and-longest-paths). **Below 200 MHz: stop,** and take the in-order core with a late ALU (#157) |
-| 2 | Loads on a wrong path fill the D$ with junk. The model does not see them | `LINES_EARLY` in steps 6 and 9: count misses and cycles with 0 and 1 | leave it at 0, for 1.4% |
+| 2 | Loads on a wrong path fill the D$ with junk. The model does not see them | `LINES_EARLY` in steps 6 and 9: count misses and cycles with 0 and 1. **With the new D$ (m):** 1 fetches 6.0% more lines and still takes 1.6% fewer cycles ([five programs](OOO_CIRCUITS.md#data-cache) with much data, memory after 38 cycles); nothing changes where the data fit. Real programs are not measured yet | leave it at 0, for 1.4% |
 | 3 | FPU, vector unit, CSRs, MMU miss the new clock | time them in the run of risk 1 | half the clock (#158) |
 | 4 | Redo is frequent: devices, misaligned data | rare while Linux starts: at most 532 in 3 million instructions (m), about 0.1% of the time (e). For other programs a counter in step 6 | |
 | 5 | Two blocks understand a signal differently | the package; in step 3 everything already goes through all blocks | |
