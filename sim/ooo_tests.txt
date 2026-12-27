@@ -10,23 +10,32 @@
 # A%..B%/N: N runs, spread over this part of the cycles that the program takes
 #   without the interrupt. (run_directed.sh has numbers that fit today's core.)
 #
-# Not here yet, because they need FP arithmetic or the vector unit: the tests of
-# those two, and crypto_pipe, csr_intent, hpm, md, md_kill, mem53_wf_*, mem53r_*,
-# mmio_bypass, pa56_trap, pair, pipe53_*, pmp_modes, pmp_whole64, priv, rvc,
-# vls_*, vm_bound_trap, vm_irq, vm_vec, write_back_buffer.
+# Not here yet, because they need the vector unit: its tests, and crypto_pipe,
+# csr_intent, fp_stall, hpm, md, md_kill, mem53_wf_*, mem53r_*, mmio_bypass,
+# pa56_trap, pipe53_*, pmp_modes, pmp_whole64, priv, vm_bound_trap, vm_irq,
+# write_back_buffer.
 #
-# riscv-tests, which sim/Makefile builds. rv64mi-p-csr uses an FP instruction.
+# riscv-tests, which sim/Makefile builds
 same ../riscv-tests/rv64ui-p-* 2000000
 same ../riscv-tests/rv64um-p-* 2000000
 same ../riscv-tests/rv64ua-p-* 2000000
+same ../riscv-tests/rv64uf-p-* 2000000
+same ../riscv-tests/rv64ud-p-* 2000000
 same ../riscv-tests/rv64uc-p-* 2000000
-same ../riscv-tests/rv64mi-p-[!c]* 2000000
+same ../riscv-tests/rv64mi-p-* 2000000
 same ../riscv-tests/rv64si-p-* 2000000
 same rv64i_directed.bin
 same rv64m_directed.bin
 same amo_directed.bin
 same amo_cache_directed.bin
 same bext_directed.bin
+same fp_directed.bin
+same fp_hold_cache_directed.bin
+same pair_directed.bin
+same rvc_directed.bin
+# They count wrong guesses, and interrupt themselves through a device.
+own  bpred_directed.bin 5000000
+own  jpred_directed.bin 5000000
 # With more branches on their way slop_jpred puts back only the first return of a wrong path.
 own  return_stack_directed.bin 3000000 +slop_slower=7f
 own  block_timer_directed.bin
@@ -87,6 +96,7 @@ same vm_stale_fetch_directed.bin
 same vm_walk_overlap_directed.bin 3000000
 # A timer interrupt in the part of the program that waits for one
 own  irq_exc_race_directed.bin 100000 --irq-timer-after 8%..97%/150
+own  fp_irq_directed.bin 100000 --irq-timer-after 3%..45%/120
 own  md_irq_directed.bin 100000 --irq-timer-after 7%..45%/120
 own  crypto_irq_directed.bin 100000 --irq-timer-after 8%..44%/120
 own  bpred_irq_directed.bin 100000 --irq-timer-after 7%..93%/100
