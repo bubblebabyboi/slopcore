@@ -1028,7 +1028,9 @@ come to light while older ones are still open. Today's core is built with
 
 So the predictors stay within the 8 levels of the design. Fetch as a whole does not,
 today neither: it finds, expands and guesses two instructions in one cycle.
-Four stages (#155) are to change that.
+The new front end of the out-of-order core does
+([OOO_DESIGN.md](OOO_DESIGN.md#front-end)); it uses `slop_bpred` and `slop_jpred` as they
+are, with 16 more marks for jumps that have no number.
 
 Tests: `make -C sim bpred_16 jpred_16 fetch_ooo`. The first two compare each
 predictor with the C++ model, on random branches, wrong guesses inside wrong guesses and

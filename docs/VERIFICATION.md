@@ -729,7 +729,7 @@ simulation stops at the first one.
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
-make -C sim ooo-core OOO=ooo_dcache   # the same with its new data cache (#191)
+make -C sim ooo-core OOO=ooo_new      # the same with its new data cache (#191) and front end (#155)
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
@@ -742,6 +742,12 @@ make -C sim ooo-core OOO=ooo_dcache   # the same with its new data cache (#191)
   the cycles that it takes without one.
 - **Random programs** ([below](#our-own-random-programs)) with `v=0`, which leaves out
   the vectors.
+- **The new front end** (#155) takes the place of today's fetch with `OOO=ooo_fetch`,
+  and with `OOO=ooo_new` together with the new data cache, as in CI. Three
+  programs are for what its tables may get wrong: a page that goes away
+  (`judge_directed`) or moves to a place with other permissions (`verdict_directed`) in
+  the very cycle in which fetch asks for it, both without SFENCE.VMA, and a jump with a
+  wrong target behind a full queue (`fetch_queue_directed`).
 - **How much runs side by side** is a switch: `+slop_slower=` and the bits of `slower_t`
   ([`slop_ooo_pkg.sv`](../rtl/ooo/slop_ooo_pkg.sv)) in hex. `ff`, the default: every
   instruction alone, loads and stores at the head. `1f`: loads and stores go through
@@ -833,6 +839,8 @@ queue have theirs already, the rest comes with each ticket.
 
 | Promise | Where | Also proven |
 |---|---|---|
+| Whatever the tables and predictors of fetch say, decode gets the instructions of the path that the program takes from the last redirect on, up to the first wrong guess, each with its own address and number | front end (#155): done, `slop_ooo_fetch.sv`, `ooo_fetch_tb.cpp` | no |
+| Fetch asks only for words that translation and PMP allow, and never has more on its way than it has places for | front end (#155): done, `slop_ooo_fetch.sv`, `ooo_fetch_tb.cpp` | no |
 | Rename gets the instructions of one path of the program, in order and each once. After a wrong guess the next one is from the right path | decode (#188) | no |
 | No instruction that is illegal, an AMO, LR or SC, or needs a CSR, the FPU or the vector unit goes into the window: the head does it | decode (#192) | no |
 | Instructions retire in program order, each once, and none that a wrong guess or a trap has removed | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
