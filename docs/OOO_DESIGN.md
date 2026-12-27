@@ -45,17 +45,19 @@ are named. (m): measured with the core model or Yosys, (e): an
 
 | Per clock cycle (m) | Today | First release (step 8) | Complete (step 11) |
 |---|---:|---:|---:|
-| Mean of 14 small programs | 1.00x | 1.14x | **1.25x** |
-| Mean of real programs: Linux boot, gcc, Python, gzip, ssh | 1.00x | 1.16x | **1.23x** |
-| CoreMark, instructions per cycle | 1.06 | 1.32 | **1.58** |
-| Quicksort | 0.82 | 0.68 | 0.73 |
+| Mean of 14 small programs | 1.00x | 1.08x | **1.25x** |
+| Mean of real programs: Linux boot, gcc, Python, gzip, ssh | 1.00x | up to 1.16x, [with a wider fetch](#how-the-numbers-were-made) | **1.23x** |
+| CoreMark, instructions per cycle | 1.06 | 1.21 | **1.56** |
+| Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 5.9 CoreMark/MHz instead of 3.93 (e). Quicksort gets slower per cycle,
+That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.185
+instructions per cycle, 4.52 CoreMark/MHz,** with everything in the window that it can
+take today (`+slop_slower=00`). Quicksort gets slower per cycle,
 because a wrong guess costs 9 cycles instead of 3. **The larger part must come from
 the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
-as many as 300 MHz allows (#149). Joined, [one path has 9](#size-and-longest-paths), and
-today's divider has 10; today's longest path has 31. **And real programs need the
+as many as 300 MHz allows (#149). Joined, [one path has 9 and one through today's D$ has 12](#size-and-longest-paths),
+and today's divider has 10; today's longest path has 31. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
 
@@ -84,7 +86,7 @@ CoreMark are named where they differ much.
 | 9 | No load queue | Only this core writes memory: one hart, no DMA ([PROGRAMMING.md](PROGRAMMING.md)). A second hart (#60) needs one | |
 | 10 | The store queue is searched by the low 12 address bits | They are the same before and after translation, so the search runs beside it. 633 LUTs and 184 as RAM instead of 1,334, 6 levels instead of 7 | Full addresses, bytes of several stores put together |
 | 11 | FP loads and stores in the window, FP arithmetic at the head | 0.74 instead of 0.13 for about 700 LUTs (e) | The [other ways](#floating-point-and-vector) |
-| 12 | The first release keeps today's fetch | The new front end brings 0.3%, CoreMark 3%, real programs 0.9%. It is there for the clock | |
+| 12 | The first release keeps today's fetch | One new thing less at a time. The new front end is needed for the clock, and brings CoreMark 14%: today's fetch gives two instructions per cycle at most, and none from the next doubleword in the first cycle in one ([numbers](#how-the-numbers-were-made)) | |
 
 Sizes: a window of 24 costs 2.3%, one of 48 brings 0.4%. ALU queues of 4 cost 3.5%,
 CoreMark 10%; of 8 bring 0.2%. A memory queue of 6 costs 2.5%, one of 10 brings 0.3%.
@@ -255,7 +257,8 @@ stores. In M2 it gets one of three answers, always after the same time:
   already: the head does the store again, behind a flush.
 - **A store** leaves its offset in M1 and its page in M2. Its data follow in program
   order. It commits with both, and only then is it written to the D$, in order, in
-  cycles without a load. Its place is free one cycle after the write.
+  cycles without a load. The store queue names the next one a cycle ahead, so that the
+  D$ has its tags and takes it in one cycle. Its place is free one cycle after the write.
 - **The small TLB** has 64 entries, direct-mapped, each for a whole page (#78) that is
   cacheable and that page table and PMP allow, for reading and for writing. It is
   asked in machine mode too. The flush after a trap or a [*stop*](#commit) instruction
@@ -269,8 +272,9 @@ stores. In M2 it gets one of three answers, always after the same time:
   for fetch that finds its table in uncached memory waits until nothing older is left in
   the core. Else a wrong path could read a device through a wrong table entry.
 - **Today's D$** gives no hits during a miss. Steps 6 to 8 live with that: an adapter
-  gives it the offset one cycle ahead, as MEM does now, with a new command that only
-  looks, so a miss changes nothing. Step 9 brings a new D$ (+1.6%, real programs 3.2%).
+  gives it the offset one cycle ahead, as MEM does now. A load that may not ask for its
+  line yet uses a [command that only looks](CORE.md#d-look-ahead-and-store-buffer), so a
+  miss changes nothing. Step 9 brings a new D$ (+1.6%, real programs 3.2%).
   To be fast it picks the way by 8 bits of the tag, so no two lines of a set may have
   the same 8: a miss replaces the one that has. A second miss at once needs numbers on
   the [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs 11%, or 6
@@ -394,6 +398,7 @@ are 34,000 of them (m).
 | Operand, ALU, bypass, operand | 8, also [behind the real queues](OOO_CIRCUITS.md#registers-alus-and-branches) | the 14 rarest operations in two cycles: -0.2%; all shifts in two: -1.5% |
 | M2: tags, way, store data, align, bypass | 7 | load in 4 cycles: -3.8%, CoreMark -8% |
 | M2: a load has its data, and all queues hear it, steps 6 to 9 | 9 from the answer of the store queue; from the hit in the D$ about 7 (e). 3 of them in the queues | the early wakeup takes this path away |
+| M2: search in the store queue or page of a load, then today's D$: does it take the request, address of its tags. Steps 6 to 8 | 12 | the new D$ of step 9 |
 | M1: small TLB, page number, allowed or not | 6 | the compare ends in M2, beside the hit |
 | Q: a new store takes its place in the ring of the store data | 6 | |
 | Search in the store queue | 6 | one more stage in front of it |
@@ -479,7 +484,7 @@ cd build/core-model
 | What | Options after `design lat=40` | Small | Real | CoreMark |
 |---|---|---:|---:|---:|
 | Complete design | | 1.255 | 1.231 | 1.579 |
-| First release (step 8) | `load=5 hold=0 blocking=1 sure=2 btb=16 btbmiss=2 fq=4 front=4` | 1.138 | 1.162 | 1.318 |
+| First release (step 8), but with a wide fetch | `load=5 hold=0 blocking=1 sure=2 btb=16 btbmiss=2 fq=4 front=4` | 1.138 | 1.162 | 1.318 |
 | + new D$ (step 9) | the same without `blocking=1 sure=2` | 1.157 | 1.199 | 1.318 |
 | + early wakeup (step 10) | `btb=16 btbmiss=2 fq=4 front=4` | 1.251 | 1.220 | 1.529 |
 | Pages for everybody; lines only when certain | `sure=0`; `sure=2` | 1.256; 1.246 | 1.240; 1.214 | 1.579 |
@@ -487,6 +492,14 @@ cd build/core-model
 | 8 snapshots; one queue of 12 | `flush=0 snaps=8`; `split=0` | 1.265 | 1.238; 1.237 | 1.585; 1.613 |
 | Carry-less multiply as it is built | `clmul=7 clmulbusy=5` | 1.253 | not run | 1.557 |
 | Bigger carry-less unit; multiply in 3; in 5 | `clmul=4 clmulbusy=1`; `mul=3`; `mul=5` | 1.255; 1.262; 1.244 | 1.231; 1.232; 1.230 | 1.590; 1.594; 1.551 |
+
+**CoreMark with today's fetch.** The model's fetch takes a whole doubleword per cycle, up
+to four instructions. Today's takes two at most, and none from the next doubleword in the
+first cycle in one. With that added to a copy of the model (not in the repository) and the
+carry-less multiply as it is built, CoreMark gets 1.21 in the first release, 1.36 with the
+early wakeup, and 1.56 with the new fetch of step 11. The RTL is at 1.185. The mean of
+the small programs is 1.08 instead of 1.14 in the first release and 1.15 instead of 1.25 with
+the early wakeup. Real programs were not run that way.
 
 Real programs are ten pieces of 2.5 million instructions, two each of a Debian boot,
 gcc, Python, gzip and an SSH login (#172, recorded with #284). At a higher clock a miss

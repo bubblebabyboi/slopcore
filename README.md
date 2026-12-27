@@ -41,16 +41,19 @@ backed by a reproducible gate and a dated log in
 
 ## The design now
 
-**CoreMark: 3.93 per MHz**, 2.8 times the 1.39 it started with (simulated cycles,
+**CoreMark: 3.95 per MHz**, 2.8 times the 1.39 it started with (simulated cycles,
 `main` of 2026-12-27; [every step](docs/PERFORMANCE.md#coremark-over-time)). The
-published FPGA image is older than the last steps.
+published FPGA image is older than the last steps. The new out-of-order core reaches
+about 4.52 per MHz in simulation. It is not the default yet, and floating-point
+arithmetic and vectors are still missing in it.
 
 | Part | Today | Next, in work |
 |---|---|---|
-| Pipeline | in order, up to two instructions per cycle | [out of order](docs/OOO_DESIGN.md), up to 32 instructions in flight. All eight blocks of the first step are built and tested one by one, but not connected yet |
+| Pipeline | in order, up to two instructions per cycle | [out of order](docs/OOO_DESIGN.md), up to 32 instructions in flight. It runs integer programs in simulation; floating point, vectors and Linux come next |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack | the same with 16 branches open at a time |
 | First-level caches | 32 KiB for code, 32 KiB for data | hits go on while a missing line is on its way |
 | Second-level cache | built and tested in simulation, not in the FPGA image yet | 4 MiB in the FPGA's UltraRAM, safe for the Linux disk |
+| Address translation | 32 pages, behind them 2,048 more in block RAM: almost no page walks are left | memory protection checks that rarely wait |
 | Vector, floating point, crypto | RVV 1.0 with 512-bit registers, F/D, AES and SHA-2 instructions | stays |
 
 ## Architecture

@@ -557,8 +557,12 @@ vector code into the data cache, so it starts with other lines there. The
 rules come from the RTL and `CORE.md`. The one for code fetched on a wrong
 path was only added after Linux came out 3 to 5% too fast.
 
-**The out-of-order core: a good guide, not a promise.** There is no RTL to
-compare with yet. What speaks for it:
+**The out-of-order core: a good guide, not a promise.** Only CoreMark has been
+compared with the RTL (#330). The model said 1.32 instructions per cycle for what
+is built, the RTL does 1.185. Most of the difference is fetch: the model takes a
+whole doubleword of code per cycle, the RTL two instructions. With a fetch like that
+and the carry-less multiply as it is built the model says 1.21, 2% too fast. What
+speaks for it otherwise:
 
 - With FROST's sizes and CoreMark built with FROST's compiler flags and
   branch profiles it gives 7.02 CoreMark/MHz. FROST publishes 6.68, so the

@@ -180,7 +180,8 @@ Instruction port: `ireq_valid_o`, `ireq_ready_i`, `ireq_addr_o`
 `irsp_wide_i` (both words are valid; an uncached fetch returns
 only the requested one), plus `icache_inval_o` (FENCE.I pulse).
 Data port: `dreq_valid_o`, `dreq_ready_i`, `dreq_addr_o` (exact
-byte PA), `dreq_op_o` (`DOP_LOAD`/`DOP_STORE`/`DOP_CLEAN`,
+byte PA), `dreq_op_o` (`DOP_LOAD`/`DOP_STORE`/`DOP_CLEAN`, and for the
+out-of-order core [`DOP_LOOK`](#d-look-ahead-and-store-buffer);
 `slop_cache_pkg`), `dreq_wdata_o` (lane-replicated store
 data), `dreq_be_o` (accessed lanes, for loads too),
 `drsp_valid_i`, `drsp_rdata_i` (the aligned 64-bit word). Two
@@ -194,7 +195,8 @@ next cycle.
 Rules: at most one request in flight per port; a request is
 accepted in the cycle `valid && ready`; every accepted request
 gets exactly one response, no earlier than the next cycle, except that
-the D$ answers a look-ahead hit in the accept cycle. The core may change or withdraw a request that has not been
+the D$ answers a look-ahead hit in the accept cycle and a `DOP_LOOK` only
+if it is one. The core may change or withdraw a request that has not been
 accepted (e.g. a fetch whose PC was just redirected), so an L1
 must decide acceptance in the cycle itself (the caches accept
 whenever idle; the I$ also in the cycle of a hit).
@@ -206,7 +208,8 @@ Pipeline behaviour:
   the one `pc_q` is in and the next one. While IF has its word or
   is waiting for it, the next doubleword is prefetched if it is in the
   same page, the current one came from cacheable memory, and the PMP
-  allows the whole page. The I$ accepts a request in the cycle it
+  allows the whole page. A taken jump stops that, unless its own second half
+  is there. The I$ accepts a request in the cycle it
   answers the previous one with a hit, so sequential code gets 8 bytes
   per cycle (#58). The page's PMP verdict is kept (`pgv_*`) until fetch
   leaves the page or the target buffer is emptied; code in a page that
@@ -503,8 +506,13 @@ The used bits are 8.
   FENCE.I writes a line back.
 - Still two cycles: walker accesses, an access that waited for its
   translation, and an AMO/SC or load whose look-ahead lost the port.
+- **`DOP_LOOK` only looks.** The out-of-order core sends it for a load that may
+  not ask memory for its line yet, because an older instruction can still
+  remove it. A look-ahead hit answers in the accept cycle, like a load. In any
+  other case nothing happens: no miss, no answer, and the D$ takes the next
+  request in the next cycle. So it goes without `dreq_may_o`.
 
-Tests: `dcache_tb` (right, wrong, stale and missing look-ahead) and
+Tests: `dcache_tb` (right, wrong, stale and missing look-ahead, looks) and
 `store_buffer_directed.S` (every store size and offset against every
 load in the doubleword, evictions with the buffer full, AMO, LR/SC and
 FENCE.I straight after a store).
@@ -822,6 +830,10 @@ with so few walks left it saves at most about 0.3 loads per 1,000 instructions.
 **A write to `satp`**, SUM, MXR or a PMP register, a trap and an xRET stop a lookup, as they
 stop a walk, and leave the pages where they are. Entries carry their address space.
 
+**Cost** in the F2 build, whole core, Yosys: 436 LUTs (55,666 to 56,102), 508 registers and the
+12 block RAMs. The longest path stays at 30 levels, those through the caches at 26 and 27.
+Real programs gain [3 to 12%](PERFORMANCE.md#sizes-for-real-programs).
+
 **Not in the ASIC builds.** They have no memory macro for it; `TLB2_SETS` is 0 there and
 the MMU is the one from before.
 
@@ -930,6 +942,9 @@ come to light while older ones are still open. Today's core is built with
 - **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15 (`no_o`),
   at most one per cycle, because rename also takes only one. In the core model that
   costs nothing. While all 16 are in use, fetch waits.
+- **An indirect jump waits for its table.** The guess is there in the third cycle
+  of a block. A jump that comes sooner waits these one or two cycles, for a wrong
+  guess costs many more. In today's core few jumps come so soon.
 - **Going back.** Each number has a row in small LUT RAMs: the history before
   it, the pointer of the return stack, how many returns and indirect jumps came
   before it. A wrong guess reads the row of its number, a trap that of the oldest
