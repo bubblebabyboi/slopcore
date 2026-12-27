@@ -751,7 +751,8 @@ module slop_csr #(
     assign unused_pmp = ^{pmp_page_d_i, block[1]};
     /* verilator lint_on UNUSEDSIGNAL */
 `ifndef SYNTHESIS
-    // Every verdict handed out equals the one worked out in the cycle.
+    // Every verdict handed out equals the one worked out in the cycle. For a
+    // whole page the table may say no too often, but never yes wrongly.
     logic pmp_chk_q;
     initial pmp_chk_q = 1'b0;
     always @(posedge clk_i or negedge rst_ni) begin
@@ -764,6 +765,12 @@ module slop_csr #(
            (pmp_rdy_o[1] && (pmp_allow_b_o != pmp_check(pmp_addr_b_i, pmp_acc_b_i, pmp_priv_b_i, pmp_wide_b_i))) ||
            (pmp_rdy_o[2] && (pmp_allow_c_o != pmp_check(pmp_addr_c_i, pmp_acc_c_i, pmp_priv_c_i, pmp_wide_c_i)))))
         $error("slop_csr: PMP table differs from pmp_check");
+      if (pmp_chk_q &&
+          ((pmp_rdy_o[0] && pmp_allow_d_o &&
+            !pmp_page_ok(pmp_addr_a_i[55:12], pmp_acc_a_i, pmp_priv_a_i)) ||
+           (pmp_rdy_o[1] && pmp_page_b_o &&
+            !pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i))))
+        $error("slop_csr: PMP table allows a page that pmp_page_ok does not");
     end
 `endif
   end else begin : g_pmp_tab_off

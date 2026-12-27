@@ -1,16 +1,16 @@
-// PMP verdicts from a table (#151). Every fetch, data access and
+// PMP verdicts from a table (#151, #327). Every fetch, data access and
 // page-table access needs the verdict of 16 PMP entries. Working it out
-// takes far longer than a short clock cycle, so it is worked out once per
-// page, from registers, and remembered.
+// takes far longer than a short clock cycle, so it is worked out once,
+// from registers, and remembered for as much memory as it holds for.
 //
-// Each port has its own small table, looked up with the physical address:
-//   - blocks (4 KiB, or 2 MiB) that one PMP entry covers as a whole, or
-//     no entry touches, with the permissions of M mode and of S/U mode;
-//   - one exact verdict, for an access inside a block that the PMP
-//     splits, usable for that word, size, kind and mode only.
-// rdy_o says that the table knows the answer; the core waits otherwise,
-// as it does for a translation. A miss is answered by the checker that
-// the ports share: capture, compare with every entry, pick and store.
+// Each port has its own small table, looked up with the physical address.
+// An entry of it is the largest aligned block (4 bytes to all of memory)
+// around an access that no bound of the PMP cuts, with the permissions of
+// M mode and of S/U mode. rdy_o says that the table knows the answer; the
+// core waits otherwise, as it does for a translation. A miss is answered
+// by the checker that the ports share. It goes through the PMP entries,
+// one bound per cycle, up to the first that covers the access, and halves
+// the block until it lies on one side of every bound on the way.
 // Any write to a PMP register (kill_i) empties everything.
 `default_nettype none
 module slop_pmp #(
@@ -33,243 +33,191 @@ module slop_pmp #(
 );
   localparam int unsigned PW = (PORTS > 1) ? $clog2(PORTS) : 1;
   localparam int unsigned BW = $clog2(BLOCKS);
-
-  function automatic logic permits(input logic [2:0] xwr, input logic [1:0] acc);
-    unique case (acc)
-      2'd0:    return xwr[0];
-      2'd1:    return xwr[1];
-      default: return xwr[2];
-    endcase
-  endfunction
+  localparam logic [1:0] TOR = 2'b01, NA4 = 2'b10, NAPOT = 2'b11;
 
   // ---- shared checker ----
-  // c1: the captured access. c2: what each PMP entry does to its word,
-  // its 4 KiB page and its 2 MiB block.
-  logic              c1_v_q, c2_v_q;
-  logic [PW-1:0]     c1_p_q, c2_p_q;
-  logic [55:2]       c1_pa_q, c2_pa_q;
-  logic [1:0]        c1_acc_q, c2_acc_q;
-  logic              c1_m_q, c2_m_q, c1_wide_q, c2_wide_q;
-  logic [15:0]       hit, hit_o, any4k, full4k, any2m, full2m;
-  logic [15:0]       hit_q, hit_o_q, any4k_q, full4k_q, any2m_q, full2m_q;
+  // One access at a time, so a port cannot ask twice for one answer.
+  // step: a register of addr_i is read, number i_q for entry e_q (b_*: it is
+  // here). A TOR entry has two bounds: first the lower one, which is the
+  // address of the entry before (low).
+  logic [PORTS-1:0] miss;
+  logic             busy_q, step_q, b_v_q, b_low_q, b_last_q, done_q, low, tor_next;
+  logic [PW-1:0]    p_q, go_p;
+  logic             go, wide_q;
+  logic [53:0]      a_q, b_addr_q;
+  logic [3:0]       e_q, i_q, e_next;
+  logic [5:0]       b_cfg_q;              // {L, A, X, W, R}
+  // Address bits that a block of 2^n words leaves open: whole_q[n] says that
+  // it is not cut so far. One word (n = 0) never is.
+  logic [54:1]      whole_q, uncut;
+  logic [2:0]       m_q, su_q;            // {x, w, r}
+  logic             lo_ge_q, lo_odd_q;    // the access is not below, the bound
+                                          // is the second word of its 8 bytes
+  logic             below, odd, covers;
 
   always_comb begin
-    logic [53:0] a, ao, enc, nmask, diff;
-    logic [15:0] lt, eqo, gtp, eqp, lop, gtb, eqb, lob;
-    a = c1_pa_q;
-    ao = {c1_pa_q[55:3], 1'b1};
-    for (int i = 0; i < 16; i++) begin
-      lt[i] = a < addr_i[i];
-      eqo[i] = addr_i[i] == ao;
-      gtp[i] = addr_i[i][53:10] > a[53:10];
-      eqp[i] = addr_i[i][53:10] == a[53:10];
-      lop[i] = addr_i[i][9:0] == 10'd0;
-      gtb[i] = addr_i[i][53:19] > a[53:19];
-      eqb[i] = addr_i[i][53:19] == a[53:19];
-      lob[i] = addr_i[i][18:0] == 19'd0;
-    end
-    hit = '0;
-    hit_o = '0;
-    any4k = '0;
-    full4k = '0;
-    any2m = '0;
-    full2m = '0;
-    for (int i = 0; i < 16; i++) begin
-      logic f, lt_p, eqo_p, gtp_p, eqp_p, lop_p, gtb_p, eqb_p, lob_p;
-      f = (i == 0);                       // entry 0's TOR starts at 0
-      lt_p = !f && lt[(i + 15) % 16];
-      eqo_p = !f && eqo[(i + 15) % 16];
-      gtp_p = !f && gtp[(i + 15) % 16];
-      eqp_p = !f && eqp[(i + 15) % 16];
-      lop_p = lop[(i + 15) % 16];
-      gtb_p = !f && gtb[(i + 15) % 16];
-      eqb_p = !f && eqb[(i + 15) % 16];
-      lob_p = lob[(i + 15) % 16];
-      enc = addr_i[i];
-      nmask = enc ^ (enc + 54'd1);
-      diff = (a ^ enc) & ~nmask;
-      unique case (cfg_i[i][4:3])
-        2'b00: ;                                                    // OFF
-        2'b01: begin                                                // TOR
-          hit[i] = !lt_p && lt[i];
-          hit_o[i] = (!lt_p || eqo_p) && lt[i] && !eqo[i];
-          any4k[i] = !gtp_p && (gtp[i] || (eqp[i] && !lop[i]));
-          full4k[i] = !gtp_p && (!eqp_p || lop_p) && gtp[i];
-          any2m[i] = !gtb_p && (gtb[i] || (eqb[i] && !lob[i]));
-          full2m[i] = !gtb_p && (!eqb_p || lob_p) && gtb[i];
-        end
-        2'b10: begin                                                // NA4
-          hit[i] = a == enc;
-          hit_o[i] = eqo[i];
-          any4k[i] = eqp[i];
-          any2m[i] = eqb[i];
-        end
-        default: begin                                              // NAPOT
-          hit[i] = diff == 54'd0;
-          hit_o[i] = diff == 54'd0;
-          any4k[i] = diff[53:10] == 44'd0;
-          full4k[i] = (diff[53:10] == 44'd0) && (&enc[8:0]);
-          any2m[i] = diff[53:19] == 35'd0;
-          full2m[i] = (diff[53:19] == 35'd0) && (&enc[17:0]);
-        end
-      endcase
-    end
+    go_p = '0;
+    for (int p = PORTS - 1; p >= 0; p--) if (miss[p]) go_p = PW'(p);
+  end
+  assign go = |miss && !busy_q;
+  assign low = i_q != e_q;
+  assign e_next = e_q + 4'd1;
+  assign tor_next = cfg_i[e_next][4:3] == TOR;
+
+  always_comb begin
+    logic [53:0] diff;
+    logic [54:0] differs, run;
+    logic        tor, napot;
+    tor = b_cfg_q[4:3] == TOR;
+    napot = b_cfg_q[4:3] == NAPOT;
+    diff = a_q ^ b_addr_q;
+    // differs[n]: the bound lies in another block of 2^n words.
+    // run[n]: its lowest n bits are 0 (TOR: it lies on the edge of the
+    // block) or 1 (NAPOT: its region is at least 2^(n+1) words).
+    differs = '0;
+    for (int n = 53; n >= 0; n--) differs[n] = differs[n+1] || diff[n];
+    run = 55'd1;
+    for (int n = 0; n < 54; n++) run[n+1] = run[n] && (b_addr_q[n] != tor);
+    for (int n = 1; n < 55; n++)
+      uncut[n] = differs[n] || (tor ? run[n] : napot && run[n-1]) || (b_cfg_q[4:3] == 2'b00);
+    below = a_q < b_addr_q;
+    odd = !differs[1] && b_addr_q[0];
+    unique case (b_cfg_q[4:3])
+      TOR:     covers = !b_low_q && lo_ge_q && below;
+      NA4:     covers = !differs[0];
+      NAPOT:   covers = (diff & ~run[53:0]) == 54'd0;
+      default: covers = 1'b0;
+    endcase
+    // Exact for two words, because an 8-byte access depends on it: bounds
+    // of a TOR entry that covers nothing do not cut them.
+    if (tor)
+      uncut[1] = b_low_q || !((lo_odd_q && !odd && below) || (odd && !lo_odd_q && lo_ge_q));
   end
 
-  // The lowest-numbered entry that touches the block decides. An entry
-  // can count as touching a block when it does not (TOR bounds that
-  // cross): the block then counts as split, and gets exact verdicts.
-  typedef struct packed {
-    logic       whole;
-    logic [2:0] m, su;                    // {x, w, r}
-  } verdict_t;
-  function automatic verdict_t decide(input logic [15:0] any, input logic [15:0] full,
-                                      input logic [15:0][7:0] cfg);
-    verdict_t    v;
-    logic [15:0] first;
-    v = '0;
-    for (int i = 0; i < 16; i++) begin
-      first[i] = any[i] && ((any & ((16'd1 << i) - 16'd1)) == 16'd0);
-      v.su |= {3{first[i]}} & cfg[i][2:0];
-      v.m |= {3{first[i]}} & (cfg[i][2:0] | {3{!cfg[i][7]}});
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      {busy_q, step_q, b_v_q, b_low_q, b_last_q, done_q} <= '0;
+      {p_q, wide_q, a_q, e_q, i_q, b_addr_q, b_cfg_q} <= '0;
+      {whole_q, m_q, su_q, lo_ge_q, lo_odd_q} <= '0;
+    end else if (kill_i) begin
+      {busy_q, step_q, b_v_q, done_q} <= '0;
+    end else begin
+      if (go) begin
+        busy_q <= 1'b1;
+        step_q <= 1'b1;
+        p_q <= go_p;
+        a_q <= pa_i[go_p];
+        wide_q <= wide_i[go_p] && !pa_i[go_p][2];
+        e_q <= '0;
+        i_q <= '0;                         // the lower bound of entry 0 is 0
+        whole_q <= '1;
+        lo_ge_q <= 1'b1;
+        lo_odd_q <= 1'b0;
+        m_q <= 3'b111;                    // no entry covers it
+        su_q <= 3'b000;
+      end
+      b_v_q <= step_q;
+      if (step_q) begin
+        b_addr_q <= addr_i[i_q];
+        b_cfg_q <= {cfg_i[e_q][7], cfg_i[e_q][4:0]};
+        b_low_q <= low;
+        b_last_q <= !low && (e_q == 4'd15);
+        if (low) begin
+          i_q <= e_q;
+        end else begin
+          e_q <= e_next;
+          if (!tor_next) i_q <= e_next;
+          step_q <= e_q != 4'd15;
+        end
+      end
+      if (b_v_q) begin
+        whole_q <= whole_q & uncut;
+        if (b_low_q) begin
+          lo_ge_q <= !below;
+          lo_odd_q <= odd;
+        end
+        if (covers) begin
+          m_q <= b_cfg_q[2:0] | {3{!b_cfg_q[5]}};
+          su_q <= b_cfg_q[2:0];
+        end
+        if (covers || b_last_q) begin
+          done_q <= 1'b1;
+          step_q <= 1'b0;
+          b_v_q <= 1'b0;
+        end
+      end
+      if (done_q) {busy_q, done_q} <= '0;
     end
-    v.whole = (any == 16'd0) || |(first & full);
-    if (any == 16'd0) v.m = 3'b111;
-    return v;
-  endfunction
-  verdict_t v2m, v4k, vx;
-  logic     x_allow;
-  logic [15:0] x_any;
-  assign v2m = decide(any2m_q, full2m_q, cfg_i);
-  assign v4k = decide(any4k_q, full4k_q, cfg_i);
-  // Exact: a word is covered or not; an 8-byte access whose two words
-  // the deciding entry treats differently fails in every mode.
-  assign x_any = hit_q | (c2_wide_q ? hit_o_q : 16'd0);
-  assign vx = decide(x_any, c2_wide_q ? ~(hit_q ^ hit_o_q) : 16'hFFFF, cfg_i);
-  assign x_allow = vx.whole && permits(c2_m_q ? vx.m : vx.su, c2_acc_q);
-
-`ifndef SYNTHESIS
-  logic chk_q;
-  initial chk_q = 1'b0;
-  always @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) chk_q <= 1'b0;
-    else chk_q <= 1'b1;
   end
-`endif
 
   // ---- per-port tables ----
-  logic [PORTS-1:0] miss;
+  // Address bits with care = 0 are open. An 8-byte access whose two words
+  // the PMP treats differently fails in every mode: its entry answers only
+  // such accesses, and that of a single word only the others (split, wide).
+  typedef struct packed {
+    logic        split, wide;
+    logic [53:0] care, a;
+    logic [2:0]  m, su;
+  } block_t;
+  block_t fill;
+  assign fill = '{split: !whole_q[1], wide: wide_q,
+                  care: {~whole_q[54:2], !whole_q[1] && !wide_q}, a: a_q,
+                  m: (wide_q && !whole_q[1]) ? 3'b000 : m_q,
+                  su: (wide_q && !whole_q[1]) ? 3'b000 : su_q};
+
   for (genvar p = 0; p < PORTS; p++) begin : g_port
-    logic [BLOCKS-1:0]        b_v_q, b_big_q, b_hit;
-    logic [BLOCKS-1:0][43:0]  b_tag_q;
-    logic [BLOCKS-1:0][2:0]   b_m_q, b_su_q;
-    logic [BW-1:0]            b_ptr_q;
-    logic                     x_v_q, x_m_q, x_wide_q, x_allow_q, x_hit, b_ok;
-    logic [53:0]              x_a_q;
-    logic [1:0]               x_acc_q;
+    logic [BLOCKS-1:0]   v_q, hit, ok, page;
+    block_t [BLOCKS-1:0] b_q;
+    logic [BW-1:0]       ptr_q;
     always_comb begin
-      b_ok = 1'b0;
       for (int b = 0; b < BLOCKS; b++) begin
-        b_hit[b] = b_v_q[b] && (b_tag_q[b][43:9] == pa_i[p][55:21]) &&
-                   (b_big_q[b] || (b_tag_q[b][8:0] == pa_i[p][20:12]));
-        b_ok |= b_hit[b] && permits(m_i[p] ? b_m_q[b] : b_su_q[b], acc_i[p]);
+        hit[b] = v_q[b] && (((pa_i[p] ^ b_q[b].a) & b_q[b].care) == 54'd0) &&
+                 (!b_q[b].split || (b_q[b].wide == (wide_i[p] && !pa_i[p][2])));
+        ok[b] = hit[b] && |((m_i[p] ? b_q[b].m : b_q[b].su) & (3'b001 << acc_i[p]));
+        page[b] = ok[b] && !b_q[b].care[9];
       end
     end
-    assign x_hit = x_v_q && (x_a_q == pa_i[p]) && (x_acc_q == acc_i[p]) &&
-                   (x_m_q == m_i[p]) && (x_wide_q == wide_i[p]);
-    assign rdy_o[p] = (|b_hit) || x_hit;
-    assign allow_o[p] = b_ok || (x_hit && x_allow_q);
-    assign block_o[p] = b_ok;
+    assign rdy_o[p] = |hit;
+    assign allow_o[p] = |ok;
+    assign block_o[p] = |page;
     assign miss[p] = vld_i[p] && !rdy_o[p];
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
-        b_v_q <= '0;
-        b_big_q <= '0;
-        b_tag_q <= '0;
-        b_m_q <= '0;
-        b_su_q <= '0;
-        b_ptr_q <= '0;
-        x_v_q <= 1'b0;
-        x_a_q <= '0;
-        x_acc_q <= '0;
-        x_m_q <= 1'b0;
-        x_wide_q <= 1'b0;
-        x_allow_q <= 1'b0;
+        v_q <= '0;
+        b_q <= '0;
+        ptr_q <= '0;
       end else if (kill_i) begin
-        b_v_q <= '0;
-        x_v_q <= 1'b0;
-      end else if (c2_v_q && (c2_p_q == PW'(p)) && miss[p]) begin
-        // Only while the port waits: the access that asked may be gone
-        // (a cancelled walk, a trap), and the one there now may be using
-        // the entry that this would replace.
-        if (v2m.whole || v4k.whole) begin
-          b_v_q[b_ptr_q] <= 1'b1;
-          b_big_q[b_ptr_q] <= v2m.whole;
-          b_tag_q[b_ptr_q] <= c2_pa_q[55:12];
-          b_m_q[b_ptr_q] <= v2m.whole ? v2m.m : v4k.m;
-          b_su_q[b_ptr_q] <= v2m.whole ? v2m.su : v4k.su;
-          b_ptr_q <= b_ptr_q + 1'b1;
-        end else begin
-          x_v_q <= 1'b1;
-          x_a_q <= c2_pa_q;
-          x_acc_q <= c2_acc_q;
-          x_m_q <= c2_m_q;
-          x_wide_q <= c2_wide_q;
-          x_allow_q <= x_allow;
-        end
+        v_q <= '0;
+      end else if (done_q && (p_q == PW'(p)) && !hit[ptr_q]) begin
+        // The access that asked may be gone (a cancelled walk, a trap), and
+        // the one there now may be using the entry that this would replace.
+        for (int b = 0; b < BLOCKS; b++)
+          if (ptr_q == BW'(b)) {v_q[b], b_q[b]} <= {1'b1, fill};
+        ptr_q <= ptr_q + 1'b1;
       end
     end
 `ifndef SYNTHESIS
     // A known answer stays known while the access is there: its request
     // may be in flight, and it is judged again when the data comes back.
-    logic held_q;
+    logic chk_q, held_q;
     logic [55:2] h_pa_q;
     logic [1:0] h_acc_q;
     logic h_m_q, h_wide_q;
+    initial chk_q = 1'b0;
+    always @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) chk_q <= 1'b0;
+      else chk_q <= 1'b1;
+    end
     always_ff @(posedge clk_i) begin
       held_q <= chk_q && vld_i[p] && rdy_o[p] && !kill_i;
       {h_pa_q, h_acc_q, h_m_q, h_wide_q} <= {pa_i[p], acc_i[p], m_i[p], wide_i[p]};
       if (chk_q && held_q && vld_i[p] && !rdy_o[p] &&
           ({h_pa_q, h_acc_q, h_m_q, h_wide_q} == {pa_i[p], acc_i[p], m_i[p], wide_i[p]}))
         $error("slop_pmp: port %0d lost an answer in use, pa %0h", p, {pa_i[p], 2'b00});
-      if (chk_q && ((b_hit & (b_hit - 1'b1)) != '0))
+      if (chk_q && ((hit & (hit - 1'b1)) != '0))
         $error("slop_pmp: port %0d hits two blocks", p);
     end
 `endif
-  end
-
-  // One access at a time, so a port cannot ask twice for one answer.
-  logic          c0_go;
-  logic [PW-1:0] c0_p;
-  always_comb begin
-    c0_p = '0;
-    for (int p = PORTS - 1; p >= 0; p--) if (miss[p]) c0_p = PW'(p);
-  end
-  assign c0_go = |miss && !c1_v_q && !c2_v_q;
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      c1_v_q <= 1'b0;
-      c2_v_q <= 1'b0;
-      {c1_p_q, c1_pa_q, c1_acc_q, c1_m_q, c1_wide_q} <= '0;
-      {c2_p_q, c2_pa_q, c2_acc_q, c2_m_q, c2_wide_q} <= '0;
-      {hit_q, hit_o_q, any4k_q, full4k_q, any2m_q, full2m_q} <= '0;
-    end else begin
-      c1_v_q <= c0_go && !kill_i;
-      c2_v_q <= c1_v_q && !kill_i;
-      if (c0_go) begin
-        c1_p_q <= c0_p;
-        c1_pa_q <= pa_i[c0_p];
-        c1_acc_q <= acc_i[c0_p];
-        c1_m_q <= m_i[c0_p];
-        c1_wide_q <= wide_i[c0_p];
-      end
-      if (c1_v_q) begin
-        {c2_p_q, c2_pa_q, c2_acc_q, c2_m_q, c2_wide_q} <=
-            {c1_p_q, c1_pa_q, c1_acc_q, c1_m_q, c1_wide_q};
-        {hit_q, hit_o_q, any4k_q, full4k_q, any2m_q, full2m_q} <=
-            {hit, hit_o, any4k, full4k, any2m, full2m};
-      end
-    end
   end
 endmodule
 `default_nettype wire

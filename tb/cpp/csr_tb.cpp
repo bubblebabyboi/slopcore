@@ -440,7 +440,7 @@ int main(int argc, char** argv) {
     d->pmp_priv_a_i = static_cast<uint8_t>(priv);
     d->pmp_vld_i = 1;
     d->eval();
-    for (int i = 0; i < 4 && !(d->pmp_rdy_o & 1); ++i) tick();
+    for (int i = 0; i < 40 && !(d->pmp_rdy_o & 1); ++i) tick();
     d->pmp_vld_i = 0;
     if (!(d->pmp_rdy_o & 1)) pmp_late = true;
     d->eval();
@@ -820,9 +820,10 @@ int main(int argc, char** argv) {
 
   // PMP verdicts of all three ports against a model written from the
   // specification: random entries whose bounds lie at and around word,
-  // 4 KiB and 2 MiB edges, accesses around the same edges. With
-  // FPGA_TIMING the verdicts come from a table, so configurations also
-  // change under a warm table.
+  // 4 KiB and 2 MiB edges, and some a power of two away; accesses around
+  // the same edges, or one address bit away from the last one. With
+  // FPGA_TIMING the verdicts come from a table of blocks of all sizes, so
+  // configurations also change under a warm table.
   {
     uint64_t seed = 0x5eed151;
     auto rnd = [&](uint64_t n) {
@@ -852,12 +853,18 @@ int main(int argc, char** argv) {
       }
       return m;
     };
+    const uint64_t kWords = (1ull << 54) - 1;  // word addresses
     const uint64_t kStep[] = {1, 2, 512, 1024, 4096, 1ull << 17, 1ull << 18, 1ull << 19};
     auto near = [&]() {  // a word address near an edge
       uint64_t a = 0x20000000ull + rnd(4) * kStep[rnd(8)] + rnd(3) * (1ull << 19);
-      return a + rnd(5) - 2;
+      if (rnd(4) == 0) a ^= 1ull << rnd(54);
+      return (a + rnd(5) - 2) & kWords;
     };
-    uint64_t checks = 0, waits = 0;
+    auto next = [&](uint64_t last) { return rnd(2) ? near() : last ^ (1ull << rnd(54)); };
+    // A miss goes through at most 16 upper and 15 lower bounds. One of an
+    // access that is gone, then one for each port.
+    const int kWait = 4 * 40;
+    uint64_t checks = 0, waits = 0, held = 0;
     for (int round = 0; round < 3000; ++round) {
       if (round % 4 == 0) {  // a reset also drops the lock bits
         d->rst_ni = 0; d->eval(); tick(); d->rst_ni = 1; d->eval();
@@ -878,7 +885,7 @@ int main(int argc, char** argv) {
         const bool locked = (cfg[i] & 0x80) != 0;
         if (rnd(2)) {
           uint64_t a = near();
-          if (rnd(2)) a |= (1ull << rnd(22)) - 1;  // NAPOT sizes
+          if (rnd(2)) a |= (1ull << rnd(rnd(4) ? 22 : 55)) - 1;  // NAPOT sizes
           wr(static_cast<uint16_t>(0x3B0 + i), a);
           if (!locked && !(i < 15 && (cfg[i + 1] & 0x98) == 0x88)) adr[i] = a;
         } else {
@@ -893,10 +900,12 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 12; ++k) {
         // 8-byte accesses are aligned: misaligned ones trap before this.
         const bool keep = k == 0 && rnd(4) != 0;  // the access that was waiting
-        const uint64_t pa = keep ? d->pmp_addr_a_i : near() * 4 + rnd(4), pc = (near() * 4) & ~7ull;
+        const uint64_t pa = keep ? d->pmp_addr_a_i : next(d->pmp_addr_a_i >> 2) * 4 + rnd(4);
+        const uint64_t pc = (next(d->pmp_addr_c_i >> 2) * 4) & ~7ull;
         const int aa = static_cast<int>(rnd(3)), ab = static_cast<int>(rnd(3)), ac = static_cast<int>(rnd(2));
         const bool ma = rnd(3) == 0, mb = rnd(3) == 0, wb = !keep && rnd(2);
-        const uint64_t pb = keep ? d->pmp_addr_b_i : wb ? (near() * 4) & ~7ull : near() * 4 + rnd(4);
+        const uint64_t nb = next(d->pmp_addr_b_i >> 2) * 4;
+        const uint64_t pb = keep ? d->pmp_addr_b_i : wb ? nb & ~7ull : nb + rnd(4);
         d->pmp_addr_a_i = pa; d->pmp_acc_a_i = static_cast<uint8_t>(aa); d->pmp_priv_a_i = ma ? 3 : rnd(2);
         d->pmp_addr_b_i = pb; d->pmp_acc_b_i = static_cast<uint8_t>(ab); d->pmp_priv_b_i = mb ? 3 : rnd(2);
         d->pmp_wide_b_i = wb;
@@ -904,24 +913,64 @@ int main(int argc, char** argv) {
         d->pmp_vld_i = 7;
         d->eval();
         int n = 0;
-        for (; n < 12 && d->pmp_rdy_o != 7; ++n) tick();
+        for (; n < kWait && d->pmp_rdy_o != 7; ++n) tick();
         CHECK(d->pmp_rdy_o == 7);
         waits += static_cast<uint64_t>(n);
         CHECK((d->pmp_allow_a_o != 0) == model(pa, aa, ma, false));
         CHECK((d->pmp_allow_b_o != 0) == model(pb, ab, mb, wb));
         CHECK((d->pmp_allow_c_o != 0) == model(pc, ac, false, true));
         d->pmp_page_d_i = pa >> 12; d->pmp_acc_a_i = 2; d->eval();
-        for (n = 0; n < 12 && d->pmp_rdy_o != 7; ++n) tick();
+        for (n = 0; n < kWait && d->pmp_rdy_o != 7; ++n) tick();
         if (d->pmp_allow_d_o) {  // the whole page may be fetched
           CHECK(model((pa & ~0xfffull) + 4 * rnd(1024), 2, ma, false));
           CHECK(model(pa & ~0xfffull, 2, ma, false) && model(pa | 0xffcull, 2, ma, false));
         }
         checks += 3;
+        // Other accesses come for a while (a trap, a cancelled walk), then
+        // these again. A verdict that is known stays while its access does,
+        // also when the answer to one of the others arrives.
+        if (rnd(4) == 0) {
+          d->pmp_addr_a_i = near() * 4;
+          d->pmp_addr_b_i = near() * 4 & ~7ull;
+          d->pmp_addr_c_i = near() * 4 & ~7ull;
+          for (n = static_cast<int>(rnd(kWait)); n > 0; --n) tick();
+          d->pmp_addr_a_i = pa; d->pmp_acc_a_i = static_cast<uint8_t>(aa);
+          d->pmp_addr_b_i = pb;
+          d->pmp_addr_c_i = pc;
+          d->eval();
+          int known = d->pmp_rdy_o;
+          held += known == 7;
+          for (n = 0; n < kWait; ++n) {
+            tick();
+            CHECK((d->pmp_rdy_o & known) == known);
+            known = d->pmp_rdy_o;
+          }
+          CHECK(known == 7);
+          CHECK((d->pmp_allow_a_o != 0) == model(pa, aa, ma, false));
+          CHECK((d->pmp_allow_b_o != 0) == model(pb, ab, mb, wb));
+          CHECK((d->pmp_allow_c_o != 0) == model(pc, ac, false, true));
+        }
       }
       d->pmp_vld_i = 0;
     }
-    std::printf("CSR TB PMP: %llu random verdicts, %llu cycles of waiting\n",
-                static_cast<unsigned long long>(checks), static_cast<unsigned long long>(waits));
+    std::printf("CSR TB PMP: %llu random verdicts, %llu cycles of waiting, %llu times all known again\n",
+                static_cast<unsigned long long>(checks), static_cast<unsigned long long>(waits),
+                static_cast<unsigned long long>(held));
+    CHECK(held > 1000);
+
+    // A TOR entry 0 begins at 0, also right after an access whose TOR entry
+    // began in the middle of its 8 bytes.
+    d->rst_ni = 0; d->eval(); tick(); d->rst_ni = 1; d->eval();
+    wr(0x3B0, 0x1001);
+    wr(0x3B1, 0x2000);
+    wr(0x3A0, 0x0F0F);
+    d->pmp_acc_b_i = 0; d->pmp_priv_b_i = 1; d->pmp_vld_i = 2;
+    for (const bool wide : {false, true}) {
+      d->pmp_addr_b_i = wide ? 0x40 : 0x1001 * 4; d->pmp_wide_b_i = wide; d->eval();
+      for (int n = 0; n < kWait && !(d->pmp_rdy_o & 2); ++n) tick();
+      CHECK((d->pmp_rdy_o & 2) && d->pmp_allow_b_o);
+    }
+    d->pmp_vld_i = 0;
   }
 
   d->final();
