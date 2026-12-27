@@ -627,19 +627,22 @@ ooo-levels_core:
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
 # All that this core passes, against today's (sim/ooo_tests.txt), and random programs
-# without F and V. +slop_slower=<slower_t in hex>: 7f, the default, runs every
+# without vectors. +slop_slower=<slower_t in hex>: 7f, the default, runs every
 # instruction alone; 1f lets loads and stores into the window, 00 all.
-OOO_RISCV_TESTS := $(or $(RISCV_TESTS_DIR),$(ROOT)/third_party/riscv-tests)
-.PHONY: ooo-core
-ooo-core: $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga random-programs) directed-bins
-	cd $(OOO_RISCV_TESTS)/isa && for s in ui um ua uc mi si; do for f in rv64$$s/*.S; do \
-	  echo rv64$$s-p-$$(basename $$f .S); done; done | grep -v p-csr > $(abspath $(BUILD))/ooo_riscv_tests.txt
-	CORE_TB=build/sim/core_tb_ooo RISCV_TESTS_LIST=build/sim/ooo_riscv_tests.txt bash $(ROOT)/sim/run_riscv_tests.sh
+.PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
+ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
+ooo-riscv-tests: $(BUILD)/core_tb_ooo
+	CORE_TB=build/sim/core_tb_ooo bash $(ROOT)/sim/run_riscv_tests.sh
+ooo-alone ooo-open ooo-fpga: ooo-riscv-tests directed-bins $(BUILD)/core_tb
+ooo-alone:
 	JOBS=$(JOBS) bash run_ooo.sh alone
+ooo-open:
 	JOBS=$(JOBS) bash run_ooo.sh open $(CORE_RAND_ARGS) +slop_slower=00
+ooo-fpga: $(BUILD)/core_tb_ooo_fpga
 	CORE_TB=./core_tb_ooo_fpga JOBS=$(JOBS) bash run_ooo.sh fpga $(CORE_RAND_ARGS) \
 	  +slop_slower_random +verilator+seed+1
-	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) fv=0 \
+ooo-random: $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga random-programs)
+	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) v=0 \
 	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb $(BUILD)/core_tb_ooo "$(BUILD)/core_tb_ooo +slop_slower=1f" \
 	  "$(BUILD)/core_tb_ooo +slop_slower=00" "$(BUILD)/core_tb_ooo_fpga +slop_slower=00"
 

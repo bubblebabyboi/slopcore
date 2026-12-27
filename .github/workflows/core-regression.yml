@@ -147,9 +147,17 @@ jobs:
           retention-days: 30
 
   ooo-core:
-    name: Out-of-order core
+    name: Out-of-order core (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: alone, random programs
+            targets: ooo-alone ooo-random
+          - part: window, FPGA build
+            targets: ooo-open ooo-fpga
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -175,8 +183,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-ooo-core-${{ github.sha }}
+          key: ccache-ooo-core-${{ strategy.job-index }}-${{ github.sha }}
           restore-keys: |
+            ccache-ooo-core-${{ strategy.job-index }}-
             ccache-ooo-core-
             ccache-core-
 
@@ -185,14 +194,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j2 ooo-core JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
+          make -C sim -j2 ${{ matrix.targets }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
           grep -E "^(directed tests of|riscv-tests|random programs)" build-ci-ooo.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload what failed
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ooo-core-${{ github.sha }}
+          name: ooo-core-${{ strategy.job-index }}-${{ github.sha }}
           path: |
             build-ci-ooo.log
             build/random-ooo/
