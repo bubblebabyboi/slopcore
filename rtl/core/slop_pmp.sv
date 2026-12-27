@@ -39,13 +39,14 @@ module slop_pmp #(
   // One access at a time, so a port cannot ask twice for one answer.
   // step: a register of addr_i is read, number i_q for entry e_q (b_*: it is
   // here). A TOR entry has two bounds: first the lower one, which is the
-  // address of the entry before (low).
+  // address of the entry before (low). Entries that are off are left out.
   logic [PORTS-1:0] miss;
-  logic             busy_q, step_q, b_v_q, b_low_q, b_last_q, done_q, low, tor_next;
+  logic             busy_q, step_q, b_v_q, b_low_q, b_last_q, done_q, low;
   logic [PW-1:0]    p_q, go_p;
   logic             go, wide_q;
   logic [53:0]      a_q, b_addr_q;
-  logic [3:0]       e_q, i_q, e_next;
+  logic [15:0]      on;                   // entries still to look at
+  logic [3:0]       e_q, i_q, e_next, i_next;
   logic [5:0]       b_cfg_q;              // {L, A, X, W, R}
   // Address bits that a block of 2^n words leaves open: whole_q[n] says that
   // it is not cut so far. One word (n = 0) never is.
@@ -61,8 +62,16 @@ module slop_pmp #(
   end
   assign go = |miss && !busy_q;
   assign low = i_q != e_q;
-  assign e_next = e_q + 4'd1;
-  assign tor_next = cfg_i[e_next][4:3] == TOR;
+  always_comb begin
+    {e_next, i_next} = '0;
+    for (int e = 15; e >= 0; e--) begin
+      on[e] = (cfg_i[e][4:3] != 2'b00) && (!busy_q || (4'(e) > e_q));
+      if (on[e]) begin
+        e_next = 4'(e);
+        i_next = ((cfg_i[e][4:3] == TOR) && (e != 0)) ? 4'(e - 1) : 4'(e);   // entry 0 begins at 0
+      end
+    end
+  end
 
   always_comb begin
     logic [53:0] diff;
@@ -79,7 +88,7 @@ module slop_pmp #(
     run = 55'd1;
     for (int n = 0; n < 54; n++) run[n+1] = run[n] && (b_addr_q[n] != tor);
     for (int n = 1; n < 55; n++)
-      uncut[n] = differs[n] || (tor ? run[n] : napot && run[n-1]) || (b_cfg_q[4:3] == 2'b00);
+      uncut[n] = differs[n] || (tor ? run[n] : napot && run[n-1]);
     below = a_q < b_addr_q;
     odd = !differs[1] && b_addr_q[0];
     unique case (b_cfg_q[4:3])
@@ -104,30 +113,29 @@ module slop_pmp #(
     end else begin
       if (go) begin
         busy_q <= 1'b1;
-        step_q <= 1'b1;
+        step_q <= |on;
+        done_q <= ~|on;
         p_q <= go_p;
         a_q <= pa_i[go_p];
         wide_q <= wide_i[go_p] && !pa_i[go_p][2];
-        e_q <= '0;
-        i_q <= '0;                         // the lower bound of entry 0 is 0
         whole_q <= '1;
         lo_ge_q <= 1'b1;
         lo_odd_q <= 1'b0;
         m_q <= 3'b111;                    // no entry covers it
         su_q <= 3'b000;
       end
+      if (!busy_q) {e_q, i_q} <= {e_next, i_next};
       b_v_q <= step_q;
       if (step_q) begin
         b_addr_q <= addr_i[i_q];
         b_cfg_q <= {cfg_i[e_q][7], cfg_i[e_q][4:0]};
         b_low_q <= low;
-        b_last_q <= !low && (e_q == 4'd15);
+        b_last_q <= !low && ~|on;
         if (low) begin
           i_q <= e_q;
         end else begin
-          e_q <= e_next;
-          if (!tor_next) i_q <= e_next;
-          step_q <= e_q != 4'd15;
+          {e_q, i_q} <= {e_next, i_next};
+          step_q <= |on;
         end
       end
       if (b_v_q) begin
