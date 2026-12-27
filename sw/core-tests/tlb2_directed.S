@@ -68,6 +68,13 @@
 1:  addi t1, t1, -1
     bnez t1, 1b
 .endm
+// The out-of-order core has a small TLB in front of the second level, and pages that are
+// still in it are not asked for there. Before a round that counts pages of the last one
+// again, this empties it. Not behind an SFENCE.VMA: that has to do it.
+.macro EMPTY_SMALL
+    csrr t1, satp
+    csrw satp, t1
+.endm
 .macro HITS from, to
     li t1, \from
     bltu a7, t1, fail
@@ -113,6 +120,7 @@ _start:
     li t0, 1
     READ VA, PAGES, 0x1000, 0xA0
     HITS 0, 0
+    EMPTY_SMALL
     READ VA, PAGES, 0x1000, 0xA0
     HITS PAGES, PAGES
 
@@ -156,7 +164,9 @@ _start:
     sfence.vma
     READ VA, PAGES, 0x1000, 0xA0
     HITS 0, 0
+    EMPTY_SMALL                 // the pages that did not come in while it was cleared
     READ VA, PAGES, 0x1000, 0xA0
+    EMPTY_SMALL
     READ VA, PAGES, 0x1000, 0xA0
     HITS PAGES, PAGES
     FILL L0_1, 0, PAGES, NEW, 0, RW
@@ -205,6 +215,7 @@ _start:
     FILL L0_1, 0, PAGES, OLD, 0, 0x47
     FENCE_ALL
     READ VA, PAGES, 0x1000, 0xA0
+    EMPTY_SMALL
     READ VA, PAGES, 0x1000, 0xA0
     HITS PAGES, PAGES
     li s2, 0
@@ -229,6 +240,7 @@ _start:
     li t1, PAGES
     bltu s2, t1, 3b
     // Now all have it, so a store no longer needs the page tables.
+    EMPTY_SMALL
     csrw mhpmcounter3, zero
     li s2, 0
 4:  slli a0, s2, 12
@@ -249,6 +261,7 @@ _start:
     li t0, 7
     FILL L1_1, 64, 64, 0, 0, RW
     READ VA_BIG + OLD, 64, 0x200000, 0xA0
+    EMPTY_SMALL
     READ VA_BIG + OLD, 64, 0x200000, 0xA0
     HITS 64, 64
     FILL L0_N, 0, 256, OLD + 0x8000, 0, RW
@@ -266,6 +279,7 @@ _start:
     HITS 0, 0
     READ VA_N + 0x100000, 16, 0x10000, 0xB0
     READ VA, PAGES, 0x1000, 0xA0
+    EMPTY_SMALL
     READ VA_N, 16, 0x10000, 0xA0
     HITS 16, 16
     READ VA_N + 0x100000, 16, 0x10000, 0xB0
