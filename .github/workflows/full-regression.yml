@@ -53,8 +53,10 @@ jobs:
         include:
           - core: default
             tb: soc_rtl_tb
+            threads: 2
           - core: fpga
             tb: soc_rtl_tb_fpga
+            threads: 1
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -86,10 +88,12 @@ jobs:
       # Built like this, the FPGA version boots about a quarter faster than
       # with the GCC build of the other jobs.
       # UNOPTTHREADS: two threads may not get equal shares. That is only slower.
+      # The FPGA version gets one: with the PMP tables (#333) two threads took
+      # 2,531 and 2,714 s, before that 926 and 1,199 s.
       - name: Build the SoC
         run: |
           make -C sim BJOBS=4 ../build/sim/${{ matrix.tb }} \
-            VERILATOR="verilator --threads 2 -Wno-UNOPTTHREADS --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++"
+            VERILATOR="verilator --threads ${{ matrix.threads }} -Wno-UNOPTTHREADS --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++"
 
       - name: Boot
         shell: bash
