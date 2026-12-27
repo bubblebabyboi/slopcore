@@ -44,6 +44,11 @@ same store_starved_directed.bin
 same target_buffer_directed.bin
 same smc_fencei_directed.bin
 same fetch_page_directed.bin
+same fetch_queue_directed.bin
+# Fetch may still use the old page, or not. Without slowdowns both ask for it in the
+# very cycle in which it changes.
+own  judge_directed.bin 4000000 +slop_slower=00
+own  verdict_directed.bin 4000000 +slop_slower=00
 own  tlb2_directed.bin
 same spec_fetch_io_directed.bin
 same fs_dirty_load_directed.bin
