@@ -405,8 +405,8 @@ bpred_16: $(BUILD)/bpred_16_tb
 ## ---- Jump predictor unit test (#182) --------------------------------------
 # Against the predictor of the core model, cycle by cycle. jpred_16: the same
 # for the out-of-order core (#295).
-JPRED_DEP := $(ROOT)/tb/cpp/jpred_tb.cpp $(ROOT)/tools/core-model/jpred.h $(ROOT)/tb/cpp/ooo_window.h \
-             $(RTL)/slop_jpred.sv
+JPRED_DEP := $(ROOT)/tb/cpp/jpred_tb.cpp $(ROOT)/tools/core-model/jpred.h $(ROOT)/tools/core-model/returns.h \
+             $(ROOT)/tb/cpp/ooo_window.h $(RTL)/slop_jpred.sv
 JPRED_BUILD = $(VERILATOR) $(VFLAGS) $(OBJ)/$(basename $(@F)) \
   -CFLAGS -I$(abspath $(ROOT)/tools/core-model) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
   --top-module slop_jpred -o $(abspath $@) $(RTL)/slop_jpred.sv $(abspath $<)
@@ -425,7 +425,7 @@ jpred_16: $(BUILD)/jpred_16_tb
 ## ---- Fetch as the out-of-order core uses it (#295) ------------------------
 FETCH_RTL := $(addprefix $(RTL)/,slop_pkg.sv slop_cache_pkg.sv slop_rvc.sv slop_bpred.sv slop_jpred.sv slop_fetch.sv)
 $(BUILD)/fetch_ooo_tb: $(ROOT)/tb/cpp/fetch_ooo_tb.cpp $(ROOT)/tb/cpp/ooo_window.h $(ROOT)/tb/cpp/ooo_tb.h \
-                       $(ROOT)/tools/core-model/bpred.h $(ROOT)/tools/core-model/jpred.h $(FETCH_RTL) | $(BUILD) $(OBJ)
+                       $(addprefix $(ROOT)/tools/core-model/,bpred.h jpred.h returns.h) $(FETCH_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/fetch_ooo "-GANY_ORDER=1'b1" --top-module slop_fetch \
 	  -CFLAGS -I$(abspath $(ROOT)/tools/core-model) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(FETCH_RTL) $(abspath $<)

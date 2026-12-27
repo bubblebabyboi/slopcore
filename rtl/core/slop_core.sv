@@ -858,8 +858,8 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
     // The same for the jump predictor: path, return stack, jump numbers.
     if (!ifid_valid_q && !ifid1_valid_q && !idex_valid_q &&
         !(exmem_valid_q && exmem_exc_q) && !trap_fire &&
-        ({u_fetch.u_jpred.path, u_fetch.u_jpred.if_q.top, u_fetch.u_jpred.if_q.pops, u_fetch.u_jpred.if_q.no} !=
-         u_fetch.u_jpred.g_in_order.ex_q))
+        (({u_fetch.u_jpred.path, u_fetch.u_jpred.if_q.no} != u_fetch.u_jpred.g_in_order.ex_q) ||
+         (u_fetch.u_jpred.g_in_order.if_stack_q != u_fetch.u_jpred.g_in_order.ex_stack_q)))
       $error("slop_core: the jump predictor counts a jump that was thrown away");
   end
   // The multi-cycle M unit's state exists only with COMB = 0 (the
