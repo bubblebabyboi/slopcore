@@ -24,6 +24,16 @@ package slop_cache_pkg;
 `else
   localparam bit SRAM_OREG = 1'b0;
 `endif
+  // The data RAMs can write a new word and hand out the old one in the same
+  // access (slop_sram_sp READ_FIRST), as the FPGA's block RAMs do. The data
+  // cache then takes a written line out while the new one comes in. The ASIC
+  // macros cannot, so there it reads the old line before it asks for the new
+  // one. The same with SRAM_OREG, which only the ASIC flow needs.
+`ifdef SLOP_SRAM_FAKERAM45
+  localparam bit SRAM_SWAP = 1'b0;
+`else
+  localparam bit SRAM_SWAP = !SRAM_OREG;
+`endif
   // Registered VRF read outputs only (vector register file ports in
   // slop_vregfile, the vector unit's R stage and the vector LS
   // sequencer's VLS_RW cycle). Implied by SRAM_OREG; SLOP_VRF_OREG

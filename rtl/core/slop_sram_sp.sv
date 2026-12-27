@@ -12,6 +12,10 @@
 // the BRAM output register). By default the simulation uses the
 // behavioural body below.
 //
+// READ_FIRST = 1: a write also reads. rdata_o gets the word that was
+// at addr_i before the write (FPGA: a BRAM in READ_FIRST mode). The
+// macros below cannot do that (slop_cache_pkg::SRAM_SWAP).
+//
 // ASIC flows: SLOP_SRAM_FAKERAM45 (nangate45) and
 // SLOP_SRAM_SKY130 (sky130hd), set by the ORFS configs, map the
 // two L1 geometries to macros; any other geometry stays behavioural.
@@ -34,6 +38,7 @@ module slop_sram_sp import slop_cache_pkg::SRAM_OREG; #(
     parameter int unsigned WIDTH = 64,
     parameter int unsigned DEPTH = 64,
     parameter int unsigned LANES = 8,   // write-mask lanes (WIDTH % LANES == 0)
+    parameter bit          READ_FIRST = 1'b0,
     localparam int unsigned AW = (DEPTH > 1) ? $clog2(DEPTH) : 1
 ) (
     input  wire              clk_i,
@@ -56,6 +61,9 @@ module slop_sram_sp import slop_cache_pkg::SRAM_OREG; #(
 `endif
 
   if (IS_DATA || IS_TAG) begin : g_macro
+    if (READ_FIRST) begin : g_bad
+      $error("sram_sp: the macros cannot read and write in one access");
+    end
     logic             rd;
     logic [WIDTH-1:0] mac_rd, hold_q;
     logic             rd_q;
@@ -150,15 +158,14 @@ module slop_sram_sp import slop_cache_pkg::SRAM_OREG; #(
           for (int l = 0; l < int'(LANES); l++) begin
             if (we_i[l]) mem_q[addr_i][l*LW +: LW] <= wdata_i[l*LW +: LW];
           end
-        end else begin
-          rd_q <= mem_q[addr_i];
         end
+        if (READ_FIRST || !(|we_i)) rd_q <= mem_q[addr_i];
       end
     end
     if (SRAM_OREG) begin : g_oreg
       logic rv_q;
       always_ff @(posedge clk_i) begin
-        rv_q <= en_i && !(|we_i);
+        rv_q <= en_i && (READ_FIRST || !(|we_i));
         if (rv_q) rdata_o <= rd_q;
       end
     end else begin : g_noreg

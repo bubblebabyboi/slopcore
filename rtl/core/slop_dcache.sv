@@ -35,12 +35,29 @@
 // (I/O) accesses are single beats carrying the exact byte
 // address and byte enables, issued in program order.
 //
+// Write-back buffer (#275): one line on its way to memory. A miss
+// asks for the new line at once; the dirty line it replaces waits in
+// the buffer and is written back when the new one is there. The
+// request that missed is answered without waiting for that. Rules:
+//   - Whatever needs the bus or an up-to-date memory waits until
+//     memory has acknowledged the write-back: a refill, a device
+//     access, CLEAN. So the buffer never has to be searched: an access
+//     to the old line misses, waits, and reads it back from memory.
+//     A second dirty victim always finds the buffer empty.
+//   - Hits do not wait. Stores, page walks and the two phases of
+//     AMO/LR/SC are plain requests here and need no rule of their own.
+//   - The write-back starts in the cycle after the refill's last beat,
+//     so nothing gets onto the bus between the two.
+//   - The bus reports no errors to the cache (slop_mbus_axi4 records
+//     them), so the old line is written back whatever the refill
+//     brought. A reset drops the buffer like every other dirty line.
+//
 // Arrays (tags, data) are single-port synchronous SRAMs
 // (slop_sram_sp) with a read latency of LAT = 1 + SRAM_OREG
 // cycles: with SRAM_OREG the lookup and the clean tag read wait
-// one cycle (S_RD, S_CLEAN_RD) and the write-back read stream is
-// two beats deep; valid/dirty bits and the replacement
-// pointer are flops. Victim: first invalid way, else a
+// one cycle (S_RD, S_CLEAN_RD) and the read stream into the
+// write-back buffer is two beats deep; valid/dirty bits and the
+// replacement pointer are flops. Victim: first invalid way, else a
 // round-robin pointer advanced on every miss.
 `default_nettype none
 module slop_dcache import slop_cache_pkg::*; #(
@@ -113,7 +130,7 @@ module slop_dcache import slop_cache_pkg::*; #(
   end
 
   typedef enum logic [3:0] {
-    S_IDLE, S_LOOKUP, S_WB_RD, S_WB_BUS, S_WB_ACK, S_FILL_REQ, S_FILL,
+    S_IDLE, S_LOOKUP, S_WB_RD, S_FILL_REQ, S_FILL,
     S_REPLAY, S_UNC_REQ, S_UNC_RSP, S_UNC_DONE, S_CLEAN, S_CLEAN_TAG,
     S_RD, S_CLEAN_RD
   } state_e;
@@ -121,10 +138,14 @@ module slop_dcache import slop_cache_pkg::*; #(
   // S_CLEAN_RD are the SRAM_OREG read-latency wait).
   localparam state_e S_RD_NEXT = SRAM_OREG ? S_RD : S_LOOKUP;
   localparam state_e S_CLEAN_NEXT = SRAM_OREG ? S_CLEAN_RD : S_CLEAN_TAG;
-  // Write-back read stream: beat k is read with cnt = k and lands in
+  // Read stream into the buffer: beat k is read with cnt = k and lands in
   // linebuf with cnt = k + LAT.
   localparam int unsigned LAT = SRAM_OREG ? 2 : 1;
   state_e state_q;
+  // The write-back buffer: its beats are being sent, then the
+  // acknowledgement is awaited.
+  typedef enum logic [1:0] {B_EMPTY, B_SEND, B_ACK} buf_e;
+  buf_e buf_q;
 
   logic [63:0] r_addr_q, r_wdata_q;
   logic [1:0]  r_op_q;
@@ -133,7 +154,9 @@ module slop_dcache import slop_cache_pkg::*; #(
   logic [SETS-1:0] dirty_q [WAYS];
   logic [WAY_W-1:0] victim_q, rr_q;
   logic [TAG_W-1:0] vtag_q;
-  logic [BW:0]      cnt_q;
+  logic             vdirty_q;
+  logic [BW:0]      cnt_q;         // beat: of the read stream, the refill, the write-back
+  logic [TAG_W+IDX_W-1:0] buf_line_q;  // address of the line in the buffer
   logic [IDX_W-1:0] sc_set_q;
   logic [WAY_W-1:0] sc_way_q;
   logic [63:0]      linebuf_q [BEATS];
@@ -224,7 +247,8 @@ module slop_dcache import slop_cache_pkg::*; #(
         .wdata_i (tag_wdata),
         .rdata_o (tag_rdata[w])
     );
-    slop_sram_sp #(.WIDTH(64), .DEPTH(SETS * BEATS), .LANES(8)) u_data (
+    slop_sram_sp #(.WIDTH(64), .DEPTH(SETS * BEATS), .LANES(8),
+                   .READ_FIRST(SRAM_SWAP)) u_data (
         .clk_i   (clk_i),
         .en_i    (data_en[w]),
         .we_i    (data_we[w]),
@@ -271,10 +295,21 @@ module slop_dcache import slop_cache_pkg::*; #(
     end
   end
 
-  // After a miss: write the victim back first if it is dirty.
+  // How a dirty victim gets into the buffer. A refill cannot be held back
+  // once it is asked for, so none of its beats may overwrite a word that
+  // has not been read yet.
+  //   SRAM_SWAP: ask at once. The write of each beat reads the word it
+  //              replaces, which lands in linebuf a cycle later.
+  //   else:      read the whole line first (S_WB_RD), then ask.
+  logic   vdirty;
   state_e miss_next;
-  assign miss_next = (valid_q[victim][lk_idx] && dirty_q[victim][lk_idx])
-                     ? S_WB_RD : S_FILL_REQ;
+  assign vdirty = valid_q[victim][lk_idx] && dirty_q[victim][lk_idx];
+  assign miss_next = (vdirty && !SRAM_SWAP) ? S_WB_RD : S_FILL_REQ;
+
+  // Nothing is on its way to memory (the rule in the header).
+  logic buf_empty, beat_last;
+  assign buf_empty = (buf_q == B_EMPTY);
+  assign beat_last = (cnt_q == (BW + 1)'(BEATS - 1));
 
   logic sc_last, sc_dirty;
   assign sc_last = (sc_set_q == IDX_W'(SETS - 1)) &&
@@ -288,7 +323,7 @@ module slop_dcache import slop_cache_pkg::*; #(
   // input reaches the core combinationally.
   assign rsp_valid_o = (lk_act && hit) ||
                        (state_q == S_UNC_DONE) ||
-                       ((state_q == S_CLEAN) && !sc_dirty && sc_last);
+                       ((state_q == S_CLEAN) && buf_empty && !sc_dirty && sc_last);
   assign rsp_rdata_o = (state_q == S_UNC_DONE) ? unc_rdata_q
                                               : way_rdata[hit_way];
   always_comb begin
@@ -339,23 +374,14 @@ module slop_dcache import slop_cache_pkg::*; #(
       S_WB_RD: begin
         data_addr = {line_idx, cnt_q[BW-1:0]};
         if (sb_valid_q) sb_drain = 1'b1;  // the victim may hold the store
-        else if (cnt_q < (BW + 1)'(BEATS)) data_en[victim_q] = 1'b1;
-      end
-      S_WB_BUS: begin
-        bus_req_valid_o = 1'b1;
-        bus_req_addr_o = {8'd0, vtag_q, line_idx, cnt_q[BW-1:0], 3'b000};
-        bus_req_write_o = 1'b1;
-        bus_req_len_o = LEN;
-        bus_req_wdata_o = linebuf_q[cnt_q[BW-1:0]];
-        bus_req_be_o = 8'hFF;
-        bus_req_last_o = (cnt_q == (BW + 1)'(BEATS - 1));
+        else if (buf_empty && (cnt_q < (BW + 1)'(BEATS))) data_en[victim_q] = 1'b1;
       end
       S_FILL_REQ: begin
-        bus_req_valid_o = 1'b1;
+        bus_req_valid_o = buf_empty;
         bus_req_addr_o = {r_addr_q[63:OFF_W], OFF_W'(0)};
         bus_req_len_o = LEN;
         bus_req_be_o = 8'hFF;
-        sb_drain = sb_valid_q;
+        sb_drain = sb_valid_q;  // the victim may hold the store
       end
       S_FILL: begin
         data_addr = {r_idx, cnt_q[BW-1:0]};
@@ -363,7 +389,7 @@ module slop_dcache import slop_cache_pkg::*; #(
         if (bus_rsp_valid_i) begin
           data_en[victim_q] = 1'b1;
           data_we[victim_q] = 8'hFF;
-          if (cnt_q == (BW + 1)'(BEATS - 1)) begin
+          if (beat_last) begin
             tag_en[victim_q] = 1'b1;
             tag_we[victim_q] = 1'b1;
           end
@@ -374,7 +400,7 @@ module slop_dcache import slop_cache_pkg::*; #(
         data_en = '1;
       end
       S_UNC_REQ: begin
-        bus_req_valid_o = 1'b1;
+        bus_req_valid_o = buf_empty;
         bus_req_write_o = (r_op_q == DOP_STORE);
       end
       S_CLEAN: begin
@@ -382,8 +408,18 @@ module slop_dcache import slop_cache_pkg::*; #(
         if (sc_dirty) tag_en[sc_way_q] = 1'b1;
         sb_drain = sb_valid_q;
       end
-      default: ;  // S_WB_ACK, S_UNC_RSP, S_UNC_DONE, S_CLEAN_TAG, S_RD, S_CLEAN_RD
+      default: ;  // S_UNC_RSP, S_UNC_DONE, S_CLEAN_TAG, S_RD, S_CLEAN_RD
     endcase
+    // The write-back, next to whatever the state machine does.
+    if (buf_q == B_SEND) begin
+      bus_req_valid_o = 1'b1;
+      bus_req_addr_o = {8'd0, buf_line_q, cnt_q[BW-1:0], 3'b000};
+      bus_req_write_o = 1'b1;
+      bus_req_len_o = LEN;
+      bus_req_wdata_o = linebuf_q[cnt_q[BW-1:0]];
+      bus_req_be_o = 8'hFF;
+      bus_req_last_o = beat_last;
+    end
     // Look-ahead read, then the buffered store: at most one of them
     // uses the data port (the drain wins; the look-ahead then only
     // has its tags, which is enough for a store).
@@ -416,7 +452,10 @@ module slop_dcache import slop_cache_pkg::*; #(
       victim_q <= '0;
       rr_q <= '0;
       vtag_q <= '0;
+      vdirty_q <= 1'b0;
       cnt_q <= '0;
+      buf_q <= B_EMPTY;
+      buf_line_q <= '0;
       sc_set_q <= '0;
       sc_way_q <= '0;
       unc_rdata_q <= 64'd0;
@@ -449,10 +488,24 @@ module slop_dcache import slop_cache_pkg::*; #(
         end else begin
           victim_q <= victim;
           vtag_q <= tag_rdata[victim];
+          vdirty_q <= vdirty;
           if (!any_invalid) rr_q <= (rr_q == WAY_W'(WAYS - 1)) ? '0 : rr_q + 1'b1;
-          cnt_q <= '0;
         end
       end
+      // Write-back. Nobody else counts beats or waits for the bus
+      // meanwhile, because they all wait for buf_empty.
+      if ((buf_q == B_SEND) && bus_req_ready_i) begin
+        cnt_q <= beat_last ? '0 : cnt_q + 1'b1;
+        if (beat_last) buf_q <= B_ACK;
+      end
+      if ((buf_q == B_ACK) && bus_rsp_valid_i) buf_q <= B_EMPTY;
+      // Words on their way into the buffer: the ones S_WB_RD reads, or the
+      // ones the refill replaces (the last one lands in S_REPLAY, when the
+      // first may already go out on the bus). Before word 0 is there, this
+      // writes to the places of the last words, which come later.
+      if (((state_q == S_WB_RD) && buf_empty) ||
+          (SRAM_SWAP && ((state_q == S_FILL) || (state_q == S_REPLAY))))
+        linebuf_q[BW'(cnt_q - (BW + 1)'(LAT))] <= data_rdata[victim_q];
       unique case (state_q)
         S_IDLE: begin
           // FPGA_TIMING (#53): the request registers load in every
@@ -474,43 +527,34 @@ module slop_dcache import slop_cache_pkg::*; #(
           end
         end
         S_LOOKUP: state_q <= hit ? S_IDLE : miss_next;
-        S_WB_RD: if (!sb_valid_q) begin
-          if (cnt_q >= (BW + 1)'(LAT))
-            linebuf_q[BW'(cnt_q - (BW + 1)'(LAT))] <= data_rdata[victim_q];
+        S_WB_RD: if (!sb_valid_q && buf_empty) begin
           if (cnt_q == (BW + 1)'(BEATS + LAT - 1)) begin
             cnt_q <= '0;
-            state_q <= S_WB_BUS;
+            if (r_op_q == DOP_CLEAN) begin
+              dirty_q[victim_q][line_idx] <= 1'b0;
+              buf_q <= B_SEND;
+              buf_line_q <= {vtag_q, line_idx};
+              state_q <= S_CLEAN;
+            end else begin
+              state_q <= S_FILL_REQ;
+            end
           end else begin
             cnt_q <= cnt_q + 1'b1;
-          end
-        end
-        S_WB_BUS: begin
-          if (bus_req_ready_i) begin
-            if (cnt_q == (BW + 1)'(BEATS - 1)) begin
-              cnt_q <= '0;
-              state_q <= S_WB_ACK;
-            end else begin
-              cnt_q <= cnt_q + 1'b1;
-            end
-          end
-        end
-        S_WB_ACK: begin
-          if (bus_rsp_valid_i) begin
-            dirty_q[victim_q][line_idx] <= 1'b0;
-            state_q <= (r_op_q == DOP_CLEAN) ? S_CLEAN : S_FILL_REQ;
           end
         end
         S_FILL_REQ: begin
           // The victim line is being replaced: invalid until the
           // last beat lands (its data no longer matches its tag).
           valid_q[victim_q][r_idx] <= 1'b0;
-          if (bus_req_ready_i) state_q <= S_FILL;
+          if (bus_req_ready_i && buf_empty) state_q <= S_FILL;
         end
         S_FILL: begin
           if (bus_rsp_valid_i) begin
-            if (cnt_q == (BW + 1)'(BEATS - 1)) begin
+            if (beat_last) begin
               valid_q[victim_q][r_idx] <= 1'b1;
               dirty_q[victim_q][r_idx] <= 1'b0;
+              if (vdirty_q) buf_q <= B_SEND;
+              buf_line_q <= {vtag_q, line_idx};
               cnt_q <= '0;
               state_q <= S_REPLAY;
             end else begin
@@ -520,7 +564,7 @@ module slop_dcache import slop_cache_pkg::*; #(
         end
         S_REPLAY: state_q <= S_RD_NEXT;
         S_RD: state_q <= S_LOOKUP;
-        S_UNC_REQ: if (bus_req_ready_i) state_q <= S_UNC_RSP;
+        S_UNC_REQ: if (bus_req_ready_i && buf_empty) state_q <= S_UNC_RSP;
         S_UNC_RSP: begin
           if (bus_rsp_valid_i) begin
             unc_rdata_q <= bus_rsp_rdata_i;
@@ -528,7 +572,7 @@ module slop_dcache import slop_cache_pkg::*; #(
           end
         end
         S_UNC_DONE: state_q <= S_IDLE;
-        S_CLEAN: begin
+        S_CLEAN: if (buf_empty) begin
           if (sc_dirty) begin
             victim_q <= sc_way_q;
             state_q <= S_CLEAN_NEXT;
@@ -544,7 +588,6 @@ module slop_dcache import slop_cache_pkg::*; #(
         S_CLEAN_RD: state_q <= S_CLEAN_TAG;
         S_CLEAN_TAG: begin
           vtag_q <= tag_rdata[victim_q];
-          cnt_q <= '0;
           state_q <= S_WB_RD;
         end
         // Unreachable encodings recover to idle (excluded from
@@ -577,12 +620,15 @@ module slop_dcache import slop_cache_pkg::*; #(
   end
   a_fill_last: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (bus_rsp_valid_i && (state_q == S_FILL)) |->
-      (bus_rsp_last_i == (cnt_q == (BW + 1)'(BEATS - 1))))
+      (bus_rsp_last_i == beat_last))
     else $error("dcache: fill burst last-beat mismatch");
   a_single_rsp: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (bus_rsp_valid_i && (state_q != S_FILL)) |->
-      (bus_rsp_last_i && ((state_q == S_WB_ACK) || (state_q == S_UNC_RSP))))
+      (bus_rsp_last_i && ((buf_q == B_ACK) || (state_q == S_UNC_RSP))))
     else $error("dcache: unexpected bus response");
+  a_buf_alone: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      !buf_empty |-> !((state_q == S_FILL) || (state_q == S_UNC_RSP)))
+    else $error("dcache: a write-back is not alone on the bus");
   a_req_may: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       req_valid_i |-> req_may_i)
     else $error("dcache: request without req_may_i");
@@ -590,8 +636,7 @@ module slop_dcache import slop_cache_pkg::*; #(
       sb_push |-> (!sb_valid_q || sb_drain))
     else $error("dcache: store buffer overwritten");
   a_sb_fill: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      sb_valid_q |-> !((state_q == S_FILL) || (state_q == S_REPLAY) ||
-                       (state_q == S_WB_BUS) || (state_q == S_WB_ACK)))
+      sb_valid_q |-> !((state_q == S_FILL) || (state_q == S_REPLAY)))
     else $error("dcache: buffered store outlived the start of a miss");
   // The same event a cycle early, read hierarchically by the
   // simulation-only counters in slop_cpu (slop_perf.svh).
