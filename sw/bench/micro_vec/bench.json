@@ -1,10 +1,10 @@
 {
   "name": "micro_vec",
-  "description": "Microbenchmarks: vsetvli cost, vadd/vle8/vse8 versus VL (1..512), e64 vadd/vmul/vfadd/vredsum (cycles per vector instruction)",
+  "description": "Microbenchmarks: vsetvli cost, vadd/vle8/vse8 versus VL (1..512), e64 vadd/vmul/vfadd/vredsum, e64 loads and stores of all kinds (cycles per vector instruction)",
   "iterations": 256,
   "max_cycles": 40000000,
   "expect": [
-    "MICRO CHECK OK micro_vec iterations={iterations} regions=31"
+    "MICRO CHECK OK micro_vec iterations={iterations} regions=39"
   ],
   "units": "vector instructions per region (cycles/iter = cycles per vector instruction)",
   "window_region": 1,
@@ -39,7 +39,15 @@
     "28": "vadd_e64_vl8",
     "29": "vmul_e64_vl8",
     "30": "vfadd_e64_vl8",
-    "31": "vredsum_e64_vl8"
+    "31": "vredsum_e64_vl8",
+    "32": "vle64_vl8",
+    "33": "vse64_vl8",
+    "34": "vlse64_vl8",
+    "35": "vsse64_vl8",
+    "36": "vlseg2e64_vl8",
+    "37": "vluxei64_vl8",
+    "38": "vluxei8_vl8",
+    "39": "vsuxei64_vl8"
   },
   "region_ops": {
     "1": "region overhead: call + return of an empty kernel (cycles/iter is not per-op)",
@@ -72,6 +80,14 @@
     "28": "vadd.vv e64 m1, vl=8",
     "29": "vmul.vv e64 m1, vl=8",
     "30": "vfadd.vv e64 m1, vl=8",
-    "31": "vredsum.vs e64 m1, vl=8, dependent through vs1/vd"
+    "31": "vredsum.vs e64 m1, vl=8, dependent through vs1/vd",
+    "32": "vle64.v (unit stride, L1 hit), e64 m1, vl=8",
+    "33": "vse64.v (unit stride, L1 hit), e64 m1, vl=8",
+    "34": "vlse64.v (stride of 16 bytes, L1 hit), e64 m1, vl=8",
+    "35": "vsse64.v (stride of 16 bytes, L1 hit), e64 m1, vl=8",
+    "36": "vlseg2e64.v (16 elements, L1 hit), e64 m1, vl=8",
+    "37": "vluxei64.v (64-bit indices, L1 hit), e64 m1, vl=8",
+    "38": "vluxei8.v (8-bit indices, L1 hit), e64 m1, vl=8",
+    "39": "vsuxei64.v (64-bit indices, L1 hit), e64 m1, vl=8"
   }
 }

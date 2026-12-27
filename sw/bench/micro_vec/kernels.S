@@ -119,3 +119,27 @@ MICRO_FUNC(k_vse8)
 	li	a0, 0
 	ret
 MICRO_ENDF(k_vse8)
+
+/* Loads and stores of 64-bit elements at a1 (current vl, e64), data in v8.
+ * a2 = stride in bytes, v16 = byte offsets. */
+.macro VMEM name, insn:vararg
+MICRO_FUNC(\name)
+1:
+	.rept U
+	\insn
+	.endr
+	addi	a0, a0, -1
+	bnez	a0, 1b
+	li	a0, 0
+	ret
+MICRO_ENDF(\name)
+.endm
+
+	VMEM	k_vle64, vle64.v v8, (a1)
+	VMEM	k_vse64, vse64.v v8, (a1)
+	VMEM	k_vlse64, vlse64.v v8, (a1), a2
+	VMEM	k_vsse64, vsse64.v v8, (a1), a2
+	VMEM	k_vlseg2e64, vlseg2e64.v v8, (a1)
+	VMEM	k_vluxei64, vluxei64.v v8, (a1), v16
+	VMEM	k_vluxei8, vluxei8.v v8, (a1), v16
+	VMEM	k_vsuxei64, vsuxei64.v v8, (a1), v16

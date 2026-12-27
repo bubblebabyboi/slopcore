@@ -26,6 +26,9 @@ uint64_t k_vredsum(uint64_t trips);
 uint64_t k_vle8(uint64_t trips, const void *src);
 uint64_t k_vse8(uint64_t trips, void *dst);
 
+typedef uint64_t vmem_fn(uint64_t trips, void *mem, uint64_t stride);
+vmem_fn k_vle64, k_vse64, k_vlse64, k_vsse64, k_vlseg2e64, k_vluxei64, k_vluxei8, k_vsuxei64;
+
 static uint8_t a8[VLMAX_E8M8] __attribute__((aligned(64)));
 static uint8_t b8[VLMAX_E8M8] __attribute__((aligned(64)));
 static uint8_t out8[VLMAX_E8M8] __attribute__((aligned(64)));
@@ -42,6 +45,22 @@ static const char *const vle_labels[] = {
     "vle8_vl32", "vle8_vl64", "vle8_vl128", "vle8_vl256", "vle8_vl512"};
 static const uint32_t vse_vls[] = {1, 8, 64, 512};
 static const char *const vse_labels[] = {"vse8_vl1", "vse8_vl8", "vse8_vl64", "vse8_vl512"};
+
+/* Loads and stores of eight 64-bit elements. at[i]: the doubleword of element i. No
+ * element follows the one before it in memory, except in vle64, vse64 and the segments. */
+static const uint8_t next[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+static const uint8_t even[8] = {0, 2, 4, 6, 8, 10, 12, 14};
+static const uint8_t mixed[8] = {9, 0, 15, 3, 12, 6, 1, 10};
+static const struct {
+  const char *label;
+  vmem_fn *kernel;
+  const uint8_t *at;
+  uint8_t store, index_bytes;
+} vmem[] = {
+    {"vle64_vl8", k_vle64, next, 0, 0},       {"vse64_vl8", k_vse64, next, 1, 0},
+    {"vlse64_vl8", k_vlse64, even, 0, 0},     {"vsse64_vl8", k_vsse64, even, 1, 0},
+    {"vlseg2e64_vl8", k_vlseg2e64, even, 0, 0}, {"vluxei64_vl8", k_vluxei64, mixed, 0, 8},
+    {"vluxei8_vl8", k_vluxei8, mixed, 0, 1},  {"vsuxei64_vl8", k_vsuxei64, mixed, 1, 8}};
 
 static uint64_t dbits(double d) {
   uint64_t u;
@@ -161,6 +180,28 @@ int main(void) {
     for (int i = 0; i < 8; i++) sum += b64[i];
     micro_check("vredsum_e64_vl8", "element 0", out64[0], a64[0] + ops * sum);
     id++;
+  }
+
+  /* The warm-up works on other data. Then mem is written, so it is in the D$. */
+  for (unsigned k = 0; k < sizeof vmem / sizeof vmem[0]; k++, id++) {
+    static uint64_t mem[16] __attribute__((aligned(64))), other[16] __attribute__((aligned(64)));
+    uint64_t before[16], want[16], offsets[8] = {0};
+    for (int i = 0; i < 16; i++) before[i] = want[i] = micro_rand();
+    for (int i = 0; i < 8; i++) {
+      const uint64_t offset = 8u * vmem[k].at[i];
+      if (vmem[k].index_bytes == 8) offsets[i] = offset;
+      else offsets[0] |= offset << (8 * i);
+      if (vmem[k].store) want[vmem[k].at[i]] = a64[i];
+    }
+    MICRO_REGION(id, vmem[k].label, ops,
+                 (r = k_vinit_e64(8, a64, offsets), vmem[k].kernel(1, other, 16),
+                  __builtin_memcpy(mem, before, sizeof mem)),
+                 vmem[k].kernel(trips, mem, 16));
+    micro_check(vmem[k].label, "vl", r, 8);
+    k_vstore_e64(8, out64);
+    for (int i = 0; i < 8; i++)
+      micro_check(vmem[k].label, "register", out64[i], want[vmem[k].at[i]]);
+    for (int i = 0; i < 16; i++) micro_check(vmem[k].label, "memory", mem[i], want[i]);
   }
 
   micro_finish(id - 1);
