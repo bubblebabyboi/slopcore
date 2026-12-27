@@ -67,6 +67,7 @@ module slop_ooo_head
     output wire               [11:0]            csr_addr_o,
     input  wire               [63:0]            csr_rdata_i,
     input  wire               [63:0]            csr_rmw_rdata_i,
+    input  wire               [63:0]            mstatus_i,
     input  wire                                 csr_illegal_i,
     output wire                                 csr_intent_o,  // it writes, if it does not trap
     output wire                                 csr_we_o,
@@ -328,18 +329,27 @@ module slop_ooo_head
   assign csr_addr_o = run_q.konst[11:0];
   assign csr_intent_o = (c.funct3[1:0] == 2'b01) || (run_q.insn[19:15] != 5'd0);
   assign csr_writes = c.csr && csr_intent_o;
-  // satp, the PMP, mstatus and sstatus: younger instructions were fetched,
-  // decoded or translated under the old ones.
-  assign csr_steers = csr_writes && ((csr_addr_o[11:7] == 5'b00111) ||
-                                     (csr_addr_o inside {12'h180, 12'h300, 12'h100}));
+  // satp, the PMP, and a new value of FS, VS, MPP, MPRV, SUM or MXR in mstatus or
+  // sstatus: younger instructions were fetched, decoded or translated under the old
+  // one. The other bits are only read here, or by rename, which is closed until this
+  // instruction has left. A kernel changes SIE all the time.
+  localparam logic [63:0] STEERING = 64'h000E_7E00;
+  logic [63:0] csr_src, changes;      // the bits that change
+  assign csr_src = c.csr_imm ? {59'd0, run_q.insn[19:15]} : a_q;
+  always_comb
+    unique case (c.funct3[1:0])
+      2'b01:   changes = csr_src ^ mstatus_i;
+      2'b10:   changes = csr_src & ~mstatus_i;
+      default: changes = csr_src & mstatus_i;
+    endcase
+  assign csr_steers = csr_writes && ((csr_addr_o[11:7] == 5'b00111) || (csr_addr_o == 12'h180) ||
+                                     ((csr_addr_o inside {12'h300, 12'h100}) && (|(changes & STEERING))));
   assign sys_op_o = c.mret ? 3'd1 : c.sret ? 3'd2 : c.wfi ? 3'd3 : c.sfence ? 3'd4 : 3'd0;
   always_comb begin
-    logic [63:0] src;
-    src = c.csr_imm ? {59'd0, run_q.insn[19:15]} : a_q;
     unique case (c.funct3[1:0])
-      2'b01:   csr_wdata_o = src;                      // CSRRW(I)
-      2'b10:   csr_wdata_o = csr_rmw_rdata_i | src;    // CSRRS(I)
-      default: csr_wdata_o = csr_rmw_rdata_i & ~src;   // CSRRC(I)
+      2'b01:   csr_wdata_o = csr_src;                      // CSRRW(I)
+      2'b10:   csr_wdata_o = csr_rmw_rdata_i | csr_src;    // CSRRS(I)
+      default: csr_wdata_o = csr_rmw_rdata_i & ~csr_src;   // CSRRC(I)
     endcase
   end
 
@@ -576,14 +586,15 @@ module slop_ooo_head
           else if (c.vset) begin
             if (vec_set_o) state_q <= !vset_last ? BOOK : start ? starts_in : IDLE;
             {report_o.valid, report_o.done} <= {2{vec_set_o && !run_q.writes}};
-          end else if (run_q.writes)
+          end else if (run_q.writes) begin
             state_q <= BOOK;
-          else begin
+            over_o.valid <= !exec_steers;
+          end else begin
             state_q <= exec_steers ? FAIL : IDLE;
             {report_o.valid, report_o.done} <= '1;
             report_o.shut <= !exec_steers;
             report_o.fail <= exec_steers;
-            over_o.valid <= 1'b1;
+            over_o.valid <= !exec_steers;
           end
         MEM:
           if (traps)
@@ -594,7 +605,7 @@ module slop_ooo_head
             report_o.done <= !run_q.writes;
             report_o.shut <= !fence_i;
             report_o.fail <= fence_i;
-            over_o.valid <= 1'b1;
+            over_o.valid <= !fence_i;
           end
         FPU:
           if (fpu_done_i) begin

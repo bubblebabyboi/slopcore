@@ -233,12 +233,14 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   } who_t;
   who_t [PLACES-1:0]        who;
   logic [PLACES-1:0]        in_window_q;         // who counts
-  logic [PLACES-1:0]        waits_q;             // an access that is not over: loads wait
+  logic [PLACES-1:0]        waits_q;             // an access or CSR that is not over: loads wait, or all
   place_t                     give_q, take_q, count;
   store_t                   s_give_q, s_take_q, s_left_q;  // stores: given out, committed, written
   count_t [QUEUES-1:0]      in_q;                // how many are in each queue
   count_t [QUEUES-1:0]      left_q;              // so many left it in the last cycle
   logic                     wrong_q, stop_q, first_q;
+  logic                     stop_over_q;         // in the last cycle a stop instruction was over
+  spot_t                    stop_at_q;           // the last one
   assign count = give_q - take_q;
 
   // ---- Inputs ----
@@ -382,7 +384,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
       left_q <= '0;
       waits_q <= '0;
       in_window_q <= '0;
-      {wrong_q, stop_q, first_q} <= '0;
+      {wrong_q, stop_q, first_q, stop_over_q} <= '0;
     end else begin
       take_q <= com_at[LANES];
       give_q <= flush_i ? com_at[LANES] : at[LANES];
@@ -391,7 +393,8 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
       if (written_i && (s_left_q != s_take_q)) s_left_q <= s_left_q + store_t'(1);
       left_q <= flush_i ? '0 : leaves;
       wrong_q <= !flush_i && (wrong_q || (resolve_i.valid && resolve_i.redirect));
-      if (count == '0) stop_q <= 1'b0;
+      stop_over_q <= stop_q && over && (over_at == stop_at_q);
+      if (over && (over_at == stop_at_q)) stop_q <= 1'b0;
       if (over) waits_q[over_at] <= 1'b0;
       for (int l = 0; l < LANES; l++) if (com[l]) in_window_q[com_at[l][AT_W-1:0]] <= 1'b0;
       for (int l = 0; l < LANES; l++)
@@ -400,9 +403,12 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
                                      rob: at[l],
                                      x: x_give + place_t'((l > 0) && in_x[0]),
                                      f: f_give + place_t'((l > 0) && in_f[0]), store: s_at[l]};
-          waits_q[at[l][AT_W-1:0]] <= d[l].bars;
+          waits_q[at[l][AT_W-1:0]] <= d[l].bars || (d[l].unit == U_STOP);
           in_window_q[at[l][AT_W-1:0]] <= 1'b1;
-          if (d[l].unit == U_STOP) stop_q <= 1'b1;
+          if (d[l].unit == U_STOP) begin
+            stop_q <= 1'b1;
+            stop_at_q <= at[l][AT_W-1:0];
+          end
           first_q <= 1'b0;
         end
       for (int q = 0; q < QUEUES; q++) begin
@@ -475,7 +481,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         // A place is free in the cycle after its commit, not in it.
         if (place_t'(at[l] - take_q) >= place_t'(PLACES)) room_ok = 1'b0;
         if ((d[l].unit == U_STORE) && (store_t'(s_at[l] - s_left_q) >= store_t'(NUM_STORES))) room_ok = 1'b0;
-        if (flush_i || wrong_q || (stop_q && (count != '0)) || !dec[l].valid) wait_ok = 1'b0;
+        if (flush_i || wrong_q || stop_q || !dec[l].valid) wait_ok = 1'b0;
         if ((d[l].unit == U_LOAD) && any_waits) wait_ok = 1'b0;
         any_waits |= d[l].bars;
         for (int m = 0; m < l; m++)
@@ -518,7 +524,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         endcase
       end
       can_go[l] = dec[l].valid && dut.fill_q[5] && room && !flush_i && !wrong_q &&
-                  !(stop_q && (count != '0)) && (place_t'(count + place_t'(l)) < place_t'(PLACES)) &&
+                  !stop_q && (place_t'(count + place_t'(l)) < place_t'(PLACES)) &&
                   !((d[l].unit == U_STORE) && (store_t'(s_at[l] - s_left_q) == store_t'(NUM_STORES))) &&
                   !((d[l].unit == U_LOAD) && bars);
       for (int m = 0; m < l; m++)
@@ -596,7 +602,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     c_marker: cover (marker && go[0] && (count != '0));
     c_redo:   cover (first_q && go[0] && (dec[0].unit == U_LOAD) && dec[1].valid && (dec[1].unit == U_LOAD));
     c_queue:  cover ((in_q[0] == count_t'(ALUQ)) && (in_q[1] == count_t'(ALUQ)) && dec[0].valid);
-    c_stop:   cover (stop_q && (count == '0) && (go == '1));
+    c_stop:   cover (stop_over_q && (count != '0) && (go == '1));
   end
 
   // ---- How the unit keeps it, for the induction ----
@@ -611,8 +617,10 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     store_few = 1'b1;
     f_ok = 1'b1;
     store_ok = 1'b1;
-    bar_ok = dut.bar_q == (waits_q != '0);
-    if (dut.bar_q) bar_ok &= waits_q[dut.bar_rob_q[AT_W-1:0]] && (rob_of(who[dut.bar_rob_q[AT_W-1:0]].rob) == dut.bar_rob_q);
+    // The newest of them counts for both, and behind a stop instruction there is none.
+    bar_ok = (dut.bar_q || dut.stop_q) == (waits_q != '0);
+    if (stop_q) bar_ok &= dut.bar_rob_q[AT_W-1:0] == stop_at_q;
+    if (dut.bar_q || dut.stop_q) bar_ok &= waits_q[dut.bar_rob_q[AT_W-1:0]] && (rob_of(who[dut.bar_rob_q[AT_W-1:0]].rob) == dut.bar_rob_q);
     for (int i = 0; i < PLACES; i++) begin
       who_t w, next;
       w = who[i];
