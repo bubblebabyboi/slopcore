@@ -135,6 +135,7 @@ module fv_ooo_slow
     input wire uop_t  [NUM_LANES-1:0]   uop_i,
     input wire wait_t [NUM_LANES-1:0][1:0] wait_i,
     input wire places_t                 places_i,
+    input wire won_t                    won_i,
     input wire wake_t                   wake_i,
     input wire [1:0]                    a_i,        // operands
     input wire [3:0]                    b_i,
@@ -184,8 +185,18 @@ module fv_ooo_slow
   } insn_t;
   typedef struct packed {                        // as need_t of the unit
     logic [NUM_LANES-1:0][ALUQ-1:0] alu;
-    logic                           load, hold;
+    logic                           load, hold, m2;
   } need_t;
+  // An operand: it waits for this ALU instruction, or load, and what is announced now.
+  function automatic need_t need_of(input logic [NUM_LANES-1:0][ALUQ-1:0] alu, input logic load, input tag_t tag);
+    return '{alu: alu, load: load,
+             hold: load && !(wake_i.bet && wake_i.bet_won && ({wake_i.bet_fp, wake_i.bet_tag} == {1'b0, tag})),
+             m2: {wake_i.m2_fp, wake_i.m2_tag} == {1'b0, tag}};
+  endfunction
+  // Its data are not there, although what was in M2 may have come.
+  function automatic logic is_late(input need_t n);
+    return n.load && !(n.m2 && wake_i.sure);
+  endfunction
   insn_t [1:0]      insn_q, insn_d;
   need_t [1:0][1:0] need_q, need_d;
   logic  [1:0]      queue_q;                     // was in the queue
@@ -219,8 +230,9 @@ module fv_ooo_slow
       starts[k] = go.valid && (go.rob == watch[k]);
       here[k] = queue_q[k] && !starts[k];
       books[k] = book.valid && (book.rob == watch[k]);
-      ready[k] = here[k] && (need_q[k][0].alu == '0) && (need_q[k][1].alu == '0) &&
-                 !need_q[k][0].hold && !need_q[k][1].hold;
+      ready[k] = here[k];
+      for (int s = 0; s < 2; s++)
+        ready[k] &= ((need_q[k][s].alu & ~won_i) == '0) && !(need_q[k][s].hold && is_late(need_q[k][s]));
       unique case (kind_of(insn_q[k].op))
         MUL:     ready[k] &= !vec_busy_i && !clmul_q[3];
         DIV:     ready[k] &= !div_busy;
@@ -244,13 +256,8 @@ module fv_ooo_slow
     need_d = need_q;
     vec_req = vec_req_i && vec_busy_i && (&vec_busy_q);
     for (int k = 0; k < 2; k++)
-      for (int s = 0; s < 2; s++) begin
-        need_d[k][s].alu &= ~places_i.gone;
-        if (wake_i.sure && !wake_i.sure_fp && (wake_i.sure_tag == insn_q[k].src[s].tag))
-          need_d[k][s].load = 1'b0;
-        need_d[k][s].hold = need_d[k][s].load &&
-            !(wake_i.bet && !wake_i.bet_fp && (wake_i.bet_tag == insn_q[k].src[s].tag));
-      end
+      for (int s = 0; s < 2; s++)
+        need_d[k][s] = need_of(need_q[k][s].alu & ~places_i.gone, is_late(need_q[k][s]), insn_q[k].src[s].tag);
     if (!flush_i.valid)
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (uop_i[l].d.unit == U_SLOW) begin
@@ -270,17 +277,14 @@ module fv_ooo_slow
               for (int s = 0; s < 2; s++) begin
                 insn_d[k].src[s].bank = uop_i[l].src[s].from.bank;
                 insn_d[k].src[s].tag = uop_i[l].src[s].used ? uop_i[l].src[s].from.tag : '0;
-                need_d[k][s].alu = wait_i[l][s].place;
-                need_d[k][s].load = wait_i[l][s].load;
-                need_d[k][s].hold = wait_i[l][s].load &&
-                    !(wake_i.bet && !wake_i.bet_fp && (wake_i.bet_tag == insn_d[k].src[s].tag));
+                need_d[k][s] = need_of(wait_i[l][s].place, wait_i[l][s].load, insn_d[k].src[s].tag);
               end
             end
         end
   end
   slop_ooo_slow #(.PLACES(PLACES)) dut (
-      .clk_i, .rst_ni, .flush_i, .uop_i(uop), .wait_i, .places_i, .wake_i, .pause_o(pause), .go_o(go),
-      .opnd_i({{60'd0, b_i}, {62'd0, a_i}}), .book_o(book), .result_o(result), .vec_busy_i,
+      .clk_i, .rst_ni, .flush_i, .uop_i(uop), .wait_i, .places_i, .won_i, .wake_i, .pause_o(pause),
+      .go_o(go), .opnd_i({{60'd0, b_i}, {62'd0, a_i}}), .book_o(book), .result_o(result), .vec_busy_i,
       .vec_req_i(vec_req), .vec_sgn_i, .vec_a_i({62'd0, vec_a_i}), .vec_b_i({60'd0, vec_b_i}),
       .vec_prod_o(vec_prod));
 

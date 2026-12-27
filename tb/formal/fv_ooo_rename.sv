@@ -193,7 +193,8 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     input wire                           steer_i,
     input wire                           to_head_i,
     input wire resolve_t                 resolve_i,
-    input wire         [NUM_LANES+2:0]   leaves_i,     // one leaves this queue
+    input wire         [NUM_LANES+2:0]   leaves_i,     // one leaves this queue,
+    input wire         [NUM_LANES-1:0]   also_i,       // and a second one this ALU queue
     input wire                           written_i,    // a store is in the cache
     input wire                           over_i,
     input wire         [4:0]             reg_n_i,
@@ -236,7 +237,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   place_t                     give_q, take_q, count;
   store_t                   s_give_q, s_take_q, s_left_q;  // stores: given out, committed, written
   count_t [QUEUES-1:0]      in_q;                // how many are in each queue
-  logic [QUEUES-1:0]        left_q;              // one left it in the last cycle
+  count_t [QUEUES-1:0]      left_q;              // so many left it in the last cycle
   logic                     wrong_q, stop_q, first_q;
   assign count = give_q - take_q;
 
@@ -247,7 +248,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   place_t    [LANES:0]        com_at;
   store_t                   s_take;
   logic    [LANES-1:0][4:0] rd_x, rd_f;
-  logic    [QUEUES-1:0]     leaves;
+  count_t  [QUEUES-1:0]     leaves;
   logic                     marker, over, empty;
   logic    [AT_W-1:0]      over_at;
   flush_t                   flush;
@@ -314,9 +315,12 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     over = over_i && found;
   end
   always_comb begin
-    for (int q = 0; q < QUEUES; q++) leaves[q] = leaves_i[q] && ((in_q[q] != '0) || flush_i);
+    for (int q = 0; q < QUEUES; q++) begin
+      leaves[q] = count_t'(leaves_i[q] && ((in_q[q] != '0) || flush_i));
+      if (q < LANES) leaves[q] += count_t'(also_i[q] && leaves_i[q] && ((in_q[q] > count_t'(1)) || flush_i));
+    end
     places = '0;
-    for (int a = 0; a < LANES; a++) places.gone[a][0] = leaves[a];
+    for (int a = 0; a < LANES; a++) places.gone[a][1:0] = {leaves[a] == count_t'(2), leaves[a] != '0};
     left = '0;
     left.store = s_left_q;
     flush = '0;
@@ -329,7 +333,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   slop_ooo_rename #(.PLACES(PLACES)) dut (
       .clk_i, .rst_ni, .dec_i(dec), .take_o(take), .uop_o(uop), .empty_o(empty), .irq_i,
       .commit_i(commit), .flush_i(flush), .resolve_i, .places_i(places), .left_i(left),
-      .mem_gone_i(leaves[LANES]), .slow_gone_i(leaves[LANES+1]), .head_gone_i(leaves[LANES+2]),
+      .mem_gone_i(leaves[LANES][0]), .slow_gone_i(leaves[LANES+1][0]), .head_gone_i(leaves[LANES+2][0]),
       .over_i(runs));
 
   // ---- What goes in. The outputs have to say the same one cycle later ----
@@ -402,7 +406,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         end
       for (int q = 0; q < QUEUES; q++) begin
         count_t n;
-        n = in_q[q] - count_t'(leaves[q]);
+        n = in_q[q] - leaves[q];
         for (int l = 0; l < LANES; l++) n += count_t'(to[l][q]);
         in_q[q] <= flush_i ? '0 : n;
       end
@@ -480,7 +484,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         if (((d[l].unit == U_ALU) || (d[l].unit == U_BRANCH)) && (int'(dut.alu[l]) >= LANES)) group_ok = 1'b0;
       end
     for (int q = 0; q < QUEUES; q++) begin
-      n = in_q[q] + count_t'(left_q[q]);
+      n = in_q[q] + left_q[q];
       for (int l = 0; l < LANES; l++) n += count_t'(to[l][q]);
       if (n > size_of(q)) room_ok = 1'b0;
     end
@@ -497,7 +501,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         logic   full;
         count_t n;
         full = 1'b0;
-        n = in_q[q] + count_t'(left_q[q]);
+        n = in_q[q] + left_q[q];
         for (int m = 0; m < l; m++) begin
           full |= to[m][q] && (q < LANES);
           n += count_t'(to[m][q]);
@@ -637,7 +641,8 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     end
     queue_ok = 1'b1;
     for (int q = 0; q < QUEUES; q++)
-      queue_ok &= (count_t'(dut.free_q[q]) + in_q[q] + count_t'(left_q[q]) == size_of(q)) &&
+      queue_ok &= (left_q[q] == count_t'(dut.gone_q[q]) + count_t'((q < LANES) && dut.gone2_q[q%LANES])) &&
+                  (count_t'(dut.free_q[q]) + in_q[q] + left_q[q] == size_of(q)) &&
                   (in_q[q] <= size_of(q));
   end
   always_comb if (started) h_exists: assert (int'(phys_n) < 32 + PLACES);  // in a reset too
@@ -648,7 +653,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
                      (store_t'(s_take_q - s_left_q) <= store_t'(s_give_q - s_left_q)));
     h_same:  assert ((dut.rob_give_q == rob_of(give_q)) && (dut.rob_take_q == rob_of(take_q)) &&
                      (dut.store_give_q == s_give_q) && (dut.store_take_q == s_take_q) &&
-                     (dut.gone_q == left_q) && (dut.wrong_q == wrong_q) && (dut.stop_q == stop_q) &&
+                     (dut.wrong_q == wrong_q) && (dut.stop_q == stop_q) &&
                      (dut.first_q == first_q) && (dut.u_x.give_q == x_give[AT_W-1:0]) &&
                      (dut.u_x.take_q == x_take[AT_W-1:0]) && (dut.u_f.give_q == f_give[AT_W-1:0]) &&
                      (dut.u_f.take_q == f_take[AT_W-1:0]));

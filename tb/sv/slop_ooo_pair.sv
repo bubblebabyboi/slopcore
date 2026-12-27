@@ -14,10 +14,14 @@ module slop_ooo_pair
     input  wire uop_t    [NUM_LANES-1:0]      uop_i,
     input  wire wait_t   [NUM_LANES-1:0][1:0] wait_i,
     input  wire places_t                      places_i,
+    input  wire won_t                         won_i,
     input  wire pause_t                       pause_i,
     input  wire book_t   [1:0]                book_i,
+    input  wire                               no_bets_i,
     output mem_go_t                           go_o,
     output data_go_t                          data_go_o,
+    input  wire                               came_i,
+    input  wire                               data_came_i,
     input  wire  [63:0]                       base_i,
     output cache_ask_t                        ask_o,
     output search_t                           search_o,
@@ -26,6 +30,7 @@ module slop_ooo_pair
     input  wire cache_tell_t                  cache_tell_i,
     output leave_t                            leave_o,
     output logic                              gone_o,
+    output logic                              m2_ok_o,
     output wake_t                             wake_o,
     output write_t                            write_o,
     output report_t                           report_o,
@@ -43,8 +48,13 @@ module slop_ooo_pair
     output wire                        [11:3] next_o,
     output store_t                            store_left_o
 );
+  data_go_t data_came;                            // if it has started
+  always_comb begin
+    data_came = data_go_o;
+    data_came.valid = data_go_o.valid && data_came_i;
+  end
   slop_ooo_mem #(.EARLY(EARLY)) u_mem (.found_i(found_o), .*);
-  slop_ooo_sq u_sq (.search_i(search_o), .leave_i(leave_o), .data_go_i(data_go_o),
+  slop_ooo_sq u_sq (.search_i(search_o), .leave_i(leave_o), .data_go_i(data_came),
                     .report_o(store_report_o), .left_o(store_left_o), .*);
 endmodule
 `default_nettype wire

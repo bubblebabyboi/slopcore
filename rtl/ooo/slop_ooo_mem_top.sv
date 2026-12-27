@@ -14,10 +14,14 @@ module slop_ooo_mem_top
     input  wire uop_t    [NUM_LANES-1:0]      uop_i,
     input  wire wait_t   [NUM_LANES-1:0][1:0] wait_i,
     input  wire places_t                      places_i,
+    input  wire won_t                         won_i,
     input  wire pause_t                       pause_i,
     input  wire book_t   [1:0]                book_i,
+    input  wire                               no_bets_i,
     output mem_go_t                           go_o,
     output data_go_t                          data_go_o,
+    input  wire                               came_i,
+    input  wire                               data_came_i,
     input  wire  [63:0]                       base_i,
     output cache_ask_t                        ask_o,
     output wire search_t                      search_o,
@@ -27,7 +31,8 @@ module slop_ooo_mem_top
     input  wire cache_tell_t                  cache_tell_i,
     output leave_t                            leave_o,
     output logic                              gone_o,
-    output wake_t                             wake_o,
+    output logic                              m2_ok_o,
+    output wire wake_t                        wake_o,
     output wire write_t                       write_o,
     output wire report_t                      report_o,
     output wire page_ask_t                    page_ask_o,
@@ -39,6 +44,7 @@ module slop_ooo_mem_top
   uop_t    [NUM_LANES-1:0]      uop_q;
   wait_t   [NUM_LANES-1:0][1:0] wait_q;
   places_t                      places_q;
+  won_t                         won_q;
   pause_t                       pause_q;
   book_t   [1:0]                book_q;
   logic    [63:0]               base_q;
@@ -52,13 +58,15 @@ module slop_ooo_mem_top
   cache_page_t                  cache_page;
   leave_t                       leave;
   logic                         gone;
-  wake_t                        wake;
+  logic                         m2_ok;
+  logic                         no_bets_q, came_q, data_came_q;
   always_ff @(posedge clk_i) begin
     flush_q      <= flush_i;
     progress_q   <= progress_i;
     uop_q        <= uop_i;
     wait_q       <= wait_i;
     places_q     <= places_i;
+    won_q        <= won_i;
     pause_q      <= pause_i;
     book_q       <= book_i;
     base_q       <= base_i;
@@ -72,13 +80,17 @@ module slop_ooo_mem_top
     cache_page_o <= cache_page;
     leave_o      <= leave;
     gone_o       <= gone;
-    wake_o       <= wake;
+    m2_ok_o      <= m2_ok;
+    no_bets_q    <= no_bets_i;
+    came_q       <= came_i;
+    data_came_q  <= data_came_i;
   end
   slop_ooo_mem #(.EARLY(EARLY)) u_mem (
       .clk_i, .rst_ni, .flush_i(flush_q), .progress_i(progress_q), .uop_i(uop_q), .wait_i(wait_q),
-      .places_i(places_q), .pause_i(pause_q), .book_i(book_q), .go_o(go), .data_go_o(data_go),
+      .places_i(places_q), .won_i(won_q), .pause_i(pause_q), .book_i(book_q),
+      .no_bets_i(no_bets_q), .go_o(go), .data_go_o(data_go), .came_i(came_q), .data_came_i(data_came_q),
       .base_i(base_q), .ask_o(ask), .search_o, .found_i(found_q), .book_data_i(book_data_q),
       .cache_page_o(cache_page), .cache_tell_i(cache_tell_q), .leave_o(leave), .gone_o(gone),
-      .wake_o(wake), .write_o, .report_o, .page_ask_o, .page_i(page_q), .left_o);
+      .m2_ok_o(m2_ok), .wake_o, .write_o, .report_o, .page_ask_o, .page_i(page_q), .left_o);
 endmodule
 `default_nettype wire

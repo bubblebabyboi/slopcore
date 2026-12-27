@@ -51,8 +51,8 @@ are named. (m): measured with the core model or Yosys, (e): an
 | Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.185
-instructions per cycle, 4.52 CoreMark/MHz,** with everything in the window that it can
+That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.296
+instructions per cycle, 4.94 CoreMark/MHz,** with everything in the window that it can
 take today (`+slop_slower=00`). Quicksort gets slower per cycle,
 because a wrong guess costs 9 cycles instead of 3. **The larger part must come from
 the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
@@ -80,7 +80,7 @@ CoreMark are named where they differ much.
 | 3 | No copies of the register map (snapshots): the window is emptied when the wrong branch commits | Costs 0.8%, real programs 0.6%, FP kernels 5.5%. Saves about 1,250 LUTs and a second kind of flush in every queue | 8 snapshots |
 | 4 | Two ALU queues of 6 with one pick each | Costs 0.8%, CoreMark 2.1%. 2,207 LUTs and 5 levels instead of 3,802 and 7 | One queue of 12 that picks two |
 | 5 | One result port for loads and everything slow | Costs nothing, CoreMark 0.5%. Saves a write port and a wake port | Results through ALU 1: -0.9%, CoreMark -2.0% |
-| 6 | Loads first wake their users when the hit is certain (5 cycles). The early wakeup (3 cycles) is a step of its own | It brings 8%, CoreMark 16%, real programs 2%, but it is the only guess inside the window | Both at once |
+| 6 | A load wakes its users before it knows that it hits: 3 cycles instead of 5. [ALU queues and memory queue take that bet](#the-early-wakeup-of-loads), slow units and head do not | Brings 8%, real programs 2%, CoreMark 12% with today's fetch, 9% in the RTL. It is the only guess inside the window | Multiplies that bet: 0.04% on CoreMark in the RTL |
 | 7 | Only an instruction that can no longer be removed asks the MMU for a page | Costs 0.1%, real programs 0.7%. No page walk for a wrong path, the D bit is exact, the MMU stays as it is | Walks for everybody that only read, and the head sets the A and D bits |
 | 8 | In the first release a load waits in the same way before it asks memory for a line | Costs 0.7%, real programs 1.4%. Today's D$ gives no hits for about 50 cycles after a miss, and a wrong path must not cause that | Every load asks at once: from step 9 on, with the new D$ |
 | 9 | No load queue | Only this core writes memory: one hart, no DMA ([PROGRAMMING.md](PROGRAMMING.md)). A second hart (#60) needs one | |
@@ -110,7 +110,7 @@ data cache. There are registers between all stages.
 | c+3 | report | M1: D$ RAM, small TLB, older stores | M1: offset into the store queue | F1 of the right path | DSP |
 | c+4 | commit decides | M2: tags, way, align, bypass | M2: page into the store queue | F2; commit decides | add |
 | c+5 | committed | write, report | report when the data is there | D1; committed | M2: bypass |
-| A user may start (S) | c+1 | c+5; c+3 with the early wakeup | | | c+4 |
+| A user may start (S) | c+1 | c+3, on a bet; else c+5 | | | c+4 |
 
 - **A wrong guess costs 9 cycles** from the start of the branch to the start of the
   first right instruction (3 today): F1 in c+3, F2, D1, D2, R in c+7, Q, S in c+9.
@@ -222,11 +222,47 @@ the reader knows which copy to take.
   the emptier. There are 6 read ports: two for each ALU, one for addresses, one for
   store data. The head borrows the last two, slow units those of ALU 1, and the owner
   pauses for a cycle (`pause_t`). While the vector unit runs, it owns the multiplier.
-- **The early wakeup (step 10) is a bet.** In X a load says that its data will come.
-  An instruction started on that bet keeps its place in the queue. In G it sees
-  whether the data came. If not, the start did not happen, and it starts again when
-  the data is there. So nothing ever has to be cancelled. For younger loads a store
-  counts as started only after that look.
+
+### The early wakeup of loads
+
+In X a load bets that its data will come in M2. A user that starts in the next cycle
+reads its registers just then and takes the data from the bypass. **If the data do not
+come, the start did not happen.** So nothing ever has to be cancelled:
+
+| Cycle | Load | User | User of the user |
+|---|---|---|---|
+| c+2 | X: "I will have it" (`wake_t.bet`) | hears it | |
+| c+3 | M1 | S: starts, but keeps its place in the queue | hears that it started |
+| c+4 | M2: hit or not (`m2_ok`) | G: are all operands there? (`came_t`) | S, the same way |
+| c+5 | the queues hear if the data came (`wake_t.sure`) | came: X, its place is free (`won_t`). Not: it waits in the queue again | G: its operand is there only if the one before went into X |
+
+- **One place decides.** `slop_ooo_exec.sv` compares in G what was bet with what is in
+  the bypass. Without all its operands an instruction does not go into X: no result, no
+  report, no redirect, no request to the D$, no training of a predictor. Then its own
+  result is not in the bypass one cycle later, so whoever started on that has lost, too,
+  over any number of steps and through both ALUs.
+- **All queues hear the load pipe through registers.** The way from the hit in M2 to
+  all queues, once the longest of the joined blocks, is gone. The hit now decides only
+  what goes into X.
+- **Why it does not deliver does not matter:** a miss, a busy D$, a page that is not in
+  the small TLB, an older store with only some of the bytes or without its data, an
+  access that the head has to do. The load tries again and bets again. A flush removes
+  both.
+- **Slow units and the head take only a bet that cannot be lost** (`bet_won`): a result
+  that was booked. A multiply books its slot in the load pipe in G, and from then on
+  everybody relies on it. The head tells the reorder buffer that an FP instruction
+  cannot fail any more when it starts. Both would need a way back, and in the RTL it
+  brings nothing: CoreMark 0.04%, all else 0.0%. FP kernels are where the model has them.
+- **For younger loads a store counts as started** only when it has won, because its
+  address goes into the store queue only then. The data of the stores leave in program
+  order. If those in G have not come, the next ones do not start.
+- **Two can leave an ALU queue in one cycle:** one that has won, and one that starts
+  without a bet. Rename counts both.
+- `slower_t.bet` (`+slop_slower=80`) lets no load bet. That gives the cycles from before
+  step 10 exactly, CoreMark and Dhrystone.
+- In CoreMark 1.48 of 5.16 million starts of ALU instructions and addresses are bets, and
+  1.5% of these are lost. In Dhrystone, which reads what it has just written, ALU
+  instructions lose a quarter of their bets.
 
 ## Memory
 
@@ -371,14 +407,14 @@ holds the wires between them and today's modules.
 | `slop_ooo_fetch.sv` (step 11; before that today's `slop_fetch.sv`) | `resolve_t`, `commit_t`, how many instructions decode took | two instructions, PC, guess, branch number, fault |
 | `slop_ooo_decode.sv` around two `slop_decoder` | two instructions; `resolve_t`, FS and VS, `slower_t`, how many instructions rename took, "nothing is left" from rename | `dec_t` x2, and today's `ctrl_t` for the head; "room for two" and "nothing waits here" for fetch |
 | `slop_ooo_rename.sv` | `dec_t` x2, `commit_t` x2, `resolve_t`, `places_t`, `mem_left_t`, one bit from each other queue ("one has left"), "access over" from the head (`head_runs_t`), interrupt | `uop_t` x2; "nothing is left" for fetch and walker |
-| `slop_ooo_iq.sv`: ALU queues | `uop_t` x2, `wake_t`, `pause_t`, "operands came" (step 10) | `alu_go_t` x2; `wait_t` and `places_t` for all queues |
-| `slop_ooo_exec.sv`, `_regfile`, `_alu`, `_branch`: registers, ALUs, branches | `alu_go_t` x2, `slow_go_t`, `mem_go_t`, `data_go_t`, `head_go_t`, `wake_t`, `cache_tell_t`, `write_t` of the load pipe; `uop_t` x2 for its checks | `write_t` x2, `report_t` x2, `resolve_t`, operands for all other units |
-| `slop_ooo_slow.sv`: multiply, divide, crypto | `uop_t` x2, `wait_t`, `places_t`, `wake_t`, operands | `slow_go_t`, `pause_t`, `book_t`, results |
-| `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
+| `slop_ooo_iq.sv`: ALU queues | `uop_t` x2, `wake_t`, `pause_t`, `came_t` | `alu_go_t` x2; `wait_t`, `places_t` and `won_t` for all queues |
+| `slop_ooo_exec.sv`, `_regfile`, `_alu`, `_branch`: registers, ALUs, branches | `alu_go_t` x2, `slow_go_t`, `mem_go_t`, `data_go_t`, `head_go_t`, `wake_t`, `cache_tell_t`, `write_t` and `m2_ok` of the load pipe; `uop_t` x2 for its checks | `came_t`, `write_t` x2, `report_t` x2, `resolve_t`, operands for all other units |
+| `slop_ooo_slow.sv`: multiply, divide, crypto | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `wake_t`, operands | `slow_go_t`, `pause_t`, `book_t`, results |
+| `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
 | `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, "taken" from the D$ | `found_t`, `report_t`, `store_put_t`, `mem_left_t` for stores |
 | `slop_ooo_dport.sv`: adapter to today's D$; from step 9 `slop_ooo_dcache.sv` | `cache_ask_t`, `cache_page_t`, `store_put_t`; today's data port for head and walker | `cache_tell_t`; today's answers |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
-| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
+| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
 
 | Today's module | In the new core |
 |---|---|
@@ -471,7 +507,8 @@ step 13. The new core gets its own list of tests in CI, and that list only grows
 | 14 | Second miss; third lane | #178, #195 | parameters, bus | everything | 9, 13, #160 | |
 
 - **Now:** steps 1 and 2 are done, and of step 3 everything but the vector unit and
-  Linux: integer code, traps, atomics, loads and stores, floating point.
+  Linux: integer code, traps, atomics, loads and stores, floating point. Step 10 is
+  done, too.
   `+define+SLOP_OOO` builds the core. A simulation stops at the first vector instruction.
 - Up to eight people can work in step 1. Steps 3 to 8 share the core file and go one
   after another. Nobody else needs the files of the second-level cache (#160).
@@ -538,7 +575,8 @@ cd build/core-model
 to four instructions. Today's takes two at most, and none from the next doubleword in the
 first cycle in one. With that added to a copy of the model (not in the repository) and the
 carry-less multiply as it is built, CoreMark gets 1.21 in the first release, 1.36 with the
-early wakeup, and 1.56 with the new fetch of step 11. The RTL is at 1.185. The mean of
+early wakeup, and 1.56 with the new fetch of step 11. The RTL had 1.185 without the early
+wakeup (`+slop_slower=80`) and has 1.296 with it. The mean of
 the small programs is 1.08 instead of 1.14 in the first release and 1.15 instead of 1.25 with
 the early wakeup. Real programs were not run that way.
 

@@ -56,7 +56,7 @@ struct InFlight {
 struct Inputs {
   int commits = 0;
   bool flush = false, steer = false, to_head = false, resolve = false, redirect = false, irq = false;
-  bool leaves[kQueues] = {};
+  int leaves[kQueues] = {};           // how many: up to two in an ALU queue, else one
   bool over = false;
   int over_rob = 0;
 };
@@ -76,7 +76,7 @@ static int bar_rob = 0;
 static struct {
   long renamed = 0, pairs = 0, one_of_two = 0, markers = 0, redone = 0, flushes = 0, flushed_full = 0,
        with_commit = 0, right_away = 0, wrong = 0, wrong_twice = 0, stops = 0, stop_left = 0, bars = 0,
-       bar_waits = 0, window_full = 0, no_store = 0, queue_full[kQueues] = {}, second_alu = 0,
+       bar_waits = 0, window_full = 0, no_store = 0, queue_full[kQueues] = {}, two_leave = 0, second_alu = 0,
        both_f = 0, same_name = 0, in_group = 0, com_same = 0, all_x = 0, all_f = 0, empties = 0,
        noise = 0, no_redo = 0;
 } seen;
@@ -265,8 +265,11 @@ static void Drive(const Inputs& in) {
   if (in.resolve) Put(dut->resolve_i, 0, 1, in.redirect);
   // {started, gone}, each [lane][place]
   Put(dut->places_i, 2 * kAluPlaces, 2 * kAluPlaces, rng());
-  for (int a = 0; a < 2; a++)
-    Put(dut->places_i, a * kAluPlaces, kAluPlaces, in.leaves[a] ? uint64_t(1) << Rnd(kAluPlaces) : 0);
+  for (int a = 0; a < 2; a++) {
+    const uint64_t one = Rnd(kAluPlaces), two = (one + 1 + Rnd(kAluPlaces - 1)) % kAluPlaces;
+    Put(dut->places_i, a * kAluPlaces, kAluPlaces,
+        uint64_t(in.leaves[a] > 0) << one | uint64_t(in.leaves[a] > 1) << two);
+  }
   dut->mem_gone_i = in.leaves[kMemQ];
   dut->slow_gone_i = in.leaves[kSlowQ];
   dut->head_gone_i = in.leaves[kHeadQ];
@@ -304,11 +307,13 @@ static void Cycle(const Inputs& in) {
   for (int q = 0; q < kQueues; q++) {
     freed[q].erase(std::remove_if(freed[q].begin(), freed[q].end(), [](uint64_t t) { return t + 2 <= cycle; }),
                    freed[q].end());
-    if (!in.leaves[q]) continue;
-    auto it = window.begin();         // which one does not matter to rename
-    while (it != window.end() && it->queue != q) ++it;
-    if (it != window.end()) it->queue = -1;
-    freed[q].push_back(cycle - 1);
+    seen.two_leave += in.leaves[q] == 2 && !in.flush;
+    for (int k = 0; k < in.leaves[q]; k++) {
+      auto it = window.begin();       // which one does not matter to rename
+      while (it != window.end() && it->queue != q) ++it;
+      if (it != window.end()) it->queue = -1;
+      freed[q].push_back(cycle - 1);
+    }
   }
   if (in.over)
     for (InFlight& x : window) if (x.d.f[dBars] && x.rob == in.over_rob) x.over = true;
@@ -404,9 +409,10 @@ static Inputs NextInputs(const Mix& mix) {
   in.redirect = Rnd(1000) < 5 * mix.wrong;
   if (window.empty() && !in.flush) in.redirect = false;
   for (int q = 0; q < kQueues; q++) {
-    bool has = false;
-    for (const InFlight& x : window) has |= x.queue == q;
+    int has = 0;
+    for (const InFlight& x : window) has += x.queue == q;
     in.leaves[q] = (has || in.flush) && Percent(mix.leave);
+    if (q < kMemQ && in.leaves[q] && (has > 1 || in.flush)) in.leaves[q] += Percent(30);
     seen.noise += in.flush && in.leaves[q] && !has;
   }
   if (Percent(mix.over)) {            // the head works in program order
@@ -515,6 +521,7 @@ int main(int argc, char** argv) {
   const char* queues[] = {"waits for ALU queue 0", "waits for ALU queue 1", "waits for the memory queue",
                           "waits for the slow queue", "waits for the head queue"};
   for (int q = 0; q < kQueues; q++) Happened(queues[q], seen.queue_full[q]);
+  Happened("times two left an ALU queue at once", seen.two_leave);
   Happened("cycles with nothing left", seen.empties);
   return Finish(dut, "rename");
 }

@@ -8,8 +8,8 @@
 //             has to come again, from lane 0 on
 //   uop_o     the same lanes one cycle later. Lane 0 can be the marker of an
 //             interrupt instead: then nothing was taken
-//   places_i  what leaves the ALU queues; its place is free. *_gone_i: one
-//             instruction leaves this queue
+//   places_i  what leaves the ALU queues, up to two of each; its place is free.
+//             *_gone_i: one instruction leaves this queue
 //   left_i    store: the oldest place in the store queue that is not free
 //   over_i    the head has finished the access of the instruction in this place
 //   empty_o   in the last cycle nothing was left between here and commit, and
@@ -347,7 +347,8 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   rob_t               rob_give_q, rob_take_q;
   store_t             store_give_q, store_take_q;      // take: the oldest store that has not committed
   free_t [QUEUES-1:0] free_q;                          // free places of each queue,
-  logic  [QUEUES-1:0] gone_q;                          // and one more in the next cycle
+  logic  [QUEUES-1:0] gone_q;                          // and one more in the next cycle,
+  logic  [LANES-1:0]  gone2_q;                         // or two
   logic               wrong_q;                         // closed until the flush
   logic               stop_q;                          // closed until the window is empty
   logic               bar_q;                           // closed for loads until this access is over
@@ -536,14 +537,21 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   // ---- State ----
   free_t [QUEUES-1:0] free;
   logic  [QUEUES-1:0] gone;
+  logic  [LANES-1:0]  gone2;
   always_comb begin
     gone = '0;
-    for (int a = 0; a < LANES; a++) gone[a] = places_i.gone[a] != '0;
+    gone2 = '0;
+    for (int a = 0; a < LANES; a++) begin
+      gone[a] = places_i.gone[a] != '0;
+      for (int i = 1; i < int'(ALUQ); i++)
+        for (int j = 0; j < i; j++) if (places_i.gone[a][i] && places_i.gone[a][j]) gone2[a] = 1'b1;
+    end
     gone[Q_MEM] = mem_gone_i;
     gone[Q_SLOW] = slow_gone_i;
     gone[Q_HEAD] = head_gone_i;
     for (int q = 0; q < QUEUES; q++) begin
       free[q] = gone_q[q] ? free_t'(plus1(rob_t'(free_q[q]))) : free_q[q];
+      if ((q < LANES) && gone2_q[q%LANES]) free[q] = free_t'(plus1(rob_t'(free[q])));
       for (int l = 0; l < LANES; l++) if (go[l] && to[l][q]) free[q] = minus1(free[q]);
     end
   end
@@ -559,6 +567,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       store_give_q <= '0;
       store_take_q <= '0;
       gone_q <= '0;
+      gone2_q <= '0;
       for (int q = 0; q < QUEUES; q++) free_q[q] <= size_of(q);
       {wrong_q, stop_q, bar_q, first_q} <= '0;
     end else begin
@@ -568,6 +577,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       rob_take_q <= rob_take;
       store_take_q <= store_take;
       gone_q <= gone;
+      gone2_q <= gone2;
       free_q <= free;
       if (resolve_i.valid && resolve_i.redirect) wrong_q <= 1'b1;
       if (empty) stop_q <= 1'b0;
@@ -586,6 +596,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
         rob_give_q <= rob_take;
         store_give_q <= store_take;
         gone_q <= '0;
+        gone2_q <= '0;
         for (int q = 0; q < QUEUES; q++) free_q[q] <= size_of(q);
         {wrong_q, stop_q, bar_q} <= '0;
         first_q <= flush_i.steer && flush_i.to_head;
@@ -598,6 +609,10 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   // keep to.
   logic [WINDOW-1:0]  chk_taken;
   free_t [QUEUES-1:0] chk_in;                          // instructions in each queue
+  free_t [QUEUES-1:0] chk_out;                         // leave it now
+  always_comb
+    for (int q = 0; q < QUEUES; q++)
+      chk_out[q] = (q < LANES) ? free_t'($countones(places_i.gone[q%LANES])) : free_t'(gone[q]);
   initial
     if ((PLACES != 1 << $clog2(PLACES)) || (NUM_STORES != 1 << STORE_W) || (NUM_LANES > 2))
       $error("slop_ooo_rename: not made for these sizes");
@@ -628,11 +643,13 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       if (flush_i.valid) chk_taken <= '0;
       for (int q = 0; q < QUEUES; q++) begin
         in = chk_in[q];
-        if (gone[q] && (in == '0) && !flush_i.valid)
+        if ((chk_out[q] > in) && !flush_i.valid)
           $error("slop_ooo_rename: an instruction leaves queue %0d, but it is empty", q);
+        if (free_q[q] + free_t'(gone_q[q]) + free_t'((q < LANES) && gone2_q[q%LANES]) + in != size_of(q))
+          $error("slop_ooo_rename: a place of queue %0d is lost", q);
         for (int l = 0; l < LANES; l++) if (go[l] && to[l][q]) in++;
         if (in > size_of(q)) $error("slop_ooo_rename: queue %0d is full", q);
-        chk_in[q] <= flush_i.valid ? '0 : in - free_t'(gone[q]);
+        chk_in[q] <= flush_i.valid ? '0 : in - chk_out[q];
       end
       if ((store_t'(store_give_q - left_i.store) > store_t'(NUM_STORES)) ||
           (store_t'(store_take_q - left_i.store) > store_t'(NUM_STORES)))

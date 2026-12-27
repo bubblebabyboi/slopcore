@@ -111,10 +111,12 @@ The queues also say for the instructions of all other queues what their operands
 wait for. For that they keep one bit per register: this result is still to come
 out of the load pipe.
 
-**The early wakeup of loads** (step 10 of the [design](OOO_DESIGN.md#build-order))
-is there as a parameter, `BETS`. Switched off it costs nothing. Switched on it
-costs one level, 398 LUTs and 326 registers: an instruction that started before
-its load had found the data keeps its place, and starts again if it did not come.
+**The early wakeup of loads** ([how it works](OOO_DESIGN.md#the-early-wakeup-of-loads))
+keeps the loop as it was. An instruction that starts on a bet keeps its place for two more
+cycles, and is told to go or to stay. So for each operand there are two views: what is
+still open, and what is open if all bets are won. The pick sees only the second one, from
+registers. The first one is read beside it and says whether the start was a bet. That
+costs 1,123 LUTs, 418 registers and no level.
 
 ## Rename
 
@@ -211,11 +213,7 @@ longest way to an operand is still the ALU loop. The slow queue has to stay as i
 that. It reads through the ports of ALU 1 and keeps its instructions in registers. With
 LUT RAM there Yosys counts 9 levels for reading the registers.
 
-**The longest way of the joined blocks has 9 levels and lies elsewhere:** in M2 a load
-hears from the store queue that it has its data, and tells all queues, which may start
-its users in the next cycle. The early wakeup takes this way apart (step 10 of the
-[design](OOO_DESIGN.md#build-order)). The data cache was not part of this measurement.
-
+JOINED
 ## Reorder buffer
 
 [`slop_ooo_rob.sv`](../rtl/ooo/slop_ooo_rob.sv) (#188) has a place for every

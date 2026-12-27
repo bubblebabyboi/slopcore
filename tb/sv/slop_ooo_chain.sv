@@ -22,6 +22,9 @@ module slop_ooo_chain
   uop_t    [NUM_LANES-1:0] uop;
   alu_go_t [NUM_LANES-1:0] go;
   write_t  [NUM_LANES-1:0] write;
+  /* verilator lint_off UNUSEDSIGNAL */
+  came_t                   came;
+  /* verilator lint_on UNUSEDSIGNAL */
   always_comb
     for (int l = 0; l < NUM_LANES; l++) begin
       uop[l]             = '0;
@@ -41,12 +44,12 @@ module slop_ooo_chain
     end
   /* verilator lint_off PINCONNECTEMPTY */
   slop_ooo_iq u_iq (
-      .clk_i, .rst_ni, .uop_i(uop), .flush_i('0), .pause_i('0), .came_i('1), .wake_i('0),
-      .wait_o(), .places_o, .go_o(go));
+      .clk_i, .rst_ni, .uop_i(uop), .flush_i('0), .pause_i('0), .came_i(came.alu), .wake_i('0),
+      .wait_o(), .places_o, .won_o(), .go_o(go));
   slop_ooo_exec u_exec (
       .clk_i, .rst_ni, .flush_i('0), .uop_i(uop), .alu_go_i(go), .slow_go_i('0), .mem_go_i('0),
-      .data_go_i('0), .head_go_i('0), .wake_i('0), .cache_tell_i('0), .load_write_i('0),
-      .slow_opnd_o(), .opnd_o(), .write_o(write), .report_o(), .resolve_o());
+      .data_go_i('0), .head_go_i('0), .wake_i('0), .cache_tell_i('0), .m2_ok_i(1'b0),
+      .load_write_i('0), .came_o(came), .slow_opnd_o(), .opnd_o(), .write_o(write), .report_o(), .resolve_o());
   /* verilator lint_on PINCONNECTEMPTY */
 endmodule
 `default_nettype wire

@@ -3,11 +3,12 @@
 // renames, commits and flushes, and brings the results of loads, slow units
 // and the head. In every cycle each ALU must get the instruction that the
 // list says, unchanged. What the queues tell the others (wait_t, places_t) is
-// used here as they will use it: every operand has to become ready in the
-// right cycle.
+// used here as they use it: every operand has to become ready in the right
+// cycle.
 //
-// BETS = 1, from sim/Makefile: loads are announced before they have found
-// their data, and some never do.
+// Loads are announced before they have found their data, and half of them have
+// to try again. Who has started on such a bet has not started, and neither has
+// who started on his result.
 #include <algorithm>
 #include <deque>
 #include <vector>
@@ -43,6 +44,7 @@ struct Insn {
   uint64_t seq = 0, done_at = kNever;          // from done_at on it may commit
   bool started = false, came = true;           // in the queue: it has started, and its operands will come.
   uint64_t known_at = 0;                       // The queue knows in this cycle
+  bool bet[2] = {};                            // has only bet on this operand
 };
 struct Wake {
   bool valid = false;
@@ -50,8 +52,8 @@ struct Wake {
 };
 struct Inputs {
   Insn ins[kLanes];
-  Wake bet, sure;
-  bool wins = true;                            // the data of `bet` will come
+  Wake bet, m2, sure;                          // m2: valid only says that something is there
+  bool firm = false, wins = true;              // `bet` cannot be lost; its data will come
   bool flush = false, pause = false, came[kLanes] = {};
 };
 struct Moves {                                 // what the queues do in one cycle
@@ -60,22 +62,34 @@ struct Moves {                                 // what the queues do in one cycl
 };
 
 // ---- Reference ----
+struct Bet {
+  uint64_t from = 1, to = 0;                   // who starts in these cycles has the register if
+  bool wins = false, firm = false;             // `wins`. firm: everybody knows that it does
+  bool counts(uint64_t now) const { return from <= now && now <= to; }
+};
 struct Queues {
   std::vector<Insn> waiting[kLanes];           // oldest first
-  uint64_t there[2][kRegs] = {};               // from this cycle on whoever starts finds the register,
-  uint64_t bet[2][kRegs] = {};                 // and in this one, if `wins`
-  bool wins[2][kRegs] = {};
-  bool ready(const Source& s, uint64_t now, bool bets) const {
-    const Reg& r = s.from;
-    return !s.used || there[r.fp][r.tag] <= now || (bets && bet[r.fp][r.tag] == now);
+  uint64_t there[2][kRegs] = {};               // from this cycle on whoever starts finds the register
+  Bet bets[2][kRegs];
+  // Only because of a bet that cannot be lost. The other queues do not tell it apart.
+  bool OnlyFirm(const Source& s, uint64_t now) const { return s.used && there[s.from.fp][s.from.tag] > now; }
+  bool ready(const Source& s, uint64_t now) const { return sure(s, now) || Of(s).counts(now); }
+  bool sure(const Source& s, uint64_t now) const {
+    return !s.used || there[s.from.fp][s.from.tag] <= now || (Of(s).firm && Of(s).counts(now));
   }
-  bool both(const Insn& x, uint64_t now, bool bets) const {
-    return ready(x.src[0], now, bets) && ready(x.src[1], now, bets);
+  const Bet& Of(const Source& s) const { return bets[s.from.fp][s.from.tag]; }
+  // What everybody hears at the start of a cycle.
+  void Begin(const Inputs& in, uint64_t now) {
+    if (in.sure.valid) there[in.sure.reg.fp][in.sure.reg.tag] = now;
+    for (const std::vector<Insn>& list : waiting)
+      for (const Insn& x : list)
+        if (x.started && x.known_at == now && x.came && x.writes) there[0][x.dst.tag] = now;
   }
 };
 struct Seen {                                  // how often something happened
-  long started = 0, both = 0, flush = 0, full = 0, paused = 0, older_waits = 0, on_bet = 0, won = 0,
-       lost = 0, second = 0, just_started = 0, just_announced = 0, pair_alu = 0, pair_pipe = 0, fp = 0;
+  long started = 0, both = 0, flush = 0, full = 0, paused = 0, older_waits = 0, on_bet = 0, firm = 0,
+       won = 0, lost = 0, second = 0, hopeless = 0, just_started = 0, just_announced = 0, pair_alu = 0, pair_pipe = 0, fp = 0,
+       waits_sure = 0, waits_bet = 0;
 } seen;
 
 static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
@@ -85,25 +99,28 @@ static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
     seen.full += list.size() == size_t(kPlaces);
     for (Insn& x : list) {
       if (x.started && (x.known_at > now || x.came)) continue;
-      if (!q->both(x, now, true)) continue;
+      if (!q->ready(x.src[0], now) || !q->ready(x.src[1], now)) continue;
       if (in.pause && l == kLanes - 1) {
         seen.paused++;
         break;
       }
-      const bool sure = !BETS || q->both(x, now, false);
+      bool open = false;
       x.came = true;
-      for (int s = 0; s < 2; s++)
-        if (!sure && !q->ready(x.src[s], now, false)) {
-          x.came = x.came && q->wins[0][x.src[s].from.tag];
-          seen.second += x.src[s].from.bank != kPipe;
-        }
+      for (int s = 0; s < 2; s++) {
+        const Source& r = x.src[s];
+        x.bet[s] = !q->sure(r, now);
+        seen.firm += !x.bet[s] && r.used && q->there[r.from.fp][r.from.tag] > now;
+        if (!x.bet[s]) continue;
+        open = true;
+        x.came = x.came && q->Of(r).wins;
+        seen.second += r.from.bank != kPipe;
+        seen.hopeless += r.from.bank != kPipe && q->Of(r).to == now;
+      }
       x.started = true;
-      x.known_at = sure ? now : now + 2;
-      q->bet[0][x.dst.tag] = now + 1;
-      q->wins[0][x.dst.tag] = x.came;
+      x.known_at = open ? now + 2 : now;
       m.go[l] = x;
       seen.started++;
-      seen.on_bet += !q->both(x, now, false);
+      seen.on_bet += open;
       seen.older_waits += &x != &list[0];
       break;
     }
@@ -113,7 +130,6 @@ static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
       if (known && x.came) {
         seen.won += x.seq != m.go[l].seq;
         m.left[l].push_back(x.seq);
-        if (x.writes) q->there[0][x.dst.tag] = now + 1;
         list.erase(list.begin() + long(i));
         continue;
       }
@@ -124,16 +140,21 @@ static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
       i++;
     }
   }
-  seen.both += m.go[0].valid && m.go[1].valid;
-  if (in.sure.valid) q->there[in.sure.reg.fp][in.sure.reg.tag] = now + 1;
-  if (in.bet.valid) {
-    q->bet[in.bet.reg.fp][in.bet.reg.tag] = now + 1;
-    q->wins[in.bet.reg.fp][in.bet.reg.tag] = in.wins;
+  // From the next cycle on. If a bet is lost, the others hear it one cycle too late.
+  for (const Insn& x : m.go) {
+    if (!x.valid || !x.writes) continue;
+    if (x.known_at == now) q->there[0][x.dst.tag] = now + 1;
+    else q->bets[0][x.dst.tag] = {now + 1, now + 2, x.came, false};
   }
+  seen.both += m.go[0].valid && m.go[1].valid;
+  if (in.bet.valid) q->bets[in.bet.reg.fp][in.bet.reg.tag] = {now + 1, now + 1, in.wins, in.firm};
   for (const Insn& x : in.ins) {
     if (!x.valid) continue;
     if (x.unit <= kBranch) q->waiting[x.queue].push_back(x);
-    if (x.writes) q->there[x.dst.fp][x.dst.tag] = kNever;
+    if (x.writes) {
+      q->there[x.dst.fp][x.dst.tag] = kNever;
+      q->bets[x.dst.fp][x.dst.tag] = {};
+    }
   }
   if (in.flush) {
     seen.flush++;
@@ -147,7 +168,7 @@ static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
 struct Result {                                // on its way through the load pipe
   Reg reg;
   uint64_t seq, m2_at;                         // the cycle M2, one result in each
-  bool bet, hit;                               // announced two cycles earlier; the data is there
+  bool bet, firm, hit;                         // announced two cycles earlier; as in Inputs; the data is there
 };
 struct Core {
   Reg map[64];                                 // x0-x31, f0-f31
@@ -168,6 +189,7 @@ struct Core {
 struct Mix {                                   // percentages
   unsigned busy, branch, other, chain, flush, pause;
   uint64_t slow;                               // longest time until a result comes
+  unsigned loads = 0;                          // more loads among the others
 };
 
 static Reg RandomReg() { return {int(Rnd(2)), int(Rnd(kLanes + 1)), int(Rnd(kRegs))}; }
@@ -175,7 +197,7 @@ static Reg RandomReg() { return {int(Rnd(2)), int(Rnd(kLanes + 1)), int(Rnd(kReg
 // The next instruction, or none if there is no room for it.
 static Insn NewInsn(Core* c, const Mix& mix, const Insn& first, const Queues& q, bool entered[kLanes]) {
   Insn x;
-  x.unit = Percent(mix.other) ? int(kSlow + Rnd(6)) : Percent(mix.branch) ? kBranch : kAlu;
+  x.unit = Percent(mix.other) ? (Percent(mix.loads) ? int(kLoad) : int(kSlow + Rnd(6))) : Percent(mix.branch) ? kBranch : kAlu;
   if (x.unit <= kBranch) {
     x.queue = x.unit == kBranch ? 0 : int(Rnd(kLanes));
     if (entered[x.queue] && x.unit == kAlu) x.queue = 1 - x.queue;
@@ -223,9 +245,11 @@ static Inputs NextInputs(Core* c, const Mix& mix, const Queues& q, uint64_t now)
   for (const Result& r : c->pipe) {
     if (r.bet && r.m2_at == now + 2) {
       in.bet = {true, r.reg};
+      in.firm = r.firm;
       in.wins = r.hit;
     }
-    if (r.hit && r.m2_at + BETS == now) in.sure = {true, r.reg};
+    if (r.m2_at == now) in.m2 = {true, r.reg};
+    if (r.hit && r.m2_at + 1 == now) in.sure = {true, r.reg};
   }
   // At most two leave the window, then up to two enter it.
   for (int k = 0; k < kLanes && !c->window.empty() && c->window.front().done_at <= now; k++) {
@@ -273,14 +297,14 @@ static void Others(Core* c, const Mix& mix, const Inputs& in, const Queues& q, c
   for (size_t i = 0; i < c->others.size();) {
     const Insn& x = c->others[i];
     bool ready = Percent(70);
-    for (const Source& s : x.src) ready = ready && q.ready(s, now, false);
+    for (const Source& s : x.src) ready = ready && q.sure(s, now);
     if (!ready) {
       i++;
       continue;
     }
     const uint64_t at = free_at(now + 4 + Rnd(mix.slow));
     const bool load = x.unit == kLoad;         // others cannot miss
-    if (x.writes) c->pipe.push_back({x.dst, x.seq, at, BETS ? load || Rnd(2) : !load, !(BETS && load) || Rnd(2)});
+    if (x.writes) c->pipe.push_back({x.dst, x.seq, at, Percent(90), !load, !load || Rnd(2)});
     else done(x.seq, at + 2);
     c->others.erase(c->others.begin() + long(i));
   }
@@ -333,10 +357,14 @@ static void Drive(Vslop_ooo_iq_top* dut, const Inputs& in) {
   }
   auto name = [](const Wake& w) {
     const Reg r = w.valid ? w.reg : RandomReg();
-    return uint64_t((int(w.valid) << 1 | r.fp) << kTagW | r.tag);
+    return uint64_t(r.fp << kTagW | r.tag);
   };
-  Put(dut->wake_i, 0, 2 + kTagW, name(in.sure));
-  Put(dut->wake_i, 2 + kTagW, 2 + kTagW, name(in.bet));
+  // {bet, bet_won, bet_fp, bet_tag, m2_fp, m2_tag, sure, sure_fp, sure_tag}
+  constexpr int kNameW = 1 + kTagW;
+  Put(dut->wake_i, 0, kNameW + 1, uint64_t(in.sure.valid) << kNameW | name(in.sure));
+  Put(dut->wake_i, kNameW + 1, kNameW, name(in.m2));
+  Put(dut->wake_i, 2 * kNameW + 1, kNameW + 2,
+      uint64_t(in.bet.valid) << (kNameW + 1) | uint64_t(in.bet.valid ? in.firm : Rnd(2)) << kNameW | name(in.bet));
   dut->flush_i = in.flush;
   dut->pause_i = in.pause;
 }
@@ -352,6 +380,7 @@ static void Compare(Vslop_ooo_iq_top* dut, const Moves& m) {
       const uint64_t src = Get(dut->go_src_o, (2 * l + s) * kRegW, kRegW);
       if (x.src[s].used) Check("src", s, src, x.src[s].from.bits());
       else Check("no src", s, src & ((1 << kTagW) - 1), 0);
+      Check("a bet", s, Get(dut->go_bet_o, 2 * l + s, 1), x.bet[s]);
     }
     Check("branch", l, Get(dut->go_branch_o, l, 1), x.unit == kBranch);
     if (x.unit == kBranch) Check("jalr", l, Get(dut->go_jalr_o, l, 1), x.jalr);
@@ -361,45 +390,59 @@ static void Compare(Vslop_ooo_iq_top* dut, const Moves& m) {
 }
 
 // ---- The other queues: they only know what the ALU queues tell them ----
-struct Waiter {
+struct Waiter {                                // as in the memory queue
   Source src;
-  uint64_t place;                              // what is left of its wait_t
-  bool load;
+  uint64_t place, view;                        // what is left of its wait_t, and if all bets are won
+  bool load, hold, m2;                         // hold: not in the cycle after the bet. m2: it was there
 };
 static bool Means(const Wake& w, const Reg& r) { return w.valid && w.reg.fp == r.fp && w.reg.tag == r.tag; }
 
 // An operand must be ready when its register can be read, not one cycle
-// earlier or later: for good, and as a bet. `q` is the reference after `now`.
+// earlier or later: for good, and as a bet. `in` and `q` are those of `now`,
+// q before anybody starts.
 static void Follow(Vslop_ooo_iq_top* dut, std::vector<Waiter>* waiters, const Inputs& in, const Moves& m,
                    const Queues& q, uint64_t now) {
   if (in.flush) {
     waiters->clear();
     return;
   }
-  const uint64_t gone = Get(dut->places_o, 0, kSpots), started = Get(dut->places_o, kSpots, kSpots);
+  const uint64_t gone = Get(dut->places_o, 0, kSpots), started = Get(dut->places_o, kSpots, kSpots),
+                 won = Get(dut->won_o, 0, kSpots);
+  Check("won, but not gone", 0, won & ~gone, 0);
   for (int l = 0; l < kLanes; l++) {
     const uint64_t mask = uint64_t((1 << kPlaces) - 1) << (l * kPlaces);
-    Check("started", l, uint64_t(__builtin_popcountll(started & mask)), m.go[l].valid);
     Check("gone", l, uint64_t(__builtin_popcountll(gone & mask)), m.left[l].size());
   }
-  for (Waiter& w : *waiters) {
+  for (size_t i = 0; i < waiters->size();) {
+    Waiter& w = (*waiters)[i];
+    w.place &= ~won;
+    w.load = w.load && !(w.m2 && in.sure.valid);
+    const bool sure = !w.place && !w.load;
+    seen.waits_sure += sure;
+    seen.waits_bet += !sure && !w.view && !(w.hold && w.load);
+    Check("an operand", int(i), sure, q.sure({true, false, w.src.from}, now) && !q.OnlyFirm(w.src, now));
+    Check("an operand on a bet", int(i), !w.view && !(w.hold && w.load), q.ready(w.src, now));
+    if (sure) {
+      waiters->erase(waiters->begin() + long(i));
+      continue;
+    }
     w.place &= ~gone;
-    if (Means(in.sure, w.src.from)) w.load = false;
+    i++;
   }
   for (int l = 0; l < kLanes; l++)
     for (int s = 0; s < 3 && in.ins[l].valid; s++) {
+      if (!in.ins[l].src[s].used) {
+        Check("nothing to wait for", s, Get(dut->wait_o, (3 * l + s) * kWaitW, kWaitW), 0);
+        continue;
+      }
       const uint64_t wait = Get(dut->wait_o, (3 * l + s) * kWaitW, kWaitW);
       Check("one thing to wait for", s, __builtin_popcountll(wait) <= 1, 1);
-      waiters->push_back({in.ins[l].src[s], wait >> 1, bool(wait & 1)});
+      waiters->push_back({in.ins[l].src[s], wait >> 1, 0, bool(wait & 1), false, false});
     }
-  for (size_t i = 0; i < waiters->size();) {
-    const Waiter& w = (*waiters)[i];
-    const bool ready = !w.place && !w.load;
-    Check("an operand", int(i), ready, q.ready(w.src, now + 1, false));
-    Check("an operand on a bet", int(i), !(w.place & ~started) && !(w.load && !Means(in.bet, w.src.from)),
-          q.ready(w.src, now + 1, true));
-    if (ready) waiters->erase(waiters->begin() + long(i));
-    else i++;
+  for (Waiter& w : *waiters) {
+    w.view = w.place & ~started;
+    w.hold = w.load && !Means(in.bet, w.src.from);
+    w.m2 = Means(in.m2, w.src.from);
   }
 }
 
@@ -453,7 +496,7 @@ int main(int argc, char** argv) {
   context.commandArgs(argc, argv);
   auto* dut = new Vslop_ooo_iq_top{&context};
   const Mix mixes[] = {
-      // busy, branch, other, chain, flush, pause, slow
+      // busy, branch, other, chain, flush, pause, slow, loads
       {100, 15, 30, 60, 1, 10, 6},     // everything
       {100, 0, 0, 100, 0, 0, 1},       // long chains
       {100, 0, 0, 0, 0, 0, 1},         // hardly any dependency: full speed
@@ -462,6 +505,8 @@ int main(int argc, char** argv) {
       {100, 5, 70, 80, 1, 10, 12},     // slow results: the queues fill up
       {100, 10, 30, 60, 1, 70, 4},     // the second ALU mostly lent
       {25, 15, 30, 60, 5, 10, 6},      // almost empty
+      {100, 10, 30, 95, 1, 5, 2, 90},  // chains behind loads
+      {60, 10, 40, 80, 3, 5, 1, 90},   // the same, not so full
   };
   for (int kind = 0; kind < 3; kind++) {
     Reset(dut);
@@ -469,7 +514,7 @@ int main(int argc, char** argv) {
   }
   for (const Mix& mix : mixes) {
     Reset(dut);
-    Queues q;
+    Queues q, was;                     // was: at the start of the cycle before
     Core core;
     std::vector<Waiter> waiters;
     Moves moves;
@@ -480,8 +525,10 @@ int main(int argc, char** argv) {
       Clock(dut);                      // now they are in the input registers,
       if (now > 1) {                   // and the outputs show the cycle before
         Compare(dut, moves);
-        Follow(dut, &waiters, before, moves, q, now - 1);
+        Follow(dut, &waiters, before, moves, was, now - 1);
       }
+      q.Begin(in, now);
+      was = q;
       moves = Step(&q, in, now);
       for (const Insn& x : in.ins)
         for (int s = 0; s < 2 && x.valid && !in.flush; s++) {
@@ -499,12 +546,14 @@ int main(int argc, char** argv) {
   Happened("flushes", seen.flush);
   Happened("times a queue was full", seen.full);
   Happened("times the second ALU was lent although one was ready", seen.paused);
-  Happened("started on an early announcement", seen.on_bet);
-  if (BETS) {
-    Happened("of them won the bet", seen.won);
-    Happened("lost it and waited again", seen.lost);
-    Happened("operands of one that was still a bet", seen.second);
-  }
+  Happened("operands announced early for certain", seen.firm);
+  Happened("started on a bet", seen.on_bet);
+  Happened("of them won it", seen.won);
+  Happened("lost it and waited again", seen.lost);
+  Happened("operands of one that was still a bet", seen.second);
+  Happened("of them two cycles after it, too late to hear that it was lost", seen.hopeless);
+  Happened("cycles in which an operand was there for the other queues", seen.waits_sure);
+  Happened("cycles in which they could bet on one", seen.waits_bet);
   Happened("operands that started in the cycle their reader came", seen.just_started);
   Happened("operands announced in that cycle", seen.just_announced);
   Happened("operands from the same group, made by an ALU", seen.pair_alu);

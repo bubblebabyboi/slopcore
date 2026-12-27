@@ -38,6 +38,8 @@ same instret_exact_directed.bin
 same pipeline_directed.bin
 same shift_directed.bin
 same store_buffer_directed.bin
+same load_chain_directed.bin 3000000
+same store_starved_directed.bin
 same target_buffer_directed.bin
 same smc_fencei_directed.bin
 same fetch_page_directed.bin

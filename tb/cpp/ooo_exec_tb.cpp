@@ -12,6 +12,11 @@
 //                          cycles before, not in t + 1, and from t + 2 on
 // A flush in t removes what started in t and t - 1, and the results of the
 // load pipe that have not been in M2 before t - 1.
+//
+// Some announced results do not come (m2_ok_i). Who has started on one has
+// lost: the block must say so in t, and nothing else may ever be seen of it.
+// Its own result does not come either, so who starts on that in t + 1 or t + 2
+// has lost, too. Then somebody else may write these registers.
 #include <algorithm>
 #include <deque>
 #include <set>
@@ -121,6 +126,7 @@ struct Reg {
   int bank = 0;
   uint64_t made = 0;                             // cycle of its instruction, or in M2
   bool announced = false;
+  bool comes = true;                             // no: a lost bet, then it is given again
 };
 static Reg regs[2 * kRegs];
 static std::vector<int> given;                   // given out, and nobody has started to write them
@@ -130,7 +136,7 @@ static bool Usable(int r, uint64_t now) {
   const Reg& x = regs[r];
   if (r == 0) return true;
   if (x.state != WRITTEN) return false;
-  if (x.bank != kLoad) return now > x.made;
+  if (x.bank != kLoad) return now > x.made;      // a lost one is GIVEN again before t + 3
   return now == x.made ? x.announced : now > x.made + 1;
 }
 static uint64_t Value() {
@@ -155,18 +161,21 @@ struct Insn {
   uint64_t konst = 0, offset = 0, target = 0;
   bool taken = false, wrong = false, redirect = false;  // expected
   uint64_t result = 0, pc = 0;
+  bool came = true;                              // has all its operands
 };
 struct Cycle {
   bool dead = false;                             // removed by a flush
+  bool head = false;                             // the head reads, so there is no address and no store data
   Insn lane[kLanes];
   bool reads[kPorts] = {};
   int src[kPorts] = {};
   uint64_t value[kPorts] = {};
+  bool bet[kPorts] = {}, came[kPorts] = {};      // came: the operand is there. Without one: true
 };
 struct Slot {                                    // of the load pipe
   int reg = -1;                                  // 0: nobody wants the result
   uint64_t value = 0;
-  bool announced = false;
+  bool announced = false, hit = true;            // hit: it comes
 };
 static Vslop_ooo_exec_top* dut;
 static uint64_t now = 100;
@@ -179,6 +188,7 @@ struct Mix { unsigned busy, late, flush; };      // percent
 // How often: an operand came from [the bus of a bank, its RAM in the first
 // possible cycle, later], for x and f registers
 static long ways[kPorts][2][kLanes + 1][3], zeros[kPorts], konsts[kLanes], ops[kOps];
+static long lost_lanes[kLanes], lost_mem, lost_data, lost_chain, lost_late, lost_wrong, won_m2, won_alu;
 static long takeovers, ignored, jalr_right, jalr_near, flushed_branch, all_write;
 
 static int Take(std::vector<int>* from, size_t i) {
@@ -194,25 +204,42 @@ static int NewResult(bool fp) {
 }
 
 static void Read(Cycle* c, int port, bool fp, const Mix& mix) {
+  // Slow units and the head never start on a bet that may be lost.
+  auto usable = [&](int r) {
+    return Usable(r, now) && (regs[r].comes || port < kSlow || port == kAddr || port == kData);
+  };
   int r = 0;
   if (!fp && Percent(5)) r = 0;
   else if (!Percent(mix.late)) {                 // the newest that fits
     for (size_t k = recent.size(); k-- > 0 && !r;)
-      if ((recent[k] >= kRegs) == fp && Usable(recent[k], now) && Percent(70)) r = recent[k];
+      if ((recent[k] >= kRegs) == fp && usable(recent[k]) && Percent(70)) r = recent[k];
   }
   for (int i = 0; i < 30 && !r; i++) {
     const int any = int(fp ? kRegs + Rnd(kRegs) : 1 + Rnd(kRegs - 1));
-    if (Usable(any, now)) r = any;
+    if (usable(any)) r = any;
   }
   if (fp && !r) return;
   c->reads[port] = true;
   c->src[port] = r;
   c->value[port] = r ? regs[r].value : 0;
+  c->came[port] = true;
   if (!r) {
     zeros[port]++;
     return;
   }
   const uint64_t age = now - regs[r].made, first = regs[r].bank == kLoad ? 0 : 1;
+  c->came[port] = regs[r].comes;
+  if (!regs[r].comes) {
+    c->bet[port] = true;
+    (first ? age == 1 ? lost_chain : lost_late : port == kAddr ? lost_mem : port == kData ? lost_data
+                                                               : lost_lanes[port / 2])++;
+    return;
+  }
+  // Made in this cycle: the one who made it may have bet, too, or nobody has.
+  if (age == first) {
+    c->bet[port] = Rnd(2);
+    (first ? won_alu : won_m2) += c->bet[port];
+  }
   ways[port][fp][regs[r].bank][age == first ? 0 : age == 2 ? 1 : 2]++;
 }
 
@@ -253,7 +280,12 @@ static void Start(Cycle* c, int l, const Mix& mix) {
     x.result = Golden(x.op, a, x.use_konst ? x.konst : c->value[2 * l + 1]);
     ops[x.op]++;
   }
-  if (x.branch || x.jalr) branches.insert(x.age);
+  x.came = c->came[2 * l] && (x.use_konst || c->came[2 * l + 1]);
+  if (!x.came) {                                 // it would have been a wrong branch, and is none
+    lost_wrong += x.wrong;
+    x.wrong = false;
+  }
+  if ((x.branch || x.jalr) && x.came) branches.insert(x.age);
   if (!x.branch && Percent(95)) x.dst = NewResult(false);
 }
 
@@ -269,14 +301,26 @@ static void Step(const Mix& mix) {
   slots[0] = slots[1];
   slots[1] = slots[2];
   slots[2] = Slot();
+  // What did not come may be written by somebody else from now on.
+  auto give_again = [&](int r) {
+    regs[r].state = GIVEN;
+    given.push_back(r);
+    recent.erase(std::remove(recent.begin(), recent.end(), r), recent.end());
+  };
+  if (!slots[3].hit) {
+    if (slots[3].reg > 0) give_again(slots[3].reg);
+    slots[3] = Slot();
+  }
   if (Percent(mix.busy)) {
-    const Slot& s = slots[2] = {NewResult(Percent(35)), Value(), Percent(60)};
-    if (s.reg) regs[s.reg] = {WRITTEN, s.value, kLoad, now + 2, s.announced};
+    const bool announced = Percent(60);
+    const Slot& s = slots[2] = {NewResult(Percent(35)), Value(), announced, !announced || Percent(70)};
+    if (s.reg) regs[s.reg] = {WRITTEN, s.value, kLoad, now + 2, s.announced, s.hit};
   }
   if (slots[0].reg > 0) recent.push_back(slots[0].reg);
 
   // Queues, slow units, head.
   const bool slow = Percent(15), head = Percent(15);
+  c.head = head;
   if (slow) for (int s = 0; s < 2; s++) Read(&c, kSlow + s, false, mix);
   if (head) {
     Read(&c, kHead, Percent(50), mix);
@@ -319,11 +363,14 @@ static void Step(const Mix& mix) {
     Put(dut->src_fp_i, p, 1, lane ? 0 : r / kRegs);
     Put(dut->src_tag_i, p * kTag, kTag, r % kRegs);
     Put(dut->src_bank_i, p * kBank, kBank, r / kRegs && !lane ? kLoad : regs[r % kRegs].bank);
+    const bool goes = p < kSlow ? c.lane[p / 2].valid : c.reads[p];
+    Put(dut->src_bet_i, p, 1, goes ? c.bet[p] : Rnd(2));
   }
   dut->bet_i = slots[2].announced;
   dut->bet_fp_i = slots[2].reg >= 0 ? slots[2].reg >= kRegs : Rnd(2);
   dut->bet_tag_i = uint8_t(slots[2].reg >= 0 ? slots[2].reg % kRegs : Rnd(kRegs));
-  dut->m2_data_i = slots[0].reg >= 0 ? slots[0].value : rng();
+  dut->m2_data_i = slots[0].reg >= 0 && slots[0].hit ? slots[0].value : rng();
+  dut->m2_ok_i = slots[0].reg >= 0 ? slots[0].hit : Rnd(2);
   dut->load_valid_i = slots[3].reg >= 0;
   dut->load_fp_i = slots[3].reg >= 0 ? slots[3].reg >= kRegs : Rnd(2);
   dut->load_tag_i = uint8_t(slots[3].reg >= 0 ? slots[3].reg % kRegs : Rnd(kRegs));
@@ -350,11 +397,14 @@ static void Step(const Mix& mix) {
 
   // ---- The reference ----
   int writes = slots[3].reg > 0;
+  if (!past[2].dead)
+    for (const Insn& x : past[2].lane)
+      if (x.dst && !x.came) give_again(x.dst);
   for (int l = 0; l < kLanes; l++)
     if (const int r = c.lane[l].dst) {
-      regs[r] = {WRITTEN, c.lane[l].result, l, now, true};
+      regs[r] = {WRITTEN, c.lane[l].result, l, now, true, c.lane[l].came};
       recent.push_back(r);
-      writes += !past[1].dead && past[1].lane[l].dst;
+      writes += !past[1].dead && past[1].lane[l].dst && past[1].lane[l].came;
     }
   all_write += writes == kLanes + 1;
   for (int r : fresh) {
@@ -391,7 +441,7 @@ static void Step(const Mix& mix) {
     uint64_t next = oldest + Rnd(3);
     if (wrong_age) next = std::min(next, wrong_age);
     for (int i = 0; i < 2; i++)
-      for (const Insn& x : past[size_t(i)].lane) if (x.valid) next = std::min(next, x.age);
+      for (const Insn& x : past[size_t(i)].lane) if (x.valid && x.came) next = std::min(next, x.age);
     oldest = std::max(oldest, next);
     branches.erase(branches.begin(), branches.lower_bound(oldest));
   }
@@ -400,12 +450,16 @@ static void Step(const Mix& mix) {
   // ---- The block ----
   const Cycle& ran = past[1];                    // in X now, if nothing removed it
   if (!ran.dead) {
+    for (int l = 0; l < kLanes; l++)
+      if (ran.lane[l].valid) Check("has its operands", l, Get(dut->came_o, l, 1), ran.lane[l].came);
+    if (ran.reads[kAddr] && !ran.head) Check("has its address", 0, Get(dut->came_o, kLanes, 1), ran.came[kAddr]);
+    if (ran.reads[kData] && !ran.head) Check("has its data", 0, Get(dut->came_o, kLanes + 1, 1), ran.came[kData]);
     for (int s = 0; s < 2; s++)
       if (ran.reads[kSlow + s])
         Check("operand of a slow unit", s, Get(dut->slow_opnd_o, s * 64, 64),
               ran.value[kSlow + s]);
-    if (ran.reads[kAddr]) Check("address", 0, Get(dut->opnd_o, 0, 64), ran.value[kAddr]);
-    if (ran.reads[kData]) Check("store data", 0, Get(dut->opnd_o, 64, 64), ran.value[kData]);
+    if (ran.reads[kAddr] && ran.came[kAddr]) Check("address", 0, Get(dut->opnd_o, 0, 64), ran.value[kAddr]);
+    if (ran.reads[kData] && ran.came[kData]) Check("store data", 0, Get(dut->opnd_o, 64, 64), ran.value[kData]);
     for (int s = 0; s < 3; s++)
       if (ran.reads[kHead + s])
         Check("operand of the head", s, Get(dut->opnd_o, s * 64, 64), ran.value[kHead + s]);
@@ -413,7 +467,7 @@ static void Step(const Mix& mix) {
   const Cycle& done = past[2];
   for (int l = 0; l < kLanes; l++) {
     const Insn& x = done.lane[l];
-    const bool alive = x.valid && !done.dead;
+    const bool alive = x.valid && x.came && !done.dead;
     Check("result valid", l, Get(dut->res_valid_o, l, 1), alive && x.dst);
     Check("report valid", l, Get(dut->rep_valid_o, l, 1), alive);
     if (!alive) continue;
@@ -427,7 +481,7 @@ static void Step(const Mix& mix) {
     Check("failed", l, Get(dut->rep_fail_o, l, 1), x.wrong);
   }
   const Insn& j = done.lane[0];
-  const bool jumped = (j.branch || j.jalr) && !done.dead;
+  const bool jumped = (j.branch || j.jalr) && j.came && !done.dead;
   Check("branch valid", 0, dut->br_valid_o, jumped);
   if (jumped) {
     Check("branch number", 0, dut->br_branch_o, uint64_t(j.number));
@@ -477,6 +531,14 @@ int main(int argc, char** argv) {
   Happened("times at least: every operation", *std::min_element(ops, ops + kOps));
   Happened("times at least: a constant in every lane", *std::min_element(konsts, konsts + kLanes));
   Happened("cycles in which every bank is written", all_write);
+  Happened("times at least: a lane bet on a load and lost", *std::min_element(lost_lanes, lost_lanes + kLanes));
+  Happened("addresses that bet and lost", lost_mem);
+  Happened("store data that bet and lost", lost_data);
+  Happened("bets on the result of one that lost its own", lost_chain);
+  Happened("the same, one cycle later", lost_late);
+  Happened("wrong guesses of branches that lost their bet", lost_wrong);
+  Happened("bets won in M2", won_m2);
+  Happened("bets won on an ALU", won_alu);
   Happened("wrong guesses older than the one that is known", takeovers);
   Happened("wrong guesses younger than the one that is known", ignored);
   Happened("wrong guesses in X in the cycle of a flush", flushed_branch);
