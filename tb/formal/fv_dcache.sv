@@ -15,7 +15,7 @@
 // Assumptions, all on inputs:
 //   - the memory bus answers as its protocol says (fv_mbus) and memory
 //     returns what was written to it
-//   - req_may_i is high with every request, req_op_i is one of the three
+//   - req_may_i is high with every request that is no LOOK
 //   - cache_en_i does not change (a strap)
 `default_nettype none
 module fv_dcache import slop_cache_pkg::*; #(
@@ -54,12 +54,14 @@ module fv_dcache import slop_cache_pkg::*; #(
   logic        bus_valid, bus_ready, bus_write, bus_last, bus_rsp, bus_rsp_last, bus_rsp_read;
   logic [63:0] bus_addr, bus_wdata, bus_rdata;
   logic [7:0]  bus_len, bus_be, bus_rsp_addr;
+  logic looks;                             // it is over in the cycle of its request
+  assign looks = req_op_i == DOP_LOOK;
   slop_dcache #(
       .SETS(2), .WAYS(2), .LINE_BYTES(16), .C0_BASE(64'h80), .C0_SIZE(64'h80)
   ) dut (
       .clk_i, .rst_ni, .cache_en_i(cache_en),
       .req_valid_i, .req_ready_o(req_ready), .req_addr_i({56'd0, req_addr_i}), .req_op_i,
-      .req_wdata_i, .req_be_i, .req_may_i(req_valid_i || may_early_i), .req_fast_i,
+      .req_wdata_i, .req_be_i, .req_may_i((req_valid_i && !looks) || may_early_i), .req_fast_i,
       .pre_valid_i, .pre_load_i, .pre_addr_i, .rsp_valid_o(rsp_valid), .miss_o(miss_unused),
       .rsp_rdata_o(rsp_rdata),
       .bus_req_valid_o(bus_valid), .bus_req_ready_i(bus_ready), .bus_req_addr_o(bus_addr),
@@ -73,8 +75,6 @@ module fv_dcache import slop_cache_pkg::*; #(
       .req_len_i(bus_len), .req_wdata_i(bus_wdata), .req_be_i(bus_be), .req_last_i(bus_last),
       .req_ready_o(bus_ready), .rsp_valid_o(bus_rsp), .rsp_last_o(bus_rsp_last),
       .rsp_read_o(bus_rsp_read), .rsp_addr_o(bus_rsp_addr));
-
-  always_comb m_op: assume (req_op_i != 2'd3);
 
   // ---- The request on its way, and what the byte should hold ----
   logic        busy_q, now_v, dev_q;       // dev_q: its device access is still to come
@@ -105,13 +105,13 @@ module fv_dcache import slop_cache_pkg::*; #(
         addr_q <= req_addr_i;
         be_q <= req_be_i;
         wdata_q <= req_wdata_i;
-        dev_q <= device && (req_op_i != DOP_CLEAN);
+        dev_q <= device && !looks && (req_op_i != DOP_CLEAN);
         if ((req_op_i == DOP_STORE) && (req_addr_i[7:3] == watch_word) && req_be_i[LANE]) begin
           arch_q <= req_wdata_i[LANE*8+:8];
           old_q <= arch_q;
         end
       end
-      busy_q <= now_v && !rsp_valid;
+      busy_q <= now_v && !rsp_valid && !(accept && looks);
       if (bus_beat && bus_write && (bus_addr[7:3] == watch_word) && bus_be[LANE])
         mem_q <= bus_wdata[LANE*8+:8];
       if (bus_beat && (bus_len == '0)) dev_q <= 1'b0;
@@ -132,7 +132,8 @@ module fv_dcache import slop_cache_pkg::*; #(
   always_comb if (started && rst_ni) begin
     a_one_request: assert (!(req_ready && busy_q));
     a_one_answer:  assert (!rsp_valid || now_v);
-    if (rsp_valid && (now_op == DOP_LOAD) && (now_addr[7:3] == watch_word) && now_be[LANE])
+    if (rsp_valid && ((now_op == DOP_LOAD) || (now_op == DOP_LOOK)) &&
+        (now_addr[7:3] == watch_word) && now_be[LANE])
       a_load: assert (rsp_rdata[LANE*8+:8] == arch_q);
     if (rsp_valid && (now_op == DOP_CLEAN)) a_clean: assert (mem_q == arch_q);
     if (rsp_valid && busy_q) a_device_done: assert (!dev_q);
@@ -344,6 +345,8 @@ module fv_dcache import slop_cache_pkg::*; #(
     c_device_waits: cover ((state == S_UNC_REQ) && sending);
     c_clean_waits:  cover (accept && (req_op_i == DOP_CLEAN) && sending);
     c_hit_behind:   cover (accept && rsp_valid && sending);
+    c_look:         cover (accept && looks && rsp_valid);
+    c_look_miss:    cover (accept && looks && !rsp_valid && req_fast_i && cache_en);
   end
 endmodule
 `default_nettype wire

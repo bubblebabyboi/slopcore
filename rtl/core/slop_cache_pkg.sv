@@ -63,6 +63,7 @@ package slop_cache_pkg;
   localparam logic [1:0] DOP_LOAD  = 2'd0;  // read the aligned 64-bit word
   localparam logic [1:0] DOP_STORE = 2'd1;  // byte-masked write
   localparam logic [1:0] DOP_CLEAN = 2'd2;  // write back every dirty line (FENCE.I)
+  localparam logic [1:0] DOP_LOOK  = 2'd3;  // LOAD of the look-ahead, but a miss changes nothing and has no answer
   // Entries of the direction predictor's two tables (slop_bpred), as a
   // power of two. 2,048 fill two half block RAMs per table; the ASIC flows
   // have no memory macro for them and get 32, built from flip-flops.

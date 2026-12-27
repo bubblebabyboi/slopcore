@@ -4,9 +4,10 @@
 // nothing else while it fetches a line. In the order of who goes first:
 //
 //   head     one access at a time. Its request stays until the answer
-//   loads    of the load pipe, in M2, and only if the cache may ask memory for
-//            the line. They never wait: without a hit in this cycle they try
-//            again when the cache has answered (cache_tell_t.again)
+//   loads    of the load pipe, in M2. If the cache may not ask memory for the
+//            line, it only looks (DOP_LOOK). They never wait: without a hit in
+//            this cycle they try again when the cache has answered
+//            (cache_tell_t.again)
 //   stores   that have committed, from the store queue
 //   walker   of the MMU, for a page of a load or store or of fetch. From the
 //            last entry it reads until it has set A and D in it, it goes first
@@ -66,33 +67,36 @@ module slop_ooo_dport
     input  wire                drsp_valid_i,
     input  wire         [63:0] drsp_rdata_i
 );
-  import slop_cache_pkg::DOP_LOAD, slop_cache_pkg::DOP_STORE;
+  import slop_cache_pkg::DOP_LOAD, slop_cache_pkg::DOP_STORE, slop_cache_pkg::DOP_LOOK;
   typedef enum logic [1:0] {HEAD, LOAD, STORE, WALK} who_e;
 
   // ---- One request at a time ----
   logic pend_q, drop_q;                // the cache works on one; nobody wants its answer
   who_e who_q, who;                    // whose it is, or goes now
   logic goes, walk_goes;
+  logic looks;                         // a load that may not fetch its line
+  assign looks = page_i.ok && !page_i.other && !page_i.fetch;
   always_comb begin
     if (walk_lock_i)       who = WALK;
     else if (head_req_i)   who = HEAD;
-    else if (page_i.fetch) who = LOAD;
+    else if (page_i.fetch || looks) who = LOAD;
     else if (put_i.valid)  who = STORE;
     else                   who = WALK;
     walk_goes = (who == WALK) && walk_req_i && walk_ok_i && !pend_q;
     goes = !pend_q && ((who != WALK) || (walk_goes && walk_allow_i));
   end
   assign dreq_valid_o = goes;
-  // Not for a load that will not ask: the next one would lose its look-ahead, and
+  // Not for a load that only looks: the next one would lose its look-ahead, and
   // loads that try again one behind the other could go on so for ever.
-  assign dreq_may_o = head_may_i || page_i.fetch || put_i.valid || walk_req_i;
+  assign dreq_may_o = head_may_i || walk_lock_i ||
+                      (!looks && (page_i.fetch || put_i.valid || walk_req_i));
   assign dreq_fast_o = who != WALK;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       pend_q <= 1'b0;
       drop_q <= 1'b0;
     end else begin
-      pend_q <= (pend_q || (goes && dreq_ready_i)) && !drsp_valid_i;
+      pend_q <= (pend_q || (goes && dreq_ready_i && (dreq_op_o != DOP_LOOK))) && !drsp_valid_i;
       // The walk may end while its request is on its way.
       drop_q <= !drsp_valid_i && ((pend_q && drop_q) || (walk_drop_i &&
                 (pend_q ? who_q == WALK : (goes && dreq_ready_i && (who == WALK)))));
@@ -117,7 +121,7 @@ module slop_ooo_dport
       end
       LOAD: begin                      // the device windows are not for the load pipe, so no bytes
         dreq_addr_o = {8'd0, page_i.page, offset_q[1], 3'b000};
-        dreq_op_o = DOP_LOAD;
+        dreq_op_o = page_i.fetch ? DOP_LOAD : DOP_LOOK;
         dreq_be_o = 8'hFF;
         dreq_wdata_o = '0;
       end
