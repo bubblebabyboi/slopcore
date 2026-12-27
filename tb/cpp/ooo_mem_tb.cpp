@@ -10,6 +10,10 @@
 // try, every report, every announced result and every question to the MMU must
 // come in exactly one cycle, and nothing may start before its operands are
 // there, or later than it could.
+//
+// Operands may also be bets, on the results of ALUs or on earlier loads. Who
+// starts on one that is lost must not be seen in the load pipe or the store
+// queue, and has to start again.
 #include <array>
 #include <deque>
 #include <map>
@@ -63,16 +67,17 @@ namespace pauses { enum { alu, mem }; using T = Packed<1, 1>; }
 namespace progress { enum { any_open, open, any_other, other, oldest }; using T = Packed<1, 6, 1, 6, 6>; }
 namespace flush { enum { valid, steer, pc, to_head }; using T = Packed<1, 1, 64, 1>; }
 namespace book { enum { valid, rob, dst }; using T = Packed<1, 6, 9>; }
-namespace go { enum { valid, rob, at, is_store, store, base, offset, funct3, dst, known, page };
-               using T = Packed<1, 6, 3, 1, 4, 9, 12, 3, 9, 1, 44>; }
-namespace data_go { enum { valid, store, src }; using T = Packed<1, 4, 9>; }
+namespace go { enum { valid, rob, at, is_store, store, base, bet, offset, funct3, dst, known, page };
+               using T = Packed<1, 6, 3, 1, 4, 9, 1, 12, 3, 9, 1, 44>; }
+namespace data_go { enum { valid, store, src, bet }; using T = Packed<1, 4, 9, 1>; }
 namespace ask { enum { valid, offset, funct3, ones }; using T = Packed<1, 12, 3, 1>; }
 namespace search { enum { valid, is_store, store, rob, offset, bytes }; using T = Packed<1, 1, 4, 6, 12, 8>; }
 namespace found { enum { overlap, covers, page, data }; using T = Packed<1, 1, 44, 64>; }
 namespace cache_page { enum { ok, fetch, page, other, data }; using T = Packed<1, 1, 44, 1, 64>; }
 namespace tell { enum { hit, data, again }; using T = Packed<1, 64, 1>; }
 namespace leave { enum { valid, at, answer, known, page }; using T = Packed<1, 3, 2, 1, 44>; }
-namespace wake { enum { bet, bet_fp, bet_tag, sure, sure_fp, sure_tag }; using T = Packed<1, 1, 6, 1, 1, 6>; }
+namespace wake { enum { bet, bet_won, bet_fp, bet_tag, m2_fp, m2_tag, sure, sure_fp, sure_tag };
+                 using T = Packed<1, 1, 1, 6, 1, 6, 1, 1, 6>; }
 namespace writes_ { enum { valid, fp, tag, data }; using T = Packed<1, 1, 6, 64>; }
 namespace report { enum { valid, at, done, shut, fail }; using T = Packed<1, 5, 1, 1, 1>; }
 namespace page_ask { enum { valid, is_store, store, vpage }; using T = Packed<1, 1, 4, 52>; }
@@ -98,6 +103,8 @@ struct Inst {
   long entered = 0;                  // cycle of its Q
   long act = 0;                      // from then on an ALU starts, a branch ends, a unit has its result
   int place = 0;                     // in the ALU queues
+  long alu_at = kNotYet;             // S in an ALU,
+  bool bets = false, wins = false;   // on a bet
   // In the reorder buffer
   bool open = false, done = false, failed = false;
   long closed_at = kNotYet;          // since then it says that this one cannot fail any more
@@ -105,8 +112,10 @@ struct Inst {
   uint64_t base = 0, address = 0, paddr = 0, data = 0;
   int offset = 0, funct3 = 0;
   bool redo = false;                 // only the head can do it: misaligned, not allowed, ...
-  long first = kNotYet;              // S of the first try; S of a booked result
+  long first = kNotYet;              // S of the first try, if that did not lose a bet; S of a booked result
+  long tried = kNotYet;              // the memory queue knows of it in the next cycle
   long data_sent = kNotYet;          // S of the data of a store
+  long lost = kNever, data_lost = kNever;  // S of the last tries that lost their bet
   bool away = false, left = false, page_found = false, asked = false;
   long left_at = kNotYet;
   bool rests = false, tried_certain = false;
@@ -117,8 +126,9 @@ struct Inst {
 struct Reg {
   int bank = 0;
   long owner = -1;                   // the instruction that writes it
-  long started = kNever;             // ALU: cycle of its S
-  long bet = kNever, sure = kNever;  // load pipe: cycles of the announcements
+  long there = kNever;               // who starts then or later finds it
+  long bet_from = kNever, bet_to = kNever;  // who starts then has bet,
+  bool wins = false;                 // and wins; for the load pipe see m2_ok_o
 };
 struct PageEntry { uint64_t page; bool load_ok, store_ok; };
 struct SmallEntry { bool valid; uint64_t vpage; PageEntry e; bool for_store; };
@@ -159,7 +169,7 @@ struct Mix {
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
       evicted, flushes, clears, thrown, booked, both, paused, two, full,
-      written, after_write, at_once;
+      written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet;
 };
 static Counts seen;
 
@@ -216,8 +226,10 @@ struct World {
   bool write_due = false;
   uint64_t write_data = 0;
   long data_in_g = -1, data_in_x = -1;    // stores whose data is there
+  bool came = false, data_came = false;   // what the registers say about those in G
   bool blocked = false, paused = false;   // in the last cycle: no slot, no read ports
   int last_event = 0;
+  bool data_bet = false, data_won = false;  // those in G have bet; those one cycle before have, and won
   bool left_due = false;
   uint64_t left_rob = 0;
 
@@ -275,9 +287,16 @@ struct World {
   }
   // The register can be read by one that starts in cycle s.
   bool Usable(int reg, long s) {
-    if (reg < 0) return true;
+    if (Sure(reg, s)) return true;
     const Reg& r = regs[size_t(reg)];
-    return r.started < s && (r.sure < s || r.bet == s - 1);
+    return r.bet_from <= s && s <= r.bet_to;
+  }
+  bool Sure(int reg, long s) { return reg < 0 || regs[size_t(reg)].there <= s; }
+  // It has started in the last cycle, and in this one it reads the register.
+  bool Came(int reg) {
+    if (Sure(reg, now - 1)) return true;
+    const Reg& r = regs[size_t(reg)];
+    return r.bank == kLanes ? bool(dut->m2_ok_o) : r.wins;
   }
   static void Close(Inst* i, long cycle) {
     i->open = false;
@@ -355,7 +374,7 @@ struct World {
       r = Reg{};
       r.owner = i.id;
       r.bank = i.unit == kAlu ? i.place / kAluq : kLanes;
-      (i.unit == kAlu ? r.started : r.sure) = kNotYet;
+      r.there = kNotYet;
     }
     return i;
   }
@@ -407,11 +426,29 @@ struct World {
     }
     Set<pauses::T>(dut->pause_i, pauses::alu, Rnd(2));
     Set<pauses::T>(dut->pause_i, pauses::mem, pausing);
-    uint32_t started = 0;
-    for (Inst& i : window)
-      if (i.unit == kAlu && !i.done && i.act <= now) started |= 1u << i.place;
+    uint32_t started = 0, won = 0, gone = 0;
+    for (Inst& i : window) {
+      if (i.unit != kAlu || i.done) continue;
+      if (i.alu_at == kNotYet && i.act <= now) {
+        i.alu_at = now;
+        i.bets = Percent(40);
+        i.wins = !i.bets || Percent(50);
+      }
+      const long age = now - i.alu_at;
+      const uint32_t place = 1u << i.place;
+      if (age == 0 || (age == 1 && i.bets)) started |= place;
+      if (age == 2 && i.wins) won |= place;
+      if (age == (i.bets ? 2 : 0) && i.wins) gone |= place;
+      if (age == 2 && !i.wins) {
+        i.alu_at = kNotYet;
+        i.act = now + 1 + long(Rnd(3));
+      }
+    }
+    dut->won_i = SData(won);
     Set<places::T>(dut->places_i, places::started, started);
-    Set<places::T>(dut->places_i, places::gone, started);
+    Set<places::T>(dut->places_i, places::gone, gone);
+    const bool no_bets = Percent(5);
+    dut->no_bets_i = no_bets;
 
     Randomize(dut->progress_i, progress::T::kBits);
     Set<progress::T>(dut->progress_i, progress::any_open, 0);
@@ -502,7 +539,17 @@ struct World {
     Set<tell::T>(dut->cache_tell_i, tell::data, result);
     dut->eval();
 
-    // What the new ones wait for, as the ALU queues say it: without what ends now.
+    // G: what the registers say. If nobody is there, that means nothing.
+    came = data_came = Rnd(2);
+    if (Read<go::T>(dut->go_o, go::valid))
+      if (const Inst* i = AtRob(Read<go::T>(dut->go_o, go::rob))) came = Came(i->src[0]);
+    if (Read<data_go::T>(dut->data_go_o, data_go::valid))
+      if (const Inst* i = NextData()) data_came = Came(i->src[1]);
+    dut->came_i = came;
+    dut->data_came_i = data_came;
+    dut->eval();
+
+    // What the new ones wait for, as the ALU queues say it: without what is there for good.
     const bool sure = Read<wake::T>(dut->wake_o, wake::sure), bet = Read<wake::T>(dut->wake_o, wake::bet);
     const int sure_reg = int(Read<wake::T>(dut->wake_o, wake::sure_fp) << 6 | Read<wake::T>(dut->wake_o, wake::sure_tag));
     const int bet_reg = int(Read<wake::T>(dut->wake_o, wake::bet_fp) << 6 | Read<wake::T>(dut->wake_o, wake::bet_tag));
@@ -515,8 +562,8 @@ struct World {
         if (r >= 0) {
           const Reg& reg = regs[size_t(r)];
           const Inst* maker = reg.owner == group[0].id ? &group[0] : Find(reg.owner);
-          if (reg.started == kNotYet) place = 1u << maker->place & ~started;
-          load = reg.sure == kNotYet && !(sure && sure_reg == r);
+          if (maker && maker->unit == kAlu && !maker->done) place = 1u << maker->place & ~gone;
+          load = reg.bank == kLanes && reg.there == kNotYet && !(sure && sure_reg == r);
         }
         Set<waits::T>(dut->wait_i, waits::place, place, int(l) * 2 + s);
         Set<waits::T>(dut->wait_i, waits::load, load, int(l) * 2 + s);
@@ -529,20 +576,22 @@ struct World {
     if (flushed) CheckEmpty();
     int event = page_comes | (hint && !hinted) << 1;
     hinted = hint;
-    bool gone = false;
+    bool leaves = false;
     Slot into_x = g;
     Look next_look;
     if (!flushing) {
       const Inst* go = CheckStart();
-      if (go) into_x = {true, false, 0, go->id};
+      if (go && came) into_x = {true, false, 0, go->id};
       CheckData();
-      CheckX(bet, bet_reg);
+      CheckX(bet, bet_reg, no_bets);
       CheckM1();
       if (load_in_m2) CheckFound();
-      CheckM2(page_ok, fetch, other, page, hit, sure, sure_reg, result);
-      CheckAfter();
-      gone = dut->gone_o;
-      if (Read<data_go::T>(dut->data_go_o, data_go::valid)) event |= 4;
+      CheckM2(page_ok, fetch, other, page, hit, result);
+      CheckAfter(sure, sure_reg);
+      leaves = dut->gone_o;
+      // Data that have not come help nobody.
+      if (data_won || (data_in_g >= 0 && !data_bet)) event |= 4;
+      data_won = data_in_g >= 0 && data_bet;
       if (in_m2 && in_m2->unit == kStore && look.known) event |= 4;
       CheckRest(event);
 
@@ -553,14 +602,20 @@ struct World {
         i->failed |= report_due.fail;
         if (report_due.shut) Close(i, now);
       }
-      if (sure) regs[size_t(sure_reg)].sure = now;
-      if (bet) regs[size_t(bet_reg)].bet = now;
-      EndOfM2(sure, result);
+      if (sure) regs[size_t(sure_reg)].there = now;
+      if (bet) regs[size_t(bet_reg)].bet_from = regs[size_t(bet_reg)].bet_to = now + 1;
+      EndOfM2(result);
       EndOfStores();
       if (const Inst* i = m1.booked ? nullptr : In(m1)) next_look = LookUp(*i);
       for (Inst& i : window) {
-        if (i.unit == kAlu && !i.done && (started >> i.place & 1)) {
-          regs[size_t(i.dst)].started = now;
+        if (i.unit == kAlu && i.alu_at == now) {
+          Reg& r = regs[size_t(i.dst)];
+          r.there = !i.bets ? now + 1 : i.wins ? now + 2 : kNotYet;
+          r.bet_from = now + 1;
+          r.bet_to = now + 2;
+          r.wins = i.wins;
+        }
+        if (i.unit == kAlu && !i.done && (gone >> i.place & 1)) {
           alu_places &= ~(1u << i.place);
           i.done = true;
         }
@@ -599,7 +654,7 @@ struct World {
       if (i.unit == kStore) stores.push_back({i.store});
       window.push_back(i);
     }
-    in_queue -= gone;
+    in_queue -= leaves;
     after = m2;
     m2 = m1;
     look = next_look;
@@ -642,6 +697,14 @@ struct World {
   }
 
   // ---- G: what S picked in the last cycle ----
+  Inst* AtRob(uint64_t rob) {
+    for (Inst& i : window) if (i.rob % (2 * kWindow) == rob) return &i;
+    return nullptr;
+  }
+  Inst* NextData() {                   // the next store whose data has to start
+    for (Inst& i : window) if (i.unit == kStore && i.data_sent == kNotYet) return &i;
+    return nullptr;
+  }
   const Inst* CheckStart() {
     using T = go::T;
     const long s = now - 1;
@@ -649,22 +712,23 @@ struct World {
     const Inst* could = nullptr;       // the oldest one that could start for the first time
     bool stores_tried = true;
     for (const Inst& i : window) {
-      if (Memory(i) && !could && i.first == kNotYet && i.entered < s && Usable(i.src[0], s) &&
+      if (Memory(i) && !could && i.first == kNotYet && i.entered < s && i.lost + 1 < s && Usable(i.src[0], s) &&
           (i.unit == kStore || stores_tried)) could = &i;
-      if (i.unit == kStore && i.first >= s) stores_tried = false;
+      if (i.unit == kStore && i.tried >= s) stores_tried = false;
     }
     if (blocked) Check("start: the slot is taken", 0, valid, 0);
     else if (could) Check("start: nobody, but one could", 0, valid, 1);
     if (!valid) return nullptr;
-    Inst* i = nullptr;
-    for (Inst& o : window) if (o.rob % (2 * kWindow) == Read<T>(dut->go_o, go::rob)) i = &o;
-    const bool waits = i && Memory(*i) && i->entered < s && !i->left && !i->away;
+    Inst* i = AtRob(Read<T>(dut->go_o, go::rob));
+    const bool waits = i && Memory(*i) && i->entered < s && i->lost + 1 < s && !i->left && !i->away;
     Check("start: one that waits", 0, waits, 1);
     if (!waits) return nullptr;
+    // Loads that come back for nothing can keep the store from the cache that they wait for.
+    if (i->rests) Check("again: not without a reason", 0, i->helped < s, 1);
     if (could) Check("start: the oldest one", 0, i->rob <= could->rob, 1);
     Check("start: its operand is there", 0, Usable(i->src[0], s), 1);
     for (const Inst& o : window)
-      if (o.id < i->id && o.unit == kStore && i->unit == kLoad) Check("start: older stores first", 0, o.first < s, 1);
+      if (o.id < i->id && o.unit == kStore && i->unit == kLoad) Check("start: older stores first", 0, o.tried < s, 1);
     Check("go: store", 0, Read<T>(dut->go_o, go::store), i->store % (2 * kStores));
     Check("go: is_store", 0, Read<T>(dut->go_o, go::is_store), i->unit == kStore);
     if (i->src[0] >= 0) Check("go: base", 0, Read<T>(dut->go_o, go::base), Bits(i->src[0]));
@@ -674,8 +738,20 @@ struct World {
     Check("go: dst", 0, Read<T>(dut->go_o, go::dst) & 0x13f, Bits(i->dst, 0));
     Check("go: known", 0, Read<T>(dut->go_o, go::known), i->page_found);
     if (i->page_found) Check("go: page", 0, Read<T>(dut->go_o, go::page), i->paddr >> 12);
+    const bool bets = !Sure(i->src[0], s);
+    Check("go: bet", 0, Read<T>(dut->go_o, go::bet), bets);
+    if (!came) {
+      seen.bets_lost++;
+      seen.alu_lost += regs[size_t(i->src[0])].bank != kLanes;
+      i->lost = s;
+      return i;
+    }
+    seen.bets_won += bets;
     seen.again += i->first != kNotYet;
-    if (i->first == kNotYet) i->first = s;
+    if (i->first == kNotYet) {
+      i->first = s;
+      i->tried = s + bets;
+    }
     i->away = true;
     i->rests = false;
     i->happened = last_event;
@@ -686,9 +762,9 @@ struct World {
   void CheckData() {
     using T = data_go::T;
     const long s = now - 1;
-    Inst* next = nullptr;
-    for (Inst& i : window) if (!next && i.unit == kStore && i.data_sent == kNotYet) next = &i;
-    const bool can = next && next->entered < s && Usable(next->src[1], s) && !paused;
+    // A lost bet stops the start behind it, too.
+    Inst* next = NextData();
+    const bool can = next && next->entered < s && next->data_lost + 1 < s && Usable(next->src[1], s) && !paused;
     const bool sent = Read<T>(dut->data_go_o, data_go::valid);
     Check("data of the next store", 0, sent, can);
     data_in_x = data_in_g;
@@ -697,11 +773,19 @@ struct World {
     Check("data: store", 0, Read<T>(dut->data_go_o, data_go::store), next->store % (2 * kStores));
     if (next->src[1] >= 0) Check("data: register", 0, Read<T>(dut->data_go_o, data_go::src), Bits(next->src[1]));
     else Check("data: x0", 0, Read<T>(dut->data_go_o, data_go::src) & 0x13f, 0);
+    const bool bets = data_bet = !Sure(next->src[1], s);
+    Check("data: bet", 0, Read<T>(dut->data_go_o, data_go::bet), bets);
+    if (!data_came) {
+      seen.data_lost++;
+      next->data_lost = s;
+      return;
+    }
+    seen.data_won += bets;
     next->data_sent = s;
     data_in_g = next->id;
   }
 
-  void CheckX(bool bet, int bet_reg) {
+  void CheckX(bool bet, int bet_reg, bool no_bets) {
     using T = ask::T;
     const Inst* i = In(x);
     const bool asks = i && (x.booked || i->unit == kLoad);
@@ -711,8 +795,10 @@ struct World {
       Check("cache: funct3", 0, Read<T>(dut->ask_o, ask::funct3), x.booked ? 3 : uint64_t(i->funct3));
       Check("cache: ones", 0, Read<T>(dut->ask_o, ask::ones), !x.booked && i->dst >= 64 && i->funct3 == 2);
     }
-    const bool bets = i && x.booked && i->dst >= 0;
+    const bool bets = i && i->dst >= 0 && (x.booked || !no_bets);
+    seen.quiet += i && i->dst >= 0 && !bets;
     Check("bet", 0, bet, bets);
+    if (bets) Check("bet: cannot be lost", 0, Read<wake::T>(dut->wake_o, wake::bet_won), x.booked);
     if (bets) Check("bet: register", 0, uint64_t(bet_reg), uint64_t(i->dst));
   }
 
@@ -755,17 +841,19 @@ struct World {
     return l;
   }
 
-  void CheckM2(bool page_ok, bool fetch, bool other, uint64_t page, bool hit, bool sure, int sure_reg, uint64_t result) {
+  void CheckM2(bool page_ok, bool fetch, bool other, uint64_t page, bool hit, uint64_t result) {
     using T = leave::T;
     const Inst* i = In(m2);
     const bool asked = i && !m2.booked, load = asked && i->unit == kLoad;
     const bool data = load && look.known && (look.overlap ? look.covers && look.page == i->paddr >> 12 : hit);
     const bool got = asked && (load ? data : look.known);
-    const bool announces = i && i->dst >= 0 && (m2.booked || data);
     Check("answer", 0, Read<T>(dut->leave_o, leave::valid), asked);
     Check("a place is free", 0, dut->gone_o, asked && (got || look.redo));
-    Check("sure", 0, sure, announces);
-    if (announces) Check("sure: register", 0, uint64_t(sure_reg), uint64_t(i->dst));
+    if (i) Check("a bet is won", 0, dut->m2_ok_o, m2.booked || data);
+    if (i && i->dst >= 0)
+      Check("in M2: register", 0, Read<wake::T>(dut->wake_o, wake::m2_fp) << 6 | Read<wake::T>(dut->wake_o, wake::m2_tag),
+            uint64_t(i->dst));
+    seen.load_lost += load && !data;
     Check("cache: page allowed", 0, page_ok, load && look.known);
     Check("cache: fetch", 0, fetch, load && look.known && !look.overlap && (EARLY || look.certain));
     if (fetch && !EARLY && i) Check("cache: fetch for a certain one", 0, Certain(*i), 1);
@@ -789,8 +877,8 @@ struct World {
     seen.by_head += look.redo;
     if (!look.redo && !got) (!look.known ? seen.pages_later : look.overlap ? seen.stores_later : seen.lines_later)++;
   }
-  void EndOfM2(bool sure, uint64_t result) {
-    write_due = sure;
+  void EndOfM2(uint64_t result) {
+    write_due = m2.valid && Find(m2.id)->dst >= 0 && dut->m2_ok_o;
     write_data = result;
     report_due = {};
     if (!m2.valid) return;
@@ -823,10 +911,12 @@ struct World {
     }
   }
 
-  void CheckAfter() {
+  void CheckAfter(bool sure, int sure_reg) {
     const Inst* i = In(after);
     const bool writes = i && write_due, reports = i && report_due.valid;
     Check("write", 0, Read<writes_::T>(dut->write_o, writes_::valid), writes);
+    Check("sure", 0, sure, writes);
+    if (writes) Check("sure: register", 0, uint64_t(sure_reg), uint64_t(i->dst));
     if (writes) {
       Check("write: register", 0, Read<writes_::T>(dut->write_o, writes_::fp) << 6 | Read<writes_::T>(dut->write_o, writes_::tag),
             uint64_t(i->dst));
@@ -843,7 +933,8 @@ struct World {
 
   // Who was told to come again does so in the cycle after an event that may help,
   // also one since its last start, and after 16 cycles in any case. This is
-  // exact for the oldest one in the queue, for no other goes before it.
+  // exact for the oldest one in the queue, for no other goes before it. Nobody
+  // comes earlier (CheckStart).
   void CheckRest(int event) {
     bool oldest = true;
     for (Inst& i : window) {
@@ -851,7 +942,7 @@ struct World {
       if (i.away) i.happened |= event;
       if (i.rests) {
         if (oldest && i.helped < now - 1 && !blocked) Check("again: it could have started", 0, 0, 1);
-        const bool timer = now >= i.rests_since + 16;
+        const bool timer = now % 16 == 0;     // the same for all, counted from the reset
         if (i.helped == kNotYet && now > i.rests_since &&
             (((event | i.happened) & i.helps) || (ToldCertain(i) && !i.tried_certain) || timer)) {
           i.helped = now;
@@ -1042,7 +1133,7 @@ struct World {
     }
     window.clear();
     results.clear();
-    for (Reg& r : regs) r.started = r.sure = kNever;
+    for (Reg& r : regs) r.there = r.bet_from = r.bet_to = kNever;
     alu_places = 0;
     in_queue = 0;
     g = x = m1 = m2 = after = Slot{};
@@ -1087,6 +1178,13 @@ int main(int argc, char** argv) {
                 seen.flushes - before.flushes);
   }
   Happened("loads with data", seen.loads);
+  Happened("loads in M2 without: bets that are lost", seen.load_lost);
+  Happened("loads and results that did not bet", seen.quiet);
+  Happened("addresses that bet and won", seen.bets_won);
+  Happened("addresses that bet and lost", seen.bets_lost);
+  Happened("of them on an ALU", seen.alu_lost);
+  Happened("store data that bet and won", seen.data_won);
+  Happened("store data that bet and lost", seen.data_lost);
   Happened("of them from a store", seen.forwarded);
   Happened("answers 'later' for a page", seen.pages_later);
   Happened("for a line", seen.lines_later);

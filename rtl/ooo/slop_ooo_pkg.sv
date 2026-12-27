@@ -141,6 +141,7 @@ package slop_ooo_pkg;
   // instructions at random. For the first steps of the core, and to find the
   // class that makes a program fail (#193).
   typedef struct packed {
+    logic bet;                    // in the cycle of its X no load wakes its users early (wake_t.bet)
     logic load;                   // to the head: loads of x registers,
     logic store;                  // stores of x registers,
     logic fp;                     // loads and stores of f registers
@@ -180,21 +181,38 @@ package slop_ooo_pkg;
 
   // ALU queues to all queues. Not from registers.
   typedef struct packed {
-    logic [NUM_LANES-1:0][ALUQ-1:0] started;  // in this cycle: who needs the result may start in the next one
-    logic [NUM_LANES-1:0][ALUQ-1:0] gone;     // for good, its place is free. The same as started until the early wakeup
+    logic [NUM_LANES-1:0][ALUQ-1:0] started;  // who needs the result may start in the next cycle, but unless this
+                                              // one is gone by then, that is a bet, too
+    logic [NUM_LANES-1:0][ALUQ-1:0] gone;     // for good, its place is free: it has started and did not bet, or it
+                                              // has won. Who starts later finds the result
   } places_t;
+  // The same places, from registers: it started on a bet two cycles ago and has won
+  // it. Who starts in this cycle or later finds the result.
+  typedef logic [NUM_LANES-1:0][ALUQ-1:0] won_t;
 
   // The load pipe announces what comes out of M2: loads, slow units, head.
   typedef struct packed {
-    logic bet;                    // two cycles before M2 and only then: who starts in the next cycle meets
-                                  // the data in the bypass. Before the early wakeup only for what cannot miss
+    logic bet;                    // in X, two cycles before M2: who starts in the next cycle, and only then, meets the
+                                  // data in the bypass
+    logic bet_won;                // for certain, for it was booked (book_t). 0: a load, which may not find its data.
+                                  // Who starts on that has not started if came_t says so
     logic bet_fp;                 // it is an f register
     tag_t bet_tag;                // which one
-    logic sure;                   // the data is there: who starts in the next cycle or later finds it.
-                                  // Straight from the hit in M2, with the early wakeup one cycle later
-    logic sure_fp;                // the same two
+    logic m2_fp;                  // the one in M2, if there is one, so that the numbers are compared before sure
+    tag_t m2_tag;
+    logic sure;                   // the cycle after M2: the data came. Who starts in this cycle or later finds it
+    logic sure_fp;                // m2_fp and m2_tag of the last cycle
     tag_t sure_tag;
   } wake_t;
+
+  // Registers to queues, in G: what has started has all its operands. 0: a bet was
+  // lost, so it has not started, and nothing of it may be seen. It is still in its
+  // queue, and waits for what it does not have. Not from registers.
+  typedef struct packed {
+    logic [NUM_LANES-1:0] alu;    // alu_go_t
+    logic                 mem;    // mem_go_t
+    logic                 data;   // data_go_t
+  } came_t;
 
   // ------------------------------------------------------------
   // Queues to registers and units, in G. Read from LUT RAM by the place that S picked
@@ -206,6 +224,7 @@ package slop_ooo_pkg;
     logic            is_jalr;     // which of them: src[0] + offset must be target. Else op is the condition
     logic [OP_W-1:0] op;
     reg_t [1:0]      src;         // operands; [1] unless use_konst
+    logic [1:0]      bet;         // which of them it has only if a bet is won: it must be made in this cycle
     tag_t            dst;         // 0: none. Its bank is the lane
     logic            use_konst;   // from here on as in dec_t
     logic [63:0]     konst;
@@ -230,6 +249,7 @@ package slop_ooo_pkg;
     logic              is_store;  // a store: this is only its address
     store_t            store;     // as in uop_t
     reg_t              base;      // register with the address
+    logic              bet;       // as in alu_go_t
     logic [11:0]       offset;    // to be added
     logic [2:0]        funct3;    // size and sign
     reg_t              dst;       // of a load
@@ -241,6 +261,7 @@ package slop_ooo_pkg;
     logic   valid;
     store_t store;                // where the store queue puts them, one cycle later
     reg_t   src;                  // f: read through the second port of the f registers
+    logic   bet;                  // as in alu_go_t
   } data_go_t;
 
   typedef struct packed {         // head: up to three operands

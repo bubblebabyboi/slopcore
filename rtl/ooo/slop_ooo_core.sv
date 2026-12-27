@@ -86,10 +86,13 @@ module slop_ooo_core
   wait_t     [NUM_LANES-1:0][2:0] waits;
   // Queues, registers, units
   places_t                       places;
+  won_t                          won;
   alu_go_t   [NUM_LANES-1:0]     alu_go;
   slow_go_t                      slow_go;
   mem_go_t                       mem_go;
-  data_go_t                      data_go;
+  data_go_t                      data_go, data_came;  // data_came: only if it has started
+  came_t                         came;
+  logic                          m2_ok;
   head_go_t                      head_go;
   pause_t                        slow_pause, head_pause;
   logic      [1:0][63:0]         slow_opnd;
@@ -360,33 +363,39 @@ module slop_ooo_core
   // Queues, registers and ALUs, slow units
   // ------------------------------------------------------------
   slop_ooo_iq u_iq (
-      .clk_i, .rst_ni, .uop_i(uop), .flush_i(flush), .pause_i(slow_pause), .came_i('1),
-      .wake_i(wake), .wait_o(waits), .places_o(places), .go_o(alu_go));
+      .clk_i, .rst_ni, .uop_i(uop), .flush_i(flush), .pause_i(slow_pause), .came_i(came.alu),
+      .wake_i(wake), .wait_o(waits), .places_o(places), .won_o(won), .go_o(alu_go));
   slop_ooo_exec u_exec (
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .alu_go_i(alu_go), .slow_go_i(slow_go),
       .mem_go_i(mem_go), .data_go_i(data_go), .head_go_i(head_go), .wake_i(wake),
-      .cache_tell_i(cache_tell), .load_write_i(load_write), .slow_opnd_o(slow_opnd), .opnd_o(opnd),
-      .write_o(alu_write), .report_o(alu_report), .resolve_o(resolve));
+      .cache_tell_i(cache_tell), .m2_ok_i(m2_ok), .load_write_i(load_write), .came_o(came),
+      .slow_opnd_o(slow_opnd), .opnd_o(opnd), .write_o(alu_write), .report_o(alu_report),
+      .resolve_o(resolve));
   slop_ooo_slow #(.FPGA_TIMING(FPGA_TIMING)) u_slow (
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .wait_i({waits[1][1:0], waits[0][1:0]}),
-      .places_i(places), .wake_i(wake), .pause_o(slow_pause), .go_o(slow_go), .opnd_i(slow_opnd),
-      .book_o(slow_book), .result_o(slow_result),
+      .places_i(places), .won_i(won), .wake_i(wake), .pause_o(slow_pause), .go_o(slow_go),
+      .opnd_i(slow_opnd), .book_o(slow_book), .result_o(slow_result),
       .vec_busy_i(vec_busy), .vec_req_i(vec_mul_req), .vec_sgn_i(vec_mul_sgn), .vec_a_i(vec_mul_a),
       .vec_b_i(vec_mul_b), .vec_prod_o(vec_mul_prod));
 
   // ------------------------------------------------------------
   // Loads and stores in the window
   // ------------------------------------------------------------
+  always_comb begin
+    data_came = data_go;
+    data_came.valid = data_go.valid && came.data;
+  end
   slop_ooo_mem u_mem (
       .clk_i, .rst_ni, .flush_i(mem_flush), .progress_i(progress), .uop_i(uop),
-      .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .pause_i(head_pause),
-      .book_i({head_book, slow_book}), .go_o(mem_go), .data_go_o(data_go), .base_i(opnd[0]),
+      .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
+      .book_i({head_book, slow_book}), .no_bets_i(slower.bet), .go_o(mem_go),
+      .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]),
       .ask_o(cache_ask), .search_o(search), .found_i(found), .book_data_i({head_result, slow_result}),
       .cache_page_o(cache_page), .cache_tell_i(cache_tell), .leave_o(leave), .gone_o(mem_gone),
-      .wake_o(wake), .write_o(load_write), .report_o(load_report), .page_ask_o(page_ask),
+      .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(load_report), .page_ask_o(page_ask),
       .page_i(page), .left_o(load_left));
   slop_ooo_sq u_sq (
-      .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit),
+      .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit),
       .flush_i(flush), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
       .report_o(store_report), .put_o(store_put), .next_valid_o(store_next_valid),
       .next_o(store_next), .left_o(store_left));
@@ -400,8 +409,8 @@ module slop_ooo_core
   logic [63:0] head_data;
   slop_ooo_head u_head (
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .ctrl_i(ctrl_q), .wait_i(waits),
-      .places_i(places), .wake_i(wake), .progress_i(progress), .left_i(mem_left), .pause_o(head_pause),
-      .go_o(head_go), .opnd_i(opnd[1:0]), .book_o(head_book), .book_taken_i(slow_book.valid),
+      .places_i(places), .won_i(won), .wake_i(wake), .progress_i(progress), .left_i(mem_left),
+      .pause_o(head_pause), .go_o(head_go), .opnd_i(opnd[1:0]), .book_o(head_book), .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .report_o(head_report),
       .next_o(head_next),
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata),
@@ -697,8 +706,8 @@ module slop_ooo_core
         tr[search.rob[ROB_W-1:0]].size = u_mem.m1_q.funct3[1:0];
       end
       if (tr_data_q) tr[tr_store_at[tr_data_at_q]].data = opnd[1];
-      tr_data_q    <= data_go.valid && !flush.valid;
-      tr_data_at_q <= data_go.store[STORE_W-1:0];
+      tr_data_q    <= data_came.valid && !flush.valid;
+      tr_data_at_q <= data_came.store[STORE_W-1:0];
 
       // From rename into the window
       for (int l = 0; l < int'(NUM_LANES); l++)

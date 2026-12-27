@@ -73,7 +73,9 @@ struct Inst {
 struct Reg {
   uint64_t value = 0;
   int bank = 0, spot = 0;            // ALU: the place of the instruction that writes it
-  long alu = kNever, bet = kNotYet, sure = kNotYet;  // cycles in which it was announced
+  // Cycles in which it was announced. alu: who starts later finds it. sure: M2
+  long alu = kNever, bet = kNotYet, sure = kNotYet;
+  bool won = false;                  // ALU: it had bet, and leaves one cycle after `alu`
   int kind = kKinds;                 // of the slow instruction that writes it,
   long start = kNever;               // and when that one started
 };
@@ -89,7 +91,7 @@ struct Vec {
   uint64_t a = 0, b = 0;
 };
 
-static long started[kKinds], ops[128], early_users, late_users, alu_users, passed, no_room, both, no_slot,
+static long started[kKinds], ops[128], early_users, late_users, alu_users, won_users, lost_bets, empty_m2, passed, no_room, both, no_slot,
     div_waits, flushes, flushed_div, flushed_clmul, flushed_queue, twice_flushed, vector_waits, products,
     busy_unit;
 static long shortest[kKinds] = {kNotYet, kNotYet, kNotYet, kNotYet};
@@ -111,6 +113,8 @@ struct World {
   const Inst* starts = nullptr;
   bool paused = false, booked = false;
   Inst last_book;
+  bool m2 = false, m2_fp = false;    // in the last cycle: a result came out of M2, of this register
+  int m2_tag = 0;
 
   World(Vslop_ooo_slow_top* d, const Mix& m) : dut(d), mix(m) {
     for (int op = 0; op < 16; op++)
@@ -186,7 +190,9 @@ struct World {
       if (i.unit == 0) {
         do r.spot = int(Rnd(6)) + 6 * r.bank; while (*spots >> r.spot & 1);
         *spots |= 1u << r.spot;
-        i.gone = r.alu = now + 2 + long(Rnd(uint64_t(mix.delay)));
+        i.gone = now + 2 + long(Rnd(uint64_t(mix.delay)));
+        r.won = Rnd(2);
+        r.alu = i.gone - r.won;
       }
     }
     return i;
@@ -216,6 +222,7 @@ struct World {
             early_users += r.bet == now - 1;
             late_users += r.sure == now - 1;
             alu_users += r.alu == now - 1;
+            won_users += r.alu == now - 1 && r.won;
             if (r.kind < kKinds) shortest[r.kind] = std::min(shortest[r.kind], now - r.start);
           }
           if (i.dst) regs[i.dst].start = now;
@@ -236,7 +243,7 @@ struct World {
   void Book(Inst* i) {
     i->book = now;
     if (!i->dst) return;
-    if (i->bet) regs[i->dst].bet = now + 2;
+    if (i->bet && i->unit == 2) regs[i->dst].bet = now + 2;  // that of a load may be lost
     regs[i->dst].sure = now + 4;
   }
   void BookOne() {
@@ -344,26 +351,48 @@ struct World {
     twice_flushed += flush && flushed;
     dut->flush_i = flush;
 
-    uint32_t gone = 0, spots = 0;
-    dut->bet_i = dut->sure_i = Percent(20);  // f registers: nobody here waits for them
-    dut->bet_fp_i = dut->sure_fp_i = 1;
+    uint32_t gone = 0, won = 0, spots = 0;
+    dut->bet_i = Percent(20);        // f registers: nobody here waits for them
+    dut->bet_won_i = Rnd(2);
+    dut->bet_fp_i = 1;
     dut->bet_tag_i = CData(Rnd(64));
-    dut->sure_tag_i = CData(Rnd(64));
+    dut->sure_i = m2;
+    dut->sure_fp_i = m2_fp;
+    dut->sure_tag_i = CData(m2_tag);
+    m2 = m2_fp = Percent(20);
+    m2_tag = int(Rnd(64));
     for (const Inst& i : window) {
       if (i.unit == 0 && i.gone == next) gone |= 1u << regs[i.dst].spot;
+      if (i.unit == 0 && i.gone == next && regs[i.dst].won) won |= 1u << regs[i.dst].spot;
+      // A load passes M2 without its data, some of them after a bet.
+      if (i.unit == 3 && i.dst && i.book == kNotYet && !m2 && Percent(20)) {
+        m2_tag = i.dst;
+        empty_m2++;
+        if (!dut->bet_i && Rnd(2)) {
+          dut->bet_i = 1;
+          dut->bet_won_i = dut->bet_fp_i = 0;
+          dut->bet_tag_i = CData(i.dst);
+          lost_bets++;
+        }
+      }
       if (i.unit == 0 && i.gone >= next) spots |= 1u << regs[i.dst].spot;
       if (i.dst && i.unit != 0 && i.bet && i.book == next - 2) {
         dut->bet_i = 1;
+        dut->bet_won_i = i.unit == 2;
         dut->bet_fp_i = 0;
         dut->bet_tag_i = CData(i.dst);
       }
       if (i.dst && i.unit != 0 && i.book == next - 4) {
-        dut->sure_i = 1;
-        dut->sure_fp_i = 0;
-        dut->sure_tag_i = CData(i.dst);
+        m2 = true;
+        m2_fp = false;
+        m2_tag = i.dst;
       }
     }
+    dut->m2_fp_i = m2_fp;
+    dut->m2_tag_i = CData(m2_tag);
     dut->gone_i = SData(gone);
+    dut->won_i = SData(won);
+    m2 = m2 && !flush;               // what is in M2 then is never announced
 
     // X: what the instruction in G has asked for.
     for (int s = 0; s < 2; s++)
@@ -421,9 +450,9 @@ struct World {
       Put(dut->in_dst_i, 6 * l, 6, i.dst ? uint64_t(i.dst) : Rnd(64));
       for (int s = 0; s < 2; s++) {
         const int at = 2 * l + s, r = i.src[s];
-        // What comes in the same cycle does not have to be waited for.
-        const bool alu = r && regs[r].alu != kNotYet && regs[r].alu > now + 1;
-        const bool load = r && regs[r].alu == kNotYet && regs[r].sure > now + 1;
+        // What is there for good from the next cycle on does not have to be waited for.
+        const bool alu = r && regs[r].alu != kNotYet && regs[r].alu + regs[r].won > now + 1;
+        const bool load = r && regs[r].alu == kNotYet && regs[r].sure + 1 > now + 1;
         Put(dut->in_used_i, at, 1, r != 0);
         Put(dut->in_tag_i, 6 * at, 6, r ? uint64_t(r) : Rnd(64));
         Put(dut->in_bank_i, 2 * at, 2, r ? uint64_t(regs[r].bank) : Rnd(3));
@@ -473,8 +502,11 @@ int main(int argc, char** argv) {
   Check("the same for a carry-less multiply", 0, uint64_t(shortest[kClmul]), 7);
   Check("the same for the fastest divide", 0, uint64_t(shortest[kDiv]), 6);
   Happened("operands from the bypass, one cycle after the bet", early_users);
+  Happened("bets of loads that were lost", lost_bets);
+  Happened("times a load was in M2 without its data", empty_m2);
   Happened("operands in the first cycle after the load pipe had them", late_users);
   Happened("operands in the first cycle after an ALU started", alu_users);
+  Happened("operands in the cycle in which an ALU had won its bet", won_users);
   Happened("times a younger one passed an older one", passed);
   Happened("times because the unit of the older one was busy", busy_unit);
   Happened("times a multiply waited, because a carry-less one takes its slot", no_slot);

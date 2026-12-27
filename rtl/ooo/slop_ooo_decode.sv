@@ -96,7 +96,9 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     input  wire                     fault_page_i,
     input  wire [1:0]               fs_i,
     input  wire [1:0]               vs_i,
-    input  wire slower_t            slower_i,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire slower_t            slower_i,   // without bet
+    /* verilator lint_on UNUSEDSIGNAL */
     output dec_t                    dec_o,      // without valid
     output slop_pkg::ctrl_t         ctrl_o,
     output stop_e                   stop_o,

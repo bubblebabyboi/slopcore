@@ -24,10 +24,14 @@ module slop_ooo_slow_top
     input  wire  [NUM_LANES-1:0][1:0][REG_W-1:0]          in_tag_i,
     input  wire  [NUM_LANES-1:0][1:0][NUM_LANES*ALUQ-1:0] in_place_i,
     input  wire  [NUM_LANES-1:0][1:0]                     in_load_i,
+    input  wire  [NUM_LANES*ALUQ-1:0]                     won_i,
     input  wire  [NUM_LANES*ALUQ-1:0]                     gone_i,
     input  wire                                           bet_i,
+    input  wire                                           bet_won_i,
     input  wire                                           bet_fp_i,
     input  wire  [REG_W-1:0]                              bet_tag_i,
+    input  wire                                           m2_fp_i,
+    input  wire  [REG_W-1:0]                              m2_tag_i,
     input  wire                                           sure_i,
     input  wire                                           sure_fp_i,
     input  wire  [REG_W-1:0]                              sure_tag_i,
@@ -56,6 +60,7 @@ module slop_ooo_slow_top
   wait_t   [NUM_LANES-1:0][1:0] waits, waits_q;
   flush_t                       flush_q;
   places_t                      places_q;
+  won_t                         won_q;
   wake_t                        wake_q;
   logic    [1:0][63:0]          opnd_q;
   logic                         vec_busy_q, vec_req_q;
@@ -88,8 +93,10 @@ module slop_ooo_slow_top
     uop_q      <= uop;
     waits_q    <= waits;
     flush_q    <= '{valid: flush_i, default: '0};
-    places_q   <= '{started: gone_i, gone: gone_i};
-    wake_q     <= '{bet: bet_i, bet_fp: bet_fp_i, bet_tag: bet_tag_i,
+    places_q   <= '{started: '1, gone: gone_i};  // started: may be a bet, so it must not count
+    won_q      <= won_i;
+    wake_q     <= '{bet: bet_i, bet_won: bet_won_i, bet_fp: bet_fp_i, bet_tag: bet_tag_i,
+                    m2_fp: m2_fp_i, m2_tag: m2_tag_i,
                     sure: sure_i, sure_fp: sure_fp_i, sure_tag: sure_tag_i};
     opnd_q     <= opnd_i;
     vec_busy_q <= vec_busy_i;
@@ -101,7 +108,7 @@ module slop_ooo_slow_top
     {book_valid_o, book_rob_o, book_fp_o, book_bank_o, book_tag_o} <= book;
   end
   slop_ooo_slow #(.FPGA_TIMING(FPGA_TIMING != 0)) u_slow (
-      .clk_i, .rst_ni, .flush_i(flush_q), .uop_i(uop_q), .wait_i(waits_q), .places_i(places_q),
+      .clk_i, .rst_ni, .flush_i(flush_q), .uop_i(uop_q), .wait_i(waits_q), .places_i(places_q), .won_i(won_q),
       .wake_i(wake_q), .pause_o(pause), .go_o(go), .opnd_i(opnd_q), .book_o(book), .result_o,
       .vec_busy_i(vec_busy_q), .vec_req_i(vec_req_q), .vec_sgn_i(vec_sgn_q), .vec_a_i(vec_a_q),
       .vec_b_i(vec_b_q), .vec_prod_o);

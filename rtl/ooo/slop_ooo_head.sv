@@ -40,7 +40,8 @@ module slop_ooo_head
     input  wire wait_t           [NUM_LANES-1:0][2:0] wait_i,
     // S
     input  wire places_t                        places_i,
-    input  wire wake_t                          wake_i,        // a bet must be one that is always won
+    input  wire won_t                           won_i,
+    input  wire wake_t                          wake_i,
     input  wire progress_t                      progress_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire mem_left_t                      left_i,
@@ -164,6 +165,7 @@ module slop_ooo_head
   item_t [HEADQ-1:0]       item_q;
   wait_t [HEADQ-1:0][2:0]  need_q;
   logic  [HEADQ-1:0][2:0]  bet_q;            // the load pipe has promised it for this cycle
+  logic  [HEADQ-1:0][2:0]  m2_q;             // its number was in M2 in the last cycle
   at_t                     put_q, take_q;
   logic  [NUM_LANES-1:0]   enters;
   at_t   [NUM_LANES:0]     put;
@@ -189,15 +191,15 @@ module slop_ooo_head
   end
 
   // What an operand still waits for. A bet of the load pipe counts for one cycle:
-  // who starts then meets the data in the bypass.
+  // who starts then meets the data in the bypass. Only a bet that cannot be lost:
+  // FP arithmetic reports in X that it cannot fail any more, and FP kernels would
+  // gain nothing (docs/OOO_DESIGN.md).
   /* verilator lint_off UNUSEDSIGNAL */
-  function automatic wait_t still(input wait_t n, input reg_t src, input places_t places,
-                                  input wake_t wake);
-    still.place = n.place & ~places.gone;
-    still.load = n.load && !(wake.sure && !(|({src.fp, src.tag} ^ {wake.sure_fp, wake.sure_tag})));
-  endfunction
   function automatic logic promised(input reg_t src, input wake_t wake);
-    promised = wake.bet && !(|({src.fp, src.tag} ^ {wake.bet_fp, wake.bet_tag}));
+    promised = wake.bet && wake.bet_won && !(|({src.fp, src.tag} ^ {wake.bet_fp, wake.bet_tag}));
+  endfunction
+  function automatic logic in_m2(input reg_t src, input wake_t wake);
+    in_m2 = !(|({src.fp, src.tag} ^ {wake.m2_fp, wake.m2_tag}));
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -217,7 +219,8 @@ module slop_ooo_head
   always_comb begin
     operands = 1'b1;
     for (int s = 0; s < 3; s++)
-      operands &= (need_q[take_q][s].place == '0) && (!need_q[take_q][s].load || bet_q[take_q][s]);
+      operands &= !(|(need_q[take_q][s].place & ~won_i)) &&
+                  (!need_q[take_q][s].load || bet_q[take_q][s] || (m2_q[take_q][s] && wake_i.sure));
   end
   assign start = ((state_q == IDLE) || fpu_last || vec_last) && valid_q[take_q] && operands && !flush_i.valid &&
                  (first.stop ? alone && drained
@@ -244,14 +247,19 @@ module slop_ooo_head
   always_ff @(posedge clk_i) begin
     for (int i = 0; i < int'(HEADQ); i++) begin
       for (int s = 0; s < 3; s++) begin
-        need_q[i][s] <= still(need_q[i][s], item_q[i].src[s], places_i, wake_i);
-        bet_q[i][s]  <= promised(item_q[i].src[s], wake_i);
+        need_q[i][s].place <= need_q[i][s].place & ~places_i.gone;
+        need_q[i][s].load  <= need_q[i][s].load && !(m2_q[i][s] && wake_i.sure);
+        bet_q[i][s] <= promised(item_q[i].src[s], wake_i);
+        m2_q[i][s]  <= in_m2(item_q[i].src[s], wake_i);
       end
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (enters[l] && (put[l] == at_t'(i))) begin
           item_q[i] <= in[l];
           need_q[i] <= wait_i[l];
-          for (int s = 0; s < 3; s++) bet_q[i][s] <= promised(in[l].src[s], wake_i);
+          for (int s = 0; s < 3; s++) begin
+            bet_q[i][s] <= promised(in[l].src[s], wake_i);
+            m2_q[i][s]  <= in_m2(in[l].src[s], wake_i);
+          end
         end
     end
     if (start) run_q <= first;

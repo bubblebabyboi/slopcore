@@ -6,7 +6,6 @@
 module slop_ooo_iq_top
   import slop_ooo_pkg::*;
 #(
-    parameter int BETS   = 0,                 // int: Verilator 5.020 takes no bit from -G
     parameter int DATA_W = OP_W + 1 + 64 + 12 + 64 + 1 + BRANCH_W
 ) (
     input  wire                                     clk_i,
@@ -26,11 +25,13 @@ module slop_ooo_iq_top
     input  wire  [NUM_LANES-1:0]                    came_i,
     output wait_t [NUM_LANES-1:0][2:0]              wait_o,
     output places_t                                 places_o,
+    output won_t                                    won_o,
     output logic [NUM_LANES-1:0]                    go_valid_o,
     output logic [NUM_LANES-1:0]                    go_branch_o,
     output logic [NUM_LANES-1:0]                    go_jalr_o,
     output rob_t [NUM_LANES-1:0]                    go_rob_o,
     output reg_t [NUM_LANES-1:0][1:0]               go_src_o,
+    output logic [NUM_LANES-1:0][1:0]               go_bet_o,
     output tag_t [NUM_LANES-1:0]                    go_dst_o,
     output logic [NUM_LANES-1:0][DATA_W-1:0]        go_data_o
 );
@@ -41,6 +42,7 @@ module slop_ooo_iq_top
   logic    [NUM_LANES-1:0]      came_q;
   wait_t   [NUM_LANES-1:0][2:0] waits;
   places_t                      places;
+  won_t                         won;
   alu_go_t [NUM_LANES-1:0]      go;
   always_comb
     for (int l = 0; l < NUM_LANES; l++) begin
@@ -60,6 +62,7 @@ module slop_ooo_iq_top
       go_jalr_o[l] = go[l].is_jalr;
       go_rob_o[l] = go[l].rob;
       go_src_o[l] = go[l].src;
+      go_bet_o[l] = go[l].bet;
       go_dst_o[l] = go[l].dst;
       go_data_o[l] = {go[l].op, go[l].use_konst, go[l].konst, go[l].offset, go[l].target,
                       go[l].taken, go[l].branch};
@@ -72,9 +75,10 @@ module slop_ooo_iq_top
     came_q   <= came_i;
     wait_o   <= waits;
     places_o <= places;
+    won_o    <= won;
   end
-  slop_ooo_iq #(.BETS(BETS != 0)) u_iq (
+  slop_ooo_iq u_iq (
       .clk_i, .rst_ni, .uop_i(uop_q), .flush_i(flush_q), .pause_i(pause_q), .came_i(came_q),
-      .wake_i(wake_q), .wait_o(waits), .places_o(places), .go_o(go));
+      .wake_i(wake_q), .wait_o(waits), .places_o(places), .won_o(won), .go_o(go));
 endmodule
 `default_nettype wire

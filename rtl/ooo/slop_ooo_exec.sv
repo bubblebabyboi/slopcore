@@ -16,6 +16,10 @@
 // the other two; their owner starts nothing in that cycle (pause_t). The f
 // registers have one writer, the load pipe, and the three ports of the head.
 // Stores use the second one.
+//
+// What starts may have bet on a load ("The early wakeup" in docs/OOO_DESIGN.md).
+// In G it is seen whether all its operands are there (came_o). If not, nothing of
+// it goes into X. So the bet of whoever started on its result is lost, too.
 `default_nettype none
 module slop_ooo_exec import slop_ooo_pkg::*; (
     input  wire                         clk_i,
@@ -32,8 +36,10 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
     // Load pipe
     input  var wake_t                   wake_i,        // its bet, two cycles before M2
     input  var cache_tell_t             cache_tell_i,  // M2
+    input  wire                         m2_ok_i,       // M2: that is the data of the one that has bet
     /* verilator lint_on UNUSEDSIGNAL */
     input  var write_t                  load_write_i,  // the cycle after
+    output came_t                       came_o,        // G
     // X
     output logic [1:0][63:0]            slow_opnd_o,
     output logic [2:0][63:0]            opnd_o,        // address, store data; or for the head
@@ -146,6 +152,18 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
       if (!other[p] && (tag[p] == '0)) opnd_q[p] <= '0;  // register 0 is the value 0
       else opnd_q[p] <= late[to];
   end
+  // An operand that is there only if a bet was won: it is made in this cycle, and if
+  // that is in M2, the load has found its data.
+  function automatic logic wins(input logic bet, input logic made_now, input bank_t from, input logic ok);
+    return !bet || (made_now && ((from != BANK_W'(BANK_L)) || ok));
+  endfunction
+  always_comb begin
+    for (int l = 0; l < NUM_LANES; l++)
+      came_o.alu[l] = wins(alu_go_i[l].bet[0], now[2*l], src[2*l].bank, m2_ok_i) &&
+                      wins(alu_go_i[l].bet[1], now[2*l+1], src[2*l+1].bank, m2_ok_i);
+    came_o.mem = wins(mem_go_i.bet, now[ADDR], src[ADDR].bank, m2_ok_i);
+    came_o.data = wins(data_go_i.bet, now[ADDR+1], src[ADDR+1].bank, m2_ok_i);
+  end
   assign slow_opnd_o = opnd_q[SLOW+:2];
   assign opnd_o = opnd_q[ADDR+:3];
 
@@ -160,9 +178,9 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
     if (!rst_ni) x_q <= '0;
     else
       for (int l = 0; l < NUM_LANES; l++) begin
-        x_q[l].valid <= alu_go_i[l].valid && !flush_i.valid;
+        x_q[l].valid <= alu_go_i[l].valid && came_o.alu[l] && !flush_i.valid;
         x_q[l].rob   <= alu_go_i[l].rob;
-        x_q[l].dst   <= (alu_go_i[l].valid && !flush_i.valid) ? alu_go_i[l].dst : '0;
+        x_q[l].dst   <= (alu_go_i[l].valid && came_o.alu[l] && !flush_i.valid) ? alu_go_i[l].dst : '0;
       end
   end
   always_ff @(posedge clk_i) begin
@@ -237,7 +255,8 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
   logic [NUMBERS-1:0]          chk_there_q;            // the value is in a bank
   logic [NUMBERS-1:0]          chk_known_q;            // written since the reset,
   bank_t                       chk_bank_q [NUMBERS];   // and into this bank
-  logic [OPNDS-1:0]            chk_reads;
+  logic [OPNDS-1:0]            chk_reads, chk_has;     // reads a register; and it is there
+  logic [NUM_LANES+1:0]        chk_go, chk_came, chk_all;  // came_t: what started, what is said, what is right
   logic [WRITERS-1:0]          chk_writes;
   logic [WRITERS-1:0][REG_W:0] chk_to;
   logic [REG_W:0]              chk_m2;                 // what M2 has, for who took it from there
@@ -246,6 +265,7 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
   always_comb begin
     for (int l = 0; l < NUM_LANES; l++) begin
       chk_reads[2*l+:2] = {2{alu_go_i[l].valid}};
+      chk_go[l] = alu_go_i[l].valid;
       chk_writes[l] = x_q[l].dst != '0;
       chk_to[l] = {1'b0, x_q[l].dst};
     end
@@ -256,6 +276,13 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
     chk_to[NUM_LANES] = {load_write_i.fp, load_write_i.tag};
     chk_writes[NUM_LANES] = load_write_i.valid && (chk_to[NUM_LANES] != '0);
     chk_m2 = m2_fp_q ? {1'b1, m2_f_q} : {1'b0, m2_x_q};
+    for (int p = 0; p < OPNDS; p++)
+      chk_has[p] = !chk_reads[p] || chk_there_q[{src[p].fp, tag[p]}] ||
+                   (now[p] && (({src[p].fp, tag[p]} != chk_m2) || m2_ok_i));
+    chk_go[NUM_LANES+:2] = {data_go_i.valid, mem_go_i.valid};
+    chk_came = {came_o.data, came_o.mem, came_o.alu};
+    for (int l = 0; l < NUM_LANES; l++) chk_all[l] = &chk_has[2*l+:2];
+    chk_all[NUM_LANES+:2] = chk_has[ADDR+:2];
   end
   always @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
@@ -270,13 +297,17 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
       chk_took_tag_q <= chk_m2;
       for (int p = 0; p < OPNDS; p++)
         if (chk_reads[p]) begin
-          if (!chk_there_q[{src[p].fp, tag[p]}] && !now[p])
+          // Slow units and the head: no bet of theirs is ever lost.
+          if (!chk_has[p] && (((p / 2 == NUM_LANES - 1) && slow_go_i.valid) || ((p >= ADDR) && head_go_i.valid)))
             $error("slop_ooo_exec: operand %0d reads register %0d before it is written", p, tag[p]);
           if (chk_there_q[{src[p].fp, tag[p]}] && chk_known_q[{src[p].fp, tag[p]}] &&
               (chk_bank_q[{src[p].fp, tag[p]}] != src[p].bank))
             $error("slop_ooo_exec: operand %0d reads register %0d from the wrong bank", p, tag[p]);
-          if (now[p] && ({src[p].fp, tag[p]} == chk_m2)) chk_took_q <= 1'b1;
+          if (chk_has[p] && now[p] && ({src[p].fp, tag[p]} == chk_m2)) chk_took_q <= 1'b1;
         end
+      for (int i = 0; i < NUM_LANES + 2; i++)
+        if (chk_go[i] && (chk_came[i] != chk_all[i]))
+          $error("slop_ooo_exec: %0d starts without its operands, or not although they are there", i);
       if (chk_took_q && !(chk_writes[NUM_LANES] && (chk_to[NUM_LANES] == chk_took_tag_q)))
         $error("slop_ooo_exec: register %0d was used, but did not come out of M2", chk_took_tag_q);
       for (int w = 0; w < WRITERS; w++)

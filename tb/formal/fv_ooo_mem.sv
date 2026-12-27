@@ -1,9 +1,10 @@
 // slop_ooo_mem, the memory queue and the load pipe of the planned out-of-order
 // core: every load and store that goes in leaves once, unless a flush removes
-// it; it starts only when its operand is there, a load only after all older
-// stores have been tried; each try gets one answer; who has to wait tries again
-// after 16 cycles at the latest; and only one that nothing older can remove
-// asks for a page or a line.
+// it; it starts only when its operand is there or announced, a load only after
+// all older stores have been tried; a start whose operand has not come is no
+// try, and it starts again; each try gets one answer; who has to wait tries
+// again after 16 cycles at the latest, and never without a reason; and only one that nothing older can
+// remove asks for a page or a line.
 //
 // Two loads or stores, any two, are watched: whatever is in the queue under the
 // numbers (of the reorder buffer) that the solver chose during the first reset.
@@ -14,6 +15,8 @@
 //     at the same time; stores are numbered one after the other
 //   - an operand waits for nothing if there is none, and not for a result that
 //     is announced for good in this very cycle
+//   - an operand comes if the queue says that nothing is open; if it says that a
+//     bet is, then only if whoever makes the operand has won or has its data
 //   - "nothing older can fail any more" stays true until a flush
 //   - a page comes only when one was asked for, and is never both allowed and
 //     refused for stores
@@ -35,6 +38,10 @@ module fv_ooo_mem
     input wire uop_t    [1:0]         uop_i,
     input wire wait_t   [1:0][1:0]    wait_i,
     input wire places_t               places_i,
+    input wire won_t                  won_i,
+    input wire                        no_bets_i,
+    input wire                        came_i,
+    input wire                        data_came_i,
     input wire pause_t                pause_i,
     input wire book_t   [1:0]         book_i,
     input wire  [63:0]                base_i,
@@ -58,17 +65,17 @@ module fv_ooo_mem
   search_t     search;
   cache_page_t cache_page;
   leave_t      leave;
-  logic        gone;
+  logic        gone, m2_ok;
   wake_t       wake;
   write_t      write;
   report_t     report;
   page_ask_t   page_ask;
   mem_left_t   left;
   slop_ooo_mem #(.PLACES(PLACES), .STORES(STORES), .PAGES(PAGES), .EARLY(EARLY)) dut (
-      .clk_i, .rst_ni, .flush_i, .progress_i, .uop_i, .wait_i, .places_i, .pause_i, .book_i,
-      .go_o(go), .data_go_o(data_go), .base_i, .ask_o(ask), .search_o(search), .found_i,
+      .clk_i, .rst_ni, .flush_i, .progress_i, .uop_i, .wait_i, .places_i, .won_i, .pause_i,
+      .book_i, .no_bets_i, .go_o(go), .data_go_o(data_go), .came_i, .data_came_i, .base_i, .ask_o(ask), .search_o(search), .found_i,
       .book_data_i, .cache_page_o(cache_page), .cache_tell_i, .leave_o(leave), .gone_o(gone),
-      .wake_o(wake), .write_o(write), .report_o(report), .page_ask_o(page_ask), .page_i,
+      .m2_ok_o(m2_ok), .wake_o(wake), .write_o(write), .report_o(report), .page_ask_o(page_ask), .page_i,
       .left_o(left));
 
   // ---- What comes in ----
@@ -79,9 +86,11 @@ module fv_ooo_mem
   logic [CW-1:0] used_q;                   // places that are taken
   store_t        put_n_q, take_n_q;        // numbers of the next store, and of the next data
   store_t        waiting;                  // stores whose data have not been sent
+  logic          data_sent;                // these have
   logic [1:0]    in_q;                     // they are in the queue
   assign flush = flush_i.valid;
   assign waiting = put_n_q - take_n_q;
+  assign data_sent = data_go.valid && data_came_i;
   always_comb begin
     logic order, nothing;
     for (int l = 0; l < 2; l++) begin
@@ -104,6 +113,8 @@ module fv_ooo_mem
                        (wake.sure_fp == ((s == 1) && uop_i[l].src[s].from.fp)));
       end
     m_wait:    assume (nothing);
+    m_won:     assume ((won_i & ~places_i.gone) == '0);
+    m_came:    assume ((came_i || go.bet || !go.valid) && (data_came_i || data_go.bet || !data_go.valid));
     m_page:    assume (!page_i.valid || (page_ask.valid && !(page_i.store_ok && page_i.store_no)));
   end
   always_ff @(posedge clk_i)
@@ -114,14 +125,15 @@ module fv_ooo_mem
     end else begin
       used_q <= flush ? '0 : used_q + CW'($countones(enters)) - CW'(gone);
       put_n_q <= flush ? store_n_i : put_n_q + store_t'($countones(is_store));
-      take_n_q <= flush ? store_n_i : take_n_q + store_t'(data_go.valid);
+      take_n_q <= flush ? store_n_i : take_n_q + store_t'(data_sent);
     end
 
   // ---- What is known about the two ----
   typedef struct packed {                  // an operand
-    logic [1:0][ALUQ-1:0] place;           // the ALU instructions that have not started
-    logic                 load;            // not announced for good,
-    logic                 bet;             // but for the next cycle
+    logic [1:0][ALUQ-1:0] place;           // the ALU instructions that have not started for good,
+    logic [1:0][ALUQ-1:0] view;            // or not at all
+    logic                 load;            // its data are not there,
+    logic                 bet;             // but announced in the last cycle
     logic                 used, fp;
     logic [BANK_W-1:0]    bank;
     tag_t                 tag;
@@ -138,6 +150,7 @@ module fv_ooo_mem
   what_t    [1:0]      what_q;
   logic                first_q;            // number 0 came before number 1, while both are here
   logic [1:0]          tried_q, x_q, m1_q, m2_q, late_q;
+  logic [1:0]          won_q;              // in X: the first try, on a bet that it has won
   logic [1:0]          known_q;            // it has found its page:
   logic [1:0][43:0]    page_q;
   logic [1:0]          data_q;             // the data of a store have not been sent
@@ -145,67 +158,97 @@ module fv_ooo_mem
   logic [1:0]          certain_q;          // in the last cycle, as the next ones:
   logic [1:0]          there_q, could_q;   // its operand was there; it could have started
   logic [1:0]          sendable_q;         // the data was next, and the operand there
+  logic [1:0][1:0]     open_q;             // an operand was only announced
   logic                slot_q, ports_q, flushed_q;
+  logic                lost_q;             // what was in G had no operand
+  // Something new since its last start: a page, the hint of the cache, data of a
+  // store that came, one that left, the clock, or that nothing older can fail any more.
+  logic [1:0]          reason_q, new_certain, try_certain_q;
+  logic                news, news_q, sent_q, again_last_q;
+  logic [3:0]          clock_q;
+  assign news = page_i.valid || (cache_tell_i.again && !again_last_q) || data_sent || sent_q || gone ||
+                (clock_q == '1);
+  logic [REG_W:0]      m2_name_q;          // the register in M2
 
   logic [1:0] goes, tried, away, there, data_there, could, sure_now, sends;
+  logic [1:0][1:0] late, open;             // the data of a load are not there; the operand is not
   logic [1:0][PLACES-1:0] at;              // where they are in the queue
   always_comb
     for (int w = 0; w < 2; w++) begin
       goes[w] = go.valid && (go.rob == number[w]);
       sends[w] = data_go.valid && data_q[w] && (take_n_q == what_q[w].store);
-      tried[w] = tried_q[w] || goes[w];
+      tried[w] = tried_q[w] || (goes[w] && !go.bet);
+      for (int s = 0; s < 2; s++) begin
+        late[w][s] = op_q[w][s].load &&
+                     !(wake.sure && ({wake.sure_fp, wake.sure_tag} == {op_q[w][s].fp, op_q[w][s].tag}));
+        open[w][s] = ((op_q[w][s].place & ~won_i) != '0) || late[w][s];
+      end
       away[w] = goes[w] || x_q[w] || m1_q[w] || m2_q[w] || late_q[w];
-      there[w] = (op_q[w][0].place == '0) && (!op_q[w][0].load || op_q[w][0].bet);
-      data_there[w] = (op_q[w][1].place == '0) && (!op_q[w][1].load || op_q[w][1].bet);
+      there[w] = (op_q[w][0].view == '0) && (!late[w][0] || op_q[w][0].bet);
+      data_there[w] = (op_q[w][1].view == '0) && (!late[w][1] || op_q[w][1].bet);
       for (int i = 0; i < PLACES; i++) at[w][i] = dut.u_queue.valid_q[i] && (dut.u_queue.rob_q[i] == number[w]);
       could[w] = in_q[w] && !away[w] && (tried[w] ? again_q[w] == 5'd17 : there[w]);
       // Woken earlier: only the queue knows that.
       for (int i = 0; i < PLACES; i++)
         if (at[w][i]) could[w] = (could[w] || (in_q[w] && tried[w] && !away[w] && !dut.u_queue.rest_q[i])) &&
-                                 (dut.u_queue.stores_q[i] == '0);
+                                 ((dut.u_queue.stores_q[i] & ~dut.u_queue.won_q) == '0);
       sure_now[w] = certain(progress_i.any_open, progress_i.open, number[w]);
+      new_certain[w] = sure_now[w] && !try_certain_q[w] && tried_q[w] && (!away[w] || late_q[w]);
     end
 
   for (genvar w = 0; w < 2; w++) begin : g_rules
     always_comb begin
       m_once:    assume (!(&is[w]) && !(|is[w] && in_q[w]));
       m_certain: assume (!(in_q[w] && certain_q[w]) || sure_now[w]);
+      m_operand: assume (!(goes[w] && came_i) ||
+                         (((op_q[w][0].place & ~won_i) == '0) && (!op_q[w][0].load || m2_ok)));
     end
   end
 
   always_ff @(posedge clk_i)
     if (!rst_ni) begin
       {in_q, x_q, m1_q, m2_q, late_q, data_q, there_q, could_q, sendable_q, certain_q} <= '0;
-      {slot_q, ports_q, flushed_q} <= '0;
+      {slot_q, ports_q, flushed_q, lost_q, won_q} <= '0;
+      {news_q, sent_q, again_last_q, clock_q} <= '0;
     end else begin
       flushed_q <= flush;
+      lost_q <= go.valid && !came_i;
+      news_q <= news;
+      sent_q <= data_sent && !flush;
+      again_last_q <= cache_tell_i.again;
+      clock_q <= clock_q + 4'd1;
       slot_q <= !pause_i.mem && !book_i[0].valid && !book_i[1].valid && !flush;
       ports_q <= !pause_i.mem && !flush;
       if (|is[0] && !(|is[1])) first_q <= 1'b0;
       if (|is[1] && !(|is[0])) first_q <= 1'b1;
       if (|is[0] && |is[1]) first_q <= is[0][0];
       for (int w = 0; w < 2; w++) begin
-        x_q[w]        <= goes[w] && !flush;
+        x_q[w]        <= goes[w] && came_i && !flush;
+        won_q[w]      <= goes[w] && came_i && go.bet && !flush;
+        open_q[w]     <= open[w];
         m1_q[w]       <= x_q[w] && !flush;
         m2_q[w]       <= m1_q[w] && !flush;
         late_q[w]     <= m2_q[w] && (leave.answer == M_LATER) && !flush;
         in_q[w]       <= (|is[w] || (in_q[w] && !(m2_q[w] && (leave.answer != M_LATER)))) && !flush;
         there_q[w]    <= there[w];
         could_q[w]    <= could[w] && !flush;
-        sendable_q[w] <= data_q[w] && !sends[w] && data_there[w] && !flush &&
+        // Behind data that have not come the next ones do not go.
+        sendable_q[w] <= data_q[w] && !sends[w] && data_there[w] && !flush && (data_sent || !data_go.valid) &&
                          (what_q[w].store == take_n_q + store_t'(data_go.valid));
         certain_q[w]  <= sure_now[w] && (in_q[w] || |is[w]) && !flush;
-        tried_q[w]    <= tried[w];
+        tried_q[w]    <= tried[w] || won_q[w];
         if (m2_q[w] && leave.known && !known_q[w]) begin
           known_q[w] <= 1'b1;
           page_q[w]  <= leave.page;
         end
+        reason_q[w]   <= goes[w] ? news_q || news : reason_q[w] || news || new_certain[w];
+        if (m2_q[w]) try_certain_q[w] <= certain_q[w];
         again_q[w]    <= m2_q[w] ? 5'd1 : (again_q[w] == 5'd17) ? 5'd17 : again_q[w] + 5'd1;
-        data_q[w]     <= data_q[w] && !sends[w] && !flush;
+        data_q[w]     <= data_q[w] && !(sends[w] && data_came_i) && !flush;
         for (int s = 0; s < 2; s++) begin
-          op_q[w][s].place <= op_q[w][s].place & ~places_i.started;
-          if (wake.sure && ({wake.sure_fp, wake.sure_tag} == {op_q[w][s].fp, op_q[w][s].tag}))
-            op_q[w][s].load <= 1'b0;
+          op_q[w][s].place <= op_q[w][s].place & ~places_i.gone;
+          op_q[w][s].view <= op_q[w][s].place & ~(places_i.gone | places_i.started);
+          op_q[w][s].load <= late[w][s];
           op_q[w][s].bet <= wake.bet && ({wake.bet_fp, wake.bet_tag} == {op_q[w][s].fp, op_q[w][s].tag});
         end
         for (int l = 0; l < 2; l++)
@@ -217,7 +260,8 @@ module fv_ooo_mem
                             funct3: uop_i[l].d.op[2:0], writes: uop_i[l].d.writes,
                             fp: uop_i[l].dst.fp, tag: uop_i[l].dst.tag};
             for (int s = 0; s < 2; s++)
-              op_q[w][s] <= '{place: wait_i[l][s].place & ~places_i.started, load: wait_i[l][s].load,
+              op_q[w][s] <= '{place: wait_i[l][s].place, view: wait_i[l][s].place & ~places_i.started,
+                              load: wait_i[l][s].load,
                               bet: wake.bet && uop_i[l].src[s].used &&
                                    (wake.bet_tag == uop_i[l].src[s].from.tag) &&
                                    (wake.bet_fp == ((s == 1) && uop_i[l].src[s].from.fp)),
@@ -239,6 +283,7 @@ module fv_ooo_mem
     page_came_q <= page_i.valid;
     leave_q <= leave;
     m2_last_q <= rst_ni ? m2_q : '0;
+    m2_name_q <= {wake.m2_fp, wake.m2_tag};
     sure_last_q <= sure_now;
     for (int w = 0; w < 2; w++) was_known_q[w] <= known_q[w];
   end
@@ -249,7 +294,9 @@ module fv_ooo_mem
     always_comb if (started && rst_ni) begin
       if (goes[w]) begin
         a_once:    assert (in_q[w] && !x_q[w] && !m1_q[w] && !m2_q[w] && !late_q[w] && !flushed_q);
-        a_not_yet: assert (there_q[w]);
+        a_not_yet: assert (there_q[w] && (go.bet == open_q[w][0]));
+        // Else loads could take every cycle, and the store they wait for would never get one.
+        a_reason:  assert (!tried_q[w] || reason_q[w]);
         a_stores:  assert (what_q[w].is_store || !in_q[1-w] || !what_q[1-w].is_store ||
                            tried_q[1-w] || (first_q == (w == 0)));
         a_same:    assert ((go.is_store == what_q[w].is_store) && (go.offset == what_q[w].offset) &&
@@ -284,7 +331,8 @@ module fv_ooo_mem
                            (report.at == ROB_W'(number[w])));
       end
       // The data of a store: with its operand, and as soon as it is there.
-      if (sends[w]) a_data: assert (sendable_q[w] && (data_go.src.tag == op_q[w][1].tag) &&
+      if (sends[w]) a_data: assert (sendable_q[w] && (data_go.bet == open_q[w][1]) &&
+                                    (data_go.src.tag == op_q[w][1].tag) &&
                                     (data_go.src.fp == op_q[w][1].fp) &&
                                     (!op_q[w][1].used || (data_go.src.bank == op_q[w][1].bank)));
       if (sendable_q[w] && ports_q) a_data_goes: assert (data_go.valid);
@@ -302,6 +350,8 @@ module fv_ooo_mem
     if (page_ask.valid && !page_ask_q) a_ask_after: assert (sent_later_q && !page_came_q);
     if (page_ask_q && !page_came_q) a_ask_stays: assert (page_ask == asked_q);
     if (page_ask_q && page_came_q) a_ask_ends: assert (!page_ask.valid);
+    // Without its operand nothing asks the cache, or bets itself.
+    a_lost: assert (!lost_q || (!ask.valid && !wake.bet));
     a_data_order: assert (!data_go.valid || ((data_go.store == take_n_q) && (waiting != '0)));
     // Nothing of a removed instruction comes out, and none is left in the pipe:
     // a booked result would be heard of only cycles later.
@@ -313,7 +363,7 @@ module fv_ooo_mem
   end
 
   // ---- How the queue keeps it, for the induction ----
-  logic order, stores, items, slots, ring, room, pages;
+  logic order, stores, items, slots, ring, room, pages, clock;
   logic [1:0] entry, data_entry;
   function automatic logic came_first(input int i, input int j);
     return (i < j) ? dut.u_queue.before_q[i][j] : !dut.u_queue.before_q[j][i];
@@ -336,6 +386,22 @@ module fv_ooo_mem
     store_t store;
     reg_t   src;
   } data_t;
+  // The register of a bet: in M1 one cycle after it, then in M2.
+  function automatic logic is_next(input operand_t op);
+    return dut.m1_valid_q && dut.m1_q.writes && ({dut.m1_q.fp, dut.m1_q.tag} == {op.fp, op.tag});
+  endfunction
+  function automatic logic is_last(input operand_t op);
+    return dut.m2_valid_q && dut.m2_q.writes && ({dut.m2_q.fp, dut.m2_q.tag} == {op.fp, op.tag});
+  endfunction
+  typedef struct packed {                  // need_t of the queue
+    logic [1:0][ALUQ-1:0] alu, view;
+    logic                 load, hold, m2, fp;
+    tag_t                 tag;
+  } need_t;
+  function automatic logic data_kept(input need_t n, input operand_t op);
+    return n == need_t'{alu: op.place, view: op.view, load: op.load, hold: op.load && !op.bet,
+                  m2: m2_name_q == {op.fp, op.tag}, fp: op.fp, tag: op.tag};
+  endfunction
   item_t [PLACES-1:0] item;
   data_t [STORES-1:0] data;                // in the order in which they are sent
   always_comb begin
@@ -366,9 +432,11 @@ module fv_ooo_mem
       here = {on_g, on_x, on_m1, on_m2, dut.u_queue.late_q.valid && (dut.u_queue.late_q.at == $clog2(PLACES)'(i))};
       slots &= $onehot0(here);
       if (here != '0) slots &= dut.u_queue.valid_q[i];
+      if (dut.u_queue.won_q[i]) slots &= on_x;
       if (dut.u_queue.valid_q[i]) begin
         slots &= dut.u_queue.away_q[i] == (here != '0);
-        if (here != '0) slots &= dut.u_queue.tried_q[i] && !dut.u_queue.rest_q[i];
+        if (here != '0) slots &= !dut.u_queue.rest_q[i] &&
+                                 (dut.u_queue.tried_q[i] || (on_g ? go.bet : on_x && dut.u_queue.won_q[i]));
         if (on_x) slots &= (dut.x_q.rob == dut.u_queue.rob_q[i]) && (dut.x_q.is_store == dut.u_queue.store_q[i]);
         if (on_m1) slots &= (dut.m1_q.rob == dut.u_queue.rob_q[i]) && (dut.m1_q.is_store == dut.u_queue.store_q[i]);
         if (on_m2) slots &= (dut.m2_q.rob == dut.u_queue.rob_q[i]) && (dut.m2_q.is_store == dut.u_queue.store_q[i]);
@@ -385,7 +453,8 @@ module fv_ooo_mem
   assign left_n = put_n_q - take_n;
   always_comb begin
     ring = (int'(waiting) <= STORES) && (!data_go.valid || (waiting != '0)) &&
-           (dut.u_queue.put_q == dut.u_queue.take_q + RW'(left_n));
+           (dut.u_queue.put_q == dut.u_queue.take_q + RW'(left_n)) &&
+           (!data_go.valid || (dut.u_queue.data_at_q == dut.u_queue.take_q - RW'(1)));
     for (int k = 0; k < STORES; k++) begin
       ring &= dut.u_queue.data_valid_q[RW'(dut.u_queue.take_q + RW'(k))] == (k < int'(left_n));
       if (k < int'(left_n)) ring &= data[k].store == take_n + store_t'(k);
@@ -396,6 +465,7 @@ module fv_ooo_mem
       for (int i = 0; i < PLACES; i++)
         if (at[w][i]) begin
           entry[w] &= (dut.u_queue.store_q[i] == what_q[w].is_store) && (dut.u_queue.tried_q[i] == tried[w]) &&
+                      (dut.u_queue.won_q[i] == won_q[w]) &&
                       (dut.u_queue.away_q[i] == away[w]) && (dut.u_queue.known_q[i] == known_q[w]) &&
                       (!known_q[w] || (dut.u_queue.page_ram_q[i] == page_q[w])) &&
                       (goes[w] == (dut.u_queue.go_q && (dut.u_queue.go_at_q == $clog2(PLACES)'(i)))) &&
@@ -405,6 +475,8 @@ module fv_ooo_mem
                       (late_q[w] == (dut.u_queue.late_q.valid &&
                                      (dut.u_queue.late_q.at == $clog2(PLACES)'(i))));
           entry[w] &= (dut.u_queue.need_q[i].alu == op_q[w][0].place) &&
+                      (dut.u_queue.need_q[i].view == op_q[w][0].view) &&
+                      (dut.u_queue.need_q[i].m2 == (m2_name_q == {op_q[w][0].fp, op_q[w][0].tag})) &&
                       (dut.u_queue.need_q[i].load == op_q[w][0].load) &&
                       (dut.u_queue.need_q[i].hold == (op_q[w][0].load && !op_q[w][0].bet)) &&
                       !dut.u_queue.need_q[i].fp && (dut.u_queue.need_q[i].tag == op_q[w][0].tag) && !op_q[w][0].fp;
@@ -415,19 +487,27 @@ module fv_ooo_mem
                       (item[i].offset == what_q[w].offset) && (item[i].funct3 == what_q[w].funct3) &&
                       (item[i].fp == (what_q[w].writes && what_q[w].fp)) &&
                       (item[i].tag == (what_q[w].writes ? what_q[w].tag : '0));
-          // Who bets says it for good two cycles later: before anybody who started
-          // on the bet can start again.
-          if (op_q[w][0].bet)
-            entry[w] &= dut.m1_valid_q && dut.m1_q.booked && dut.m1_q.writes &&
-                        ({dut.m1_q.fp, dut.m1_q.tag} == {op_q[w][0].fp, op_q[w][0].tag});
-          if (tried[w] && op_q[w][0].load)
-            entry[w] &= goes[w] && dut.m2_valid_q && dut.m2_q.booked && dut.m2_q.writes &&
-                        ({dut.m2_q.fp, dut.m2_q.tag} == {op_q[w][0].fp, op_q[w][0].tag});
-          if (tried[w]) entry[w] &= op_q[w][0].place == '0;
+          entry[w] &= (op_q[w][0].view & ~op_q[w][0].place) == '0;
+          // Who has bet is in M2 two cycles later, when whoever started on it is in G.
+          if (op_q[w][0].bet) entry[w] &= is_next(op_q[w][0]);
+          if (goes[w] && op_q[w][0].load) entry[w] &= is_last(op_q[w][0]);
+          if (tried[w]) entry[w] &= !op_q[w][0].load && (op_q[w][0].place == '0);
+          if (tried_q[w] && goes[w]) entry[w] &= !open_q[w][0];
+          if (won_q[w]) entry[w] &= !open[w][0];
           // The timer has not come by since it began to rest.
           if (!away[w] && tried[w] && dut.u_queue.rest_q[i])
             entry[w] &= (again_q[w] >= 5'd2) && (again_q[w] <= 5'(dut.u_queue.timer_q) + 5'd1);
           if (dut.u_queue.rest_q[i]) entry[w] &= tried[w];
+          // Who does not rest any more has a reason. Before the answer the queue only
+          // collects what happens.
+          if (tried_q[w] && !away[w])
+            entry[w] &= (dut.u_queue.rest_q[i] || reason_q[w]) && (dut.u_queue.certain_q[i] == try_certain_q[w]);
+          if (late_q[w]) entry[w] &= dut.u_queue.late_q.certain == try_certain_q[w];
+          entry[w] &= (!goes[w] || news_q || (dut.u_queue.seen_q[0] == '0)) &&
+                      (!x_q[w] || reason_q[w] || (dut.u_queue.seen_q[1] == '0)) &&
+                      (!m1_q[w] || reason_q[w] || (dut.u_queue.seen_q[2] == '0)) &&
+                      (!m2_q[w] || reason_q[w] || (dut.u_queue.seen_q[3] == '0)) &&
+                      (!late_q[w] || reason_q[w] || (dut.u_queue.seen_q[4] == '0));
           if (late_q[w]) entry[w] &= again_q[w] == 5'd1;
           for (int j = 0; j < PLACES; j++)
             if ((w == 0) && at[1][j]) entry[w] &= came_first(i, j) == first_q;
@@ -440,17 +520,14 @@ module fv_ooo_mem
       // The same for the data of a store.
       data_entry[w] = 1'b1;
       if (data_q[w]) begin
+        if (sends[w]) data_entry[w] &= data_kept(dut.u_queue.data_need_q[dut.u_queue.data_at_q], op_q[w][1]);
         data_entry[w] &= what_q[w].is_store && (store_t'(what_q[w].store - take_n_q) < waiting) &&
                          !(data_q[1-w] && (what_q[0].store == what_q[1].store));
         for (int k = 0; k < STORES; k++) begin
           logic [RW-1:0] p;
           p = dut.u_queue.take_q + RW'(k);
           if ((k < int'(left_n)) && (what_q[w].store == take_n + store_t'(k)))
-            data_entry[w] &= (dut.u_queue.data_need_q[p].alu == op_q[w][1].place) &&
-                             (dut.u_queue.data_need_q[p].load == op_q[w][1].load) &&
-                             (dut.u_queue.data_need_q[p].hold == (op_q[w][1].load && !op_q[w][1].bet)) &&
-                             (dut.u_queue.data_need_q[p].fp == op_q[w][1].fp) &&
-                             (dut.u_queue.data_need_q[p].tag == op_q[w][1].tag) &&
+            data_entry[w] &= data_kept(dut.u_queue.data_need_q[p], op_q[w][1]) &&
                              (data[k].src.fp == op_q[w][1].fp) && (data[k].src.tag == op_q[w][1].tag) &&
                              (!op_q[w][1].used || (data[k].src.bank == op_q[w][1].bank));
         end
@@ -460,14 +537,18 @@ module fv_ooo_mem
     for (int p = 0; p < PAGES; p++)
       if (dut.tlb_valid_q[p]) pages &= !(dut.tlb_q[p].store_ok && dut.tlb_q[p].store_no);
     room = used_q == CW'($countones(dut.u_queue.valid_q));
+    clock = (dut.u_queue.timer_q == clock_q) && (dut.again_q == again_last_q) && (!dut.data_won_q || sent_q) &&
+            !(dut.m2_q.booked && dut.allowed_q);
   end
   always_comb if (started && rst_ni) begin
+    h_sure:   assert (!wake.sure || ({wake.sure_fp, wake.sure_tag} == m2_name_q));
     h_order:  assert (order);
     h_stores: assert (stores);
     h_items:  assert (items);
     h_slots:  assert (slots);
     h_room:   assert (room);
     h_pages:  assert (pages);
+    h_clock:  assert (clock);
     h_ring:   assert (ring);
     h_entry:  assert (&entry);
     h_data:   assert (&data_entry);
@@ -476,6 +557,9 @@ module fv_ooo_mem
     c_full:   cover ((used_q == CW'(PLACES)) && in_q[0] && in_q[1] && !first_q);
     c_store:  cover (goes[1] && !what_q[1].is_store && !in_q[0] && known_q[0]);
     c_bet:    cover (goes[0] && op_q[0][0].load && !flushed_q);
+    c_lost:   cover (goes[0] && !came_i && !lost_q && in_q[1]);
+    c_won:    cover (m2_q[0] && what_q[0].is_store && goes[1] && !what_q[1].is_store && !first_q);
+    c_data:   cover (sends[0] && !data_came_i && data_q[1]);
     c_ask:    cover (page_ask.valid && page_ask_q && page_i.valid);
   end
 endmodule

@@ -2,7 +2,8 @@
 // registers in front of them, so that a timing tool sees one cycle from
 // register to register (#187). In the core flush_i, uop_i, wake_i and
 // load_write_i do come from registers, the ..._go_i from a queue (one or two
-// levels more), and m2_data_i is the end of the longest path of the data cache.
+// levels more), and m2_data_i and m2_ok_i are the ends of the longest paths of the
+// data cache and the load pipe.
 `default_nettype none
 module slop_ooo_exec_top import slop_ooo_pkg::*; (
     input  wire                              clk_i,
@@ -34,15 +35,19 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
     input  wire  [2*NUM_LANES+6:0]            src_fp_i,
     input  wire  [2*NUM_LANES+6:0][BANK_W-1:0] src_bank_i,
     input  wire  [2*NUM_LANES+6:0][REG_W-1:0] src_tag_i,
+    input  wire  [2*NUM_LANES+6:0]            src_bet_i,      // not for slow units and the head
     // Load pipe
     input  wire                              bet_i,
     input  wire                              bet_fp_i,
     input  wire  [REG_W-1:0]                 bet_tag_i,
     input  wire  [63:0]                      m2_data_i,
+    input  wire                              m2_ok_i,
     input  wire                              load_valid_i,
     input  wire                              load_fp_i,
     input  wire  [REG_W-1:0]                 load_tag_i,
     input  wire  [63:0]                      load_data_i,
+    // The answers in G: the lanes, address, data of a store
+    output logic [NUM_LANES+1:0]             came_o,
     // Operands
     output wire  [1:0][63:0]                 slow_opnd_o,
     output wire  [2:0][63:0]                 opnd_o,
@@ -72,6 +77,7 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
   wake_t                   wake_q;
   cache_tell_t             cache_tell_q;
   write_t                  load_write_q;
+  logic                    m2_ok_q;
   reg_t [2*NUM_LANES+6:0]  src;
   always_comb
     for (int s = 0; s < 2 * NUM_LANES + 7; s++)
@@ -93,6 +99,7 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
       alu_go_q[l].is_jalr   <= alu_jalr_i[l];
       alu_go_q[l].op        <= alu_op_i[l];
       alu_go_q[l].src       <= src[2*l+:2];
+      alu_go_q[l].bet       <= src_bet_i[2*l+:2];
       alu_go_q[l].dst       <= alu_dst_i[l];
       alu_go_q[l].use_konst <= alu_use_konst_i[l];
       alu_go_q[l].konst     <= alu_konst_i[l];
@@ -107,9 +114,11 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
     mem_go_q          <= '0;
     mem_go_q.valid    <= mem_valid_i;
     mem_go_q.base     <= src[SLOW+2];
+    mem_go_q.bet      <= src_bet_i[SLOW+2];
     data_go_q         <= '0;
     data_go_q.valid   <= data_valid_i;
     data_go_q.src     <= src[SLOW+3];
+    data_go_q.bet     <= src_bet_i[SLOW+3];
     head_go_q         <= '{valid: head_valid_i, src: src[SLOW+4+:3]};
     wake_q            <= '0;
     wake_q.bet        <= bet_i;
@@ -117,17 +126,20 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
     wake_q.bet_tag    <= bet_tag_i;
     cache_tell_q      <= '0;
     cache_tell_q.data <= m2_data_i;
+    m2_ok_q           <= m2_ok_i;
     load_write_q      <= '{valid: load_valid_i, fp: load_fp_i, tag: load_tag_i, data: load_data_i};
   end
 
   write_t   [NUM_LANES-1:0] write;
   report_t  [NUM_LANES-1:0] report;
   resolve_t                 resolve;
+  came_t                    came;
   slop_ooo_exec u_exec (
       .clk_i, .rst_ni, .flush_i(flush_q), .uop_i(uop_q), .alu_go_i(alu_go_q),
       .slow_go_i(slow_go_q), .mem_go_i(mem_go_q), .data_go_i(data_go_q), .head_go_i(head_go_q),
-      .wake_i(wake_q), .cache_tell_i(cache_tell_q), .load_write_i(load_write_q),
-      .slow_opnd_o, .opnd_o, .write_o(write), .report_o(report), .resolve_o(resolve));
+      .wake_i(wake_q), .cache_tell_i(cache_tell_q), .m2_ok_i(m2_ok_q),
+      .load_write_i(load_write_q), .came_o(came), .slow_opnd_o, .opnd_o, .write_o(write),
+      .report_o(report), .resolve_o(resolve));
   always_comb
     for (int l = 0; l < NUM_LANES; l++) begin
       res_valid_o[l] = write[l].valid;
@@ -139,6 +151,7 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
       rep_shut_o[l]  = report[l].shut;
       rep_fail_o[l]  = report[l].fail;
     end
+  always_ff @(posedge clk_i) came_o <= {came.data, came.mem, came.alu};
   assign br_valid_o    = resolve.valid;
   assign br_branch_o   = resolve.branch;
   assign br_taken_o    = resolve.taken;

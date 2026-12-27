@@ -108,6 +108,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             store_buffer_directed shift_directed
 TESTS    += write_back_buffer_directed
 TESTS    += bpred_irq_directed
+TESTS    += load_chain_directed store_starved_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -476,11 +477,10 @@ OOO_FILES_iq := slop_ooo_pkg.sv slop_ooo_iq.sv slop_ooo_iq_top.sv
 OOO_FILES_rename := slop_ooo_pkg.sv slop_ooo_rename.sv slop_ooo_rename_top.sv
 OOO_FILES_exec := slop_ooo_pkg.sv slop_ooo_alu.sv slop_ooo_branch.sv slop_ooo_regfile.sv \
                   slop_ooo_exec.sv slop_ooo_exec_top.sv
-OOO_iq_2      := BETS=0
-OOO_iq_2_bets := BETS=1
-OOO_rename_2  :=   # its sizes are in slop_ooo_pkg.sv
-OOO_exec_2    :=   # its sizes are in slop_ooo_pkg.sv
-OOO_SIZES := iq_2 iq_2_bets rename_2 exec_2
+OOO_iq_2      :=   # its sizes are in slop_ooo_pkg.sv
+OOO_rename_2  :=   # as above
+OOO_exec_2    :=   # as above
+OOO_SIZES := iq_2 rename_2 exec_2
 
 # $(1): size, $(2): circuit
 define OOO_RULE
@@ -627,8 +627,9 @@ ooo-levels_core:
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
 # All that this core passes, against today's (sim/ooo_tests.txt), and random programs
-# without vectors. +slop_slower=<slower_t in hex>: 7f, the default, runs every
-# instruction alone; 1f lets loads and stores into the window, 00 all.
+# without vectors. +slop_slower=<slower_t in hex>: ff, the default, runs every
+# instruction alone; 1f lets loads and stores into the window, 00 all; 80 is 00
+# without the early wakeup of loads.
 .PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
 ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
 ooo-riscv-tests: $(BUILD)/core_tb_ooo

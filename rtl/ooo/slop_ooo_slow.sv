@@ -23,7 +23,8 @@
 // slop_muldiv_mc. A divide by zero or with an overflow has its book_o after 3.
 //
 // Everybody believes a book_o. So a flush empties the queue and the units, and
-// what was in them is never heard of again.
+// what was in them is never heard of again. And so nothing starts here on a bet that
+// may be lost: a multiply books in G, and only then the bet would be over.
 //
 // The vector unit multiplies here, too. While it is busy no other multiply
 // starts. The first cycle of vec_busy_i and the next one still belong to one
@@ -44,7 +45,8 @@ module slop_ooo_slow
     input  wire wait_t   [NUM_LANES-1:0][1:0] wait_i,  // without what comes in this cycle
     // S
     input  wire places_t                      places_i,
-    input  wire wake_t                        wake_i,  // a bet must be one that is always won
+    input  wire won_t                         won_i,
+    input  wire wake_t                        wake_i,
     /* verilator lint_on UNUSEDSIGNAL */
     output pause_t                            pause_o, // alu: also, one place is free in the next cycle
     // G
@@ -73,6 +75,7 @@ module slop_ooo_slow
     logic [NUM_LANES-1:0][ALUQ-1:0] alu;         // an instruction in this place of an ALU queue
     logic                           load;        // the load pipe,
     logic                           hold;        // the same, but not in the cycle after its bet
+    logic                           m2;          // its number was in M2 in the last cycle
   } need_t;
   typedef struct packed {
     rob_t            rob;
@@ -105,6 +108,15 @@ module slop_ooo_slow
   function automatic logic same(input tag_t a, input tag_t b);
     return !(|(a ^ b));
   endfunction
+  // What it still waits for in the next cycle.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic need_t still(input logic [NUM_LANES-1:0][ALUQ-1:0] alu, input logic load, input tag_t tag,
+                                  input wake_t wake);
+    still = '{alu: alu, load: load,
+              hold: load && !(wake.bet && wake.bet_won && !wake.bet_fp && same(tag, wake.bet_tag)),
+              m2: !wake.m2_fp && same(tag, wake.m2_tag)};
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
   always_comb begin
     logic below, above;                          // a free place nearer to that end
     for (int l = 0; l < int'(NUM_LANES); l++) begin
@@ -115,9 +127,7 @@ module slop_ooo_slow
       for (int s = 0; s < 2; s++) begin
         in[l].src[s].bank = uop_i[l].src[s].from.bank;
         if (uop_i[l].src[s].used) in[l].src[s].tag = uop_i[l].src[s].from.tag;
-        in_need[l][s] = '{alu: wait_i[l][s].place, load: wait_i[l][s].load,
-                          hold: wait_i[l][s].load && !(wake_i.bet && !wake_i.bet_fp &&
-                                                       same(in[l].src[s].tag, wake_i.bet_tag))};
+        in_need[l][s] = still(wait_i[l][s].place, wait_i[l][s].load, in[l].src[s].tag, wake_i);
       end
     end
     below = 1'b0;
@@ -135,15 +145,20 @@ module slop_ooo_slow
   // ---- S: the oldest one that waits for nothing ----
   logic [3:0] free;                              // the unit of a class, and a slot for the result
   spots_t     ready, start;
+  logic [PLACES-1:0][1:0] late;                  // it still waits for the load pipe
   always_comb begin
     free = '0;
     free[C_MUL]   = !vec_busy_i && !clmul_q[3];
     free[C_DIV]   = !div_q;
     free[C_CLMUL] = (clmul_q == '0);
     free[C_SHORT] = (clmul_q == '0);
-    for (int i = 0; i < int'(PLACES); i++)
-      ready[i] = valid_q[i] && free[item_q[i].cls] && ({need_q[i][1].alu, need_q[i][0].alu} == '0) &&
-                 !need_q[i][1].hold && !need_q[i][0].hold;
+    for (int i = 0; i < int'(PLACES); i++) begin
+      ready[i] = valid_q[i] && free[item_q[i].cls];
+      for (int s = 0; s < 2; s++) begin
+        late[i][s] = need_q[i][s].load && !(need_q[i][s].m2 && wake_i.sure);
+        ready[i] &= ((need_q[i][s].alu & ~won_i) == '0) && !(need_q[i][s].hold && late[i][s]);
+      end
+    end
     for (int i = 0; i < int'(PLACES); i++) begin
       start[i] = ready[i];
       for (int j = 0; j < int'(PLACES); j++)
@@ -160,14 +175,8 @@ module slop_ooo_slow
     for (int i = 0; i < int'(PLACES); i++) begin
       for (int s = 0; s < 2; s++)
         if (place[0][i] || place[1][i]) need_q[i][s] <= in_need[place[1][i]][s];
-        else begin
-          logic load;
-          load = need_q[i][s].load && !(wake_i.sure && !wake_i.sure_fp &&
-                                        same(item_q[i].src[s].tag, wake_i.sure_tag));
-          need_q[i][s] <= '{alu: need_q[i][s].alu & ~places_i.gone, load: load,
-                            hold: load && !(wake_i.bet && !wake_i.bet_fp &&
-                                            same(item_q[i].src[s].tag, wake_i.bet_tag))};
-        end
+        else
+          need_q[i][s] <= still(need_q[i][s].alu & ~places_i.gone, late[i][s], item_q[i].src[s].tag, wake_i);
       if (place[0][i] || place[1][i]) item_q[i] <= in[place[1][i]];
       for (int j = i + 1; j < int'(PLACES); j++)
         if (place[0][i] || place[1][i]) before_q[i][j] <= place[0][i] && place[1][j];

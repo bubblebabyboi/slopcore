@@ -64,7 +64,7 @@ module slop_ooo_sq_top
                      rob: search_rob_i, offset: search_offset_i, bytes: search_bytes_i};
     leave_q     <= '{valid: leave_valid_i, at: '0, answer: answer_e'(leave_answer_i),
                      known: leave_answer_i == M_DATA, page: leave_page_i};
-    data_go_q   <= '{valid: go_valid_i, store: go_store_i, src: '0};
+    data_go_q   <= '{valid: go_valid_i, store: go_store_i, default: '0};
     data_q      <= data_i;
     commit_q    <= commit;
     flush_q     <= '{valid: flush_i, steer: 1'b0, pc: '0, to_head: 1'b0};

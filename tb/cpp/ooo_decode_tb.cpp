@@ -31,7 +31,7 @@ enum Op {
 };
 // Slow: {0, word, funct3}, or {1, BOP_*} of slop_bext_pkg.
 constexpr int kWord = 8, kBop = 64;
-// slower_t, the last field first.
+// slower_t, the last field first. Its first one, bet, is not for decode.
 enum Slower { sHead = 1, sSlow = 2, sBranch = 4, sAlu = 8, sFp = 16, sStore = 32, sLoad = 64 };
 // The fields of dec_t, the first one in the highest bits.
 enum Dec { dValid, dUnit, dOp, dBars, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
@@ -873,7 +873,7 @@ static void Drive(const Inputs& in) {
   dut->steer_pc_i = in.steer_pc;
   dut->fs_i = in.fs;
   dut->vs_i = in.vs;
-  dut->slower_i = in.slower;
+  dut->slower_i = CData(in.slower | Rnd(2) << 7);
 }
 
 // The instructions of source go through, until it has no more or cycles have passed.

@@ -128,6 +128,8 @@ run mmio_bypass mmio_bypass_directed.bin
 run vm_sfence_cache vm_sfence_cache_directed.bin
 run fp_hold_cache fp_hold_cache_directed.bin
 run store_buffer store_buffer_directed.bin
+run load_chain load_chain_directed.bin 3000000
+run store_starved store_starved_directed.bin
 run write_back_buffer write_back_buffer_directed.bin
 run ptw_drop ptw_drop_directed.bin
 # Data-miss preemption of a fetch walk (issue #73): the fetch walk's

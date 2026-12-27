@@ -18,27 +18,26 @@
 //   S  places_o  the picks of this cycle, for all queues
 //   G  go_o      what was picked, for the registers and the ALUs
 //
-// BETS (step 10 of docs/OOO_DESIGN.md): wake_i.bet may turn out wrong, so an
+// wake_i.bet may turn out wrong ("The early wakeup" in docs/OOO_DESIGN.md). So an
 // instruction that starts on it, or on the result of one that did, keeps its
 // place until came_i has said that its operands came. If they did not, it has
 // not started, and waits again for what it still waits for (waits_q, load_q).
 `default_nettype none
 module slop_ooo_iq
   import slop_ooo_pkg::*;
-#(
-    parameter bit BETS = 1'b0
-) (
+(
     input  wire                         clk_i,
     input  wire                         rst_ni,
     /* verilator lint_off UNUSEDSIGNAL */ // no PC, no third operand, ...
     input  wire uop_t [NUM_LANES-1:0]   uop_i,
     input  wire flush_t                 flush_i,
     input  wire pause_t                 pause_i,
-    input  wire [NUM_LANES-1:0]         came_i,   // BETS, in G: go_o has all its operands
-    /* verilator lint_on UNUSEDSIGNAL */
     input  wire wake_t                  wake_i,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  wire [NUM_LANES-1:0]         came_i,   // in G: go_o has all its operands
     output wait_t [NUM_LANES-1:0][2:0]  wait_o,   // without what is there for good from the next cycle on
     output places_t                     places_o,
+    output won_t                        won_o,
     output alu_go_t [NUM_LANES-1:0]     go_o
 );
   typedef logic [NUM_LANES-1:0][ALUQ-1:0] spots_t;       // one bit for each place in the queues
@@ -48,6 +47,8 @@ module slop_ooo_iq
   spots_t [NUM_LANES-1:0][ALUQ-1:0][1:0]      waits_q;   // operand s waits for the instruction in this place
   logic   [NUM_LANES-1:0][ALUQ-1:0][1:0]      load_q;    // or for the load pipe,
   logic   [NUM_LANES-1:0][ALUQ-1:0][1:0]      hold_q;    // the same, but not in the cycle after its bet
+  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0]      firm_q;    // that bet cannot be lost
+  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0]      m2_q;      // its number was in M2 in the last cycle
   tag_t   [NUM_LANES-1:0][ALUQ-1:0][1:0]      src_q;     // 0: nothing to read
   tag_t   [NUM_LANES-1:0][ALUQ-1:0]           dst_q;     // 0: none
   logic   [NUM_LANES-1:0][ALUQ-1:0][ALUQ-1:0] before_q;  // [i][j], i < j: place i was filled before place j
@@ -59,12 +60,16 @@ module slop_ooo_iq
 
   // ---- Pick: the oldest one that waits for nothing ----
   spots_t                                ready, start, gone;
-  spots_t                                away;           // started on a bet, or on its result
-  spots_t [NUM_LANES-1:0][ALUQ-1:0][1:0] view;           // waits_q, if all bets are won
+  spots_t                                try_q;          // started on a bet one cycle ago
+  spots_t                                won_q;          // two cycles ago, and the operands came
+  spots_t [NUM_LANES-1:0][ALUQ-1:0][1:0] view_q;         // waits_q, if all bets are won
+  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0] late;           // load_q, without what has come
+  assign late = load_q & ~(m2_q & {$bits(m2_q){wake_i.sure}});
   always_comb
     for (int q = 0; q < NUM_LANES; q++) begin
       for (int i = 0; i < ALUQ; i++)
-        ready[q][i] = valid_q[q][i] && !away[q][i] && (view[q][i] == '0) && (hold_q[q][i] == '0);
+        ready[q][i] = valid_q[q][i] && !try_q[q][i] && !won_q[q][i] && (view_q[q][i] == '0) &&
+                      ((hold_q[q][i] & late[q][i]) == '0);
       for (int i = 0; i < ALUQ; i++) begin
         // Slow units read their operands through the last lane.
         start[q][i] = ready[q][i] && !(pause_i.alu && (q == NUM_LANES - 1));
@@ -73,7 +78,10 @@ module slop_ooo_iq
             start[q][i] = 1'b0;
       end
     end
-  assign places_o = '{started: start, gone: gone};
+  // If the bet of an instruction was lost, whoever starts two cycles after it has
+  // lost his, too: the queues hear of that one cycle too late.
+  assign places_o = '{started: start | try_q, gone: gone};
+  assign won_o = won_q;
 
   // ---- Places for the new ones: the lowest one that is free ----
   logic [NUM_LANES-1:0][NUM_LANES-1:0] enters;           // [q][l]: the one of lane l goes into queue q
@@ -132,7 +140,7 @@ module slop_ooo_iq
           op: in[q].d.op,
           src: {reg_t'{1'b0, in[q].src[1].from.bank, in_src[q][1]},
                 reg_t'{1'b0, in[q].src[0].from.bank, in_src[q][0]}},
-          dst: in[q].d.writes ? in[q].dst.tag : '0, use_konst: in[q].d.use_konst,
+          bet: '0, dst: in[q].d.writes ? in[q].dst.tag : '0, use_konst: in[q].d.use_konst,
           konst: in[q].d.konst, offset: in[q].d.offset, target: in[q].d.target,
           taken: in[q].d.taken, branch: in[q].d.branch};
     end
@@ -156,26 +164,29 @@ module slop_ooo_iq
     end
 
   // The operands with the new ones, and which of them wake_i means.
+  tag_t   [NUM_LANES-1:0][ALUQ-1:0][1:0] src;
   spots_t [NUM_LANES-1:0][ALUQ-1:0][1:0] waits;
-  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0] load, sure, bet;
+  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0] load, bet;
   always_comb
     for (int q = 0; q < NUM_LANES; q++)
       for (int i = 0; i < ALUQ; i++)
         for (int s = 0; s < 2; s++) begin
-          sure[q][i][s] = wake_i.sure && !wake_i.sure_fp && same(src_q[q][i][s], wake_i.sure_tag);
-          bet[q][i][s] = wake_i.bet && !wake_i.bet_fp &&
-              (fresh[q][i] ? same(in_src[q][s], wake_i.bet_tag) : same(src_q[q][i][s], wake_i.bet_tag));
+          src[q][i][s] = fresh[q][i] ? in_src[q][s] : src_q[q][i][s];
+          bet[q][i][s] = wake_i.bet && !wake_i.bet_fp && same(src[q][i][s], wake_i.bet_tag);
           waits[q][i][s] = fresh[q][i] ? in_need[q][s].place : waits_q[q][i][s];
-          load[q][i][s] = fresh[q][i] ? in_need[q][s].load : load_q[q][i][s] && !sure[q][i][s];
+          load[q][i][s] = fresh[q][i] ? in_need[q][s].load : late[q][i][s];
         end
   always_ff @(posedge clk_i)
     for (int q = 0; q < NUM_LANES; q++)
       for (int i = 0; i < ALUQ; i++) begin
         for (int s = 0; s < 2; s++) begin
-          if (fresh[q][i]) src_q[q][i][s] <= in_src[q][s];
+          src_q[q][i][s]   <= src[q][i][s];
           waits_q[q][i][s] <= waits[q][i][s] & ~gone;
+          view_q[q][i][s]  <= waits[q][i][s] & ~(start | try_q | won_q);
           load_q[q][i][s]  <= load[q][i][s];
           hold_q[q][i][s]  <= load[q][i][s] && !bet[q][i][s];
+          firm_q[q][i][s]  <= bet[q][i][s] && wake_i.bet_won;
+          m2_q[q][i][s]    <= !wake_i.m2_fp && same(src[q][i][s], wake_i.m2_tag);
         end
         if (fresh[q][i]) dst_q[q][i] <= in_go[q].dst;
         for (int j = i + 1; j < ALUQ; j++)
@@ -183,35 +194,25 @@ module slop_ooo_iq
       end
 
   // ---- Bets ----
-  if (BETS) begin : g_bets
-    spots_t [NUM_LANES-1:0][ALUQ-1:0][1:0] view_q;
-    spots_t                                try_q, won_q; // started on a bet one cycle ago; two ago, and the operands came
-    spots_t                                safe;
-    always_comb
-      for (int q = 0; q < NUM_LANES; q++)
-        for (int i = 0; i < ALUQ; i++)
-          safe[q][i] = (waits_q[q][i] == '0) && (load_q[q][i] == '0);
-    assign view = view_q;
-    assign away = try_q | won_q;
-    assign gone = (start & safe) | won_q;
-    always_ff @(posedge clk_i or negedge rst_ni)
-      if (!rst_ni) begin
-        try_q <= '0;
-        won_q <= '0;
-      end else
-        for (int q = 0; q < NUM_LANES; q++) begin
-          try_q[q] <= flush_i.valid ? '0 : start[q] & ~safe[q];
-          won_q[q] <= (flush_i.valid || !came_i[q]) ? '0 : try_q[q];
-        end
-    always_ff @(posedge clk_i)
-      for (int q = 0; q < NUM_LANES; q++)
-        for (int i = 0; i < ALUQ; i++)
-          for (int s = 0; s < 2; s++) view_q[q][i][s] <= waits[q][i][s] & ~(start | won_q);
-  end else begin : g_no_bets
-    assign view = waits_q;
-    assign away = '0;
-    assign gone = start;
-  end
+  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0] open;           // the operand is there only if a bet is won
+  logic   [NUM_LANES-1:0][ALUQ-1:0][1:0] open_q;         // in the last cycle
+  always_comb
+    for (int q = 0; q < NUM_LANES; q++)
+      for (int i = 0; i < ALUQ; i++) begin
+        for (int s = 0; s < 2; s++)
+          open[q][i][s] = ((waits_q[q][i][s] & ~won_q) != '0) || (late[q][i][s] && !firm_q[q][i][s]);
+        gone[q][i] = (start[q][i] && (open[q][i] == '0)) || won_q[q][i];
+      end
+  always_ff @(posedge clk_i) open_q <= open;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      try_q <= '0;
+      won_q <= '0;
+    end else
+      for (int q = 0; q < NUM_LANES; q++) begin
+        try_q[q] <= flush_i.valid ? '0 : start[q] & ~gone[q];
+        won_q[q] <= (flush_i.valid || !came_i[q]) ? '0 : try_q[q];
+      end
 
   // ---- To the ALUs. What they need is in LUT RAM, read by place ----
   for (genvar q = 0; q < NUM_LANES; q++) begin : g_go
@@ -227,6 +228,7 @@ module slop_ooo_iq
       end
       go_o[q] = ram[at_q];
       go_o[q].valid = valid;
+      go_o[q].bet = open_q[q][at_q];
       if (q != 0) begin                                  // branches run in lane 0
         {go_o[q].is_branch, go_o[q].is_jalr, go_o[q].taken} = '0;
         go_o[q].offset = '0;
@@ -247,21 +249,28 @@ module slop_ooo_iq
   // ---- What this block promises (docs/VERIFICATION.md), in every cycle ----
   // A second book, by register number and by place in the reorder buffer. The
   // queues must do in every cycle what it says.
-  logic [2*NUM_REGS-1:0]          chk_there_q;           // whoever starts now or later finds the register,
-  logic [2*NUM_REGS-1:0]          chk_now_q;             // or only who starts now, if the bets are won
+  logic [2*NUM_REGS-1:0]          chk_there_q;           // whoever starts now or later finds the register:
+  logic [2*NUM_REGS-1:0]          chk_there;             // with what has come out of M2, or has won its bet,
+  logic [2*NUM_REGS-1:0]          chk_now_q;             // or only who starts now, if the bets are won,
+  logic [2*NUM_REGS-1:0]          chk_firm_q;            // as they always are for these
   logic [WINDOW-1:0]              chk_waits_q;           // is in one of the queues
   rob_t [NUM_LANES-1:0][ALUQ-1:0] chk_rob_q;
   spots_t                         chk_try_q, chk_won_q;  // started on a bet; and won it
   spots_t                         chk_ready, chk_start, chk_gone;
   logic                           chk_live_q;
-  always_comb
+  logic [REG_W:0]                 chk_m2_q;
+  always_comb begin
+    chk_there = chk_there_q;
+    if (wake_i.sure) chk_there[{wake_i.sure_fp, wake_i.sure_tag}] = 1'b1;
+    for (int q = 0; q < NUM_LANES; q++)
+      for (int i = 0; i < ALUQ; i++) if (chk_won_q[q][i]) chk_there[{1'b0, dst_q[q][i]}] = 1'b1;
     for (int q = 0; q < NUM_LANES; q++) begin
       for (int i = 0; i < ALUQ; i++) begin
         chk_ready[q][i] = valid_q[q][i] && !chk_try_q[q][i] && !chk_won_q[q][i];
         chk_gone[q][i] = 1'b1;
         for (int s = 0; s < 2; s++) begin
-          chk_ready[q][i] &= chk_there_q[{1'b0, src_q[q][i][s]}] || chk_now_q[{1'b0, src_q[q][i][s]}];
-          chk_gone[q][i] &= !BETS || chk_there_q[{1'b0, src_q[q][i][s]}];
+          chk_ready[q][i] &= chk_there[{1'b0, src_q[q][i][s]}] || chk_now_q[{1'b0, src_q[q][i][s]}];
+          chk_gone[q][i] &= chk_there[{1'b0, src_q[q][i][s]}] || chk_firm_q[{1'b0, src_q[q][i][s]}];
         end
       end
       chk_start[q] = (pause_i.alu && (q == NUM_LANES - 1)) ? '0 : chk_ready[q];
@@ -270,18 +279,21 @@ module slop_ooo_iq
           if (chk_ready[q][j] && rob_before(chk_rob_q[q][j], chk_rob_q[q][i])) chk_start[q][i] = 1'b0;
       chk_gone[q] = (chk_gone[q] & chk_start[q]) | chk_won_q[q];
     end
+  end
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       chk_live_q  <= 1'b1;
       chk_there_q <= '1;
       chk_now_q   <= '0;
+      chk_firm_q  <= '0;
       chk_waits_q <= '0;
       chk_try_q   <= '0;
       chk_won_q   <= '0;
     end else if (chk_live_q && flush_i.valid) begin
       chk_there_q <= '1;
       chk_now_q   <= '0;
+      chk_firm_q  <= '0;
       chk_waits_q <= '0;
       chk_try_q   <= '0;
       chk_won_q   <= '0;
@@ -293,11 +305,13 @@ module slop_ooo_iq
       chk_try_q <= chk_start & ~chk_gone;
       chk_now_q <= '0;
       if (wake_i.bet) chk_now_q[{wake_i.bet_fp, wake_i.bet_tag}] <= 1'b1;
+      chk_firm_q <= '0;
+      if (wake_i.bet && wake_i.bet_won) chk_firm_q[{wake_i.bet_fp, wake_i.bet_tag}] <= 1'b1;
       if (wake_i.sure) chk_there_q[{wake_i.sure_fp, wake_i.sure_tag}] <= 1'b1;
       for (int q = 0; q < NUM_LANES; q++) begin
         chk_won_q[q] <= came_i[q] ? chk_try_q[q] : '0;
         for (int i = 0; i < ALUQ; i++) begin
-          if (chk_start[q][i]) chk_now_q[{1'b0, dst_q[q][i]}] <= 1'b1;
+          if (chk_start[q][i] || chk_try_q[q][i]) chk_now_q[{1'b0, dst_q[q][i]}] <= 1'b1;
           if (chk_gone[q][i]) chk_there_q[{1'b0, dst_q[q][i]}] <= 1'b1;
           if (chk_gone[q][i]) chk_waits_q[chk_rob_q[q][i][ROB_W-1:0]] <= 1'b0;
           if (fresh[q][i]) chk_rob_q[q][i] <= in[q].rob;
@@ -325,6 +339,9 @@ module slop_ooo_iq
       if (wake_i.sure && ({wake_i.sure_fp, wake_i.sure_tag} != '0) &&
           !busy_q[{wake_i.sure_fp, wake_i.sure_tag}])
         $error("slop_ooo_iq: a result that nobody expects: of an instruction that was removed?");
+      if (wake_i.sure && ({wake_i.sure_fp, wake_i.sure_tag} != chk_m2_q))
+        $error("slop_ooo_iq: a result that was not in M2 in the last cycle");
+      chk_m2_q <= {wake_i.m2_fp, wake_i.m2_tag};
     end
   end
 `endif
