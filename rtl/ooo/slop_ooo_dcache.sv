@@ -11,16 +11,17 @@
 //
 // Ways. PART bits of the tag pick the way, and the whole tag says whether it is
 // a hit. So no two lines of a set may have the same PART bits: a new line takes
-// the place of the one that has. Else it takes an empty way, else one that was
-// not used since its bit was cleared, else way 0. A miss that finds all used bits
-// of its set at 1 clears them.
+// the place of the one that has. Else it takes one that was not used since its bit
+// was cleared (an empty way never was), else way 0. A miss that finds all used bits of
+// its set at 1 clears them.
 //
 // RAMs. There are as many ways as words (8 bytes) in a line, and word w of way k is
 // in RAM k ^ w. A load reads the same place of all RAMs and finds word w of every
 // way there; and the words of one line are in different RAMs. So a whole line goes
-// in or out in one cycle (SWAP): the new one comes from fill_q, the old one goes to
-// old_q. A line is there or it is not, never a part of it. Until then the old line
-// can be read and written. Only a load that is in X in this cycle loses the RAMs.
+// in or out in one cycle. A line is there or it is not, never a part of it. If the old
+// line was written, it is read into old_q while the last words of the new one come
+// (near), and stores wait from then on. A load that is in X in this cycle loses the
+// RAMs. The new line goes in from fill_q (SWAP).
 //
 // Stores of the store queue come one per cycle: tags for next_i, compare, taken.
 // The write follows one cycle later (w_q). A load in X then reads the old word and
@@ -37,7 +38,7 @@
 // certain says so (page_i.fetch), and then nothing is fetched for it.
 //
 // Bus: one transaction at a time, as in slop_dcache. An old line that was written
-// goes to memory right behind the new one, before anything else. Accesses to
+// goes to memory in the cycle behind the new one, before anything else. Accesses to
 // devices wait until that is acknowledged, and so does the end of CLEAN. So
 // memory is up to date for them, and old_q never has to be searched.
 `default_nettype none
@@ -169,7 +170,7 @@ module slop_ooo_dcache
     PICK,                                         // the way is chosen, and memory is asked
     ASK,                                          // it has not taken the request
     FILL,                                         // the new line comes
-    SWAP,                                         // it goes in and the old one out
+    SWAP,                                         // it goes in. For CLEAN: a line is read
     POST,                                         // tags that were read before are not right any more
     SCAN                                          // CLEAN looks for lines that were written
   } line_e;
@@ -177,7 +178,7 @@ module slop_ooo_dcache
     FREE, LOOK, DATA, DEVICE, ANSWER, DONE, CLEAN
   } side_e;
   typedef enum logic [2:0] {
-    NONE, READ1, READ2, SEND, ACK                 // the RAMs are read, the bus is asked, memory has it
+    NONE, READ1, READ2, SEND, ACK                 // the RAMs are read, the bus is asked if it is free, memory has it
   } old_e;
   line_e line_q;
   side_e side_q;
@@ -188,15 +189,18 @@ module slop_ooo_dcache
   set_t             set_q;                        // also counts for INIT and CLEAN
   word_t            way_q;
   word_t            count_q;                      // words, of the new line or of the old one
-  ways_t            same_q, there_q;              // the way with the same PART bits; the ways with a line
+  ways_t            same_q;                       // the way with the same PART bits
   logic             all_used_q;
   logic             cleans_q;                     // it is for CLEAN: no line comes
-  logic             last_set, last_word, swaps;
-  logic             tags_move;                    // tags compared in this cycle do not count
+  logic             last_set, last_word, near, swaps;
+  logic             tags_move;                    // no store now: the tags that are compared do not count, or the
+                                                  // old line has been read
+  logic             line_reads;                   // the old line is read
   assign last_set = &set_q;
   assign last_word = &count_q;
-  assign swaps = line_q == SWAP;
-  assign tags_move = (line_q inside {INIT, SWAP, POST, SCAN}) || ((line_q == FILL) && last_word);
+  assign near = (line_q == FILL) && (32'(count_q) + 3 >= WAYS);
+  assign swaps = (line_q == SWAP) && !cleans_q;
+  assign tags_move = (line_q inside {INIT, SWAP, POST, SCAN}) || near;
 
   // ---- A store that was taken in the last cycle ----
   logic             w_q;
@@ -217,10 +221,10 @@ module slop_ooo_dcache
     assign line_at = {set_q, word_t'(r) ^ way_q};
     slop_ooo_dcache_ram #(.DEPTH(SETS * WAYS)) u_ram (
         .clk_i,
-        .we_i    ((swaps && !cleans_q) ? 8'hFF : (w_q && w_ram[r]) ? w_bytes_q : 8'h00),
+        .we_i    (swaps ? 8'hFF : (w_q && w_ram[r]) ? w_bytes_q : 8'h00),
         .waddr_i (swaps ? line_at : w_at_q),
         .wdata_i (swaps ? fill_q[r] : w_data_q),
-        .raddr_i (swaps ? line_at : load_reads ? ask_i.offset[3+:AT_W] : side_at),
+        .raddr_i (line_reads ? line_at : load_reads ? ask_i.offset[3+:AT_W] : side_at),
         .rdata_o (ram[r]));
   end
 
@@ -233,7 +237,7 @@ module slop_ooo_dcache
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_tag
     (* ram_style = "distributed" *) entry_t load_m [0:SETS-1];
     (* ram_style = "distributed" *) entry_t side_m [0:SETS-1];
-    assign tag_we[k] = (line_q == INIT) || (swaps && !cleans_q && (way_q == word_t'(k)));
+    assign tag_we[k] = (line_q == INIT) || (swaps && (way_q == word_t'(k)));
     always_ff @(posedge clk_i)
       if (tag_we[k]) begin
         load_m[set_q] <= tag_new;
@@ -293,7 +297,7 @@ module slop_ooo_dcache
       wrote_q   <= w_q;
     end
   always_ff @(posedge clk_i) begin
-    m1_lost_q   <= swaps || !load_reads;
+    m1_lost_q   <= line_reads || !load_reads;
     m1_offset_q <= ask_i.offset;
     m1_funct3_q <= ask_i.funct3;
     m1_ones_q   <= ask_i.ones;
@@ -302,12 +306,14 @@ module slop_ooo_dcache
     wrote_part_q  <= w_part_q;
     wrote_bytes_q <= w_bytes_q;
     wrote_data_q  <= w_data_q;
-    m2_new_q      <= m1_clash && (side_q != LOOK);  // in DATA the words are for head or walker
+    m2_new_q      <= m1_clash;
     if (m1_clash) begin                           // (with this if no tool makes a shift register of them)
       m2_new_part_q <= wrote_part_q;
       m2_new_data_q <= wrote_data_q;
     end
-    m2_lost_q   <= m1_lost_q || (line_q == INIT) || (m1_clash && !m1_covers);
+    // In POST the tags are those of the new line, and it has read the old one.
+    m2_lost_q   <= m1_lost_q || (line_q == INIT) || ((line_q == POST) && (m1_set == set_q)) ||
+                   (m1_clash && !m1_covers);
     m2_offset_q <= m1_offset_q;
     m2_funct3_q <= m1_funct3_q;
     m2_ones_q   <= m1_ones_q;
@@ -318,7 +324,7 @@ module slop_ooo_dcache
 
   addr_t       m2_addr;
   ways_t       m2_match, m2_same, pick, side_pick_q;
-  logic        m2_hit, pick_new;
+  logic        m2_hit, pick_new, again_q;
   logic [63:0] picked, word;
   assign m2_addr = {page_i.page, m2_offset_q[11:3]};
   assign pick_new = m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
@@ -370,8 +376,8 @@ module slop_ooo_dcache
   assign load_reads = ask_i.valid && (waits_q != '1);
   assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
 
-  // The tags that are compared in the next cycle: of the line that goes, too.
-  assign side_set = ((line_q == SCAN) || (line_q == FILL)) && (last_word || cleans_q) ? set_q
+  // The tags that are compared in the next cycle, or that of the line that goes.
+  assign side_set = (near || cleans_q) ? set_q
                   : side_goes ? side_at[WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
   always_ff @(posedge clk_i) look_tags_q <= side_tags;
 
@@ -469,15 +475,16 @@ module slop_ooo_dcache
     seen_way_q <= m2_match;
     seen_set_q <= m2_addr.set;
   end
+  assign line_reads = (near && !w_q && (old_state_q == NONE) && written[way_q]) || ((line_q == SWAP) && cleans_q);
   assign used_set = ((line_q == INIT) || swaps) ? set_q : seen_q ? seen_set_q : w_at_q[WORD_W+:SET_W];
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_bits
     (* ram_style = "distributed" *) logic written_m [0:SETS-1];
     (* ram_style = "distributed" *) logic used_m [0:SETS-1];
     assign used_we[k] = (line_q == INIT) ? 1'b1
-                      : swaps ? !cleans_q && (all_used_q || (way_q == word_t'(k)))
+                      : swaps ? all_used_q || (way_q == word_t'(k))
                       : seen_q ? seen_way_q[k] : touch_q && w_way_q[k];
     always_ff @(posedge clk_i) begin
-      if (w_q ? w_way_q[k] : (line_q == INIT) || (swaps && (way_q == word_t'(k))))
+      if (w_q ? w_way_q[k] : (line_q == INIT) || ((line_q == SWAP) && (way_q == word_t'(k))))
         written_m[w_q ? w_at_q[WORD_W+:SET_W] : set_q] <= w_q;
       if (used_we[k]) used_m[used_set] <= (line_q != INIT) && (!swaps || (way_q == word_t'(k)));
     end
@@ -500,7 +507,7 @@ module slop_ooo_dcache
   ways_t choice;
   word_t fill_at;                                 // the RAM of the next word
   assign fill_at = count_q ^ way_q;
-  assign choice = (same_q != '0) ? same_q : (there_q != '1) ? ~there_q : ~used;
+  assign choice = (same_q != '0) ? same_q : ~used;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       line_q   <= INIT;
@@ -542,12 +549,10 @@ module slop_ooo_dcache
     if (line_q == IDLE) begin
       tag_q   <= miss_addr.tag;
       same_q  <= load_misses ? m2_same : look_same;
-      for (int k = 0; k < int'(WAYS); k++)
-        there_q[k] <= load_misses ? m2_tags_q[k].valid : look_tags_q[k].valid;
     end
     if (line_q == PICK) begin
       way_q      <= first(choice);
-      all_used_q <= (same_q == '0) && (there_q == '1) && (used == '1);
+      all_used_q <= (same_q == '0) && (used == '1);
     end else if (line_q == SCAN) begin
       way_q <= first(written);
     end
@@ -575,18 +580,18 @@ module slop_ooo_dcache
       old_state_q <= NONE;
       count_q     <= '0;
     end else begin
-      if (((line_q == FILL) && bus_rsp_valid_i) || ((old_state_q == SEND) && bus_takes))
+      if (((line_q == FILL) && bus_rsp_valid_i) || ((old_state_q == SEND) && bus_takes))  // never both
         count_q <= count_q + 1'b1;                // back to 0 behind the last one
       unique case (old_state_q)
         READ1:   old_state_q <= READ2;
         READ2:   old_state_q <= SEND;
         SEND:    if (bus_takes && last_word) old_state_q <= ACK;
         ACK:     if (bus_rsp_valid_i) old_state_q <= NONE;
-        default: if (swaps && written[way_q]) old_state_q <= READ1;
+        default: if (line_reads) old_state_q <= READ1;
       endcase
     end
   always_ff @(posedge clk_i) begin
-    if (swaps) begin
+    if (old_state_q == READ1) begin
       old_tag_q <= old_tag;
       old_set_q <= set_q;
       old_way_q <= way_q;
@@ -599,7 +604,7 @@ module slop_ooo_dcache
   assign line_goes = bus_takes && (old_state_q == NONE);  // used only if line_q asks
   assign device_goes = bus_takes && (old_state_q == NONE) && (side_q == DEVICE) && (line_q == IDLE);
   always_comb begin
-    bus_req_valid_o = (old_state_q == SEND) ||
+    bus_req_valid_o = ((old_state_q == SEND) && (line_q != FILL)) ||
                       ((old_state_q == NONE) && ((line_q inside {PICK, ASK}) ||
                                                  ((side_q == DEVICE) && (line_q == IDLE))));
     bus_req_wdata_o = old_word;  // it must not change during a request, not even to read
@@ -627,7 +632,7 @@ module slop_ooo_dcache
   // For the first time so early that a load that starts then is in X in the cycle
   // after SWAP, if the last words come without a gap. The load pipe counts only that
   // it becomes 1, so two events in a row make two pulses.
-  logic happens, again_q, owed_q;
+  logic happens, owed_q;
   assign happens = ((line_q == FILL) && bus_rsp_valid_i && (last_word || (32'(count_q) + 3 == WAYS))) ||
                    put_ready_o || (m2_load_q && m2_lost_q);
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -655,14 +660,16 @@ module slop_ooo_dcache
     end else if (chk_live_q) begin
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= 1'b1;
       else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
-      if (swaps && !cleans_q && (chk_same != '0))
+      if (swaps && (chk_same != '0))
         $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
       if (m2_load_q && !m2_lost_q && !$onehot0({pick, pick_new}) && (side_q != DATA))
         $error("slop_ooo_dcache: two ways for one load");
       if (swaps && (w_q || put_ready_o || side_hits))
         $error("slop_ooo_dcache: a store and a line go in at once");
-      if (swaps && (old_state_q != NONE))
-        $error("slop_ooo_dcache: an old line goes out before the last one is in memory");
+      if (swaps && written[way_q] && (old_state_q == NONE))
+        $error("slop_ooo_dcache: a written line is lost");
+      if ((line_q == POST) && (old_state_q == READ1) && !cleans_q)
+        $error("slop_ooo_dcache: the old line is read when the new one is in");
       if (miss && load_misses && !(m2_load_q && page_i.ok))
         $error("slop_ooo_dcache: a line for a load that is not there or has no page");
       if (put_ready_o && (walk_lock_i || ((side_q != FREE) && !dropped_q)))
