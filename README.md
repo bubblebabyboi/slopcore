@@ -26,7 +26,7 @@ As of 2026-12-27.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark** | **3.95 per MHz** in simulation | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
+| **CoreMark** | **5.48 per MHz** in simulation with the out-of-order core, 3.95 with the in-order core | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 2,720 of 2,729, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52143237721), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Own core tests** | 115 programs, 807 of 807 runs pass in each of six settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
@@ -52,7 +52,8 @@ The FPGA image and the chip layout are older than the code on `main`:
 | Part | |
 |---|---|
 | Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*), RVV 1.0 vectors (Zve64d) |
-| Pipeline | in order, 5 stages, up to two instructions per cycle |
+| In-order core | 5 stages, up to two instructions per cycle. It is the default, and the one that runs on the FPGA |
+| Out-of-order core | up to two instructions per cycle from a window of 32, loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Build option `+define+SLOP_OOO`, tested in simulation |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
 | First-level caches | 32 KiB for code, 32 KiB for data |
 | Second-level cache | optional, off by default |

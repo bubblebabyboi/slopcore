@@ -281,6 +281,16 @@ memory, same binary throughout. Release notes quote this table.
 | 2,048 more pages in a second level of the TLB (#331) | 5,060,078 | 3.95 | unchanged | 2.83x |
 | New tables for the memory protection (#333) | 5,060,078 | 3.95 | unchanged | 2.83x |
 
+The out-of-order core (`+define+SLOP_OOO`), with the same binary and memory:
+
+| Change | Cycles | CoreMark/MHz | Step | Against the in-order core |
+|---|---:|---:|---:|---:|
+| The core with today's fetch and data cache (#316, #334, #339) | 4,426,984 | 4.52 |  | 1.14x |
+| Users of a load start before its data are there (#343) | 4,048,757 | 4.94 | 1.093x | 1.25x |
+| New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x | 1.39x |
+
+It retires 1.44 instructions per cycle there, the in-order core 1.04.
+
 #207 and #209 are losses, accepted for a smaller core. GCC 16 computes
 CoreMark's checksum with `clmul`. Since #207 the next instruction waits one
 cycle for the result (all 18,800 cycles of that row), and since #209 every
