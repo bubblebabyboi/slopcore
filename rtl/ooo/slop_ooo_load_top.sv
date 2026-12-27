@@ -65,7 +65,9 @@ module slop_ooo_load_top
   store_put_t                   put;
   logic                         put_ready, gone;
   logic    [11:3]               put_next;
+  /* verilator lint_off UNUSEDSIGNAL */  // the third is for FP
   logic    [2:0][63:0]          opnd;
+  /* verilator lint_on UNUSEDSIGNAL */
   always_ff @(posedge clk_i) begin
     uop_q       <= uop_i;
     flush_q     <= flush_i;
