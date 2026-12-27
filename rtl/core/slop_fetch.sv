@@ -3,16 +3,9 @@
 // decode, expanded to 32 bits. The caller translates va_o in the same
 // cycle, lets the PMP judge it, and says how much decode can take.
 // docs/CORE.md, "Memory interface and L1 caches", describes the buffers.
-//
-// ANY_ORDER = 1 is for the out-of-order core: there a wrong guess may come to
-// light while older branches are still open. So every branch and JALR gets a
-// number, in program order, and comes back with it.
 `default_nettype none
 module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
-    parameter bit DUAL = 1'b1,              // 0: one instruction per cycle
-    parameter bit ANY_ORDER = 1'b0,
-    parameter int unsigned BRANCHES = ANY_ORDER ? 16 : 4,  // branches (and JALR) on their way at a time
-    localparam int unsigned BW = $clog2(BRANCHES)
+    parameter bit DUAL = 1'b1               // 0: one instruction per cycle
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -36,17 +29,8 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
     input  wire [63:0]  flush_pc_i,
     input  wire         flush_jump_i,       // for a jump or branch: translation and PMP are what they were
     // What came of the guesses
-    /* verilator lint_off UNUSEDSIGNAL */   // ANY_ORDER = 1: only taken, jumped and to, with flush_i
     input  wire outcome_t outcome_i,
     input  wire [6:1]   mem_pc_i,           // the instruction after EX: with go_i nothing before it can trap
-    // ANY_ORDER = 1 (docs/OOO_DESIGN.md: resolve_t, commit_t, flush_t). flush_i
-    // is a wrong guess, and trap_i a flush with a PC: it wins.
-    input  wire [BW-1:0] wrong_no_i,        // flush_i: the number of the wrong one
-    input  wire         commit_i,           // the oldest branch or JALR commits,
-    input  wire         commit_wrong_i,     // and its guess was wrong: a flush without a PC
-    input  wire [1:0]   calls_i,            // direct calls (JAL with rd x1 or x5) that commit: they have no number
-    /* verilator lint_on UNUSEDSIGNAL */
-    output wire [BW-1:0] no_o,              // of the branch or JALR, if there is one. Never two in a cycle
     // Translation and PMP of va_o, in the same cycle
     output wire [63:0]  va_o,
     input  wire         pa_ok_i,            // translated, and the PMP's verdict is known
@@ -250,7 +234,6 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   // every prediction (flush_i), so the state here is only a hint and
   // needs no invalidation.
   logic        jp_known;                // a target for the next indirect jump
-  logic        jp_busy, ind_waits;      // is still looked up
   logic [38:1] jp_ret_va, jp_ind_va;    // bit 38 is the sign (Sv39)
   logic [63:0] jp_ret, jp_ind;
   assign jp_ret = {{25{jp_ret_va[38]}}, jp_ret_va, 1'b0};
@@ -330,8 +313,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
     assign f2c_target[c] = jalr ? (f2c_ret[c] ? jp_ret : jp_ind) : (f2c_pc[c] + imm);
   end
   assign f2_v = DUAL && !straddle_q && !fault_o && !stall_o && pg_ok &&
-                !straddle_enter && !bp_taken && !bp_jalr && f2c_ok[parcel_long] &&
-                !(ANY_ORDER && ((bp_br && (f2_br || f2_ret || f2_ind)) || (f2_ind && jp_busy)));
+                !straddle_enter && !bp_taken && !bp_jalr && f2c_ok[parcel_long];
   assign f2_taken = f2c_taken[parcel_long];
   assign f2_br = f2c_br[parcel_long];
   assign f2_call = f2c_call[parcel_long];
@@ -346,12 +328,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
 
   // Next PC
   logic if_room;         // IF can hand over an instruction
-  logic no_number;       // but all numbers are given out
-  // The tables answer in the second cycle of a block and the guess is there in the
-  // third. An indirect jump that comes sooner waits: two cycles, and a wrong guess
-  // costs many. In today's core few come so soon.
-  assign ind_waits = ANY_ORDER && bp_jalr && !bp_ret && jp_busy && !fault_o;
-  assign if_room = (fault_o ? room2_i : room1_i) && !no_number && !ind_waits;
+  assign if_room = fault_o ? room2_i : room1_i;
   always_comb begin
     if (flush_i)                           pc_d = flush_pc_i;
     else if (!if_room || stall_o || straddle_enter)
@@ -426,50 +403,8 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
     end
   end
 
-  // Numbers for branches and JALR, in program order. The oldest one stays
-  // until it commits.
-  logic          any_br, any_jalr;       // IF hands over one of them
-  logic [BW-1:0] oldest_no;
-  logic          no_branch;              // none is on its way
-  assign any_br = give1_o && !fault_o && (bp_br || (give2_o && f2_br));
-  assign any_jalr = give1_o && !fault_o && (bp_jalr || (give2_o && (f2_ret || f2_ind)));
-  if (ANY_ORDER) begin : g_numbers
-    logic [BW:0] next_q, oldest_q;       // with a lap bit on top
-    assign no_o = next_q[BW-1:0];
-    assign oldest_no = oldest_q[BW-1:0];
-    assign no_branch = next_q == oldest_q;
-    assign no_number = next_q == {!oldest_q[BW], oldest_q[BW-1:0]};
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        next_q <= '0;
-        oldest_q <= '0;
-      end else begin
-        oldest_q <= oldest_q + (BW + 1)'(commit_i);
-        if (trap_i)
-          next_q <= oldest_q;
-        else if (flush_i)
-          next_q <= {oldest_q[BW] ^ (wrong_no_i < oldest_q[BW-1:0]), wrong_no_i} + (BW + 1)'(1);
-        else
-          next_q <= next_q + (BW + 1)'(any_br || any_jalr);
-      end
-    end
-`ifndef SYNTHESIS
-    always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
-      if (commit_i && no_branch)
-        $error("slop_fetch: a branch commits, but none is on its way");
-      if (flush_i && !trap_i &&
-          ({1'b0, BW'(wrong_no_i - oldest_no)} >= (next_q - oldest_q)))
-        $error("slop_fetch: a wrong guess of a branch that is not on its way");
-    end
-`endif
-  end else begin : g_no_numbers
-    assign no_o = '0;
-    assign oldest_no = '0;
-    assign no_branch = 1'b0;
-    assign no_number = 1'b0;
-  end
-
-  slop_bpred #(.IW(BPRED_IW), .ANY_ORDER(ANY_ORDER), .BRANCHES(BRANCHES)) u_bpred (
+  // (Both predictors: the ports with '0 are for the out-of-order core.)
+  slop_bpred #(.IW(BPRED_IW)) u_bpred (
       .clk_i         (clk_i),
       .rst_ni        (rst_ni),
       .pc_i          (pc_q[15:1]),
@@ -487,16 +422,16 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .wrong_i       (outcome_i.wrong),
       .mem_go_i      (go_i),
       .mem_pc_i      (mem_pc_i),
-      .jalr_i        (any_jalr),
-      .no_i          (no_o),
-      .no_pc_i       (bp_br ? pc_q[6:1] : f2_pc[6:1]),
-      .wrong_no_i    (wrong_no_i),
-      .commit_i      (commit_i),
-      .commit_wrong_i(commit_wrong_i),
-      .oldest_i      (oldest_no)
+      .jalr_i        ('0),
+      .no_i          ('0),
+      .no_pc_i       ('0),
+      .wrong_no_i    ('0),
+      .commit_i      ('0),
+      .commit_wrong_i('0),
+      .oldest_i      ('0)
   );
 
-  slop_jpred #(.IW(JPRED_IW), .ANY_ORDER(ANY_ORDER), .BRANCHES(BRANCHES)) u_jpred (
+  slop_jpred #(.IW(JPRED_IW)) u_jpred (
       .clk_i         (clk_i),
       .rst_ni        (rst_ni),
       .pc_i          (pc_q[18:1]),
@@ -509,7 +444,9 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .ret_o         (jp_ret_va),
       .known_o       (jp_known),
       .to_o          (jp_ind_va),
-      .busy_o        (jp_busy),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .busy_o        (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .ex_jump_i     (outcome_i.jumped),
       .ex_to_i       (outcome_i.to),
       .done_i        (outcome_i.done),
@@ -519,14 +456,14 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .ex_guessed_i  (outcome_i.guessed),
       .ex_wrong_i    (outcome_i.wrong),
       .mem_go_i      (go_i),
-      .give_i        (any_br || any_jalr),
-      .no_i          (no_o),
-      .wrong_no_i    (wrong_no_i),
-      .none_i        (no_branch),
-      .oldest_i      (oldest_no),
-      .commit_i      (commit_i),
-      .commit_wrong_i(commit_wrong_i),
-      .calls_i       (calls_i),
+      .give_i        ('0),
+      .no_i          ('0),
+      .wrong_no_i    ('0),
+      .none_i        ('0),
+      .oldest_i      ('0),
+      .commit_i      ('0),
+      .commit_wrong_i('0),
+      .calls_i       ('0),
       .redirect_i    (if_redirect),
       .trap_i        (trap_i)
   );

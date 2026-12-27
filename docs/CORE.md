@@ -180,8 +180,7 @@ Instruction port: `ireq_valid_o`, `ireq_ready_i`, `ireq_addr_o`
 `irsp_wide_i` (both words are valid; an uncached fetch returns
 only the requested one), plus `icache_inval_o` (FENCE.I pulse).
 Data port: `dreq_valid_o`, `dreq_ready_i`, `dreq_addr_o` (exact
-byte PA), `dreq_op_o` (`DOP_LOAD`/`DOP_STORE`/`DOP_CLEAN` of `slop_cache_pkg`;
-the D$ also knows [`DOP_LOOK`](#d-look-ahead-and-store-buffer)),
+byte PA), `dreq_op_o` (`DOP_LOAD`/`DOP_STORE`/`DOP_CLEAN` of `slop_cache_pkg`),
 `dreq_wdata_o` (lane-replicated store data), `dreq_be_o` (accessed lanes, for loads too),
 `drsp_valid_i`, `drsp_rdata_i` (the aligned 64-bit word). Two
 qualifiers go with a request: `dreq_may_o` (one may be presented this
@@ -194,9 +193,9 @@ next cycle.
 Rules: at most one request in flight per port; a request is
 accepted in the cycle `valid && ready`; every accepted request
 gets exactly one response, no earlier than the next cycle, except that
-the D$ answers a look-ahead hit in the accept cycle and a `DOP_LOOK` only
-if it is one. The core may change or withdraw a request that has not been
-accepted (e.g. a fetch whose PC was just redirected), so an L1
+the D$ answers a look-ahead hit in the accept cycle. The core may
+change or withdraw a request that has not been accepted (e.g. a
+fetch whose PC was just redirected), so an L1
 must decide acceptance in the cycle itself (the caches accept
 whenever idle; the I$ also in the cycle of a hit).
 
@@ -553,13 +552,8 @@ The used bits are 8.
   FENCE.I writes a line back.
 - Still two cycles: walker accesses, an access that waited for its
   translation, and an AMO/SC or load whose look-ahead lost the port.
-- **`DOP_LOOK` only looks.** It is for a load that may not ask memory for its line
-  yet. Neither core sends it: the out-of-order core has a
-  [D$ of its own](OOO_CIRCUITS.md#data-cache). A look-ahead hit answers in the accept
-  cycle, like a load. In any other case nothing happens: no miss, no answer, and the D$
-  takes the next request in the next cycle. So it goes without `dreq_may_o`.
 
-Tests: `dcache_tb` (right, wrong, stale and missing look-ahead, looks) and
+Tests: `dcache_tb` (right, wrong, stale and missing look-ahead) and
 `store_buffer_directed.S` (every store size and offset against every
 load in the doubleword, evictions with the buffer full, AMO, LR/SC and
 FENCE.I straight after a store).
@@ -986,7 +980,7 @@ The [front end](OOO_DESIGN.md#front-end) of the out-of-order core uses the same
 come to light while older ones are still open. Today's core is built with
 `ANY_ORDER = 0` and does not change.
 
-- **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15 (`no_o`),
+- **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15,
   at most one per cycle, because rename also takes only one. In the core model that
   costs nothing. While all 16 are in use, fetch waits.
 - **An indirect jump waits for its table.** The guess is there in the third cycle
@@ -1030,14 +1024,12 @@ not: it finds, expands and guesses two instructions in one cycle. The front end 
 out-of-order core does. It gives the predictors 16 more marks, for jumps that have no
 number.
 
-Tests: `make -C sim bpred_16 jpred_16 fetch_ooo`. The first two compare each
-predictor with the C++ model, on random branches, wrong guesses inside wrong guesses and
-traps (`ooo_window.h` plays the core behind fetch). In the model of the return stack
+Tests: `make -C sim bpred_16 jpred_16` compares each predictor with its C++ model, on
+random branches, wrong guesses inside wrong guesses and traps (`ooo_window.h` plays the
+core behind fetch). In the model of the return stack
 ([`returns.h`](../tools/core-model/returns.h)) every instruction keeps a copy of the whole
 stack, so going back is exact there; `jpred_16` also runs every wrong path of up to eight
-calls and returns, and a ring that is full. `fetch_ooo` runs random programs
-through `slop_fetch` with `ANY_ORDER = 1`, which no core uses, and checks every
-instruction, number and guess. The front end of the out-of-order core has a
+calls and returns, and a ring that is full. The front end around them has a
 [testbench of its own](OOO_CIRCUITS.md#front-end).
 
 ## Jump predictor

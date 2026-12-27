@@ -5,10 +5,10 @@
 // hardware: jumps are numbered from 0 for ever, and history is what comes out
 // of looking back at them.
 //
-// Clock() is one cycle of today's core. The testbenches of the out-of-order
-// core (ANY_ORDER = 1 in the RTL) call its parts themselves: LookUpAndLearn(),
-// then GoBack() or HandOver(). They keep the Count before every branch and JALR,
-// and take the return stack from returns.h instead of the one here.
+// Clock() is one cycle of today's core. The testbench for the out-of-order
+// core (ANY_ORDER = 1 in the RTL) calls its parts itself: LookUpAndLearn(),
+// then GoBack() or HandOver(). It keeps the Count before every branch and JALR,
+// and takes the return stack from returns.h instead of the one here.
 #ifndef SLOP_CORE_MODEL_JPRED_H_
 #define SLOP_CORE_MODEL_JPRED_H_
 
