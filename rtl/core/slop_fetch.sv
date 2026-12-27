@@ -199,7 +199,8 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   assign ifq_ahead = pa_ok_i && !fault_o && need_cov && !straddle_q &&
                      (fb_v_q[1] == 2'b00) && !(ifq_live && ifq_slot_q) &&
                      (fb_wide_q || tb_use || ifq_live) && same_page &&
-                     pg_ok && !(fetch_word_ok && bp_taken) && !(f2_v && f2_taken);
+                     pg_ok && !(fetch_word_ok && bp_taken && !straddle_enter) &&
+                     !(f2_v && f2_taken);
   assign ireq_valid_o = (ifq_demand || ifq_ahead) && !block_i;
   assign ireq_addr_o = need_cov ? {pa_i[63:12], pc_q[11:3] + 9'd1, 3'b000}
                                 : pa_i;
