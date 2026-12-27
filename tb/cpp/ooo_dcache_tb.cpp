@@ -57,6 +57,7 @@ struct Load {
   u64 x = 0, since = 0;       // the cycle in which it was in X, and of its first try
   bool may_miss = false;      // even if the line is there,
   bool lent = false;          // or because the head or the walker has waited for long
+  int gap = 4;                // cycles between two loads that lose their turn for it
   bool other = false;         // the data come from somewhere else:
   u64 data = 0;
 };
@@ -95,11 +96,13 @@ u64 coming = 0, came_at = 0;              // the line, and when its last word ca
 bool arrives = false;                     // it has come, but the tags do not say so yet
 bool changed = false;                     // the last store of head or walker:
 u64 changed_at = 0, changed_addr = 0, changed_old = 0, lent_at = 0;
+uint8_t changed_bytes = 0;
+u64 nobody_at = 0;                        // the last cycle in which neither head nor walker wanted something
 bool pulse = false;
 u64 pulse_at = 0;
 std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
-  long hits, hits_filling, hits_writing, no_line, no_right, swap, clash, lent, puts, puts_filling, puts_writing,
+  long hits, hits_filling, hits_writing, no_line, no_right, swap, clash, taken_over, lent, puts, puts_filling, puts_writing,
       puts_in_a_row, head_reads, head_writes, cleans, walk_reads, walk_writes, refused, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
 } n;
@@ -222,12 +225,17 @@ void Inputs(const Mix& mix) {
     x = AnyLoad();
   }
   x.x = cycle;
-  const u64 waits = std::min(head.on ? head.since : cycle, walk.on ? walk.since : cycle);
   x.may_miss = false;
   if (arrives && cycle == came_at + 1) x.may_miss = true, n.swap += x.valid;
-  if (took && SamePlace(last_put.addr, x.addr)) x.may_miss = true, n.clash += x.valid;
-  if (changed && changed_at + 1 == cycle && SamePlace(changed_addr, x.addr)) x.may_miss = true;
-  x.lent = waits + 3 <= cycle;
+  // It needs more than the store that is just being written has.
+  const auto more = [](uint8_t bytes) { return ((1 << (1 << (x.funct3 & 3))) - 1) << (x.addr & 7) & ~bytes; };
+  if (took && SamePlace(last_put.addr, x.addr)) {
+    x.may_miss |= more(last_put.bytes);
+    (x.may_miss ? n.clash : n.taken_over) += x.valid;
+  }
+  if (changed && changed_at + 1 == cycle && SamePlace(changed_addr, x.addr)) x.may_miss |= more(changed_bytes);
+  x.lent = nobody_at + 3 < cycle;
+  x.gap = head.on && head.op == CLEAN ? 3 : 4;     // the first line of CLEAN goes 3 cycles after its start
   dut->ask_valid_i = x.valid;
   dut->ask_offset_i = (x.valid ? x.addr : rng()) & 0xFFF;
   dut->ask_funct3_i = x.valid ? x.funct3 : int(Rnd(8));
@@ -300,6 +308,7 @@ void Inputs(const Mix& mix) {
   dut->walk_addr_i = walk.addr;
   dut->walk_we_i = walk.op == STORE;
   dut->walk_data_i = walk.data;
+  if (!head.on && !walk.on) nobody_at = cycle;
 }
 
 // ---- What it says ----
@@ -331,7 +340,7 @@ void CheckLoad() {
     return;
   }
   if (!m2.may_miss && is == IN) {          // of four cycles in a row the others get one
-    Check("a load finds a line that is there", 0, !m2.lent || (lent_at && lent_at + 4 > m2.x), 0);
+    Check("a load finds a line that is there", 0, !m2.lent || (lent_at && lent_at + m2.gap > m2.x), 0);
     lent_at = m2.x;
     n.lent++;
   }
@@ -385,6 +394,7 @@ void CheckAnswers() {
         changed = true;
         changed_at = cycle;
         changed_addr = s.addr & ~u64(7);
+        changed_bytes = s.bytes;
         changed_old = now.Read(s.addr);
         if (who != &head) Check("nothing between look and write of the walker", 0, changed_old, s.data ^ 0x40);
         now.Write(s.addr, s.bytes, s.data);
@@ -407,6 +417,7 @@ void CheckAnswers() {
     head.on = false;
   }
   if (dut->walk_grant_o && !dropping) {
+    left = Access();                       // one at a time: that one is over
     Check("an answer that the walker waits for", 0, walk.on, 1);
     const bool again = walk.op == LOAD && !walk.refused && Percent(40);
     const u64 data = dut->side_data_o;
@@ -471,6 +482,7 @@ void Reset(const MbusConfig& config) {
   x = m1 = m2 = Load();
   head = walk = left = Access();
   lent_at = 0;
+  nobody_at = cycle;
   put_valid = took = dropping = filling = writing = arrives = changed = pulse = false;
   dut->ask_valid_i = dut->page_ok_i = dut->page_fetch_i = dut->page_other_i = 0;
   dut->put_valid_i = dut->head_req_i = dut->walk_req_i = dut->walk_ok_i = dut->walk_lock_i = dut->walk_drop_i = 0;
@@ -555,7 +567,7 @@ int main(int argc, char** argv) {
   context->randReset(2);
   context->commandArgs(argc, argv);
   dut = std::make_unique<Vslop_ooo_dcache_harness>(context.get());
-  const int turns = argc > 1 && argv[1][0] != '+' ? std::atoi(argv[1]) : 1;
+  const int turns = argc > 1 && argv[1][0] != '+' ? std::atoi(argv[1]) : 5;
   const MbusConfig buses[] = {{1, 1, 0, 100, 1}, {1, 12, 0, 100, 2}, {1, 8, 3, 60, 3}, {30, 50, 0, 100, 4}, {1, 3, 6, 25, 5}};
   const Mix mixes[] = {{90, 40, 5, 5}, {50, 90, 2, 2}, {95, 5, 0, 0}, {30, 20, 40, 40}, {100, 100, 20, 20}, {10, 10, 10, 60}};
   for (int turn = 0; turn < turns; turn++)
@@ -586,7 +598,8 @@ int main(int argc, char** argv) {
   Happened("loads without their line", n.no_line);
   Happened("of them not allowed to fetch it", n.no_right);
   Happened("loads in X in the cycle of a swap", n.swap);
-  Happened("loads of the word that was being written", n.clash);
+  Happened("loads of a word that was being written", n.taken_over);
+  Happened("loads that needed more than was being written", n.clash);
   Happened("loads whose cycle the head or the walker got", n.lent);
   Happened("stores of the queue", n.puts);
   Happened("of them while a line was on its way", n.puts_filling);
