@@ -56,6 +56,7 @@ same trap_younger_csr.bin
 same irq_csr_window_directed.bin
 same irq_csr_window_stall_directed.bin
 own  irq_ctl_window_directed.bin
+own  irq_withdrawn_directed.bin
 same irq_mip_rmw_variants.bin
 same irq_seip_rmw.bin
 # PMP and page tables
