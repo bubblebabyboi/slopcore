@@ -611,13 +611,16 @@ ooo-levels: ooo-levels_decode
 # tables say wrong things all the time.
 OOO_TOP_fetch := slop_ooo_fetch
 OOO_FILES_fetch := ../core/slop_pkg.sv ../core/slop_cache_pkg.sv slop_ooo_pkg.sv ../core/slop_rvc.sv \
-                   ../core/slop_bpred.sv ../core/slop_jpred.sv slop_ooo_fetch.sv
+                   ../core/slop_bpred.sv ../core/slop_jpred.sv slop_ooo_fetch.sv slop_ooo_fetch_top.sv
 OOO_fetch := NEAR=256
 OOO_fetch_small := NEAR=16 FAR=64 TAG=1 PAGES=2
 $(foreach s,fetch fetch_small,$(eval $(call OOO_RULE,$(s),fetch)))
 $(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: $(ROOT)/tb/cpp/ooo_window.h
 .PHONY: ooo_fetch ooo_fetch_small
 ooo: ooo_fetch ooo_fetch_small
+ooo-lint: ooo-lint_fetch
+ooo-list: ooo-list_fetch
+ooo-levels: ooo-levels_fetch
 
 # A chain of N additions takes N cycles (#190): the ALU queues with the registers
 # and ALUs behind them.
