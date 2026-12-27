@@ -88,6 +88,13 @@ module slop_jpred #(
     logic [PW-1:0] path;
     num_t          no;                  // indirect jumps
   } state_t;
+  // One more, without a carry chain: fetch says late whether to count. (Up to 8 bits.)
+  function automatic logic [7:0] up(logic [7:0] no, logic one);
+    for (int i = 0; i < 8; i++) up[i] = no[i] ^ (one && (&(no | ~8'((1 << i) - 1))));
+  endfunction
+`ifndef SYNTHESIS
+  initial if ($bits(num_t) > 8) $error("slop_jpred: up() has 8 bits");
+`endif
   function automatic logic [PW-1:0] add(logic [PW-1:0] path, logic [16:1] start);
     add = path << 1;
     add[7:0] ^= start[8:1] ^ start[16:9];
@@ -117,7 +124,7 @@ module slop_jpred #(
         if_q <= back;
       end else begin
         if_q.path <= path;
-        if_q.no <= if_q.no + num_t'(ind_i);
+        if_q.no <= num_t'(up(8'(if_q.no), ind_i));
       end
     end
   end
@@ -274,9 +281,10 @@ module slop_jpred #(
       below = now(below_ram[ret_q.newest.no[4:0]], moved_q);
       if (!ret_q.newest.in_ring) below.in_ring = 1'b0;
       behind = from;
-      if (ret_i) behind = '{newest: below, top: ret_q.top - 3'd1, next: ret_q.next};
+      if (ret_i) behind = '{newest: below, top: ~3'(up({5'd0, ~ret_q.top}, 1'b1)), next: ret_q.next};
       if (call_i)
-        behind = '{newest: '{in_ring: 1'b1, no: ret_q.next}, top: ret_q.top + 3'd1, next: ret_q.next + 6'd1};
+        behind = '{newest: '{in_ring: 1'b1, no: ret_q.next}, top: 3'(up(8'(ret_q.top), 1'b1)),
+                   next: call_no_t'(up(8'(ret_q.next), 1'b1))};
       // What commits: a branch or JALR, and direct calls. One in lane 0 is older
       // than a branch in lane 1, which knows about it.
       more = 2'(calls_i[1]) + 2'(calls_i[0] && !commit_i);
