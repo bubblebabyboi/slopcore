@@ -158,6 +158,10 @@ jobs:
             targets: ooo-alone ooo-random
           - part: window, FPGA build
             targets: ooo-open ooo-fpga
+          - part: new front end, alone, random programs
+            targets: ooo-alone ooo-random OOO=ooo_fetch
+          - part: new front end, window, FPGA build
+            targets: ooo-open ooo-fpga OOO=ooo_fetch
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
