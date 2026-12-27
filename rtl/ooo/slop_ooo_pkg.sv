@@ -420,10 +420,9 @@ package slop_ooo_pkg;
     logic [43:0]       page;      // physical
   } leave_t;
 
-  // The data cache has two ports. Head, page walker and committed stores use
-  // the one of today's cache (docs/CORE.md, "Core ports"). This is the one of
-  // the load pipe: it takes a load per cycle and never makes it wait. For a slot
-  // that carries a book_t, the load pipe asks for 8 bytes at offset 0.
+  // The port of the load pipe at the data cache: it takes a load per cycle and never
+  // makes it wait. For a slot that carries a book_t, the load pipe asks for 8 bytes at
+  // offset 0. Head, page walker and committed stores have ports of their own.
   typedef struct packed {         // in X, straight from the adder: the cache reads its RAMs in M1
     logic        valid;
     logic [11:0] offset;          // address bits 11 to 0

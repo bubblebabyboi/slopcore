@@ -98,15 +98,13 @@ module slop_ooo_head
     input  wire                                 pa_fault_page_i, // with a page fault, not an access fault
     input  wire                                 pa_allow_i,    // the PMP allows it
     // Data port. The request stays until its answer
-    output wire                                 req_may_o,     // from registers
     output wire                                 req_o,
     output wire                [1:0]            req_op_o,      // of slop_cache_pkg
     output logic               [7:0]            req_bytes_o,
     output logic              [63:0]            req_data_o,
     input  wire                                 rsp_i,
     input  wire               [63:0]            rsp_data_i,
-    output wire                                 pre_o,         // the next request: to va_o,
-    output wire                                 pre_load_o,    // to read
+    output wire                                 pre_o,         // there may be one in the next cycle, to va_o
     // A store of the window goes to the cache: it may end a reservation
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire store_put_t                     put_i,
@@ -375,7 +373,6 @@ module slop_ooo_head
       .store_bytes_i (put_i.bytes),
       .sc_ok_o    (sc_ok)
   );
-  assign req_may_o = state_q inside {MEM, VLS};
   assign req_o = uses_port || ((state_q == MEM) && fence_i) || (vec_access_o && vec_req_i);
   assign req_op_o = fence_i ? DOP_CLEAN
                   : (c.mem_write && (!c.amo || writing)) ? DOP_STORE : DOP_LOAD;
@@ -402,9 +399,7 @@ module slop_ooo_head
     if (fence_i) req_bytes_o = 8'h00;
     if (vec_access_o) {req_bytes_o, req_data_o} = {vec_access_i.bytes, vec_access_i.data};
   end
-  // The cache reads its RAMs one cycle ahead; for an AMO, too, before it writes.
   assign pre_o = access_soon_o || (accesses && c.amo && !writing) || (vec_access_o && vec_access_i.next);
-  assign pre_load_o = (access_soon_o || vec_access_o) && c.mem_read && !c.sc;
   assign clean_o = (state_q == MEM) && fence_i;
   assign inval_o = clean_o && done;
 
