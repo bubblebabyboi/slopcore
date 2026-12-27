@@ -107,7 +107,7 @@ module slop_ooo_load_top
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit_q),
       .flush_i(flush_q), .data_i(opnd[1]), .put_ready_i(put_ready), .found_o(found),
-      .report_o(report_o[3]), .put_o(put), .next_valid_o(), .next_o(put_next), .left_o());
+      .report_o(report_o[3]), .put_o(put), .next_o(put_next), .left_o());
   slop_ooo_dcache u_dcache (
       .clk_i, .rst_ni, .cache_en_i(1'b1), .ask_i(ask), .page_i(cache_page), .tell_o(tell), .put_i(put),
       .next_i(put_next), .put_ready_o(put_ready), .head_req_i, .head_addr_i, .head_op_i, .head_bytes_i,

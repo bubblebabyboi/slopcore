@@ -1,4 +1,4 @@
-// slop_fetch as the out-of-order core uses it (ANY_ORDER = 1, #295): numbers
+// slop_fetch with ANY_ORDER = 1 (#295), which no core uses: numbers
 // for branches and JALR, and both predictors at their real place.
 //
 // A random program lies in memory: short and long instructions, branches, jumps,

@@ -1,32 +1,29 @@
 // The out-of-order core (#185): wires between the blocks of rtl/ooo and the
-// parts that it shares with today's core (slop_core.sv): fetch, CSRs, MMU,
-// decoder, units. The ports are those of slop_core, and so is all that software
-// can see, so either core fits into slop_cpu (+define+SLOP_OOO takes this one).
-// With +define+SLOP_OOO_DCACHE the data cache is inside, and its memory bus takes
-// the place of the data port.
+// parts that it shares with today's core (slop_core.sv): CSRs, MMU, decoder, units.
+// slop_cpu has either core, this one with +define+SLOP_OOO. Software sees the same.
+// The ports are those of slop_core, but the data cache is in here, so its memory bus
+// takes the place of the data port.
 // docs/OOO_DESIGN.md explains the stages and the blocks.
 //
-//   slop_fetch -> slop_ooo_decode -> slop_ooo_rename -> queues -> registers, units
-//                                          |                          |
-//                                    slop_ooo_rob  <- reports --------+
-//                                          |
-//                           commit_t, flush_t to everybody
+//   slop_ooo_fetch -> slop_ooo_decode -> slop_ooo_rename -> queues -> registers, units
+//                                              |                          |
+//                                        slop_ooo_rob  <- reports --------+
+//                                              |
+//                               commit_t, flush_t to everybody
 //
 // SLOWER (slower_t) says which classes of instructions still run at the head
 // or alone in the window: for now all of them.
 `default_nettype none
 module slop_ooo_core
   import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::TLB2_SETS,
-         slop_cache_pkg::pma_cacheable, slop_cache_pkg::DOP_LOAD, slop_cache_pkg::DOP_STORE;
+         slop_cache_pkg::pma_cacheable, slop_cache_pkg::DOP_STORE;
 #(
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
     parameter logic [63:0] C1_SIZE = 64'h0,
-`ifdef SLOP_OOO_DCACHE
     parameter int unsigned DC_SETS = 64,
     parameter int unsigned DC_WAYS = 8,
-`endif
     parameter slower_t     SLOWER  = '1
 ) (
     // As in slop_core
@@ -45,7 +42,6 @@ module slop_ooo_core
     input  wire  [63:0] irsp_rdata_i,
     input  wire         irsp_wide_i,
     output wire         icache_inval_o,
-`ifdef SLOP_OOO_DCACHE
     // The data cache is in here: its memory bus, and the stores for dbg_st_*
     output wire         dbus_req_valid_o,
     input  wire         dbus_req_ready_i,
@@ -62,22 +58,6 @@ module slop_ooo_core
     output wire  [63:0] store_addr_o,
     output wire   [7:0] store_bytes_o,
     output wire  [63:0] store_data_o,
-`else
-    output logic        dreq_valid_o,
-    input  wire         dreq_ready_i,
-    output logic [63:0] dreq_addr_o,
-    output logic  [1:0] dreq_op_o,
-    output logic [63:0] dreq_wdata_o,
-    output logic  [7:0] dreq_be_o,
-    output wire         dreq_may_o,
-    output wire         dreq_fast_o,
-    output wire         dpre_valid_o,
-    output wire         dpre_load_o,
-    output wire  [11:0] dpre_addr_o,
-    input  wire         drsp_valid_i,
-    input  wire  [63:0] drsp_rdata_i,
-    input  wire         ev_dmiss_i,
-`endif
     output wire         trap_o,
     output wire  [63:0] trap_cause_o,
     output wire  [63:0] trap_pc_o,
@@ -101,8 +81,8 @@ module slop_ooo_core
   wake_t                         wake;
   // Fetch, decode, rename
   slop_pkg::fetched_t [1:0]      fetched;
-  logic                          give1, give2, room, fetch_fault, decode_empty, rename_empty;
-  logic      [63:0]              fetch_cause, fetch_fault_va;
+  logic                          give1, give2, room, fetch_fault, fetch_fault_page, decode_empty, rename_empty;
+  logic      [63:0]              fetch_fault_va;
   branch_t                       fetch_no;
   dec_t      [NUM_LANES-1:0]     dec;
   slop_pkg::ctrl_t [NUM_LANES-1:0] ctrl, ctrl_q;
@@ -142,9 +122,6 @@ module slop_ooo_core
   page_t                         page;
   store_put_t                    store_put;
   logic                          store_put_ready;
-  /* verilator lint_off UNUSEDSIGNAL */      // the data cache of its own does not need it
-  logic                          store_next_valid;
-  /* verilator lint_on UNUSEDSIGNAL */
   logic                   [11:3] store_next;
   /* verilator lint_off UNUSEDSIGNAL */      // its store is 0
   mem_left_t                     load_left;
@@ -233,7 +210,6 @@ module slop_ooo_core
   // PMP ports: a is fetch, b data, c the page walker
   logic [2:0]  pmp_ready;
   logic        pmp_fetch, pmp_fetch_page, pmp_data, pmp_data_page, pmp_walk;
-  logic [43:0] fetch_page;
   logic [63:0] fetch_pa, data_pa, walk_addr, walk_wdata;
   logic [63:0] side_data;                      // what head or walker have read
   logic        fetch_xlate, data_xlate, walk_req, data_on, data_write;
@@ -262,7 +238,7 @@ module slop_ooo_core
       /* verilator lint_on PINCONNECTEMPTY */
       .pmp_vld_i({walk_req, data_on && data_xlate, fetch_xlate}), .pmp_rdy_o(pmp_ready),
       .pmp_addr_a_i(fetch_pa), .pmp_acc_a_i(2'd2), .pmp_priv_a_i(priv), .pmp_allow_a_o(pmp_fetch),
-      .pmp_page_d_i(fetch_page), .pmp_allow_d_o(pmp_fetch_page),
+      .pmp_page_d_i(fetch_pa[55:12]), .pmp_allow_d_o(pmp_fetch_page),
       .pmp_addr_b_i(data_pa), .pmp_acc_b_i(data_write ? 2'd1 : 2'd0), .pmp_priv_b_i(data_priv),
       .pmp_wide_b_i(head_wide || !head_access), .pmp_allow_b_o(pmp_data), .pmp_page_b_o(pmp_data_page),
       .pmp_addr_c_i(walk_addr), .pmp_acc_c_i(walk_acc), .pmp_priv_c_i(2'b01), .pmp_wide_c_i(1'b1),
@@ -350,8 +326,6 @@ module slop_ooo_core
       calls[l] = commit[l].valid && commit[l].is_call;
     end
   end
-`ifdef SLOP_OOO_FETCH                           // the front end of step 11 (#155)
-  logic fetch_fault_page;
   slop_ooo_fetch u_fetch (
       .clk_i, .rst_ni, .boot_pc_i, .room_i(room), .give_o({give2, give1}), .take_back_o(take_back),
       .instr_o(fetched), .branch_o(fetch_no), .fault_o(fetch_fault), .fault_page_o(fetch_fault_page),
@@ -360,41 +334,14 @@ module slop_ooo_core
       .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch),
       .page_allow_i(pmp_fetch_page), .block_i(clean), .ireq_valid_o, .ireq_ready_i, .ireq_addr_o,
       .ireq_first_o(fetch_first), .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
-  assign fetch_page = fetch_pa[55:12];
-  assign fetch_cause = fetch_fault_page ? 64'd12 : 64'd1;
   assign fetch_stall = room && !give1;
-`else
-  assign fetch_first = 1'b1;
-  assign take_back = 1'b0;
-  slop_pkg::outcome_t outcome;
-  always_comb begin
-    outcome = '0;
-    outcome.taken = resolve.taken;
-    outcome.jumped = resolve.taken;
-    outcome.to = resolve.pc[38:1];
-  end
-  slop_fetch #(.DUAL(1'b1), .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES)) u_fetch (
-      .clk_i, .rst_ni, .boot_pc_i, .go_i(1'b1), .room1_i(room), .room2_i(room),
-      .give1_o(give1), .instr1_o(fetched[0]), .give2_o(give2), .instr2_o(fetched[1]),
-      .fault_o(fetch_fault), .cause_o(fetch_cause), .tval_o(fetch_fault_va), .stall_o(fetch_stall),
-      .trap_i(flush.valid && flush.steer), .trap_pc_i(flush.pc),
-      .flush_i(resolve.valid && resolve.redirect && !flush.valid), .flush_pc_i(resolve.pc),
-      .flush_jump_i(1'b1),
-      .outcome_i(outcome),
-      .mem_pc_i('0), .wrong_no_i(resolve.branch), .commit_i(branch_commits),
-      .commit_wrong_i(flush.valid && !flush.steer), .calls_i(calls), .no_o(fetch_no),
-      .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
-      .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch),
-      .page_o(fetch_page), .page_allow_i(pmp_fetch_page), .inval_i(icache_inval_o), .block_i(clean),
-      .ireq_valid_o, .ireq_ready_i, .ireq_addr_o, .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
-`endif
   // An uncached fetch may have side effects, so it waits for all older instructions.
   assign ireq_spec_o = !(rename_empty && decode_empty && fetch_first);
 
   slop_ooo_decode u_decode (
       .clk_i, .rst_ni, .room_o(room),
       .give_i({give2, give1}), .take_back_i(take_back), .instr_i(fetched),
-      .branch_i({fetch_no, fetch_no}), .fault_i(fetch_fault), .fault_page_i(fetch_cause == 64'd12),
+      .branch_i({fetch_no, fetch_no}), .fault_i(fetch_fault), .fault_page_i(fetch_fault_page),
       .fault_addr_i(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .fs_i(fs), .vs_i(vs),
       .slower_i(slower), .dec_o(dec), .ctrl_o(ctrl), .take_i(take), .alone_i(rename_empty),
       .empty_o(decode_empty));
@@ -443,14 +390,13 @@ module slop_ooo_core
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit),
       .flush_i(flush), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
-      .report_o(store_report), .put_o(store_put), .next_valid_o(store_next_valid),
-      .next_o(store_next), .left_o(store_left));
+      .report_o(store_report), .put_o(store_put), .next_o(store_next), .left_o(store_left));
 
   // ------------------------------------------------------------
   // Head
   // ------------------------------------------------------------
-  /* verilator lint_off UNUSEDSIGNAL */      // may, pre: only for today's data cache
-  logic        head_may, head_pre, head_pre_load;
+  /* verilator lint_off UNUSEDSIGNAL */      // the data cache does not look ahead for the head
+  logic        head_pre;
   /* verilator lint_on UNUSEDSIGNAL */
   logic        head_req, head_rsp;
   logic [1:0]  head_op;
@@ -472,9 +418,9 @@ module slop_ooo_core
       .access_o(head_access), .access_soon_o(head_soon), .va_o(head_va), .write_o(head_write),
       .wide_o(head_wide), .pa_ok_i(data_ok), .pa_i(data_pa), .pa_fault_i(data_fault),
       .pa_fault_page_i(data_fault_page), .pa_allow_i(pmp_data),
-      .req_may_o(head_may), .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
+      .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
       .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(side_data), .pre_o(head_pre),
-      .pre_load_o(head_pre_load), .put_i(store_put), .put_ready_i(store_put_ready),
+      .put_i(store_put), .put_ready_i(store_put_ready),
       .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .ctrl_o(head_ctrl), .fpu_rm_o(fpu_rm),
       .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
       .insn_o(head_insn), .konst_o(head_konst), .opnd_o(head_opnd), .vec_set_o(vec_set),
@@ -515,10 +461,7 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Data cache, commit
   // ------------------------------------------------------------
-  // +define+SLOP_OOO_DCACHE: the data cache with hits under a miss. Else today's,
-  // outside, and who may use its port.
-  logic ev_load, ev_store, ev_dmiss;
-`ifdef SLOP_OOO_DCACHE
+  logic ev_load, ev_dmiss;
   slop_ooo_dcache #(
       .SETS(DC_SETS), .WAYS(DC_WAYS),
       .C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)
@@ -537,26 +480,6 @@ module slop_ooo_core
       .bus_req_len_o(dbus_req_len_o), .bus_req_wdata_o(dbus_req_wdata_o), .bus_req_be_o(dbus_req_be_o),
       .bus_req_last_o(dbus_req_last_o), .bus_rsp_valid_i(dbus_rsp_valid_i),
       .bus_rsp_rdata_i(dbus_rsp_rdata_i), .bus_rsp_last_i(dbus_rsp_last_i));
-  assign ev_store = store_o;
-`else
-  assign side_data = drsp_rdata_i;
-  assign ev_load = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_LOAD);
-  assign ev_store = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_STORE);
-  assign ev_dmiss = ev_dmiss_i;
-  slop_ooo_dport u_dport (
-      .clk_i, .rst_ni,
-      .head_may_i(head_may), .head_req_i(head_req), .head_addr_i(data_pa), .head_op_i(head_op),
-      .head_bytes_i(head_bytes), .head_data_i(head_data), .head_rsp_o(head_rsp),
-      .head_pre_i(head_pre), .head_pre_load_i(head_pre_load), .head_pre_addr_i(head_va[11:0]),
-      .ask_i(cache_ask), .search_i(search), .page_i(cache_page), .tell_o(cache_tell),
-      .put_i(store_put), .next_valid_i(store_next_valid), .next_i(store_next),
-      .put_ready_o(store_put_ready),
-      .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
-      .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
-      .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant),
-      .dreq_valid_o, .dreq_ready_i, .dreq_addr_o, .dreq_op_o, .dreq_wdata_o, .dreq_be_o, .dreq_may_o,
-      .dreq_fast_o, .dpre_valid_o, .dpre_load_o, .dpre_addr_o, .drsp_valid_i, .drsp_rdata_i);
-`endif
   slop_ooo_rob u_rob (
       .clk_i, .rst_ni, .uop_i(uop),
       .report_i({head_report, store_report, load_report, alu_report}), .head_runs_i(head_runs),
@@ -620,7 +543,7 @@ module slop_ooo_core
     ev[15] = holds.vec;
     ev[16] = ireq_valid_o && ireq_ready_i;
     ev[18] = ev_load;
-    ev[19] = ev_store;
+    ev[19] = store_o;
     ev[21] = fetch_waits && !fetch_waits_q;
     ev[22] = data_waits && !data_waits_q;
     ev[23] = trap && !trap_cause[63];
