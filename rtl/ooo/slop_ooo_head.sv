@@ -11,11 +11,12 @@
 //                    orders it, waits until all older loads have their data and
 //                    all older stores are in the cache
 //   G, X   go_o      reads its operands; the address
-//   EXEC             all but memory accesses is done here
+//   EXEC             all but memory accesses and FP arithmetic is done here
 //   MEM    req_o     translation, PMP, and the data port, twice for an AMO
-//   FPU    fpu_req_o until the result is there. Nothing older can fail, so its
-//                    flags are final, too
-//   BOOK   book_o    a result goes through the load pipe
+//   FPU    fpu_req_o from X on, until the result is there. Nothing older can fail,
+//                    so its flags are final, too
+//   BOOK   book_o    a result goes through the load pipe. That reads it four
+//                    cycles later, so the FPU books before it is done
 //   FAIL             a trap, or whatever makes all younger ones wrong, has been
 //                    reported, and waits for the flush
 //
@@ -36,7 +37,7 @@ module slop_ooo_head
     input  wire wait_t           [NUM_LANES-1:0][2:0] wait_i,
     // S
     input  wire places_t                        places_i,
-    input  wire wake_t                          wake_i,
+    input  wire wake_t                          wake_i,        // a bet must be one that is always won
     input  wire progress_t                      progress_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire mem_left_t                      left_i,
@@ -44,7 +45,7 @@ module slop_ooo_head
     // G
     output head_go_t                            go_o,
     // X
-    input  wire          [2:0][63:0]            opnd_i,
+    input  wire          [1:0][63:0]            opnd_i,        // the FPU takes its operands itself
     // Results: the slot of a load, if the slow units do not want it
     output book_t                               book_o,
     input  wire                                 book_taken_i,  // by a slow unit
@@ -107,11 +108,9 @@ module slop_ooo_head
     input  wire store_put_t                     put_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire                                 put_ready_i,
-    // FPU: the request stays until done
+    // FPU: the request stays until done, the operands are there in its first cycle
     output wire                                 fpu_req_o,
-    output wire               [63:0]            fpu_a_o,
-    output wire               [63:0]            fpu_b_o,
-    output wire               [63:0]            fpu_c_o,
+    output wire                                 fpu_ack_o,     // not in the first cycle
     output slop_pkg::ctrl_t                     fpu_ctrl_o,
     output wire                [2:0]            fpu_rm_o,
     input  wire                                 fpu_done_i,
@@ -146,6 +145,7 @@ module slop_ooo_head
   logic  [HEADQ-1:0]       valid_q;
   item_t [HEADQ-1:0]       item_q;
   wait_t [HEADQ-1:0][2:0]  need_q;
+  logic  [HEADQ-1:0][2:0]  bet_q;            // the load pipe has promised it for this cycle
   at_t                     put_q, take_q;
   logic  [NUM_LANES-1:0]   enters;
   at_t   [NUM_LANES:0]     put;
@@ -170,12 +170,16 @@ module slop_ooo_head
     put[NUM_LANES] = p;
   end
 
-  // What an operand still waits for. A bet does not count here.
+  // What an operand still waits for. A bet of the load pipe counts for one cycle:
+  // who starts then meets the data in the bypass.
   /* verilator lint_off UNUSEDSIGNAL */
   function automatic wait_t still(input wait_t n, input reg_t src, input places_t places,
                                   input wake_t wake);
     still.place = n.place & ~places.gone;
     still.load = n.load && !(wake.sure && !(|({src.fp, src.tag} ^ {wake.sure_fp, wake.sure_tag})));
+  endfunction
+  function automatic logic promised(input reg_t src, input wake_t wake);
+    promised = wake.bet && !(|({src.fp, src.tag} ^ {wake.bet_fp, wake.bet_tag}));
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -186,12 +190,18 @@ module slop_ooo_head
   /* verilator lint_off UNUSEDSIGNAL */
   item_t  run_q;
   /* verilator lint_on UNUSEDSIGNAL */
-  logic   start, is_mem, alone, drained;
+  logic   start, is_mem, alone, drained, operands;
+  logic   fpu_last;                   // the FPU is done in this cycle: the next one starts already
   assign first = item_q[take_q];
   assign is_mem = first.c.mem_read || first.c.mem_write || first.orders;
   assign drained = left_i.store == first.store;
   assign alone = progress_i.oldest == first.rob;
-  assign start = (state_q == IDLE) && valid_q[take_q] && (need_q[take_q] == '0) && !flush_i.valid &&
+  always_comb begin
+    operands = 1'b1;
+    for (int s = 0; s < 3; s++)
+      operands &= (need_q[take_q][s].place == '0) && (!need_q[take_q][s].load || bet_q[take_q][s]);
+  end
+  assign start = ((state_q == IDLE) || fpu_last) && valid_q[take_q] && operands && !flush_i.valid &&
                  (first.stop ? alone && drained
                              : certain(progress_i.any_other, progress_i.other, first.rob) &&
                                (!is_mem || (drained && !(left_i.load &&
@@ -215,26 +225,28 @@ module slop_ooo_head
     end
   always_ff @(posedge clk_i) begin
     for (int i = 0; i < int'(HEADQ); i++) begin
-      for (int s = 0; s < 3; s++)
+      for (int s = 0; s < 3; s++) begin
         need_q[i][s] <= still(need_q[i][s], item_q[i].src[s], places_i, wake_i);
+        bet_q[i][s]  <= promised(item_q[i].src[s], wake_i);
+      end
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (enters[l] && (put[l] == at_t'(i))) begin
           item_q[i] <= in[l];
           need_q[i] <= wait_i[l];
+          for (int s = 0; s < 3; s++) bet_q[i][s] <= promised(in[l].src[s], wake_i);
         end
     end
     if (start) run_q <= first;
   end
 
   // ---- G, X ----
-  logic [63:0] va_q, a_q, b_q, c_q;   // the address, rs1, rs2, rs3
+  logic [63:0] va_q, a_q, b_q;        // the address, rs1, rs2
   assign go_o = '{valid: state_q == READ, src: run_q.src};
   always_ff @(posedge clk_i)
     if (state_q == OPND) begin
       va_q <= opnd_i[0] + run_q.konst;
       a_q  <= opnd_i[0];
       b_q  <= opnd_i[1];
-      c_q  <= opnd_i[2];
     end
 
   // ---- EXEC ----
@@ -384,10 +396,30 @@ module slop_ooo_head
   end
 
   // ---- FPU ----
-  assign fpu_req_o = state_q == FPU;
-  assign fpu_a_o = a_q;
-  assign fpu_b_o = b_q;
-  assign fpu_c_o = c_q;
+  // It starts in X, and a result comes 4 cycles later at the latest. A fused
+  // multiply-add takes 6, a divide or square root many. So the place in the load pipe
+  // is booked in the first cycle after X, in the third one, or when it is done: then
+  // the result is there 3 cycles after the booking at the latest, and the pipe reads
+  // it after 4. A special operand can only be faster.
+  logic       fpu_starts, fused, divides;
+  logic [2:0] fpu_book_q;             // [0]: books in this cycle, [1]: in the next one
+  logic [2:0] fpu_has_q;              // it got its place 1, 2, 3 cycles ago
+  assign fpu_starts = (state_q == OPND) && c.fp_op && !bad_rm;
+  assign fused = run_q.insn[6:4] == 3'b100;
+  assign divides = !fused && (run_q.insn[31:27] inside {5'b00011, 5'b01011});
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      fpu_book_q <= '0;
+      fpu_has_q  <= '0;
+    end else begin
+      fpu_has_q <= {fpu_has_q[1:0], fpu_book_q[0] && !book_taken_i};
+      if (fpu_starts) fpu_book_q <= run_q.writes ? {fused, 1'b0, !fused && !divides} : '0;
+      else if (fpu_done_i) fpu_book_q <= '0;
+      else fpu_book_q <= {1'b0, fpu_book_q[2], fpu_book_q[1] || (fpu_book_q[0] && book_taken_i)};
+    end
+  assign fpu_req_o = fpu_starts || (state_q == FPU);
+  assign fpu_ack_o = state_q == FPU;
+  assign fpu_last = (state_q == FPU) && fpu_has_q[2];
   assign fpu_ctrl_o = c;
   assign fpu_rm_o = (c.funct3 == 3'b111) ? frm_i : c.funct3;
 
@@ -402,7 +434,7 @@ module slop_ooo_head
   logic        exec_steers;
   assign exec_steers = c.mret || c.sret || c.sfence || csr_steers;
   assign result_o = result_q;
-  assign book_o = '{valid: state_q == BOOK, rob: run_q.rob, dst: run_q.dst};
+  assign book_o = '{valid: (state_q == BOOK) || fpu_book_q[0], rob: run_q.rob, dst: run_q.dst};
   assign runs_o = '{valid: state_q != IDLE, rob: run_q.rob};
   assign trap_cause_o = cause_q;
   assign trap_tval_o = tval_q;
@@ -432,7 +464,10 @@ module slop_ooo_head
       unique case (state_q)
         IDLE: if (start) state_q <= READ;
         READ: state_q <= OPND;
-        OPND: state_q <= EXEC;
+        OPND: begin
+          state_q <= fpu_starts ? FPU : EXEC;
+          {report_o.valid, report_o.shut} <= {2{fpu_starts}};
+        end
         EXEC:
           if (exec_traps)
             state_q <= TRAP;
@@ -442,8 +477,6 @@ module slop_ooo_head
             {report_o.valid, report_o.fail} <= '1;
           end else if (c.mem_read || c.mem_write || fence_i)
             state_q <= MEM;
-          else if (c.fp_op)
-            state_q <= FPU;
           else if (run_q.writes)
             state_q <= BOOK;
           else begin
@@ -466,9 +499,11 @@ module slop_ooo_head
           end
         FPU:
           if (fpu_done_i) begin
-            state_q <= run_q.writes ? BOOK : IDLE;
-            {report_o.valid, report_o.shut} <= '1;
-            report_o.done <= !run_q.writes;
+            if (run_q.writes && (fpu_has_q == '0) && !(fpu_book_q[0] && !book_taken_i))
+              state_q <= BOOK;
+            else
+              state_q <= start ? READ : IDLE;
+            {report_o.valid, report_o.done} <= {2{!run_q.writes}};
           end
         TRAP:                         // trap_target_i belongs to cause_q now
           if (!trap_halt_i) begin
@@ -502,7 +537,7 @@ module slop_ooo_head
       if (run_q.stop && (run_q.what == STOP_IRQ)) next_o <= '{to_head: 1'b1, pc: run_q.pc};
     end
     if ((state_q == MEM) && done) result_q <= loaded;
-    if (fpu_req_o && fpu_done_i) result_q <= fpu_result_i;
+    if (fpu_done_i) result_q <= fpu_result_i;
     if (traps) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
       tval_q   <= va_q;
@@ -515,7 +550,8 @@ module slop_ooo_head
   // What the head promises (docs/VERIFICATION.md) and what it relies on.
   logic        chk_live_q;
   logic [2:0]  chk_booked_q;          // cycles until the load pipe reads result_o
-  logic [63:0] chk_result_q;
+  logic        chk_late_q;            // which the FPU still has to give,
+  logic [63:0] chk_result_q;          // or which is this
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -531,16 +567,19 @@ module slop_ooo_head
       if (((state_q inside {EXEC, MEM}) && run_q.stop || csr_we_o || ret_o || sfence_o || trap_o) &&
           (progress_i.oldest != run_q.rob))
         $error("slop_ooo_head: a CSR or the TLB changes, but older instructions are left");
-      if (req_o && !certain(progress_i.any_other, progress_i.other, run_q.rob))
-        $error("slop_ooo_head: an access of an instruction that can still be removed");
+      if ((req_o || fpu_req_o) && !certain(progress_i.any_other, progress_i.other, run_q.rob))
+        $error("slop_ooo_head: an access, or flags, of an instruction that can still be removed");
       if (req_o && (left_i.store != run_q.store))
         $error("slop_ooo_head: an access before the older stores");
       if (rsp_i && !req_o) $error("slop_ooo_head: an answer that nobody waits for");
+      if (fpu_last && !fpu_done_i) $error("slop_ooo_head: the FPU takes longer than it may");
       if (access_o && put_i.valid) $error("slop_ooo_head: a store of the window goes to the cache during an access");
       chk_booked_q <= (book_o.valid && !book_taken_i) ? 3'd4 : chk_booked_q - 3'(chk_booked_q != '0);
-      if (book_o.valid) chk_result_q <= result_o;
-      if ((chk_booked_q != '0) && (result_o != chk_result_q))
-        $error("slop_ooo_head: a result changes before the load pipe has it");
+      if (book_o.valid && !book_taken_i) chk_late_q <= state_q == FPU;
+      if (state_q == BOOK) chk_result_q <= result_o;
+      if (fpu_done_i) {chk_late_q, chk_result_q} <= {1'b0, fpu_result_i};
+      if ((chk_booked_q == 3'd1) && (chk_late_q || (result_o != chk_result_q)))
+        $error("slop_ooo_head: the load pipe reads another result than that of the head");
     end
 `endif
 endmodule
