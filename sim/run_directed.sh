@@ -281,6 +281,8 @@ seed=$((seed + 1))
 # mstatus/sstatus right behind an FP load sees FS = Dirty and does not
 # write the old FS back (issue #82).
 run fs_dirty_load fs_dirty_load_directed.bin
+# Flags and FS only from the right path, and the rounding modes (#192).
+run fp_flags fp_flags_directed.bin
 # Wrong-path fetches never reach an I/O device (#57).
 run spec_fetch_io spec_fetch_io_directed.bin
 # Shifts and rotates in both lanes, every amount (#211).
