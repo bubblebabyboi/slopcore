@@ -1153,10 +1153,17 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     if (d1_there) goes_on_q <= d1.taken ? address(d1.to) : {d1.pc[63:3], d1.last} + 63'd1;
   number_t numbers;
   assign numbers = next_q - oldest_q;
+  // The last redirect of the predictors came from the core, not from D1.
+  logic core_q;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) core_q <= 1'b0;
+    else if (redirect) core_q <= clear;
   always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
     if (resolve_i.redirect && !resolve_i.valid) $error("slop_ooo_fetch: a redirect without a branch");
     if (flush_i.valid && !flush_i.steer && !commit_waits_q)
       $error("slop_ooo_fetch: a wrong guess commits that nobody has found");
+    if (flush_i.valid && !flush_i.steer && !core_q)
+      $error("slop_ooo_fetch: the predictors would learn from a redirect of D1");
     if (32'(numbers) > NUM_BRANCHES) $error("slop_ooo_fetch: too many branches on their way");
     if (d1_there && begun_q && (d1.pc != goes_on_q)) $error("slop_ooo_fetch: the path has a gap at %h", {d1.pc, 1'b0});
     if (late && ((next_q != sure_no_q) || (mark_q != sure_mark_q)))

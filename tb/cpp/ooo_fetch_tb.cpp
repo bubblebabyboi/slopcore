@@ -9,7 +9,8 @@
 //   - a page fault or access fault comes with the instruction and the half of it
 //     that has it, and nothing comes behind it
 //   - the I$ is asked only for words that the program may read now, and for
-//     uncached ones only if the oldest instruction in the core needs them, once
+//     uncached ones only if the oldest instruction in the core needs them, once.
+//     Never while block_i is set
 //   - something comes out before long
 // The tables always hold wrong targets: at traps, pages get other code, move, or
 // are not allowed any more, and the two halves of the program lie so that the
@@ -349,6 +350,7 @@ struct Bench {
     dut->page_allow_i = ready && here && judged == p ? !p->split && p->state != kDenied : Rnd(2);
     dut->ireq_ready_i = 0;
     dut->eval();
+    Check("asks the I$ while it takes no requests", 0, dut->ireq_valid_o && dut->block_i, 0);
     // The I$ takes a request. An uncached one only if nothing older is left.
     if (dut->ireq_valid_o) {
       const uint64_t pa = dut->ireq_addr_o;
