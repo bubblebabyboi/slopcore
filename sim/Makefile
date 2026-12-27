@@ -85,7 +85,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             trap_illegal trap_misalign trap_ecall trap_ebreak \
             trap_store_misalign trap_younger_store trap_younger_csr irq_seip_rmw irq_mip_rmw_variants \
             trap_pa_fetch trap_pa_load \
-            smc_fencei_directed amo_cache_directed mmio_bypass_directed \
+            smc_fencei_directed amo_cache_directed walk_denied_directed mmio_bypass_directed \
             vm_sfence_cache_directed fp_hold_cache_directed ptw_drop_directed \
             ptw_preempt_directed ptw_preempt_cached_directed ptw_preempt_pmp_directed ptw_preempt_twoload_directed \
             ptw_preempt_b2b_directed ptw_preempt_trapdrop_directed ptw_preempt_sled_directed \

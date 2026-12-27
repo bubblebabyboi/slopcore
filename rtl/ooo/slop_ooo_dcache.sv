@@ -443,8 +443,12 @@ module slop_ooo_dcache
     w_data_q  <= (side_q == LOOK) ? side_wdata_q : put_i.data;
   end
   assign head_rsp_o = (side_q == DONE) && !walker_q;
+  // A walk that the PMP forbids is answered at once, but not in a cycle in which the
+  // head asks: with FPGA_TIMING every answer to the walker takes the data translation
+  // away for a cycle, and the head would give up a request that is already taken.
   assign walk_grant_o = ((side_q == DONE) && walker_q && !dropped_q) ||
-                        ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i);
+                        ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i &&
+                         (walk_lock_i || !head_req_i));
   assign side_data_o = side_rdata_q;
 
   assign load_o = (tell_o.hit && page_i.ok && !page_i.other) || ((side_q == DONE) && (side_op_q == DOP_LOAD));
