@@ -11,8 +11,7 @@
 //                           commit_t, flush_t to everybody
 //
 // SLOWER (slower_t) says which classes of instructions still run at the head
-// or alone in the window: for now all of them. FP arithmetic and the vector
-// unit are not here yet.
+// or alone in the window: for now all of them. The vector unit is not here yet.
 `default_nettype none
 module slop_ooo_core
   import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::TLB2_SETS,
@@ -164,6 +163,13 @@ module slop_ooo_core
   logic [25:0] events;
   logic [NUM_LANES-1:0] retire;
   logic        fp_written;
+  logic        fpu_req, fpu_done;
+  logic [63:0] fpu_a, fpu_b, fpu_c, fpu_result;
+  logic [4:0]  fpu_flags;
+  logic [2:0]  fpu_rm, frm;
+  /* verilator lint_off UNUSEDSIGNAL */ // only the fields for the FPU
+  slop_pkg::ctrl_t fpu_ctrl;
+  /* verilator lint_on UNUSEDSIGNAL */
   assign data_priv = ((priv == 2'b11) && mstatus[17]) ? mstatus[12:11] : priv;  // MPRV
   assign trap_o = trap || trap_halted;
   assign trap_cause_o = trap_cause;
@@ -193,13 +199,16 @@ module slop_ooo_core
       .time_i, .irq_m_timer_i, .irq_m_soft_i, .irq_m_ext_i, .irq_s_timer_i, .irq_s_ext_i,
       .priv_o(priv), .sum_o(sum), .mxr_o(mxr), .satp_o(satp), .mstatus_o(mstatus),
       .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .fs_o(fs), .vec_vs_o(vs),
-      .fp_dirty_i(fp_written), .fp_load_pend_i(1'b0),
-      // FP arithmetic and the vector unit: to come
-      .fflags_we_i(1'b0), .fflags_i('0), .vset_en_i(1'b0), .vset_avl_i('0), .vset_vtype_i('0),
+      .fp_load_pend_i(1'b0),
+      // Flags are final as soon as the FPU has them. Compares change nothing else.
+      .fflags_we_i(fpu_done), .fflags_i(fpu_flags), .frm_o(frm),
+      .fp_dirty_i(fp_written || (fpu_done && (fpu_flags != '0))),
+      // The vector unit: to come
+      .vset_en_i(1'b0), .vset_avl_i('0), .vset_vtype_i('0),
       .vset_keep_vl_i(1'b0), .vset_vlmax_i(1'b0), .vec_dirty_i(1'b0), .vstart_we_i(1'b0),
       .vstart_wdata_i('0), .vl_we_i(1'b0), .vl_wdata_i('0), .vxsat_set_i(1'b0),
       /* verilator lint_off PINCONNECTEMPTY */
-      .trap_priv_o(), .frm_o(), .vtype_o(), .vl_o(), .vstart_o(), .vset_vl_o(), .vxrm_o(),
+      .trap_priv_o(), .vtype_o(), .vl_o(), .vstart_o(), .vset_vl_o(), .vxrm_o(),
       /* verilator lint_on PINCONNECTEMPTY */
       .pmp_vld_i({walk_req, data_on && data_xlate, fetch_xlate}), .pmp_rdy_o(pmp_ready),
       .pmp_addr_a_i(fetch_pa), .pmp_acc_a_i(2'd2), .pmp_priv_a_i(priv), .pmp_allow_a_o(pmp_fetch),
@@ -291,6 +300,13 @@ module slop_ooo_core
       calls[l] = commit[l].valid && commit[l].is_call;
     end
   end
+  slop_pkg::outcome_t outcome;
+  always_comb begin
+    outcome = '0;
+    outcome.taken = resolve.taken;
+    outcome.jumped = resolve.taken;
+    outcome.to = resolve.pc[38:1];
+  end
   slop_fetch #(.DUAL(1'b1), .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES)) u_fetch (
       .clk_i, .rst_ni, .boot_pc_i, .go_i(1'b1), .room1_i(room), .room2_i(room),
       .give1_o(give1), .instr1_o(fetched[0]), .give2_o(give2), .instr2_o(fetched[1]),
@@ -298,8 +314,7 @@ module slop_ooo_core
       .trap_i(flush.valid && flush.steer), .trap_pc_i(flush.pc),
       .flush_i(resolve.valid && resolve.redirect && !flush.valid), .flush_pc_i(resolve.pc),
       .flush_jump_i(1'b1),
-      .outcome_i('{done: 1'b0, branch: 1'b0, taken: resolve.taken, jumped: resolve.taken,
-                   to: resolve.pc[38:1], call: 1'b0, ret: 1'b0, ind: 1'b0, guessed: 1'b0, wrong: 1'b0}),
+      .outcome_i(outcome),
       .mem_pc_i('0), .wrong_no_i(resolve.branch), .commit_i(branch_commits),
       .commit_wrong_i(flush.valid && !flush.steer), .calls_i(calls), .no_o(fetch_no),
       .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
@@ -386,7 +401,17 @@ module slop_ooo_core
       .req_may_o(head_may), .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
       .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(drsp_rdata_i), .pre_o(head_pre),
       .pre_load_o(head_pre_load), .put_i(store_put), .put_ready_i(store_put_ready),
+      .fpu_req_o(fpu_req), .fpu_a_o(fpu_a), .fpu_b_o(fpu_b), .fpu_c_o(fpu_c), .fpu_ctrl_o(fpu_ctrl),
+      .fpu_rm_o(fpu_rm), .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
       .clean_o(clean), .inval_o(icache_inval_o));
+  slop_fpu u_fpu (
+      .clk_i, .rst_ni, .req_i(fpu_req), .ack_i(fpu_done), .kill_i(1'b0), .done_o(fpu_done),
+      .op_i(fpu_ctrl.fpu_op), .fmt_d_i(fpu_ctrl.fmt_d), .rm_i(fpu_rm), .aux_i(fpu_ctrl.fpu_aux),
+      .a_i(fpu_a), .b_i(fpu_b), .c_i(fpu_c), .result_o(fpu_result), .flags_o(fpu_flags),
+      // Single operations of vectors: to come
+      /* verilator lint_off PINCONNECTEMPTY */
+      .strm_i(1'b0), .strm_done_o());
+      /* verilator lint_on PINCONNECTEMPTY */
 
   // ------------------------------------------------------------
   // Data cache, commit
@@ -564,6 +589,11 @@ module slop_ooo_core
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (alu_write[l].valid) tr_reg[{1'b0, alu_write[l].tag}] = alu_write[l].data;
       if (load_write.valid) tr_reg[{load_write.fp, load_write.tag}] = load_write.data;
+      if (fpu_done && (fpu_flags != '0)) begin
+        tr[head_runs.rob[ROB_W-1:0]].csr = 1'b1;
+        tr[head_runs.rob[ROB_W-1:0]].csr_no = 12'h001;
+        tr[head_runs.rob[ROB_W-1:0]].csr_value = {59'd0, u_csr.fflags_q | fpu_flags};
+      end
       // Stores: of the head, and of the window by their place in the store queue
       if (head_rsp && (head_op == DOP_STORE)) begin
         tr[head_runs.rob[ROB_W-1:0]].stores = 1'b1;
