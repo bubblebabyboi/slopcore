@@ -352,6 +352,26 @@ struct Bench {
     for (int i = 0; i < 32; i++) Step(kPlain);
     Step(kCall, 0x3000);
     for (uint64_t want : {0x3000, 0x2000, 0x1000}) CheckReturn("a place that is taken again", want);
+    // As many calls in the ring as it holds, 32. The last one returns `wait` cycles
+    // after they have committed, in one of these runs just when it has moved. Then
+    // another call takes the place of the first one. With `early` there are 33: the
+    // first one commits that many cycles before the last one takes its place. One
+    // cycle would not be enough, it has not moved by then.
+    for (int early : {0, 2, 3, 4, 5})
+      for (int wait = 0; wait < 32; wait++) {
+        GoBack();
+        Step(kCall, 0x1000);
+        for (int i = 0; i < (early ? 31 : 30); i++) Step(kCall, 0x9000), Step(kReturn);
+        for (int i = 0; i < early; i++) Step(kPlain, 0, i == 0);
+        Step(kCall, 0x2000);
+        for (int i = 0; i < 16; i++) Step(kPlain, 0, 3);
+        for (int i = 0; i < wait; i++) Step(kPlain);
+        const std::string name = "a full ring " + std::to_string(early) + " " + std::to_string(wait);
+        CheckReturn(name, 0x2000);
+        Step(kCall, 0x3000);
+        for (uint64_t want : {0x3000, 0x1000}) CheckReturn(name, want);
+        for (int i = 0; i < 32; i++) Step(kPlain);
+      }
     // More calls on their way than there is room for. A trap still goes back to
     // the last one that has committed, and once all have, the last eight are there.
     GoBack();
