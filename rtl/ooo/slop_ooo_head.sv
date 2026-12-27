@@ -76,7 +76,9 @@ module slop_ooo_head
     input  wire                                 trap_halt_i,   // stop for ever at the first trap,
     output wire                                 trap_halted_o, // which is here
     // Translation and PMP
-    output wire                                 sfence_o,      // an SFENCE.VMA takes effect
+    output wire                                 sfence_o,      // an SFENCE.VMA takes effect,
+    output wire                                 sfence_one_o,  // only for this address
+    output wire               [63:0]            sfence_va_o,
     output wire                                 context_o,     // a CSR that a page walk depends on changes
     output wire                                 access_o,      // an access waits for its translation or is going on
     output wire                                 access_soon_o, // or will, in the next cycle
@@ -393,6 +395,8 @@ module slop_ooo_head
   assign trap_o = takes_effect && (effect_q == TAKE_TRAP);
   assign ret_o = takes_effect && (effect_q == RETURN);
   assign sfence_o = takes_effect && (effect_q == FLUSH_TLB);
+  assign sfence_one_o = run_q.insn[19:15] != 5'd0;
+  assign sfence_va_o = a_q;
   assign context_o = takes_effect && (effect_q == WRITE_CSR);
   // slop_csr does not write if it says csr_illegal_i.
   assign csr_we_o = context_o || ((state_q == EXEC) && csr_writes && !csr_steers);

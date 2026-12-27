@@ -184,7 +184,7 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     // Of the vector instructions, those with .vx or .vf and vset* have a
     // register in rs1, but not vsetivli. rs2 is one for vsetvl and for strides.
     reads1 = (opcode == OP_V) ? funct3[2] && !((funct3 == 3'b111) && (insn[31:30] == 2'b11)) :
-             (opcode == SYSTEM) ? !funct3[2] && (funct3 != 3'b000) :
+             (opcode == SYSTEM) ? !funct3[2] :  // CSRR*, SFENCE.VMA; the others have x0
              !(opcode inside {LUI, AUIPC, JAL, MISC_MEM});
     reads2 = (opcode inside {OP, OP_32, STORE, BRANCH, AMO}) ||
              ((opcode == OP_V) && (funct3 == 3'b111) && (insn[31:30] == 2'b10)) ||
