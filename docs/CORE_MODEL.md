@@ -357,8 +357,10 @@ What stands out:
   SFENCE.VMA and writes to `satp` or the PMP empty it. With 4,096 entries that causes two
   thirds of the misses. A second level that holds only addresses, like `slop_jpred`, may
   keep them.
-- **TLB.** The RTL drops everything at every SFENCE.VMA. Behind a large second level
-  that causes three quarters of the page walks that are left.
+- **TLB.** If every SFENCE.VMA empties everything, that causes three quarters of the page
+  walks that are left behind a large second level. So in the RTL (#177) an SFENCE.VMA with
+  an address clears only the [sets of this address](CORE.md#second-level-tlb) there. The 32
+  entries in front are still emptied each time.
 - **gzip** goes through 32 KiB of text again and again. That is why it wants a data
   cache of 64 KiB.
 
@@ -622,8 +624,9 @@ than half a minute, on seven tiny traces in `tools/core-model/tests`:
 #176, `used=0`: the one before), one memory bus, dirty lines written back, a TLB and page walks through the data
 cache, return stack, predictors. An L2 can be added (`l2=1024`, `l2lat`: cycles to
 the first word), and a second level of the TLB (`tlb2=1024`, 4 ways, a hit there
-costs 4 cycles). SFENCE.VMA empties the TLB like in the RTL, or drops only what it
-names (`fence=1`).
+costs 4 cycles). SFENCE.VMA empties both levels, or drops only what it names in both
+(`fence=1`). The RTL does something in between: it empties its 32 entries, but in the second
+level only the sets of the address. With a second level `fence=1` is closer to it.
 
 **In order** (`inorder.cpp`): a copy of the timing rules in
 [`CORE.md`](CORE.md) and `rtl/core`: fetch buffer, target buffer (`btb` entries in

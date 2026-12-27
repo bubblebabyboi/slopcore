@@ -20,8 +20,9 @@ struct MemoryConfig {
   int lat = 1;                 // cycles to the first word from memory
   int tlb = 32;                // entries, 0: every translation is free
   int tlb2 = 0;                // entries of a second level, 4 ways, 0: none
-  int fence = 0;               // SFENCE.VMA: 0 empties the TLB like the RTL,
-                               // 1 only what it names (traces from QEMU)
+  int fence = 0;               // SFENCE.VMA: 0 empties both levels, 1 drops only what it
+                               // names (traces from QEMU). The RTL empties the first and
+                               // drops the sets of the address in the second
   int l2 = 0, l2ways = 8;      // KiB, 0: none
   int l2lat = 12;              // cycles to the first word from the L2
 };
