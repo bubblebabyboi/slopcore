@@ -163,8 +163,8 @@ module slop_ooo_core
   logic [25:0] events;
   logic [NUM_LANES-1:0] retire;
   logic        fp_written;
-  logic        fpu_req, fpu_done;
-  logic [63:0] fpu_a, fpu_b, fpu_c, fpu_result;
+  logic        fpu_req, fpu_ack, fpu_ready, fpu_done;
+  logic [63:0] fpu_result;
   logic [4:0]  fpu_flags;
   logic [2:0]  fpu_rm, frm;
   /* verilator lint_off UNUSEDSIGNAL */ // only the fields for the FPU
@@ -385,7 +385,7 @@ module slop_ooo_core
   slop_ooo_head u_head (
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .ctrl_i(ctrl_q), .wait_i(waits),
       .places_i(places), .wake_i(wake), .progress_i(progress), .left_i(mem_left), .pause_o(head_pause),
-      .go_o(head_go), .opnd_i(opnd), .book_o(head_book), .book_taken_i(slow_book.valid),
+      .go_o(head_go), .opnd_i(opnd[1:0]), .book_o(head_book), .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .report_o(head_report),
       .next_o(head_next),
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata),
@@ -401,13 +401,14 @@ module slop_ooo_core
       .req_may_o(head_may), .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
       .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(drsp_rdata_i), .pre_o(head_pre),
       .pre_load_o(head_pre_load), .put_i(store_put), .put_ready_i(store_put_ready),
-      .fpu_req_o(fpu_req), .fpu_a_o(fpu_a), .fpu_b_o(fpu_b), .fpu_c_o(fpu_c), .fpu_ctrl_o(fpu_ctrl),
-      .fpu_rm_o(fpu_rm), .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
+      .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .fpu_ctrl_o(fpu_ctrl), .fpu_rm_o(fpu_rm),
+      .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
       .clean_o(clean), .inval_o(icache_inval_o));
+  assign fpu_done = fpu_ready && fpu_ack;
   slop_fpu u_fpu (
-      .clk_i, .rst_ni, .req_i(fpu_req), .ack_i(fpu_done), .kill_i(1'b0), .done_o(fpu_done),
+      .clk_i, .rst_ni, .req_i(fpu_req), .ack_i(fpu_ack), .kill_i(1'b0), .done_o(fpu_ready),
       .op_i(fpu_ctrl.fpu_op), .fmt_d_i(fpu_ctrl.fmt_d), .rm_i(fpu_rm), .aux_i(fpu_ctrl.fpu_aux),
-      .a_i(fpu_a), .b_i(fpu_b), .c_i(fpu_c), .result_o(fpu_result), .flags_o(fpu_flags),
+      .a_i(opnd[0]), .b_i(opnd[1]), .c_i(opnd[2]), .result_o(fpu_result), .flags_o(fpu_flags),
       // Single operations of vectors: to come
       /* verilator lint_off PINCONNECTEMPTY */
       .strm_i(1'b0), .strm_done_o());

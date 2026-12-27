@@ -258,8 +258,8 @@ package slop_ooo_pkg;
 
   // A result of a slow unit or of the head takes the slot of a load. It is
   // booked in S, and the memory queue picks nothing in that cycle. The 64 bits
-  // follow four cycles later, in M2. Slow units go first; the head keeps its
-  // result until it gets a slot. Not from registers.
+  // follow four cycles later, in M2, and may still be on their way before. Slow
+  // units go first; the head asks again until it gets a slot. Not from registers.
   typedef struct packed {
     logic valid;
     rob_t rob;                    // the load pipe reports it as done
