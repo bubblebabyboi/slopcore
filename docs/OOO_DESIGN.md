@@ -195,11 +195,12 @@ the reader knows which copy to take.
   branch stays open, so nothing behind it starts at the head. At the flush everything
   older has committed: nothing still needed is in flight, and all valid bits may go.
 - **The front end** numbers branches and JALR, up to 16 between fetch and commit, and
-  keeps by number what the predictors need to go back: the history, and pointer and
-  top of the return stack. A wrong branch goes back to its number, a flush with a PC
-  to the oldest number that has not committed ([built](CORE.md#with-16-branches-in-any-order)).
-  At most one of them leaves fetch per cycle. Direct calls have no number, so the
-  core also reports each one that commits.
+  keeps by number what the predictors need to go back: the history, and which entry
+  of the return stack was the newest. A call never writes over an entry that is still
+  needed, so the stack is exact again. A wrong branch goes back to its number, a flush
+  with a PC to the oldest number that has not committed
+  ([built](CORE.md#with-16-branches-in-any-order)). At most one of them leaves fetch per
+  cycle. Direct calls have no number, so the core also reports each one that commits.
 - **When something is full,** rename waits, or takes one instruction if one place is
   left. Without a free branch number, fetch waits. The oldest instruction has all its
   places, so it never waits for one.
