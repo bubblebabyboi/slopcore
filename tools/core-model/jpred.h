@@ -7,7 +7,8 @@
 //
 // Clock() is one cycle of today's core. The testbenches of the out-of-order
 // core (ANY_ORDER = 1 in the RTL) call its parts themselves: LookUpAndLearn(),
-// then GoBack() or HandOver(). They keep the Count before every branch and JALR.
+// then GoBack() or HandOver(). They keep the Count before every branch and JALR,
+// and take the return stack from returns.h instead of the one here.
 #ifndef SLOP_CORE_MODEL_JPRED_H_
 #define SLOP_CORE_MODEL_JPRED_H_
 
@@ -58,8 +59,7 @@ struct Jpred {
   int victim = 1;                  // table 1 or 2: gets the next new entry
   std::vector<uint64_t> stack;
   struct Popped { uint64_t to = 0; size_t at = 0; };
-  Popped popped[kRing];            // what each return took, and from where. Today's
-                                   // core knows the last one only: popped[0]
+  Popped popped;                   // what the last return took, and from where
   bool any_order;
   uint64_t starts[kRing] = {};     // where each taken jump went
   Count now, ex, mem;              // after IF, EX and MEM
@@ -168,7 +168,7 @@ struct Jpred {
 
   // What IF hands over in this cycle. `jump`: IF goes on somewhere else.
   void HandOver(bool jump, bool call, bool ret, bool indirect, uint64_t after) {
-    if (ret) popped[any_order ? size_t(now.pops) % kRing : 0] = {Return(), now.top};
+    if (ret) popped = {Return(), now.top};
     now.taken += jump;
     now.indirect += indirect;
     Move(&now, call, ret);
@@ -179,13 +179,9 @@ struct Jpred {
 
   // Fetch starts again somewhere else, and what IF handed over behind `keep` is
   // gone. A wrong path may have popped an entry and pushed another one there. So
-  // what a return took comes back: today the last one, in the out-of-order core
-  // the first one of the wrong path.
+  // what the last return took comes back.
   void GoBack(const Count& keep) {
-    if (now.pops != keep.pops) {
-      const Popped& p = popped[any_order ? size_t(keep.pops) % kRing : 0];
-      stack[p.at] = p.to;
-    }
+    if (now.pops != keep.pops) stack[popped.at] = popped.to;
     now = keep;
     known = false;
     moved = true;

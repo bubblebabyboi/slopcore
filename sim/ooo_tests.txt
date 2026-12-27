@@ -36,8 +36,7 @@ same rvc_directed.bin
 # They count wrong guesses, and interrupt themselves through a device.
 own  bpred_directed.bin 5000000
 own  jpred_directed.bin 5000000
-# With more branches on their way slop_jpred puts back only the first return of a wrong path.
-own  return_stack_directed.bin 3000000 +slop_slower=7f
+own  return_stack_directed.bin 3000000
 own  block_timer_directed.bin
 own  counter_time_directed.bin
 same instret_exact_directed.bin

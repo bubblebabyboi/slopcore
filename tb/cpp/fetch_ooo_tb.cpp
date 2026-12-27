@@ -8,8 +8,9 @@
 //     guess leads, behind a wrong guess where it really goes, after a trap there
 //   - the one branch or JALR among them, never two, gets the next number;
 //     nothing comes while all 16 are in use
-//   - every guess is that of the predictors of tools/core-model, which hear the
-//     same news. So a signal of the wrong instruction shows as another guess
+//   - every guess is that of the predictors of tools/core-model and of the return
+//     stack in returns.h there, which hear the same news. So a signal of the wrong
+//     instruction shows as another guess
 #include <vector>
 
 #include "Vslop_fetch.h"
@@ -17,6 +18,7 @@
 #include "jpred.h"
 #include "ooo_tb.h"
 #include "ooo_window.h"
+#include "returns.h"
 
 enum Kind { kPlain, kBranch, kJump, kCall, kReturn, kIndirect, kIndirectCall };
 static bool IsCall(Kind k) { return k == kCall || k == kIndirectCall; }
@@ -44,6 +46,7 @@ struct Op {
   Program before, after;
   int64_t branch = 0;           // the next branch before it
   Jpred::Count count;           // the same for jumps
+  Returns::View returns;        // the return stack behind it
 };
 
 struct Bench {
@@ -51,7 +54,7 @@ struct Bench {
   Vslop_fetch* dut;
   Bpred directions{2048, true};
   Jpred jumps{8, Jpred::kIndexBits, true};
-  Jpred::Count committed;       // the return stack after the last one that committed
+  Returns returns;              // instead of the return stack of `jumps`
   Window<Op> window;
   Insn code[kSize];
   uint8_t memory[kSize + 8] = {};
@@ -114,7 +117,7 @@ struct Bench {
     bool taken = false;
     if (x.kind == kBranch) taken = directions.Guess(at, after_branch), *to = taken ? x.target : *to;
     if (x.kind == kJump || x.kind == kCall) taken = true, *to = x.target;
-    if (x.kind == kReturn) taken = true, *to = jumps.Return();
+    if (x.kind == kReturn) taken = true, *to = returns.Guess();
     if (IsIndirect(x.kind) && jumps.known) taken = true, *to = jumps.to;
     return taken;
   }
@@ -150,6 +153,8 @@ struct Bench {
     if (IsCall(op.insn.kind)) program.calls.push_back(behind);
     if (program.calls.size() > 12) program.calls.erase(program.calls.begin());
     op.after = program;
+    returns.Hand(IsCall(op.insn.kind), op.insn.kind == kReturn, behind);
+    op.returns = returns.now;
     window.Give(op);
     given++;
     jumps_guessed += IsIndirect(op.insn.kind) && guess;
@@ -193,7 +198,7 @@ struct Bench {
     dut->calls_i = 0;
     for (int i = 0; i < window.commits; i++)
       if (window.items[size_t(i)].op.insn.kind == kCall) dut->calls_i |= 1 << i;
-    const bool room = window.Room() >= 2 && !Percent(unsigned(stall));
+    const bool room = window.Room() >= 2 && returns.Room() && !Percent(unsigned(stall));
     dut->room1_i = room;
     dut->room2_i = room && !Percent(10);
     dut->pa_ok_i = !Percent(3);
@@ -242,9 +247,10 @@ struct Bench {
     if (old.insn.kind == kBranch) directions.Retire(old.pc, old.taken, old.wrong);
     if (old.wrong && IsIndirect(old.insn.kind))
       jumps.learn = {true, old.guess, old.count.indirect, old.next};
+    returns.Move();
     for (int i = 0; i < window.commits; i++) {
-      const Kind k = window.items[size_t(i)].op.insn.kind;
-      jumps.Move(&committed, IsCall(k), k == kReturn);
+      const Op& op = window.items[size_t(i)].op;
+      returns.Commit(op.returns, IsCall(op.insn.kind));
     }
     if (trap) {
       Jpred::Count to = jumps.now;
@@ -253,8 +259,8 @@ struct Bench {
           to = x.op.count;
           break;
         }
-      to.top = committed.top;
       jumps.GoBack(to);
+      returns.now = returns.committed;
       directions.GoBack(directions.mem, false, false);
       if (!window.items.empty()) program = window.items.front().op.before;
       pc = trap_pc;
@@ -262,6 +268,7 @@ struct Bench {
       const Kind k = back.insn.kind;
       jumps.GoBack(jumps.Behind(back.count, back.taken, back.next, IsCall(k), k == kReturn, IsIndirect(k)));
       directions.GoBack(back.branch, k == kBranch, back.taken);
+      returns.now = back.returns;
       program = back.after;
       pc = back.next;
     }

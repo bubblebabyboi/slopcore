@@ -36,7 +36,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
     input  wire [63:0]  flush_pc_i,
     input  wire         flush_jump_i,       // for a jump or branch: translation and PMP are what they were
     // What came of the guesses
-    /* verilator lint_off UNUSEDSIGNAL */   // ANY_ORDER = 1: only taken and to, with flush_i
+    /* verilator lint_off UNUSEDSIGNAL */   // ANY_ORDER = 1: only taken, jumped and to, with flush_i
     input  wire outcome_t outcome_i,
     input  wire [6:1]   mem_pc_i,           // the instruction after EX: with go_i nothing before it can trap
     // ANY_ORDER = 1 (docs/OOO_DESIGN.md: resolve_t, commit_t, flush_t). flush_i
