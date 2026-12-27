@@ -328,13 +328,18 @@ come, the start did not happen.** So nothing ever has to be cancelled:
   everybody relies on it. The head tells the reorder buffer that an FP instruction
   cannot fail any more when it starts. Both would need a way back, and in the RTL it
   brings nothing: CoreMark 0.04%, all else 0.0%. FP kernels are where the model has them.
+- **Data that did not come wake nobody.** A load that waits for an older store comes back
+  when store data arrive. Data that had bet on this very load, and lost, must not count: the
+  two would wake each other in every cycle, and no store would get into the D$ any more.
 - **For younger loads a store counts as started** only when it has won, because its
   address goes into the store queue only then. The data of the stores leave in program
   order. If those in G have not come, the next ones do not start.
 - **Two can leave an ALU queue in one cycle:** one that has won, and one that starts
   without a bet. Rename counts both.
-- `slower_t.bet` (`+slop_slower=80`) lets no load bet. That gives the cycles from before
-  step 10 exactly, CoreMark and Dhrystone.
+- `slower_t.bet` (`+slop_slower=80`) lets no load bet. When step 10 was built
+  (#343) that gave CoreMark in exactly the cycles from before, and Dhrystone in 716,383
+  instead of 716,381: store data that take a result from the bypass now wake a waiting
+  load one cycle later, when it is known that they came.
 - In CoreMark 1.48 of 5.16 million starts of ALU instructions and addresses are bets, and
   1.5% of these are lost. In Dhrystone, which reads what it has just written, ALU
   instructions lose a quarter of their bets.
@@ -515,14 +520,14 @@ those that only the test puts around a block.
 
 | Part | LUTs + as RAM | Registers | Levels |
 |---|---:|---:|---:|
-| Two ALUs, branches, bypass, x and f registers | 4,853 + 1,680 | 880 | 8 |
-| ALU queues, with constants; with the early wakeup | 2,207 + 184; 2,605 + 184 | 730; 1,042 | 5; 6 |
-| Memory queue, order of the store data, load pipe, small TLB | 1,664 + 176 | 1,134 | 6 |
+| Two ALUs, branches, bypass, x and f registers | 4,878 + 1,680 | 880 | 8 |
+| ALU queues, with constants | 3,330 + 184 | 1,114 | 5 |
+| Memory queue, order of the store data, load pipe, small TLB | 2,160 + 176 | 1,368 | 7 |
 | Store queue, with its search | 633 + 184 | 335 | 6 |
 | Reorder buffer | 1,401 + 96 | 211 | 6 |
 | Decode, with three groups that wait. About 1,200 of it are the two decoders, which today's core has as well | 2,618 | 1,716 | 7 |
-| Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 811 + 280 | 800 | 6 |
-| Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,677 | 1,411 | 10 |
+| Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 834 + 280 | 802 | 7 |
+| Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,923 | 1,417 | 10 |
 | Head, with its queue | 3,210 | 1,951 | 7 |
 | D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 3,680 + 1,024 | 3,863 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,407 + 1,208 | 1,934 | 8 |
@@ -544,6 +549,9 @@ missing in the new core and is part of today's:
 | [One FP instruction directly behind the other](#floating-point-and-vector) | 47,933 + 3,600 | 22,736 | 58 | 24 |
 | Today's core | 53,916 + 1,416 | 19,704 | 64 | 31 |
 
+The early wakeup came later. Without vector unit, FPU, slow units, decoders, CSRs, MMU and
+fetch it takes the core from 22,460 LUTs and 8,773 registers to 24,986 and 9,403.
+
 In the last three the longest path is in the FPU, from its rounding to its result. The
 tool maps it in another way each time, so one level more or less says little.
 
@@ -551,12 +559,12 @@ tool maps it in another way each time, so one level more or less says little.
 |---|---|---|
 | Operand, ALU, bypass, operand | 8, also [behind the real queues](OOO_CIRCUITS.md#registers-alus-and-branches) | the 14 rarest operations in two cycles: -0.2%; all shifts in two: -1.5% |
 | M2: tags, way, store data, align, bypass | 7 | load in 4 cycles: -3.8%, CoreMark -8% |
-| M2: a load has its data, and all queues hear it, steps 6 to 9 | 9 from the answer of the store queue (`ooo-levels_load`). 3 of them in the queues | the early wakeup takes this path away |
+| M2: a load has its data, so who has bet on it goes into X | 9 from the answer of the store queue (`ooo-levels_load`) | one more stage behind the search in the store queue |
 | M1: small TLB, page number, allowed or not | 6 | the compare ends in M2, beside the hit |
 | Q: a new store takes its place in the ring of the store data | 6 | |
 | Search in the store queue | 6 | one more stage in front of it |
 | Reorder buffer: who may leave | 6 | |
-| Pick, clear, ready | 5; 6 with the early wakeup | |
+| Pick, clear, ready | 5 | |
 | Divider as it is; the other slow units | 10; 8 | two cycles per step |
 | FPU, vector unit, CSRs, MMU as they are | up to 31 | registers around them, or half the clock (#158): step 12 |
 

@@ -564,9 +564,10 @@ path was only added after Linux came out 3 to 5% too fast.
 
 **The out-of-order core: a good guide, not a promise.** Only CoreMark has been
 compared with the RTL (#330). The model said 1.32 instructions per cycle for what
-is built, the RTL does 1.185. Most of the difference is fetch: the model takes a
+was built then, the RTL did 1.185. Most of the difference is fetch: the model takes a
 whole doubleword of code per cycle, the RTL two instructions. With a fetch like that
-and the carry-less multiply as it is built the model says 1.21, 2% too fast. What
+and the carry-less multiply as it is built the model says 1.21, 2% too fast. With the
+early wakeup of loads it says 1.36, and the RTL does 1.296: 5% too fast. What
 speaks for it otherwise:
 
 - With FROST's sizes and CoreMark built with FROST's compiler flags and

@@ -1,10 +1,13 @@
 // Chains behind loads (#190): whoever needs a load may start before it is
 // known that the load has its data. If it has not, nothing of it may be seen.
 //
-// Random addresses, so that loads hit, miss, find part of their bytes in an
+// MIX: random addresses, so that loads hit, miss, find part of their bytes in an
 // older store or all of them, need a page that another one has replaced, fault
-// and read a device. Behind them, without a gap: chains through both ALUs, an
-// address, data of a store, both, branches, a multiply, AMOs and FP.
+// and read a device. Behind them, without a gap: chains through both ALUs, data
+// of a store, branches, a multiply, AMOs and FP.
+// RING: pointers in two rings, one that hits and one that mostly misses. Directly
+// behind a load: the address of a load, the address of a store, a jump, FP.
+// Nothing in it empties the window but a wrong guess.
 //   1: the same at full speed and with a FENCE behind each instruction: the
 //      registers agree
 //   2: and memory
@@ -14,10 +17,12 @@
 .equ IRQ_CTL, 0x10000008
 .equ ROUNDS, 60
 .equ HOT, 0x400                      // bytes: always in the D$
-.equ COLD, 0x10000                   // twice the D$
+.equ COLD, 0x8000                    // with the rings twice the D$
+.equ RINGS, 0x1000 + COLD            // behind that: 8 nodes that hit, then NODES that miss
+.equ NODES, 512                      // of 64 bytes: next node, data, function, places for stores
 .equ SAME_SET, 0x40000               // pages at this distance share an entry of a TLB with 64
 
-.macro STEP gap
+.macro MIX gap
     slli t1, s0, 13                  // a random number
     xor  s0, s0, t1
     srli t1, s0, 7
@@ -146,6 +151,88 @@
     \gap
 .endm
 
+.macro RING gap
+    // s7: the ring that misses, a7: the one that hits
+    ld   s7, 0(s7)
+    \gap
+    ld   s7, 0(s7)                   // address of a load
+    \gap
+    ld   a0, 8(s7)
+    \gap
+    add  a1, a0, s2
+    \gap
+    mul  a2, a1, a0
+    \gap
+    add  s2, s2, a2
+    \gap
+    ld   a7, 0(a7)
+    \gap
+    ld   a3, 0(a7)
+    \gap
+    sd   s2, 24(a3)                  // address of a store
+    \gap
+    lw   a4, 28(a3)
+    \gap
+    add  s2, s2, a4
+    \gap
+    sb   s2, 24(a3)
+    \gap
+    ld   a5, 24(a3)                  // one byte is in a store, the others in the one before
+    \gap
+    sd   a5, 32(a7)
+    \gap
+    ld   a6, 0(s7)
+    \gap
+    sd   a5, 32(a6)                  // the same behind a miss
+    \gap
+    ld   a6, 16(a7)
+    \gap
+    jalr ra, a6                      // a jump
+    \gap
+    // The same with a line that is not on its way yet: if the jump before was a wrong
+    // guess, nothing goes on until all other lines are there.
+    ld   s7, 0(s7)
+    \gap
+    ld   s7, 0(s7)
+    \gap
+    ld   a6, 16(s7)
+    \gap
+    jalr ra, a6
+    \gap
+    ld   s7, 0(s7)
+    \gap
+    fld  fa0, 8(s7)                  // FP
+    \gap
+    fadd.d fa1, fa0, fa0
+    \gap
+    fsd  fa1, 40(s7)
+    \gap
+    sw   s2, 40(a7)
+    \gap
+    fld  fa2, 40(a7)
+    \gap
+    fadd.d fa3, fa2, fa1
+    \gap
+    fmv.x.d a0, fa3
+    \gap
+    xor  s2, s2, a0
+    \gap
+.endm
+
+// From the same memory: ROUNDS of each kind, then a sum over memory.
+.macro RUN gap
+    jal  ra, fill
+    li   s1, ROUNDS
+1:  MIX  \gap
+    addi s1, s1, -1
+    bnez s1, 1b
+    li   s1, ROUNDS
+1:  RING \gap
+    addi s1, s1, -1
+    bnez s1, 1b
+    jal  ra, hash
+.endm
+
     .text
     .globl _start
 _start:
@@ -166,21 +253,10 @@ _start:
     li   s8, IRQ_CTL
     li   s9, 0                       // faults
 
-    jal  ra, fill
-    li   s1, ROUNDS
-1:  STEP
-    addi s1, s1, -1
-    bnez s1, 1b
+    RUN
     mv   s10, s2
-    jal  ra, hash
     mv   s11, s7
-
-    jal  ra, fill
-    li   s1, ROUNDS
-1:  STEP fence
-    addi s1, s1, -1
-    bnez s1, 1b
-    jal  ra, hash
+    RUN  fence
     li   t0, 1
     bne  s2, s10, fail
     li   t0, 2
@@ -194,15 +270,29 @@ fail:
     sw   t0, 0(t1)
 1:  j    1b
 
-// The same start for both: memory, s0 and s2.
+// The functions of the nodes: another value each, so that a wrong one is seen.
+.macro FUNCTION n
+    .balign 16
+    slli s2, s2, 1
+    addi s2, s2, \n
+    ret
+.endm
+    .balign 16
+functions:
+    FUNCTION 1
+    FUNCTION 3
+    FUNCTION 5
+    FUNCTION 7
+
+// The same start for both: memory, s0, s2 and the places in the rings.
 fill:
     li   s0, 88172645463325252
     li   s2, 0
-    mv   t1, s3
-    li   t2, 0x1000 + COLD
-    add  t2, t2, s3
     li   t3, 0x9e3779b97f4a7c15
     mv   t4, t3
+    mv   t1, s3
+    li   t2, RINGS + 64 * (8 + NODES)
+    add  t2, t2, s3
 1:  sd   t4, 0(t1)
     add  t4, t4, t3
     addi t1, t1, 8
@@ -213,13 +303,40 @@ fill:
     add  t4, t4, t3
     addi t1, t1, 8
     bltu t1, t2, 1b
+    // Node i leads to 5 * i + 1: that goes through all of them.
+    li   a7, RINGS
+    add  a7, a7, s3
+    addi s7, a7, 8 * 64
+    mv   t1, a7
+    li   t2, 8 - 1
+    j    3f
+2:  mv   t1, s7
+    li   t2, NODES - 1
+3:  mv   t5, t1                      // node i
+    li   t3, 0                       // i
+4:  slli t4, t3, 2
+    add  t4, t4, t3
+    addi t4, t4, 1
+    and  t4, t4, t2
+    slli t4, t4, 6
+    add  t4, t4, t1
+    sd   t4, 0(t5)
+    la   a0, functions
+    andi a1, t4, 3 << 6
+    srli a1, a1, 2
+    add  a0, a0, a1
+    sd   a0, 16(t5)
+    addi t5, t5, 64
+    addi t3, t3, 1
+    bleu t3, t2, 4b
+    beq  t1, a7, 2b
     ret
 
 // s7: a sum over memory, in which the order counts
 hash:
     li   s7, 0
     mv   t1, s3
-    li   t2, 0x1000 + COLD
+    li   t2, RINGS + 64 * (8 + NODES)
     add  t2, t2, s3
 1:  ld   t3, 0(t1)
     slli t4, s7, 5
