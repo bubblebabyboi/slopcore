@@ -281,7 +281,7 @@ stores. In M2 it gets one of three answers, always after the same time:
   help: a line, a page or a store is done, store data came, the D$ becomes free, or
   the load has become certain. And every 16 cycles in any case, so a forgotten event
   costs time but never stops the core. A hint of the D$ that stays on counts once.
-  Else loads that try again could take every cycle, and stores are written only in
+  Else loads that try again could take every cycle, and today's D$ writes stores only in
   cycles without a load. The first try that finds the page keeps it, so the others
   cannot fault.
 - **A page** that the small TLB does not have is asked for only by a load or store that
@@ -294,7 +294,7 @@ stores. In M2 it gets one of three answers, always after the same time:
   already: the head does the store again, behind a flush.
 - **A store** leaves its offset in M1 and its page in M2. Its data follow in program
   order. It commits with both, and only then is it written to the D$, in order, in
-  cycles without a load. The store queue names the next one a cycle ahead, so that the
+  cycles without a load (with the new D$ in any cycle). The store queue names the next one a cycle ahead, so that the
   D$ has its tags and takes it in one cycle. Its place is free one cycle after the write.
 - **The small TLB** has 64 entries, direct-mapped, each for a whole page (#78) that is
   cacheable and that page table and PMP allow, for reading and for writing. It is
