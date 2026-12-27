@@ -11,7 +11,7 @@
 //                           commit_t, flush_t to everybody
 //
 // SLOWER (slower_t) says which classes of instructions still run at the head
-// or alone in the window: for now all of them. The vector unit is not here yet.
+// or alone in the window: for now all of them.
 `default_nettype none
 module slop_ooo_core
   import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::TLB2_SETS,
@@ -167,9 +167,27 @@ module slop_ooo_core
   logic [63:0] fpu_result;
   logic [4:0]  fpu_flags;
   logic [2:0]  fpu_rm, frm;
-  /* verilator lint_off UNUSEDSIGNAL */ // only the fields for the FPU
-  slop_pkg::ctrl_t fpu_ctrl;
-  /* verilator lint_on UNUSEDSIGNAL */
+  slop_pkg::ctrl_t head_ctrl;
+  logic [31:0] head_insn;
+  logic [63:0] head_konst;
+  logic [1:0][63:0] head_opnd;
+  // Vectors
+  logic        vec_set, vec_start, vec_access, vec_illegal, vec_busy, vec_done, vec_req, vec_over, vec_fault;
+  logic [63:0] vec_scalar, vec_vl;
+  vec_access_t vec_tell;
+  logic [63:0] vtype, vl, vstart, new_avl, new_vtype;
+  logic [1:0]  vxrm;
+  logic        new_vtype_we, keep_vl, max_vl, vec_dirty, vstart_we, vl_we, vec_sat, vec_flags_we;
+  logic [8:0]  new_vstart;
+  logic [9:0]  new_vl;
+  logic [4:0]  vec_flags;
+  logic        vec_fpu_req, vec_fpu_strm, vec_fpu_sdone, vec_fpu_fmt_d, vec_mul_req;
+  logic [4:0]  vec_fpu_op;
+  logic [2:0]  vec_fpu_rm;
+  logic [2:0][63:0] vec_fpu_opnd;
+  logic [1:0]  vec_fpu_aux, vec_mul_sgn;
+  logic [63:0] vec_mul_a, vec_mul_b;
+  logic [127:0] vec_mul_prod;
   assign data_priv = ((priv == 2'b11) && mstatus[17]) ? mstatus[12:11] : priv;  // MPRV
   assign trap_o = trap || trap_halted;
   assign trap_cause_o = trap_cause;
@@ -201,14 +219,15 @@ module slop_ooo_core
       .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .fs_o(fs), .vec_vs_o(vs),
       .fp_load_pend_i(1'b0),
       // Flags are final as soon as the FPU has them. Compares change nothing else.
-      .fflags_we_i(fpu_done), .fflags_i(fpu_flags), .frm_o(frm),
-      .fp_dirty_i(fp_written || (fpu_done && (fpu_flags != '0))),
-      // The vector unit: to come
-      .vset_en_i(1'b0), .vset_avl_i('0), .vset_vtype_i('0),
-      .vset_keep_vl_i(1'b0), .vset_vlmax_i(1'b0), .vec_dirty_i(1'b0), .vstart_we_i(1'b0),
-      .vstart_wdata_i('0), .vl_we_i(1'b0), .vl_wdata_i('0), .vxsat_set_i(1'b0),
+      .fflags_we_i(fpu_done || vec_flags_we), .fflags_i(vec_flags_we ? vec_flags : fpu_flags),
+      .frm_o(frm), .fp_dirty_i(fp_written || (fpu_done && (fpu_flags != '0)) || vec_flags_we),
+      .vset_en_i(new_vtype_we), .vset_avl_i(new_avl), .vset_vtype_i(new_vtype),
+      .vset_keep_vl_i(keep_vl), .vset_vlmax_i(max_vl), .vec_dirty_i(vec_dirty),
+      .vstart_we_i(vstart_we), .vstart_wdata_i(new_vstart), .vl_we_i(vl_we), .vl_wdata_i(new_vl),
+      .vxsat_set_i(vec_sat), .vtype_o(vtype), .vl_o(vl), .vstart_o(vstart), .vset_vl_o(vec_vl),
+      .vxrm_o(vxrm),
       /* verilator lint_off PINCONNECTEMPTY */
-      .trap_priv_o(), .vtype_o(), .vl_o(), .vstart_o(), .vset_vl_o(), .vxrm_o(),
+      .trap_priv_o(),
       /* verilator lint_on PINCONNECTEMPTY */
       .pmp_vld_i({walk_req, data_on && data_xlate, fetch_xlate}), .pmp_rdy_o(pmp_ready),
       .pmp_addr_a_i(fetch_pa), .pmp_acc_a_i(2'd2), .pmp_priv_a_i(priv), .pmp_allow_a_o(pmp_fetch),
@@ -352,11 +371,8 @@ module slop_ooo_core
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .wait_i({waits[1][1:0], waits[0][1:0]}),
       .places_i(places), .wake_i(wake), .pause_o(slow_pause), .go_o(slow_go), .opnd_i(slow_opnd),
       .book_o(slow_book), .result_o(slow_result),
-      // The vector unit: to come
-      .vec_busy_i(1'b0), .vec_req_i(1'b0), .vec_sgn_i('0), .vec_a_i('0), .vec_b_i('0),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .vec_prod_o());
-      /* verilator lint_on PINCONNECTEMPTY */
+      .vec_busy_i(vec_busy), .vec_req_i(vec_mul_req), .vec_sgn_i(vec_mul_sgn), .vec_a_i(vec_mul_a),
+      .vec_b_i(vec_mul_b), .vec_prod_o(vec_mul_prod));
 
   // ------------------------------------------------------------
   // Loads and stores in the window
@@ -401,18 +417,42 @@ module slop_ooo_core
       .req_may_o(head_may), .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
       .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(drsp_rdata_i), .pre_o(head_pre),
       .pre_load_o(head_pre_load), .put_i(store_put), .put_ready_i(store_put_ready),
-      .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .fpu_ctrl_o(fpu_ctrl), .fpu_rm_o(fpu_rm),
+      .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .ctrl_o(head_ctrl), .fpu_rm_o(fpu_rm),
       .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
+      .insn_o(head_insn), .konst_o(head_konst), .opnd_o(head_opnd), .vec_set_o(vec_set),
+      .vec_start_o(vec_start), .vec_access_o(vec_access), .vec_illegal_i(vec_illegal),
+      .vec_done_i(vec_done), .vec_scalar_i(vec_scalar), .vec_vl_i(vec_vl), .vec_access_i(vec_tell),
+      .vec_req_i(vec_req), .vec_over_i(vec_over), .vec_fault_i(vec_fault),
       .clean_o(clean), .inval_o(icache_inval_o));
   assign fpu_done = fpu_ready && fpu_ack;
+  // The head runs one instruction at a time, so the FPU is the vector unit's as
+  // long as that works. It takes every result at once.
   slop_fpu u_fpu (
-      .clk_i, .rst_ni, .req_i(fpu_req), .ack_i(fpu_ack), .kill_i(1'b0), .done_o(fpu_ready),
-      .op_i(fpu_ctrl.fpu_op), .fmt_d_i(fpu_ctrl.fmt_d), .rm_i(fpu_rm), .aux_i(fpu_ctrl.fpu_aux),
-      .a_i(opnd[0]), .b_i(opnd[1]), .c_i(opnd[2]), .result_o(fpu_result), .flags_o(fpu_flags),
-      // Single operations of vectors: to come
-      /* verilator lint_off PINCONNECTEMPTY */
-      .strm_i(1'b0), .strm_done_o());
-      /* verilator lint_on PINCONNECTEMPTY */
+      .clk_i, .rst_ni, .req_i(vec_busy ? vec_fpu_req : fpu_req), .ack_i(vec_busy || fpu_ack),
+      .kill_i(1'b0), .done_o(fpu_ready),
+      .op_i(vec_busy ? vec_fpu_op : head_ctrl.fpu_op), .fmt_d_i(vec_busy ? vec_fpu_fmt_d : head_ctrl.fmt_d),
+      .rm_i(vec_busy ? vec_fpu_rm : fpu_rm), .aux_i(vec_busy ? vec_fpu_aux : head_ctrl.fpu_aux),
+      .a_i(vec_busy ? vec_fpu_opnd[0] : opnd[0]), .b_i(vec_busy ? vec_fpu_opnd[1] : opnd[1]),
+      .c_i(vec_busy ? vec_fpu_opnd[2] : opnd[2]), .result_o(fpu_result), .flags_o(fpu_flags),
+      .strm_i(vec_fpu_strm), .strm_done_o(vec_fpu_sdone));
+  slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
+      .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
+      .scalar_i(opnd[0]), .opnd_i(head_opnd), .illegal_o(vec_illegal), .vset_i(vec_set),
+      .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .done_o(vec_done),
+      .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
+      .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype),
+      .vset_keep_o(keep_vl), .vset_max_o(max_vl), .dirty_o(vec_dirty), .vstart_we_o(vstart_we),
+      .vstart_o(new_vstart), .vl_we_o(vl_we), .vl_o(new_vl), .sat_o(vec_sat), .fflags_we_o(vec_flags_we),
+      .fflags_o(vec_flags),
+      .fpu_req_o(vec_fpu_req), .fpu_strm_o(vec_fpu_strm), .fpu_sdone_i(vec_fpu_sdone),
+      .fpu_op_o(vec_fpu_op), .fpu_fmt_d_o(vec_fpu_fmt_d), .fpu_rm_o(vec_fpu_rm),
+      .fpu_opnd_o(vec_fpu_opnd), .fpu_aux_o(vec_fpu_aux), .fpu_done_i(fpu_ready),
+      .fpu_result_i(fpu_result), .fpu_flags_i(fpu_flags),
+      .mul_req_o(vec_mul_req), .mul_sgn_o(vec_mul_sgn), .mul_a_o(vec_mul_a), .mul_b_o(vec_mul_b),
+      .mul_prod_i(vec_mul_prod),
+      .access_o(vec_tell), .access_req_o(vec_req), .access_done_o(vec_over), .access_fault_o(vec_fault),
+      .pa_ok_i(data_ok), .pa_i(data_pa), .pa_allow_i(pmp_data),
+      .pa_fault_i(data_fault), .rsp_i(head_rsp), .rsp_data_i(drsp_rdata_i));
 
   // ------------------------------------------------------------
   // Data cache, commit
@@ -441,20 +481,34 @@ module slop_ooo_core
   // What each instruction in the window is; read when it commits, which is
   // when progress.oldest names the place of commit[0].
   typedef struct packed {
-    logic vec, fp, store, load, jump, branch;
+    logic muldiv, vec, fp, store, load, jump, branch;
   } kind_t;
   kind_t [WINDOW-1:0]    kind_q;
   kind_t [NUM_LANES-1:0] kind;
+  logic  [WINDOW-1:0]    taken_q;             // places with an instruction
+  /* verilator lint_off UNUSEDSIGNAL */ // some of its fields
+  kind_t                 holds;               // the oldest one, in a cycle without a commit
+  /* verilator lint_on UNUSEDSIGNAL */
   logic  [25:1]          ev_q, ev;
   logic                  fetch_waits, data_waits, fetch_waits_q, data_waits_q;
   always_ff @(posedge clk_i)
     for (int l = 0; l < int'(NUM_LANES); l++)
       if (uop[l].d.valid)
         kind_q[uop[l].rob[ROB_W-1:0]] <= '{
-            vec: ctrl_q[l].vec, fp: ctrl_q[l].fp_op && !ctrl_q[l].vec,
+            muldiv: ctrl_q[l].muldiv, vec: ctrl_q[l].vec, fp: ctrl_q[l].fp_op && !ctrl_q[l].vec,
             store: ctrl_q[l].mem_write && !ctrl_q[l].mem_read && !ctrl_q[l].vec,
             load: ctrl_q[l].mem_read && !ctrl_q[l].mem_write && !ctrl_q[l].lr && !ctrl_q[l].vec,
             jump: ctrl_q[l].jal || ctrl_q[l].jalr, branch: ctrl_q[l].branch};
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) taken_q <= '0;
+    else if (flush.valid) taken_q <= '0;
+    else
+      for (int l = 0; l < int'(NUM_LANES); l++) begin
+        if (commit[l].valid) taken_q[ROB_W'(progress.oldest[ROB_W-1:0] + ROB_W'(l))] <= 1'b0;
+        if (uop[l].d.valid) taken_q[uop[l].rob[ROB_W-1:0]] <= 1'b1;
+      end
+  assign holds = (taken_q[progress.oldest[ROB_W-1:0]] && !commit[0].valid) ?
+                 kind_q[progress.oldest[ROB_W-1:0]] : '0;
   assign fetch_waits = !fetch_xlate && !fetch_mmu_fault;
   assign data_waits = data_on && !data_xlate && !data_fault;
   always_comb begin
@@ -473,6 +527,10 @@ module slop_ooo_core
     ev[9] = commit[NUM_LANES-1].valid;
     ev[10] = fetch_stall;
     ev[11] = head_access;
+    ev[12] = holds.load;
+    ev[13] = holds.muldiv;
+    ev[14] = holds.fp;
+    ev[15] = holds.vec;
     ev[16] = ireq_valid_o && ireq_ready_i;
     ev[18] = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_LOAD);
     ev[19] = dreq_valid_o && dreq_ready_i && (dreq_op_o == DOP_STORE);
@@ -532,9 +590,13 @@ module slop_ooo_core
     logic        csr;                        // it wrote a CSR:
     logic [11:0] csr_no;
     logic [63:0] csr_value;                  // and this is read back
+    logic        vec;                        // see tr_vecs
   } tr_t;
   tr_t         tr       [WINDOW];
   logic [63:0] tr_reg   [2 << REG_W];        // physical registers, {fp, tag}
+  logic [63:0] tr_vec   [256];               // vector registers, 8 words each,
+  logic [31:0] tr_vec_rows;                  // those that the instruction at the head has written,
+  string       tr_vecs  [WINDOW];            // and what it says about them at its commit
   logic [32:0] tr_raw   [$];                 // {half, raw} of what decode has, in program order
   logic [NUM_LANES-1:0][32:0] tr_raw_q;      // the same, beside uop
   logic [ROB_W-1:0] tr_store_at [NUM_STORES];  // whose place in the store queue it is
@@ -544,7 +606,11 @@ module slop_ooo_core
   logic [NUM_LANES-1:0] tr_commit_q;
   logic [1:0]  tr_trap_priv_q;
   logic [63:0] tr_trap_pc_q, tr_trap_cause_q, tr_trap_tval_q, tr_cycle_q;
-  initial tr_live_q = 1'b0;
+  initial begin
+    tr_live_q = 1'b0;
+    tr_vec_rows = '0;
+    for (int i = 0; i < 256; i++) tr_vec[i] = '0;
+  end
   /* verilator lint_off BLKSEQ */            // in one process, in this order
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -570,6 +636,7 @@ module slop_ooo_core
               $fwrite(tr_fd, " %s%0d=%h", t.dst.fp ? "f" : "x", t.rd, tr_reg[{t.dst.fp, t.dst.tag}]);
             if (t.csr) $fwrite(tr_fd, " c%h=%h", t.csr_no, t.csr_value);
             if (t.stores) $fwrite(tr_fd, " m%h:%0d=%h", t.va, 4'd1 << t.size, t.data);
+            if (t.vec) $fwrite(tr_fd, "%s", tr_vecs[ROB_W'(tr_first_q + ROB_W'(l))]);
             $fwrite(tr_fd, "\n");
           end
         if (tr_trap_q)
@@ -595,8 +662,30 @@ module slop_ooo_core
         tr[head_runs.rob[ROB_W-1:0]].csr_no = 12'h001;
         tr[head_runs.rob[ROB_W-1:0]].csr_value = {59'd0, u_csr.fflags_q | fpu_flags};
       end
+      // Vectors: the whole registers it has written, when it is over. The
+      // next one may write them again before this one commits.
+      if (vec_flags_we && (vec_flags != '0)) begin
+        tr[head_runs.rob[ROB_W-1:0]].csr = 1'b1;
+        tr[head_runs.rob[ROB_W-1:0]].csr_no = 12'h001;
+        tr[head_runs.rob[ROB_W-1:0]].csr_value = {59'd0, u_csr.fflags_q | vec_flags};
+      end
+      if (u_vec.vrf_we) begin
+        for (int b = 0; b < 8; b++)
+          if (u_vec.vrf_wbe[b]) tr_vec[u_vec.vrf_wa][8*b +: 8] = u_vec.vrf_wd[8*b +: 8];
+        tr_vec_rows[u_vec.vrf_wa[7:3]] = 1'b1;
+      end
+      if (vec_done || (vec_access && vec_over)) begin
+        tr_vecs[head_runs.rob[ROB_W-1:0]] = "";
+        if (tr_fd != 0)
+          for (int r = 0; r < 32; r++)
+            if (tr_vec_rows[r])
+              tr_vecs[head_runs.rob[ROB_W-1:0]] = $sformatf("%s v%0d=%h%h%h%h%h%h%h%h",
+                  tr_vecs[head_runs.rob[ROB_W-1:0]], r, tr_vec[8*r+7], tr_vec[8*r+6], tr_vec[8*r+5],
+                  tr_vec[8*r+4], tr_vec[8*r+3], tr_vec[8*r+2], tr_vec[8*r+1], tr_vec[8*r]);
+      end
+      if (vec_done || (vec_access && (vec_over || vec_fault))) tr_vec_rows = '0;
       // Stores: of the head, and of the window by their place in the store queue
-      if (head_rsp && (head_op == DOP_STORE)) begin
+      if (head_rsp && (head_op == DOP_STORE) && !vec_access) begin
         tr[head_runs.rob[ROB_W-1:0]].stores = 1'b1;
         tr[head_runs.rob[ROB_W-1:0]].va = head_va;
         tr[head_runs.rob[ROB_W-1:0]].data = u_head.store_data;
@@ -616,7 +705,8 @@ module slop_ooo_core
         if (uop[l].d.valid) begin
           tr[uop[l].rob[ROB_W-1:0]] = '{
               pc: uop[l].d.pc, raw: tr_raw_q[l][31:0], half: tr_raw_q[l][32], priv: priv,
-              writes: uop[l].d.writes, rd: uop[l].d.rd, dst: uop[l].dst, default: '0};
+              writes: uop[l].d.writes, rd: uop[l].d.rd, dst: uop[l].dst,
+              vec: ctrl_q[l].vec && !ctrl_q[l].vset, default: '0};
           if (uop[l].d.unit == U_STORE)
             tr_store_at[uop[l].store[STORE_W-1:0]] = uop[l].rob[ROB_W-1:0];
         end

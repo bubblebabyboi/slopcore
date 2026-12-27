@@ -1,8 +1,8 @@
 // The head of the out-of-order core (#188, #192; docs/OOO_DESIGN.md, "A window
 // and a head"): all that must not be undone runs here, one instruction at a
 // time and in program order. CSRs, xRET, WFI, SFENCE.VMA, FENCE.I, traps and
-// interrupts; atomics; FP arithmetic; loads and stores that the load pipe cannot
-// do, or that slower_t sends here. The vector unit is still missing.
+// interrupts; atomics; FP arithmetic; vectors; loads and stores that the load
+// pipe cannot do, or that slower_t sends here.
 //
 //   Q      uop_i     go into the queue
 //   S      pause_o   the oldest one starts when it has its operands and when
@@ -15,6 +15,9 @@
 //   MEM    req_o     translation, PMP, and the data port, twice for an AMO
 //   FPU    fpu_req_o from X on, until the result is there. Nothing older can fail,
 //                    so its flags are final, too
+//   VEC    vec_start_o in X: the vector unit works, until vec_done_i
+//   VLS    vec_access_o: the elements of a vector load or store, one access after
+//                    the other, on the way of MEM
 //   BOOK   book_o    a result goes through the load pipe. That reads it four
 //                    cycles later, so the FPU books before it is done
 //   FAIL             a trap, or whatever makes all younger ones wrong, has been
@@ -111,11 +114,26 @@ module slop_ooo_head
     // FPU: the request stays until done, the operands are there in its first cycle
     output wire                                 fpu_req_o,
     output wire                                 fpu_ack_o,     // not in the first cycle
-    output slop_pkg::ctrl_t                     fpu_ctrl_o,
+    output slop_pkg::ctrl_t                     ctrl_o,        // of the instruction that runs, also for vectors
     output wire                [2:0]            fpu_rm_o,
     input  wire                                 fpu_done_i,
     input  wire               [63:0]            fpu_result_i,
     input  wire                [2:0]            frm_i,
+    // Vectors (slop_ooo_vec)
+    output wire               [31:0]            insn_o,        // the instruction that runs,
+    output wire               [63:0]            konst_o,
+    output wire          [1:0][63:0]            opnd_o,        // and its operands, from the cycle after X on
+    output wire                                 vec_set_o,     // vset*
+    output wire                                 vec_start_o,   // arithmetic: takes its scalar operand in X
+    output wire                                 vec_access_o,  // load or store, until it is over
+    input  wire                                 vec_illegal_i,
+    input  wire                                 vec_done_i,    // arithmetic
+    input  wire               [63:0]            vec_scalar_i,
+    input  wire               [63:0]            vec_vl_i,      // the result of vset*
+    input  wire vec_access_t                    vec_access_i,  // see there for these four
+    input  wire                                 vec_req_i,
+    input  wire                                 vec_over_i,
+    input  wire                                 vec_fault_i,
     // FENCE.I
     output wire                                 clean_o,       // no fetches: the cache writes everything back
     output wire                                 inval_o        // now it has
@@ -184,14 +202,14 @@ module slop_ooo_head
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ---- S ----
-  typedef enum logic [3:0] {IDLE, READ, OPND, EXEC, MEM, FPU, TRAP, BOOK, TOLD, FAIL} state_e;
+  typedef enum logic [3:0] {IDLE, READ, OPND, EXEC, MEM, FPU, VEC, VLS, TRAP, BOOK, TOLD, FAIL} state_e;
   state_e state_q;
   item_t  first;
   /* verilator lint_off UNUSEDSIGNAL */
   item_t  run_q;
   /* verilator lint_on UNUSEDSIGNAL */
   logic   start, is_mem, alone, drained, operands;
-  logic   fpu_last;                   // the FPU is done in this cycle: the next one starts already
+  logic   fpu_last, vec_last;         // it is over in this cycle: the next one starts already
   assign first = item_q[take_q];
   assign is_mem = first.c.mem_read || first.c.mem_write || first.orders;
   assign drained = left_i.store == first.store;
@@ -201,7 +219,7 @@ module slop_ooo_head
     for (int s = 0; s < 3; s++)
       operands &= (need_q[take_q][s].place == '0) && (!need_q[take_q][s].load || bet_q[take_q][s]);
   end
-  assign start = ((state_q == IDLE) || fpu_last) && valid_q[take_q] && operands && !flush_i.valid &&
+  assign start = ((state_q == IDLE) || fpu_last || vec_last) && valid_q[take_q] && operands && !flush_i.valid &&
                  (first.stop ? alone && drained
                              : certain(progress_i.any_other, progress_i.other, first.rob) &&
                                (!is_mem || (drained && !(left_i.load &&
@@ -251,13 +269,12 @@ module slop_ooo_head
 
   // ---- EXEC ----
   slop_pkg::ctrl_t c;
-  logic            fence_i, system, missing, bad_rm;
+  logic            fence_i, system, bad_rm;
   logic            csr_writes, csr_steers;
   assign c = run_q.c;
   // FENCE.I decodes as nothing: today's core looks at the bits, too.
   assign fence_i = run_q.stop && c.valid && (run_q.insn[6:0] == 7'b0001111);
   assign system = c.mret || c.sret || c.wfi || c.sfence;
-  assign missing = c.vec;             // still to come (#192)
   // A rounding mode from frm that does not exist. The decoder knows the others.
   assign bad_rm = c.fp_rm && (c.funct3 == 3'b111) && (frm_i > 3'd4);
   assign csr_addr_o = run_q.konst[11:0];
@@ -288,7 +305,7 @@ module slop_ooo_head
       2'b10:   misaligned = |va_q[1:0];
       default: misaligned = |va_q[2:0];
     endcase
-    misaligned &= c.mem_read || c.mem_write;
+    misaligned &= (c.mem_read || c.mem_write) && !c.vec;
     exec_traps = 1'b1;
     exec_cause = slop_pkg::CAUSE_ILLEGAL_INSTR;
     exec_tval = {32'd0, run_q.insn};
@@ -309,22 +326,25 @@ module slop_ooo_head
       exec_cause = c.mem_write ? slop_pkg::CAUSE_STORE_MISALIGN : slop_pkg::CAUSE_LOAD_MISALIGN;
       exec_tval = va_q;
     end else begin
-      exec_traps = !c.valid || missing || bad_rm || (c.csr && csr_illegal_i) || (system && sys_illegal_i);
+      exec_traps = !c.valid || bad_rm || (c.csr && csr_illegal_i) || (system && sys_illegal_i) ||
+                   (c.vec && vec_illegal_i);
     end
   end
 
   // ---- MEM ----
-  logic        refused, uses_port, port_done, writing, done, sc_ok, traps;
+  logic        accesses, refused, uses_port, port_done, writing, done, sc_ok, traps;
   logic [63:0] store_data, load_word, loaded;
-  assign access_o = (state_q == MEM) && !fence_i;
-  assign access_soon_o = (state_q == EXEC) && (c.mem_read || c.mem_write);
-  assign va_o = va_q;
+  assign accesses = (state_q == MEM) && !fence_i;
+  assign access_o = accesses || (vec_access_o && vec_access_i.xlate);
+  assign access_soon_o = ((state_q == EXEC) && (c.mem_read || c.mem_write) && !c.vec) ||
+                         (vec_access_o && vec_access_i.next && !vec_access_i.late);
+  assign va_o = vec_access_o ? vec_access_i.va : va_q;
   assign write_o = c.mem_write;
-  assign wide_o = c.funct3[1:0] == 2'b11;
+  assign wide_o = vec_access_o ? vec_access_i.wide : c.funct3[1:0] == 2'b11;
   // The PMP says no, or the address has more than 56 bits.
   assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56]));
-  assign traps = access_o && (pa_fault_i || refused);
-  assign uses_port = access_o && pa_ok_i && !refused && !(c.sc && !sc_ok);
+  assign traps = accesses && (pa_fault_i || refused);
+  assign uses_port = accesses && pa_ok_i && !refused && !(c.sc && !sc_ok);
   assign done = (state_q == MEM) &&
                 ((fence_i || uses_port) ? port_done
                                         : pa_ok_i && !refused);  // an SC that fails writes nothing
@@ -347,8 +367,8 @@ module slop_ooo_head
       .store_bytes_i (put_i.bytes),
       .sc_ok_o    (sc_ok)
   );
-  assign req_may_o = state_q == MEM;
-  assign req_o = uses_port || ((state_q == MEM) && fence_i);
+  assign req_may_o = state_q inside {MEM, VLS};
+  assign req_o = uses_port || ((state_q == MEM) && fence_i) || (vec_access_o && vec_req_i);
   assign req_op_o = fence_i ? DOP_CLEAN
                   : (c.mem_write && (!c.amo || writing)) ? DOP_STORE : DOP_LOAD;
   // The bytes of the aligned doubleword, also for a load: a device sees them.
@@ -372,10 +392,11 @@ module slop_ooo_head
       end
     endcase
     if (fence_i) req_bytes_o = 8'h00;
+    if (vec_access_o) {req_bytes_o, req_data_o} = {vec_access_i.bytes, vec_access_i.data};
   end
   // The cache reads its RAMs one cycle ahead; for an AMO, too, before it writes.
-  assign pre_o = access_soon_o || (access_o && c.amo && !writing);
-  assign pre_load_o = access_soon_o && c.mem_read && !c.sc;
+  assign pre_o = access_soon_o || (accesses && c.amo && !writing) || (vec_access_o && vec_access_i.next);
+  assign pre_load_o = (access_soon_o || vec_access_o) && c.mem_read && !c.sc;
   assign clean_o = (state_q == MEM) && fence_i;
   assign inval_o = clean_o && done;
 
@@ -420,8 +441,19 @@ module slop_ooo_head
   assign fpu_req_o = fpu_starts || (state_q == FPU);
   assign fpu_ack_o = state_q == FPU;
   assign fpu_last = (state_q == FPU) && fpu_has_q[2];
-  assign fpu_ctrl_o = c;
+  assign ctrl_o = c;
   assign fpu_rm_o = (c.funct3 == 3'b111) ? frm_i : c.funct3;
+
+  // ---- Vectors ----
+  logic vec_ls;
+  assign vec_ls = c.mem_read || c.mem_write;
+  assign insn_o = run_q.insn;
+  assign konst_o = run_q.konst;
+  assign opnd_o = {b_q, a_q};
+  assign vec_set_o = (state_q == EXEC) && c.vset && !vec_illegal_i;
+  assign vec_start_o = (state_q == OPND) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
+  assign vec_access_o = state_q == VLS;
+  assign vec_last = (state_q == VEC) ? vec_done_i && !run_q.writes : vec_access_o && vec_over_i;
 
   // ---- What becomes of it ----
   typedef enum logic [2:0] {
@@ -465,8 +497,9 @@ module slop_ooo_head
         IDLE: if (start) state_q <= READ;
         READ: state_q <= OPND;
         OPND: begin
-          state_q <= fpu_starts ? FPU : EXEC;
-          {report_o.valid, report_o.shut} <= {2{fpu_starts}};
+          state_q <= fpu_starts ? FPU : vec_start_o ? VEC
+                   : (c.vec && vec_ls && !vec_illegal_i) ? VLS : EXEC;
+          {report_o.valid, report_o.shut} <= {2{fpu_starts || vec_start_o}};
         end
         EXEC:
           if (exec_traps)
@@ -477,9 +510,10 @@ module slop_ooo_head
             {report_o.valid, report_o.fail} <= '1;
           end else if (c.mem_read || c.mem_write || fence_i)
             state_q <= MEM;
-          else if (run_q.writes)
+          else if (run_q.writes) begin
             state_q <= BOOK;
-          else begin
+            {report_o.valid, report_o.shut} <= {2{c.vset}};
+          end else begin
             state_q <= exec_steers ? FAIL : IDLE;
             {report_o.valid, report_o.done} <= '1;
             report_o.shut <= !exec_steers;
@@ -505,6 +539,19 @@ module slop_ooo_head
               state_q <= start ? READ : IDLE;
             {report_o.valid, report_o.done} <= {2{!run_q.writes}};
           end
+        VEC:
+          if (vec_done_i) begin
+            state_q <= run_q.writes ? BOOK : start ? READ : IDLE;
+            {report_o.valid, report_o.done} <= {2{!run_q.writes}};
+          end
+        VLS:
+          if (vec_fault_i)
+            state_q <= TRAP;
+          else if (vec_over_i) begin
+            state_q <= start ? READ : IDLE;
+            {report_o.valid, report_o.done, report_o.shut} <= '1;
+            over_o.valid <= 1'b1;
+          end
         TRAP:                         // trap_target_i belongs to cause_q now
           if (!trap_halt_i) begin
             state_q <= FAIL;
@@ -527,7 +574,7 @@ module slop_ooo_head
   always_ff @(posedge clk_i) begin
     count_q <= (state_q == BOOK) ? '0 : count_q + 3'd1;
     if (state_q == EXEC) begin
-      result_q <= csr_rdata_i;
+      result_q <= c.vset ? vec_vl_i : csr_rdata_i;
       cause_q  <= exec_cause;
       tval_q   <= exec_tval;
       effect_q <= exec_traps ? TAKE_TRAP : (c.mret || c.sret) ? RETURN : c.sfence ? FLUSH_TLB
@@ -538,9 +585,11 @@ module slop_ooo_head
     end
     if ((state_q == MEM) && done) result_q <= loaded;
     if (fpu_done_i) result_q <= fpu_result_i;
-    if (traps) begin
+    if ((state_q == VEC) && vec_done_i) result_q <= vec_scalar_i;
+    if (traps || (vec_access_o && vec_fault_i)) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
-      tval_q   <= va_q;
+      if (vec_access_o && vec_access_i.misalign) cause_q <= {61'd0, 1'b1, c.mem_write, 1'b0};  // 4, 6
+      tval_q   <= va_o;
       effect_q <= TAKE_TRAP;
     end
     if (state_q == TRAP) next_o <= '{to_head: 1'b0, pc: trap_target_i};
@@ -552,25 +601,32 @@ module slop_ooo_head
   logic [2:0]  chk_booked_q;          // cycles until the load pipe reads result_o
   logic        chk_late_q;            // which the FPU still has to give,
   logic [63:0] chk_result_q;          // or which is this
+  logic [1:0]  chk_over_q;            // a vector load or store ended here 1, 2 cycles ago, without a trap,
+  rob_t        chk_over_rob_q;        // this one. progress_i still calls it open when the next one is in X
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       chk_live_q   <= 1'b1;
       chk_booked_q <= '0;
+      chk_over_q   <= '0;
     end else if (chk_live_q) begin
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (enters[l] && !flush_i.valid && valid_q[put[l]]) $error("slop_ooo_head: the queue is full");
       if (flush_i.valid && !(state_q inside {IDLE, FAIL}))
         $error("slop_ooo_head: a flush removes the instruction that runs here");
-      if ((state_q == EXEC) && missing && c.valid)
-        $error("slop_ooo_head: no unit yet for %h at %h", run_q.insn, run_q.pc);
       if (((state_q inside {EXEC, MEM}) && run_q.stop || csr_we_o || ret_o || sfence_o || trap_o) &&
           (progress_i.oldest != run_q.rob))
         $error("slop_ooo_head: a CSR or the TLB changes, but older instructions are left");
-      if ((req_o || fpu_req_o) && !certain(progress_i.any_other, progress_i.other, run_q.rob))
-        $error("slop_ooo_head: an access, or flags, of an instruction that can still be removed");
+      if ((req_o || fpu_req_o || vec_set_o || vec_start_o || vec_access_o) &&
+          !certain(progress_i.any_other, progress_i.other, run_q.rob) &&
+          !(chk_over_q[1] && (progress_i.other == chk_over_rob_q)))
+        $error("slop_ooo_head: an access, flags or a vector of an instruction that can still be removed");
       if (req_o && (left_i.store != run_q.store))
         $error("slop_ooo_head: an access before the older stores");
+      if (vec_access_o && vec_over_i && vec_fault_i)
+        $error("slop_ooo_head: a vector load or store ends and traps");
+      chk_over_q <= {chk_over_q[0], vec_access_o && vec_over_i};
+      if (vec_access_o) chk_over_rob_q <= run_q.rob;
       if (rsp_i && !req_o) $error("slop_ooo_head: an answer that nobody waits for");
       if (fpu_last && !fpu_done_i) $error("slop_ooo_head: the FPU takes longer than it may");
       if (access_o && put_i.valid) $error("slop_ooo_head: a store of the window goes to the cache during an access");

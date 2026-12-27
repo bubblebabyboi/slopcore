@@ -266,6 +266,19 @@ package slop_ooo_pkg;
     reg_t dst;                    // and announces it (wake_t)
   } book_t;
 
+  // What a vector load or store asks for (slop_ooo_vec to the head). Not from
+  // registers, but it does not depend on the answer.
+  typedef struct packed {
+    logic        misalign;        // it traps because of its address
+    logic        xlate;           // va needs its translation
+    logic        next;            // no access yet, but va is the next one,
+    logic        late;            // or its index is still being read
+    logic        wide;            // the PMP has to allow all 8 bytes around va
+    logic [7:0]  bytes;           // of the aligned doubleword
+    logic [63:0] va;
+    logic [63:0] data;
+  } vec_access_t;
+
   // ------------------------------------------------------------
   // Results
   // ------------------------------------------------------------
