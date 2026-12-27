@@ -25,6 +25,7 @@ SLOP_SOC_RTL = \
   core/slop_decoder.sv \
   core/slop_pmp.sv \
   core/slop_csr.sv \
+  core/slop_tlb2.sv \
   core/slop_mmu.sv \
   core/slop_bpred.sv \
   core/slop_jpred.sv \

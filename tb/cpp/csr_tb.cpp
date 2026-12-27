@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
       if (what == 0) addr = 0x323 + i, v = rnd(32);
       if (what == 1) addr = 0xB03 + i, v = rnd(4) ? v : ~0ull - rnd(3);
       if (what == 2) addr = 0x320;
-      d->ev_i = static_cast<uint32_t>(rnd(1u << 25)) & ~1u;
+      d->ev_i = static_cast<uint32_t>(rnd(1u << 26)) & ~1u;
       d->addr_i = static_cast<uint16_t>(addr);
       d->wdata_i = v;
       d->wr_en_i = d->wr_intent_i = addr != 0;
@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
         else if (ev[k] && !((stop >> (3 + k)) & 1)) ++cnt[k];
         ev[k] = (d->ev_i >> sel[k]) & 1;
       }
-      if (what == 0) sel[i] = v <= 24 ? static_cast<unsigned>(v) : 0;
+      if (what == 0) sel[i] = v <= 25 ? static_cast<unsigned>(v) : 0;
       if (what == 2) stop = v;
       tick();
       d->wr_en_i = d->wr_intent_i = 0;
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
       CHECK(rd(static_cast<uint16_t>(0xC03 + k)) == cnt[k]);
       CHECK(rd(static_cast<uint16_t>(0x323 + k)) == sel[k]);
     }
-    d->ev_i = 0x1FFFFFE;
+    d->ev_i = 0x3FFFFFE;
     wr(0x320, 0);
     for (int k = 11; k < 32; ++k) {
       wr(static_cast<uint16_t>(0x320 + k), 1);

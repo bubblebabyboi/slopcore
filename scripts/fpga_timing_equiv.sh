@@ -31,12 +31,12 @@ if "$YOSYS" -h equiv_induct 2>/dev/null | grep -e -ignore-unknown-cells > /dev/n
 fi
 mods=("$@")
 [ ${#mods[@]} -gt 0 ] || mods=(slop_csr slop_mmu slop_dcache slop_icache slop_core)
-# Ports only this branch has, read only with FPGA_TIMING: internal wires
-# (undriven, unused) for the proof.
+# Ports only this branch has, read only with FPGA_TIMING or with a second
+# level of the TLB: internal wires (undriven, unused) for the proof.
 extra_ports() {
   case $1 in
     slop_csr) echo "wr_intent_i" ;;
-    slop_mmu) echo "dl_va_i dl_write_i dl_mem_i dl_ld_i dl_vld_i" ;;
+    slop_mmu) echo "dl_va_i dl_write_i dl_mem_i dl_ld_i dl_vld_i flush_one_i flush_va_i tlb2_hit_o" ;;
   esac
 }
 rc=0

@@ -26,7 +26,7 @@ CORE_RTL := rtl/core/slop_pkg.sv rtl/core/slop_cache_pkg.sv rtl/core/slop_regfil
             rtl/core/slop_vec_pkg.sv rtl/core/slop_vec.sv \
             rtl/core/slop_rvc.sv \
             rtl/core/slop_decoder.sv rtl/core/slop_pmp.sv rtl/core/slop_csr.sv \
-            rtl/core/slop_mmu.sv rtl/core/slop_bpred.sv rtl/core/slop_jpred.sv \
+            rtl/core/slop_tlb2.sv rtl/core/slop_mmu.sv rtl/core/slop_bpred.sv rtl/core/slop_jpred.sv \
             rtl/core/slop_vlegal.sv rtl/core/slop_amo.sv rtl/core/slop_vls.sv rtl/core/slop_fetch.sv rtl/core/slop_core.sv
 # L1 caches + CPU wrapper (top: slop_cpu); the cache package
 # is already in CORE_RTL.

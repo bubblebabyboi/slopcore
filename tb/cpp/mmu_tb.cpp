@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
   d->clk_i = 0; d->rst_ni = 0; d->satp_i = 0;
   d->sum_i = 0; d->mxr_i = 0;
   d->flush_i = 0; d->abort_i = 0;
+  d->flush_one_i = 0; d->flush_va_i = 0;
   d->if_va_i = 0; d->if_priv_i = 3;
   d->d_va_i = 0; d->d_write_i = 0; d->d_priv_i = 3;
   d->d_valid_i = 0;
@@ -365,14 +366,15 @@ int main(int argc, char** argv) {
     for (int i = 0; i < cycles; ++i) tick();
     d->eval();
   };
-  for (int n = 0; n < 10; ++n) {
+  constexpr int kWalk = 12;  // a walk is over by then
+  for (int n = 0; n < kWalk + 2; ++n) {
     // S reads ahead into a U page, then U runs it.
     fetch_ahead(0x401000ull, n);
-    CHECK(n < 8 || d->if_fault_o);
+    CHECK(n < kWalk || d->if_fault_o);
     CHECK(xlate_if(0x401000ull, 0, &pa) == 0 && pa == 0x21000ull);
     // Not mapped here, mapped in the space of ASID 1; and back.
     fetch_ahead(0x40a000ull, n);
-    CHECK(n < 8 || d->if_fault_o);
+    CHECK(n < kWalk || d->if_fault_o);
     d->satp_i = Satp(1, kRootB);
     CHECK(xlate_if(0x40a000ull, 1, &pa) == 0 && pa == 0x2c000ull);
     d->satp_i = Satp(0);

@@ -65,7 +65,7 @@ module slop_csr #(
     output logic [63:0] mstatus_o,
     output logic [63:0] xret_pc_o,    // mepc or sepc per sys_op_i
     input  wire [1:0]  retire_i,      // instructions retiring in WB, one bit per lane
-    input  wire [24:0] ev_i,          // events for mhpmcounter3-10, by mhpmevent value
+    input  wire [25:0] ev_i,          // events for mhpmcounter3-10, by mhpmevent value
     output logic [2:0] frm_o,
     output logic [1:0] fs_o,
     input  wire        fflags_we_i,   // OR flags from the FPU
@@ -264,7 +264,7 @@ module slop_csr #(
   // ---- event counters: mhpmcounter3-10, mhpmevent3-10 (#161) ----
   // The chosen event is registered per counter, so a count is up to
   // three cycles old when it is read. Counters 11-31 read 0.
-  localparam logic [4:0] HPM_LAST_EV = 5'd24;
+  localparam logic [4:0] HPM_LAST_EV = 5'd25;
   logic [7:0][63:0] hpm_cnt_q;
   logic [7:0][4:0]  hpm_sel_q;
   logic [7:0]       hpm_ev_q;

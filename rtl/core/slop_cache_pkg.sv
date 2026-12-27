@@ -69,15 +69,20 @@ package slop_cache_pkg;
   // have no memory macro for them and get 32, built from flip-flops.
   // The same for the three tables of targets in slop_jpred: 512 entries
   // fill one block RAM each, and the ASIC flows leave the tables out (0).
+  // And for the sets of 4 pages in the second level of the TLB (slop_tlb2),
+  // here as a number of sets: 512 fill three half block RAMs per way.
 `ifdef SLOP_SRAM_FAKERAM45
   localparam int unsigned BPRED_IW = 5;
   localparam int unsigned JPRED_IW = 0;
+  localparam int unsigned TLB2_SETS = 0;
 `elsif SLOP_SRAM_SKY130
   localparam int unsigned BPRED_IW = 5;
   localparam int unsigned JPRED_IW = 0;
+  localparam int unsigned TLB2_SETS = 0;
 `else
   localparam int unsigned BPRED_IW = 11;
   localparam int unsigned JPRED_IW = 9;
+  localparam int unsigned TLB2_SETS = 512;
 `endif
   /* verilator lint_on UNUSEDPARAM */
 

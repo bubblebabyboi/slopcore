@@ -36,7 +36,7 @@ case "$TOP" in
        $RTL/slop_bext.sv $RTL/slop_aes.sv $RTL/slop_clmul.sv $RTL/slop_crypto_pipe.sv \
        $RTL/slop_vregfile.sv $RTL/slop_vec_pkg.sv \
        $RTL/slop_vec.sv $RTL/slop_rvc.sv $RTL/slop_decoder.sv \
-       $RTL/slop_pmp.sv $RTL/slop_csr.sv $RTL/slop_mmu.sv $RTL/slop_bpred.sv $RTL/slop_jpred.sv \
+       $RTL/slop_pmp.sv $RTL/slop_csr.sv $RTL/slop_tlb2.sv $RTL/slop_mmu.sv $RTL/slop_bpred.sv $RTL/slop_jpred.sv \
        $RTL/slop_vlegal.sv $RTL/slop_amo.sv $RTL/slop_vls.sv $RTL/slop_fetch.sv $RTL/slop_core.sv" ;;
 esac
 # SKIP_SYNTH=1 re-runs only the STA on the existing netlist;

@@ -1748,8 +1748,8 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   // are the mhpmevent values (regs/slop_csrs.rdl). slop_perf.svh compares
   // the pulses with its own counters' in simulation.
   logic [5:0]  exmem_ev, memwb_ev_q;  // what retires: vec fp store load jump branch
-  logic [24:1] ev_q, ev;
-  logic        itlb_wait, dtlb_wait, itlb_wait_q, dtlb_wait_q;
+  logic [25:1] ev_q, ev;
+  logic        itlb_wait, dtlb_wait, itlb_wait_q, dtlb_wait_q, mmu_tlb2_hit;
   logic ev_ls;
   assign ev_ls = !(exmem_ctrl_q.vec || exmem_ctrl_q.amo || exmem_ctrl_q.lr || exmem_ctrl_q.sc);
   assign exmem_ev = {exmem_ctrl_q.vec,
@@ -1786,6 +1786,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
     ev[22] = dtlb_wait && !dtlb_wait_q;
     ev[23] = trap_take && !memwb_cause_q[63];
     ev[24] = trap_take && memwb_cause_q[63];
+    ev[25] = mmu_tlb2_hit;
     // 17 and 20, cache misses, come registered from the caches.
   end
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -1799,8 +1800,8 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       dtlb_wait_q <= dtlb_wait;
     end
   end
-  logic [24:0] hw_ev;
-  assign hw_ev = {ev_q, 1'b0} | (25'(ev_imiss_i) << 17) | (25'(ev_dmiss_i) << 20);
+  logic [25:0] hw_ev;
+  assign hw_ev = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss_i) << 20);
 
   slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
       .ev_i          (hw_ev),
@@ -1955,13 +1956,16 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   // data walk is running then: it would stall MEM.)
   assign mmu_abort = trap_take || (ex_ctx_write && !mem_stall);
 
-  slop_mmu #(.FPGA_TIMING(FPGA_TIMING)) u_mmu (
+  slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
+      .tlb2_hit_o       (mmu_tlb2_hit),
       .clk_i            (clk_i),
       .rst_ni           (rst_ni),
       .satp_i           (csr_satp),
       .sum_i            (csr_sum),
       .mxr_i            (csr_mxr),
       .flush_i          (sfence_fire),
+      .flush_one_i      (idex_rs1_addr_q != 5'd0),
+      .flush_va_i       (ex_rs1),
       .abort_i          (mmu_abort),
       .if_va_i          (fetch_va),
       .if_priv_i        (priv),

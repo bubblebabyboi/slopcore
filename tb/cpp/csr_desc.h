@@ -171,7 +171,7 @@ inline constexpr CsrField kF_mcountinhibit[] = {
     {"HPM", 3, 8, true, false, 0x0, 0, false},
 };
 inline constexpr CsrField kF_mhpmevent[] = {
-    {"EVENT", 0, 5, true, false, 0x1ffffff, 'z', false},
+    {"EVENT", 0, 5, true, false, 0x3ffffff, 'z', false},
 };
 inline constexpr CsrField kF_mhpmevent_unused[] = {
     {"ZERO", 0, 64, false, false, 0x0, 0, false},

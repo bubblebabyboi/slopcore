@@ -481,6 +481,7 @@ These counters are not exclusive. They count raw events or busy cycles:
 | Branches and redirects | `br_taken` (taken branches), `br_miss` (branches predicted the wrong way), `jal_redir`, `jalr_redir` (jumps that EX had to redirect: returns and other indirect jumps that the core guessed wrong or not at all), `xret_flush`, `fencei_flush`, `sfence_flush`; `squash_id`, `squash_if` = valid wrong-path instructions squashed |
 | Traps | `trap_exc`, `trap_irq` |
 | Stall/busy cycles | `loaduse_cyc`, `muldiv_busy`, `fpu_busy` (scalar FP), `vec_busy`, `vec_ex_stall`, `vls_cyc`, `fetch_stall_cyc`, `itlb_cyc`, `dtlb_cyc`, `mem_stall_cyc` |
+| Address translation | `tlb2_hit` (the 32 entries missed, the second level had the page), `walk` (page walks), `walk_read` (page-table entries they read) |
 | I$ (fetch port) | `ic_access` (requests accepted), `ic_miss`, `ic_unc` (uncached), `ic_miss_cyc` (cycles with a miss outstanding) |
 | D$ (data port: MEM + walker) | `dc_load`, `dc_store`, `dc_clean`, `dc_miss`, `dc_unc`, `dc_miss_cyc`, `dc_unc_cyc` |
 | Memory bus (`slop_cpu` master port) | `bus_ifill`, `bus_iunc`, `bus_dfill`, `bus_dwb` (write-back bursts), `bus_dunc` (single beats); `bus_busy_cyc` (transaction in flight or offered), `bus_req_wait` (valid && !ready), `bus_rsp_wait` (in flight, no request beat, no response beat) |

@@ -56,6 +56,8 @@ RISCV_GCC     := $(RISCV_PREFIX)gcc
 RISCV_OBJCOPY := $(RISCV_PREFIX)objcopy
 SWFLAGS       := -march=rv64imafdc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh_zicsr_zifencei -mabi=lp64 -nostdlib -T $(ROOT)/sw/core-tests/link.ld
 
+# The MMU: the 32 entries, the walker, and the second level of the TLB.
+MMU_RTL  := $(RTL)/slop_tlb2.sv $(RTL)/slop_mmu.sv
 CORE_RTL := $(PKG) $(RTL)/slop_cache_pkg.sv $(RTL)/slop_regfile.sv \
             $(RTL)/slop_fpregfile.sv $(RTL)/slop_alu.sv \
             $(RTL)/slop_muldiv.sv \
@@ -68,7 +70,7 @@ CORE_RTL := $(PKG) $(RTL)/slop_cache_pkg.sv $(RTL)/slop_regfile.sv \
             $(RTL)/slop_vec_pkg.sv $(RTL)/slop_vec.sv \
             $(RTL)/slop_rvc.sv \
             $(RTL)/slop_decoder.sv \
-            $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(RTL)/slop_mmu.sv \
+            $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(MMU_RTL) \
             $(RTL)/slop_bpred.sv $(RTL)/slop_jpred.sv \
             $(RTL)/slop_vlegal.sv $(RTL)/slop_amo.sv $(RTL)/slop_vls.sv $(RTL)/slop_fetch.sv $(RTL)/slop_core.sv
 # L1 caches + CPU wrapper (slop_cpu is the harness top).
@@ -92,7 +94,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             vm_irq_directed vm_fetch_fill_directed \
             mem53_wf_sum_directed mem53_wf_ctx_directed mem53_ifault_kind_directed \
             mem53_itlb_remap_directed mem53_ctx_directed mem53_walk_contend_directed \
-            vm_ctx_switch_directed fetch_page_directed \
+            vm_ctx_switch_directed fetch_page_directed tlb2_directed \
             vec_vm_directed vm_walk_overlap_directed csr_intent_directed vm_stale_fetch_directed \
             pmp_partial_directed pmp_modes_directed pmp_whole64_directed \
             mem53r_vmisal_fault_directed mem53r_vmisal_dbit_directed \
@@ -268,21 +270,55 @@ $(BUILD)/plic_tb: $(ROOT)/tb/cpp/plic_tb.cpp $(ROOT)/rtl/soc/slop_plic.sv | $(BU
 plic: $(BUILD)/plic_tb
 	cd $(BUILD) && COV_FILE=cov_plic.dat ./plic_tb
 
+## ---- Second level of the TLB (#177) --------------------------------------
+# With 4 sets nearly every page meets others in its set.
+$(BUILD)/tlb2_tb_%: $(ROOT)/tb/cpp/tlb2_tb.cpp $(RTL)/slop_tlb2.sv | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/tlb2_$* -GSETS=$* -CFLAGS -DTLB2_SETS=$* \
+	  --top-module slop_tlb2 -o $(abspath $@) $(RTL)/slop_tlb2.sv \
+	  $(abspath $(ROOT)/tb/cpp/tlb2_tb.cpp)
+
+.PHONY: tlb2
+all: tlb2
+tlb2: $(BUILD)/tlb2_tb_4 $(BUILD)/tlb2_tb_512
+	cd $(BUILD) && COV_FILE=cov_tlb2.dat ./tlb2_tb_4 && COV_FILE=nocov_tlb2.dat ./tlb2_tb_512
+
 ## ---- MMU unit test -------------------------------------------------------
-$(BUILD)/mmu_tb: $(ROOT)/tb/cpp/mmu_tb.cpp $(RTL)/slop_mmu.sv | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu --top-module slop_mmu \
-	  -o $(abspath $(BUILD)/mmu_tb) $(RTL)/slop_mmu.sv \
+$(BUILD)/mmu_tb: $(ROOT)/tb/cpp/mmu_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu --top-module slop_mmu -GTLB2_SETS=512 \
+	  -o $(abspath $(BUILD)/mmu_tb) $(MMU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/mmu_tb.cpp)
 
 # FPGA_TIMING form (#53): one-hot port lookups, registered data port.
-$(BUILD)/mmu_tb_fpga: $(ROOT)/tb/cpp/mmu_tb.cpp $(RTL)/slop_mmu.sv | $(BUILD) $(OBJ)
+$(BUILD)/mmu_tb_fpga: $(ROOT)/tb/cpp/mmu_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu_fpga --top-module slop_mmu "-GFPGA_TIMING=1'b1" \
-	  -CFLAGS -DMMU_TB_DREG \
-	  -o $(abspath $(BUILD)/mmu_tb_fpga) $(RTL)/slop_mmu.sv \
+	  -GTLB2_SETS=512 -CFLAGS -DMMU_TB_DREG \
+	  -o $(abspath $(BUILD)/mmu_tb_fpga) $(MMU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/mmu_tb.cpp)
 
-mmu: $(BUILD)/mmu_tb $(BUILD)/mmu_tb_fpga
+# The ASIC form has no second level.
+$(BUILD)/mmu_tb_asic: $(ROOT)/tb/cpp/mmu_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu_asic --top-module slop_mmu \
+	  -o $(abspath $(BUILD)/mmu_tb_asic) $(MMU_RTL) \
+	  $(abspath $(ROOT)/tb/cpp/mmu_tb.cpp)
+
+# Random page tables, accesses and SFENCE.VMA. mmu_random_tb_<sets of the
+# second level>_<FPGA_TIMING>.
+$(BUILD)/mmu_random_tb_%: $(ROOT)/tb/cpp/mmu_random_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu_random_$* --top-module slop_mmu \
+	  -GTLB2_SETS=$(word 1,$(subst _, ,$*)) "-GFPGA_TIMING=1'b$(word 2,$(subst _, ,$*))" \
+	  -CFLAGS -DTLB2_SETS=$(word 1,$(subst _, ,$*)) -o $(abspath $@) $(MMU_RTL) \
+	  $(abspath $(ROOT)/tb/cpp/mmu_random_tb.cpp)
+
+MMU_RANDOM := 16_0 16_1 0_0
+.PHONY: mmu-random
+all: mmu-random
+mmu-random: $(MMU_RANDOM:%=$(BUILD)/mmu_random_tb_%)
+	cd $(BUILD) && for t in $(MMU_RANDOM); do \
+	  COV_FILE=nocov_mmu_random.dat ./mmu_random_tb_$$t || exit 1; done
+
+mmu: $(BUILD)/mmu_tb $(BUILD)/mmu_tb_fpga $(BUILD)/mmu_tb_asic
 	cd $(BUILD) && COV_FILE=cov_mmu.dat ./mmu_tb
+	cd $(BUILD) && COV_FILE=nocov_mmu_asic.dat ./mmu_tb_asic
 	cd $(BUILD) && { COV_FILE=nocov_mmu_fpga.dat ./mmu_tb_fpga > mmu_fpga.log 2>&1 || { cat mmu_fpga.log; exit 1; }; } && \
 	  tail -1 mmu_fpga.log | sed 's/$$/ [FPGA_TIMING]/'
 

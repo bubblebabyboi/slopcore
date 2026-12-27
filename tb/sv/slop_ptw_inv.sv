@@ -67,7 +67,7 @@ module slop_ptw_inv (
     input wire        ex_hold,
     input wire [63:0] fetch_va
 );
-  localparam logic [1:0] W_IDLE = 2'd0, W_READ = 2'd1;
+  localparam logic [1:0] W_IDLE = 2'd0, W_READ = 2'd1, W_LOOK = 2'd3;
 
   longint      cyc_q;
   logic [63:0] rq_addr_q;
@@ -101,7 +101,7 @@ module slop_ptw_inv (
         rq_addr_q <= dreq_addr;
         rq_we_q <= (dreq_op == 2'd1);
       end
-      if (live && ((mmu_state == W_IDLE) || (walk_addr != rq_addr_q) ||
+      if (live && ((mmu_state == W_IDLE) || (mmu_state == W_LOOK) || (walk_addr != rq_addr_q) ||
                    (walk_we != rq_we_q))) begin
         n_viol <= n_viol + 1;
         if (n_viol < longint'(max_rep)) begin
