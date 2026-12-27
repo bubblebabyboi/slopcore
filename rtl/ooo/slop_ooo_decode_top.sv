@@ -9,6 +9,7 @@ module slop_ooo_decode_top import slop_ooo_pkg::*; (
     input  wire                                rst_ni,
     output wire                                room_o,
     input  wire             [NUM_LANES-1:0]    give_i,
+    input  wire                                take_back_i,
     input  wire       [NUM_LANES-1:0][31:0]    bits_i,       // from memory; 16 of them count if it is a short one
     input  wire       [NUM_LANES-1:0][63:0]    pc_i,
     input  wire             [NUM_LANES-1:0]    pred_i,
@@ -34,7 +35,7 @@ module slop_ooo_decode_top import slop_ooo_pkg::*; (
   slop_pkg::fetched_t [NUM_LANES-1:0] instr, instr_q;
   branch_t            [NUM_LANES-1:0] branch_q;
   logic               [NUM_LANES-1:0] give_q, take_q;
-  logic                               fault_q, fault_page_q, alone_q;
+  logic                               fault_q, fault_page_q, alone_q, take_back_q;
   logic                        [63:0] fault_addr_q;
   logic                         [1:0] fs_q, vs_q;
   slower_t                            slower_q;
@@ -57,6 +58,7 @@ module slop_ooo_decode_top import slop_ooo_pkg::*; (
   end
   always_ff @(posedge clk_i) begin
     give_q       <= give_i;
+    take_back_q  <= take_back_i;
     instr_q      <= instr;
     branch_q     <= branch_i;
     fault_q      <= fault_i;
@@ -72,7 +74,7 @@ module slop_ooo_decode_top import slop_ooo_pkg::*; (
     alone_q      <= alone_i;
   end
   slop_ooo_decode u_decode (
-      .clk_i, .rst_ni, .room_o, .give_i(give_q), .instr_i(instr_q), .branch_i(branch_q),
+      .clk_i, .rst_ni, .room_o, .give_i(give_q), .take_back_i(take_back_q), .instr_i(instr_q), .branch_i(branch_q),
       .fault_i(fault_q), .fault_page_i(fault_page_q), .fault_addr_i(fault_addr_q),
       .flush_i(flush_q), .resolve_i(resolve_q), .fs_i(fs_q), .vs_i(vs_q), .slower_i(slower_q),
       .dec_o, .ctrl_o, .take_i(take_q), .alone_i(alone_q), .empty_o);
