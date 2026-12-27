@@ -4,9 +4,10 @@
 # must retire the same instructions with the same results (+slop_trace); only
 # the cycle numbers may differ.
 #
-# Usage: [JOBS=N] [CORE_TB=./core_tb_ooo] [REFERENCE=./core_tb] run_ooo.sh TAG [core_tb options...]
+# Usage: [JOBS=N] [PART=I/N] [CORE_TB=./core_tb_ooo] [REFERENCE=./core_tb] run_ooo.sh TAG [core_tb options...]
 #   e.g. run_ooo.sh rand --mem-lat 1:6 --mem-gap 2 --mem-ready 70
-# Prints the output of each run that fails; exit status 1 if there is any.
+# PART=1/2 runs the first half: every second line of the list, with the same seeds as in
+# the whole list. Prints the output of each run that fails; exit status 1 if there is any.
 set -euo pipefail
 TAG=$1; shift
 EXTRA="$*"
@@ -56,7 +57,8 @@ grep -v '^#' "$HERE/ooo_tests.txt" | while read -r line; do
                done ;;
     *)         echo "$line" ;;
   esac
-done | awk -v extra="$EXTRA" '{ print NR, $0, extra, "--mem-seed", NR }' > "$D/jobs"
+done | awk -v extra="$EXTRA" -v part="${PART:-1/1}" 'BEGIN { split(part, p, "/") }
+  NR % p[2] == p[1] % p[2] { print NR, $0, extra, "--mem-seed", NR }' > "$D/jobs"
 xargs -P "${JOBS:-$(getconf _NPROCESSORS_ONLN)}" -L 1 "$D/one" < "$D/jobs"
 total=$(wc -l < "$D/jobs") pass=$(grep -c '^PASS' "$D/results" || true)
 echo "directed tests of the out-of-order core [$TAG]: $pass of $((total)) runs pass"

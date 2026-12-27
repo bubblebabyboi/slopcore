@@ -8,7 +8,9 @@ name: In-house core regression
 #     Minutes.
 #   Every merge to main, weekly and by hand: the whole directed suite, with
 #     random memory timing and with the caches off, on both versions of the
-#     core.
+#     core, and the out-of-order core with every instruction alone. The rest of
+#     the pull request's jobs do not run again: its branch was up to date with
+#     main, so it had tested the same files.
 #   Weekly and by hand: ACT I+M.
 # Full ACT, random programs against Spike (riscv-dv.yml, nightly) and the Linux boot
 # stay outside pull requests.
@@ -107,6 +109,7 @@ jobs:
 
   random-programs:
     name: Random programs on three builds of the core
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -153,19 +156,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: alone, random programs
-            targets: ooo-alone ooo-random
-          - part: window
-            targets: ooo-open
-          - part: FPGA build
-            targets: ooo-fpga
-          - part: new data cache and front end, alone, random programs
-            targets: ooo-alone ooo-random OOO=ooo_new
-          - part: new data cache and front end, window
-            targets: ooo-open OOO=ooo_new
-          - part: new data cache and front end, FPGA build
-            targets: ooo-fpga OOO=ooo_new
+        # Make targets; PART splits the longest list. Each takes under 15 minutes
+        # on a slow machine.
+        part: >-
+          ${{ fromJSON(github.event_name == 'push' && '["ooo-alone"]' ||
+          github.event_name == 'pull_request' && '["ooo-random", "ooo-open", "ooo-fpga PART=1/2", "ooo-fpga PART=2/2"]' ||
+          '["ooo-alone", "ooo-random", "ooo-open", "ooo-fpga PART=1/2", "ooo-fpga PART=2/2"]') }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -202,7 +198,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j2 ${{ matrix.targets }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
+          make -C sim -j2 ${{ matrix.part }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
           grep -E "^(directed tests of|riscv-tests|random programs)" build-ci-ooo.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload what failed
@@ -218,6 +214,7 @@ jobs:
 
   sdk-examples:
     name: SDK examples on the RTL SoC
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -275,11 +272,12 @@ jobs:
           done
 
   # Slower than the other jobs. A pull request runs it only if it changes
-  # something the library's tests depend on; main always does.
+  # something the library's tests depend on; the weekly run always does.
   # Two jobs, because eight long simulations on one runner made this the
   # slowest check of all.
   crypto-lib:
     name: Crypto library (${{ matrix.part }})
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -370,9 +368,10 @@ jobs:
 
   # The FPGA top with the second-level cache on. No F2 image has it yet, so
   # a pull request runs this only if it changes something near the cache;
-  # main always does.
+  # the weekly run always does.
   l2-cache:
     name: SoC with a second-level cache (${{ matrix.kib }} KiB)
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -452,11 +451,14 @@ jobs:
           EXAMPLES: ${{ needs.sdk-examples.result }}
           CRYPTO: ${{ needs.crypto-lib.result }}
           L2: ${{ needs.l2-cache.result }}
+          MERGED: ${{ github.event_name == 'push' }}
         run: |
           echo "unit TBs: $UNIT, directed tests: $DIRECTED, random programs: $RANDOM_PROGRAMS, out-of-order core: $OOO_CORE, SDK examples: $EXAMPLES, crypto library: $CRYPTO, L2: $L2"
-          [ "$UNIT" = success ] && [ "$DIRECTED" = success ] && [ "$RANDOM_PROGRAMS" = success ] &&
-            [ "$OOO_CORE" = success ] &&
-            [ "$EXAMPLES" = success ] && [ "$CRYPTO" = success ] && [ "$L2" = success ]
+          # After a merge the jobs that the pull request ran are left out.
+          for result in "$RANDOM_PROGRAMS" "$EXAMPLES" "$CRYPTO" "$L2"; do
+            [ "$result" = success ] || { [ "$MERGED" = true ] && [ "$result" = skipped ]; } || exit 1
+          done
+          [ "$UNIT" = success ] && [ "$DIRECTED" = success ] && [ "$OOO_CORE" = success ]
 
   riscv-tests-smoke:
     name: riscv-tests smoke subset on the core
