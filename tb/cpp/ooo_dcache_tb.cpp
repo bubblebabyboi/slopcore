@@ -89,6 +89,10 @@ std::deque<Store> queue;      // of stores. The front one is on the port, if put
 bool put_valid = false, took = false;     // took: in the last cycle, this one:
 Store last_put{};
 Access head, walk, left;      // left: a walk that was dropped. It may still write
+Access soon;                  // what the head asks for next. It says so while it waits
+int stream = -1;              // the head does only this, one word after the other,
+bool halves = false;          // or one half of a word,
+bool paced = false;           // and says it one cycle ahead, not while it waits
 std::deque<Access> devices;   // what has to reach them, in this order
 bool cached = true, dropping = false;
 bool answered = false;                    // the walker, in the last cycle
@@ -100,16 +104,20 @@ int words = 0;                            // of it, so far
 u64 leaves = 0;                           // the line that is written back before that
 u64 patience = 100000;                    // so many cycles may the head or the walker wait
 long read_for = 0, back_for = 0;          // the last fetch for which a load lost its turn; which wrote a line back
-bool changed = false;                     // the last store of head or walker:
-u64 changed_at = 0, changed_addr = 0, changed_old = 0, lent_at = 0;
-uint8_t changed_bytes = 0;
+struct Change {
+  u64 at, addr, old;
+  uint8_t bytes;
+};
+std::deque<Change> changes;               // the last stores of head or walker, the newest in front
+u64 lent_at = 0;
 u64 nobody_at = 0;                        // the last cycle in which neither head nor walker wanted something
 bool pulse = false;
 u64 pulse_at = 0;
 std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
-  long hits, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts, puts_filling, puts_writing,
-      puts_in_a_row, head_reads, head_writes, cleans, walk_reads, walk_writes, refused, refused_writes, paused, dropped, device_reads,
+  long hits, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
+      puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
+      quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
 } n;
 
@@ -251,7 +259,8 @@ void Inputs(const Mix& mix) {
     x.may_miss |= more(last_put.bytes);
     (x.may_miss ? n.clash : n.taken_over) += x.valid;
   }
-  if (changed && changed_at + 1 == cycle && SamePlace(changed_addr, x.addr)) x.may_miss |= more(changed_bytes);
+  if (!changes.empty() && changes[0].at + 1 == cycle && SamePlace(changes[0].addr, x.addr))
+    x.may_miss |= more(changes[0].bytes);
   x.lent = nobody_at + 3 < cycle;
   x.gap = head.on && head.op == CLEAN ? 3 : 4;     // the first line of CLEAN goes 3 cycles after its start
   dut->ask_valid_i = x.valid;
@@ -278,24 +287,39 @@ void Inputs(const Mix& mix) {
     dut->put_data_i = queue.front().data;
     asked.insert(LineOf(queue.front().addr));
   }
-  if (!head.on && queue.size() < 8 && Percent(mix.store)) {
+  if (!head.on && !soon.on && queue.size() < 8 && Percent(mix.store)) {
     Store s{AnyWord(), rng(), 0};
     AnyBytes(&s.addr, &s.bytes);
     s.addr &= ~u64(7);
     queue.push_back(s);
   }
 
-  // The head, when all stores of the queue are written
-  if (!head.on && queue.empty() && !took && Percent(mix.head)) {
-    head = Access();
-    head.on = true;
-    head.op = Percent(4) ? CLEAN : int(Rnd(2));
-    head.addr = Percent(30) ? kDevice + 8 * Rnd(512) : AnyWord();
-    head.data = rng();
+  // The head, when all stores of the queue are written. Most times it says a cycle
+  // ahead, or longer, where it goes, but that may be wrong.
+  if (!head.on && soon.on) {
+    head = soon;
     head.since = cycle;
-    AnyBytes(&head.addr, &head.bytes);
+    soon = Access();
     if (head.op != CLEAN && head.addr < kCached) devices.push_back(head);
   }
+  if (!soon.on && queue.empty() && !(head.on && paced) && (stream >= 0 || Percent(mix.head))) {
+    soon.on = true;
+    soon.op = Percent(4) ? CLEAN : int(Rnd(2));
+    soon.addr = Percent(30) ? kDevice + 8 * Rnd(512) : AnyWord();
+    const u64 behind = LineOf(head.addr) + (head.addr + 8 * (head.bytes >> 7)) % kLine / 8 * 8;
+    if (head.addr >= kCached && Percent(60))                       // a vector, or an AMO
+      soon.addr = Percent(70) ? behind : head.addr & ~u64(7);
+    AnyBytes(&soon.addr, &soon.bytes);
+    if (stream >= 0) {
+      soon.op = stream;
+      soon.bytes = !halves ? 0xFF : head.bytes == 0x0F ? 0xF0 : 0x0F;
+      soon.addr = behind + 4 * (soon.bytes == 0xF0);
+    }
+    soon.data = rng();
+  }
+  dut->head_pre_i = soon.on && (stream >= 0 || Percent(70));
+  const u64 near_it = head.addr + (stream >= 0 ? 0 : 8 * Rnd(3) - 8);
+  dut->head_pre_addr_i = (soon.on && (stream >= 0 || Percent(95)) ? soon.addr : near_it) >> 3 & 0x1FF;
   // Said in every cycle: the line may be gone again before it is used.
   if (head.on && head.op != CLEAN && head.addr >= kCached) asked.insert(LineOf(head.addr));
   // An answer to the walker changes the TLB. So the MMU has no translation for the head
@@ -351,8 +375,10 @@ void CheckLoad() {
   }
   int& is = there[LineOf(m2.addr)];
   if (dut->hit_o) {
-    const bool before = changed && m2.x <= changed_at && changed_addr == (m2.addr & ~u64(7));
-    Check("data of a load", 0, dut->data_o, Extend(m2, before ? changed_old : now.Read(m2.addr)));
+    u64 word = now.Read(m2.addr);          // but without the stores that came after its X
+    for (const Change& c : changes)
+      if (m2.x <= c.at && c.addr == (m2.addr & ~u64(7))) word = c.old;
+    Check("data of a load", 0, dut->data_o, Extend(m2, word));
     Check("a hit in a line that is there", 0, is != OUT, 1);
     is = IN;
     n.hits++;
@@ -414,12 +440,10 @@ void CheckAnswers() {
       Check("a store of the head or walker, once", 0, who->on && who->op == STORE && !who->wrote, 1);
       who->wrote = true;
       if (s.addr >= kTable) {
-        changed = true;
-        changed_at = cycle;
-        changed_addr = s.addr & ~u64(7);
-        changed_bytes = s.bytes;
-        changed_old = now.Read(s.addr);
-        if (who != &head) Check("nothing between look and write of the walker", 0, changed_old, s.data ^ 0x40);
+        const u64 old = now.Read(s.addr);
+        changes.push_front({cycle, s.addr & ~u64(7), old, s.bytes});
+        if (changes.size() > 4) changes.pop_back();
+        if (who != &head) Check("nothing between look and write of the walker", 0, old, s.data ^ 0x40);
         now.Write(s.addr, s.bytes, s.data);
       }
     }
@@ -430,9 +454,12 @@ void CheckAnswers() {
       Check("data for the head", 0, dut->side_data_o,
             head.addr < kCached ? DeviceWord(head.addr) : now.Read(head.addr));
       n.head_reads++;
+      n.quick_reads += head.since + 1 == cycle;
+      n.reads_at_once += head.since == cycle;
     } else if (head.op == STORE) {
       Check("the store of the head is done", 0, head.wrote, 1);
       n.head_writes++;
+      n.quick_writes += head.since == cycle;
     } else {
       for (const auto& [a, v] : now.words) Check("memory after CLEAN", 0, mem.Read(a), v);
       n.cleans++;
@@ -507,14 +534,16 @@ void Reset(const MbusConfig& config) {
   devices.clear();
   news.clear();
   x = m1 = m2 = Load();
-  head = walk = left = Access();
+  head = walk = left = soon = Access();
   lent_at = leaves = 0;
   read_for = back_for = 0;
   n.fetches++;                             // an unfinished one does not count
   nobody_at = cycle;
-  put_valid = took = dropping = answered = filling = writing = arrives = changed = pulse = false;
+  put_valid = took = dropping = answered = filling = writing = arrives = pulse = false;
+  changes.clear();
   dut->ask_valid_i = dut->page_ok_i = dut->page_fetch_i = dut->page_other_i = 0;
-  dut->put_valid_i = dut->head_req_i = dut->walk_req_i = dut->walk_ok_i = dut->walk_lock_i = dut->walk_drop_i = 0;
+  dut->put_valid_i = dut->head_req_i = dut->head_pre_i = 0;
+  dut->walk_req_i = dut->walk_ok_i = dut->walk_lock_i = dut->walk_drop_i = 0;
   dut->bus_rsp_valid_i = dut->bus_req_ready_i = 0;
   dut->cache_en_i = cached;
   dut->rst_ni = 0;
@@ -536,7 +565,7 @@ void AnyPool() {
 
 void Drain() {
   for (int i = 0; i < 20000 && (!resting.empty() || x.valid || m1.valid || m2.valid || !queue.empty() ||
-                                head.on || walk.on || filling || writing || arrives); i++)
+                                head.on || soon.on || walk.on || filling || writing || arrives); i++)
     Cycle({0, 0, 0, 0});
   Check("nothing is left to do", 0, resting.empty() && queue.empty() && !head.on && !walk.on, 1);
   for (int i = 0; i < 5; i++) Cycle({0, 0, 0, 0});
@@ -554,6 +583,32 @@ void Crowd(const MbusConfig& config) {
   patience = 100000;
 }
 
+// The head alone, one word after the other: a load in two cycles, a store in one. The first
+// one has to wait for the line, and the head says all the time where it goes next. Paced, as
+// for a vector, it says so in a cycle of its own, and gets the word in the next one. Only
+// the first word of the line takes a cycle more: it is not behind the last one.
+void Stream(const MbusConfig& config) {
+  pool = {kCached};
+  Reset(config);
+  head.addr = kCached;
+  for (const int kind : {0, 1, 2, 3, 6}) {
+    const int op = kind & 1 ? STORE : LOAD;
+    paced = kind & 2;
+    halves = kind & 4;
+    const long& done = op == LOAD ? n.head_reads : n.head_writes;
+    stream = op;
+    for (int i = 0; i < SETS + 100; i++) Cycle({0, 0, 0, 0});
+    const long before = done;
+    for (int i = 0; i < 1000; i++) Cycle({0, 0, 0, 0});
+    stream = -1;
+    const int line = halves ? 2 * WAYS : WAYS;
+    const long least = op == LOAD && paced ? 1000 * line / (2 * line + 1) : op == LOAD || paced ? 500 : 1000;
+    Check("accesses of the head in 1000 cycles", 0, done - before >= least, 1);
+    Drain();
+  }
+  paced = halves = false;
+}
+
 // One word after the other. The model has the lines of each set by way.
 void Victims(int words) {
   struct Way {
@@ -564,7 +619,7 @@ void Victims(int words) {
   std::vector<u64> lines;
   for (int i = 0; i < 3 * WAYS; i++)
     lines.push_back(kCached + (u64(i) + Rnd(4) * (1u << PART)) * SETS * kLine + Rnd(2) * kLine);
-  long hit = 0, cleared = 0;
+  long hit = 0;
   one_by_one = true;
   for (int i = 0; i < words; i++) {
     const u64 line = lines[std::min(Rnd(lines.size()), Rnd(lines.size()))];
@@ -578,7 +633,7 @@ void Victims(int words) {
           find([](const Way& w) { return !w.used; }) == ways.end()) {
         for (Way& w : ways) w.used = false;
         at = ways.begin();
-        cleared++;
+        n.all_used++;
       }
       at->line = line;
     }
@@ -597,8 +652,7 @@ void Victims(int words) {
     Drain();
     Check("a line is fetched if it had to go before, and only then", 0, u64(n.fetches - before), !want);
   }
-  std::printf("  %d words one by one: %ld hits, %ld times all lines of a set were used\n", words, hit, cleared);
-  Check("all lines of a set were used", 0, cleared > 0, 1);
+  std::printf("  %d words one by one: %ld hits\n", words, hit);
 }
 
 }  // namespace
@@ -616,6 +670,7 @@ int main(int argc, char** argv) {
       for (const Mix& mix : mixes) {
         AnyPool();
         Reset(config);
+        paced = Percent(50);
         for (int i = 0; i < 12000; i++) Cycle(mix);
         if (Percent(50)) Drain();
       }
@@ -630,10 +685,14 @@ int main(int argc, char** argv) {
   }
   cached = true;
   Crowd(buses[0]);
+  Stream(buses[0]);
   AnyPool();
-  Reset(buses[0]);
-  Victims(3000);
+  for (int i = 0; i < 4; i++) {
+    Reset(buses[0]);
+    Victims(750);
+  }
 
+  Happened("times all lines of a set were used", n.all_used);
   Happened("loads hit", n.hits);
   Happened("of them while a line was on its way", n.hits_filling);
   Happened("while a line was written back", n.hits_writing);
@@ -649,7 +708,10 @@ int main(int argc, char** argv) {
   Happened("while a line was written back", n.puts_writing);
   Happened("one cycle after another one", n.puts_in_a_row);
   Happened("loads of the head", n.head_reads);
+  Happened("of them answered in the cycle of the request", n.reads_at_once);
+  Happened("in the one after it", n.quick_reads);
   Happened("stores of the head", n.head_writes);
+  Happened("of them answered in the cycle of the request", n.quick_writes);
   Happened("CLEANs", n.cleans);
   Happened("loads of the walker", n.walk_reads);
   Happened("stores of the walker", n.walk_writes);
