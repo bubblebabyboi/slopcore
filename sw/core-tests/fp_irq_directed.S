@@ -21,11 +21,12 @@ _start:
     li s9, 0
     li a0, (1 << 7)               // MTIE
     csrs mie, a0
-    csrsi mstatus, 0x8            // MIE: the harness raises the IRQ
+    li a5, 0x8                    // MIE: the harness raises the IRQ
     la a4, run_out
     jal ra, chain                 // interrupted run
     csrci mstatus, 0x8
     csrw mie, x0
+    li a5, 0
     la a4, ref_out
     jal ra, chain                 // reference run, no interrupts
 
@@ -73,6 +74,7 @@ handler:
 // Dependent FP chain dominated by long ops; results and the
 // accrued flags are stored at a4.
 chain:
+    csrs mstatus, a5              // only here: an IRQ that came before is taken inside the chain, too
     fsflags zero
     li a0, 0x4008000000000000     // 3.0
     fmv.d.x f1, a0
