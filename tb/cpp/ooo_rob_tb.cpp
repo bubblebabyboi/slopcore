@@ -26,7 +26,7 @@ struct Report {
 struct Insn {
   int rob = 0;                    // with the lap
   Unit unit = kAlu;
-  bool writes = false, fpd = false;
+  bool writes = false, fpd = false, safe = false;
   int rd = 0;
   uint64_t pc = 0;
   uint32_t insn = 0;
@@ -79,6 +79,7 @@ static void Drive(const Inputs& in) {
     Put(dut->in_valid_i, l, 1, v);
     Put(dut->in_rob_i, l * (kRobBits + 1), kRobBits + 1, v ? uint64_t(x.rob) : Rnd(64));
     Put(dut->in_unit_i, l * 3, 3, v ? uint64_t(x.unit) : Rnd(8));
+    Put(dut->in_safe_i, l, 1, v ? x.safe : Rnd(2));
     Put(dut->in_writes_i, l, 1, v ? x.writes : Rnd(2));
     Put(dut->in_fpd_i, l, 1, v ? x.fpd : Rnd(2));
     Put(dut->in_rd_i, l * 5, 5, v ? uint64_t(x.rd) : Rnd(32));
@@ -242,7 +243,13 @@ static Insn NewInsn(const Mix& mix, int rob) {
       x.still = {{kPipe, false, !fails, fails}};
       if (!fails) x.still.push_back({kStores, true, false, false});
       break;
-    case kHead: case kStop:       // the result comes out of the load pipe, or there is none
+    case kHead: case kStop:
+      if (x.unit == kHead && Rnd(4) == 0) {        // it cannot fail, like the first two
+        x.safe = true;
+        x.still = {{Rnd(2) ? kFromHead : kPipe, true, bool(Rnd(2)), false}};
+        break;
+      }
+      // The result comes out of the load pipe, or there is none
       if (fails && !wrong_way) x.still = {{kFromHead, false, false, true}};
       else if (Rnd(2)) x.still = {{kFromHead, true, !fails, fails}};
       else x.still = {{kPipe, true, false, false}, {kFromHead, false, !fails, fails}};
@@ -250,7 +257,7 @@ static Insn NewInsn(const Mix& mix, int rob) {
       break;
     case kNone: break;
   }
-  x.open = x.unit != kNone && x.unit != kAlu && x.unit != kSlow;
+  x.open = x.unit != kNone && x.unit != kAlu && x.unit != kSlow && !x.safe;
   return x;
 }
 

@@ -95,7 +95,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             mem53_wf_sum_directed mem53_wf_ctx_directed mem53_ifault_kind_directed \
             mem53_itlb_remap_directed mem53_ctx_directed mem53_walk_contend_directed \
             vm_ctx_switch_directed fetch_page_directed tlb2_directed \
-            vec_vm_directed vm_walk_overlap_directed csr_intent_directed vm_stale_fetch_directed \
+            vec_vm_directed vec_follow_directed vm_walk_overlap_directed csr_intent_directed vm_stale_fetch_directed \
             pmp_partial_directed pmp_modes_directed pmp_whole64_directed \
             mem53r_vmisal_fault_directed mem53r_vmisal_dbit_directed \
             irq_csr_window_directed irq_csr_window_stall_directed instret_exact_directed irq_ctl_window_directed irq_withdrawn_directed irq_mie_sweep_directed \

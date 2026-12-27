@@ -12,6 +12,7 @@ module slop_ooo_rob_top
     input  wire  [NUM_LANES-1:0]            in_valid_i,
     input  wire  [NUM_LANES-1:0][ROB_W:0]   in_rob_i,
     input  wire  [NUM_LANES-1:0][2:0]       in_unit_i,
+    input  wire  [NUM_LANES-1:0]            in_safe_i,
     input  wire  [NUM_LANES-1:0]            in_writes_i,
     input  wire  [NUM_LANES-1:0]            in_fpd_i,
     input  wire  [NUM_LANES-1:0][4:0]       in_rd_i,
@@ -56,6 +57,7 @@ module slop_ooo_rob_top
     for (int l = 0; l < int'(NUM_LANES); l++) begin
       uop[l].d.valid  = in_valid_i[l];
       uop[l].d.unit   = unit_e'(in_unit_i[l]);
+      uop[l].d.safe   = in_safe_i[l];
       uop[l].d.writes = in_writes_i[l];
       uop[l].d.fpd    = in_fpd_i[l];
       uop[l].d.rd     = in_rd_i[l];

@@ -370,7 +370,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       for (int l = 1; l < LANES; l++) d[l].valid = 1'b0;
       d[0].unit = U_STOP;
       d[0].op = OP_W'(STOP_IRQ);
-      {d[0].bars, d[0].uses1, d[0].uses2, d[0].uses3, d[0].writes} = '0;
+      {d[0].bars, d[0].safe, d[0].uses1, d[0].uses2, d[0].uses3, d[0].writes} = '0;
     end
   end
 

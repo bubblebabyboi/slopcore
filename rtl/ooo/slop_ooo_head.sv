@@ -18,6 +18,9 @@
 //   VEC    vec_start_o in X: the vector unit works, until vec_done_i
 //   VLS    vec_access_o: the elements of a vector load or store, one access after
 //                    the other, on the way of MEM
+//   HELD   X again for a vector instruction that has read its operands ahead:
+//                    while it was the oldest one in the queue. A load or store
+//                    goes to VLS at once, but behind a vset*
 //   BOOK   book_o    a result goes through the load pipe. That reads it four
 //                    cycles later, so the FPU books before it is done
 //   FAIL             a trap, or whatever makes all younger ones wrong, has been
@@ -45,7 +48,8 @@ module slop_ooo_head
     input  wire progress_t                      progress_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire mem_left_t                      left_i,
-    output pause_t                              pause_o,       // mem: also, one place is free in the next cycle
+    output pause_t                              pause_o,
+    output wire                                 gone_o,        // one leaves the queue, its place is free
     // G
     output head_go_t                            go_o,
     // X
@@ -123,8 +127,14 @@ module slop_ooo_head
     output wire               [63:0]            konst_o,
     output wire          [1:0][63:0]            opnd_o,        // and its operands, from the cycle after X on
     output wire                                 vec_set_o,     // vset*
-    output wire                                 vec_start_o,   // arithmetic: takes its scalar operand in X
+    output wire                                 vec_start_o,   // arithmetic: takes its scalar operand in X,
+    output wire                                 vec_held_o,    // from opnd_o, not from the registers
+    output wire                                 vec_wait_o,    // arithmetic: stay in the last cycle
     output wire                                 vec_access_o,  // load or store, until it is over
+    output wire                                 vec_next_o,    // vec_illegal_i is about the next one:
+    output slop_pkg::ctrl_t                     next_ctrl_o,
+    output wire               [31:0]            next_insn_o,
+    output wire                [7:0]            next_konst_o,
     input  wire                                 vec_illegal_i,
     input  wire                                 vec_done_i,    // arithmetic
     input  wire               [63:0]            vec_scalar_i,
@@ -202,30 +212,61 @@ module slop_ooo_head
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ---- S ----
-  typedef enum logic [3:0] {IDLE, READ, OPND, EXEC, MEM, FPU, VEC, VLS, TRAP, BOOK, TOLD, FAIL} state_e;
+  typedef enum logic [3:0] {IDLE, READ, OPND, HELD, EXEC, MEM, FPU, VEC, VLS, TRAP, BOOK, TOLD, FAIL} state_e;
   state_e state_q;
   item_t  first;
   /* verilator lint_off UNUSEDSIGNAL */
   item_t  run_q;
   /* verilator lint_on UNUSEDSIGNAL */
-  logic   start, is_mem, alone, drained, operands;
-  logic   fpu_last, vec_last;         // it is over in this cycle: the next one starts already
+  logic   start, is_mem, alone, drained;
+  logic   [HEADQ-1:0] ready;          // the operands of a place are there when it reads them
+  at_t    second;
+  // Reading ahead: the oldest one in the queue, a vector instruction, has its
+  typedef enum logic [1:0] {NOT_YET, IN_G, IN_X, KEPT} ahead_e;  // operands or gets them: G, X, ahead_opnd_q
+  ahead_e            ahead_q;
+  logic              reads_ahead, reads_second;
+  logic  [1:0][63:0] ahead_opnd_q;
+  logic   fpu_last, vec_last;         // it is over in this cycle: the next one starts already,
+  logic   vset_last;                  // if it is a vector instruction
   assign first = item_q[take_q];
   assign is_mem = first.c.mem_read || first.c.mem_write || first.orders;
   assign drained = left_i.store == first.store;
   assign alone = progress_i.oldest == first.rob;
   always_comb begin
-    operands = 1'b1;
-    for (int s = 0; s < 3; s++)
-      operands &= !(|(need_q[take_q][s].place & ~won_i)) &&
-                  (!need_q[take_q][s].load || bet_q[take_q][s] || (m2_q[take_q][s] && wake_i.sure));
+    second = take_q + at_t'(1);
+    ready = '1;
+    for (int i = 0; i < int'(HEADQ); i++)
+      for (int s = 0; s < 3; s++)
+        ready[i] &= !(|(need_q[i][s].place & ~won_i)) &&
+                    (!need_q[i][s].load || bet_q[i][s] || (m2_q[i][s] && wake_i.sure));
   end
-  assign start = ((state_q == IDLE) || fpu_last || vec_last) && valid_q[take_q] && operands && !flush_i.valid &&
+  assign start = ((state_q == IDLE) || fpu_last || vec_last || (vset_last && first.c.vec)) &&
+                 valid_q[take_q] && (ready[take_q] || (ahead_q != NOT_YET)) && !flush_i.valid &&
                  (first.stop ? alone && drained
                              : certain(progress_i.any_other, progress_i.other, first.rob) &&
                                (!is_mem || (drained && !(left_i.load &&
                                                          rob_before(left_i.load_rob, first.rob)))));
-  assign pause_o = '{alu: 1'b0, mem: start};
+  // It reads as soon as it can: that does not hurt if it is removed later. When
+  // a vset* starts that has read, the one behind it reads in the same cycle.
+  assign reads_ahead = !start && (ahead_q == NOT_YET) && valid_q[take_q] && first.c.vec && ready[take_q] &&
+                       !flush_i.valid;
+  assign reads_second = start && first.c.vset && (ahead_q inside {IN_X, KEPT}) && valid_q[second] &&
+                        item_q[second].c.vec && ready[second];
+  assign gone_o = start;
+  assign pause_o = '{alu: 1'b0, mem: (start && (ahead_q == NOT_YET)) || reads_ahead || reads_second};
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) ahead_q <= NOT_YET;
+    else if (start || flush_i.valid) ahead_q <= reads_second ? IN_G : NOT_YET;
+    else if (ahead_q == NOT_YET) ahead_q <= reads_ahead ? IN_G : NOT_YET;
+    else ahead_q <= (ahead_q == IN_G) ? IN_X : KEPT;
+  always_ff @(posedge clk_i) if (ahead_q == IN_X) ahead_opnd_q <= opnd_i[1:0];
+  // Where one that starts goes.
+  logic   first_ls;
+  state_e starts_in;
+  assign first_ls = first.c.mem_read || first.c.mem_write;
+  assign starts_in = (ahead_q == NOT_YET) ? READ : (ahead_q == IN_G) ? OPND : first.c.vset ? EXEC
+                   : (!first_ls || (state_q == EXEC)) ? HELD   // behind a vset* it is judged one cycle later
+                   : vec_illegal_i ? EXEC : VLS;
 
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -265,13 +306,14 @@ module slop_ooo_head
 
   // ---- G, X ----
   logic [63:0] va_q, a_q, b_q;        // the address, rs1, rs2
-  assign go_o = '{valid: state_q == READ, src: run_q.src};
+  assign go_o = '{valid: (state_q == READ) || (ahead_q == IN_G), src: (ahead_q == IN_G) ? first.src : run_q.src};
   always_ff @(posedge clk_i)
     if (state_q == OPND) begin
       va_q <= opnd_i[0] + run_q.konst;
       a_q  <= opnd_i[0];
       b_q  <= opnd_i[1];
-    end
+    end else if (start)
+      {b_q, a_q} <= (ahead_q == IN_X) ? opnd_i[1:0] : ahead_opnd_q;
 
   // ---- EXEC ----
   slop_pkg::ctrl_t c;
@@ -419,6 +461,13 @@ module slop_ooo_head
     if (c.sc) loaded = {63'd0, !sc_ok};
   end
 
+  // A result got its place in the load pipe 1, 2, 3 cycles ago. It has to stay
+  // in result_q until the cycle after that. In state FPU: the one of the FPU.
+  logic [2:0] has_q;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) has_q <= '0;
+    else has_q <= {has_q[1:0], book_o.valid && !book_taken_i};
+
   // ---- FPU ----
   // It starts in X, and a result comes 4 cycles later at the latest. A fused
   // multiply-add takes 6, a divide or square root many. So the place in the load pipe
@@ -427,34 +476,41 @@ module slop_ooo_head
   // it after 4. A special operand can only be faster.
   logic       fpu_starts, fused, divides;
   logic [2:0] fpu_book_q;             // [0]: books in this cycle, [1]: in the next one
-  logic [2:0] fpu_has_q;              // it got its place 1, 2, 3 cycles ago
   assign fpu_starts = (state_q == OPND) && c.fp_op && !bad_rm;
   assign fused = run_q.insn[6:4] == 3'b100;
   assign divides = !fused && (run_q.insn[31:27] inside {5'b00011, 5'b01011});
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       fpu_book_q <= '0;
-      fpu_has_q  <= '0;
     end else begin
-      fpu_has_q <= {fpu_has_q[1:0], fpu_book_q[0] && !book_taken_i};
       if (fpu_starts) fpu_book_q <= run_q.writes ? {fused, 1'b0, !fused && !divides} : '0;
       else if (fpu_done_i) fpu_book_q <= '0;
       else fpu_book_q <= {1'b0, fpu_book_q[2], fpu_book_q[1] || (fpu_book_q[0] && book_taken_i)};
     end
   assign fpu_req_o = fpu_starts || (state_q == FPU);
   assign fpu_ack_o = state_q == FPU;
-  assign fpu_last = (state_q == FPU) && fpu_has_q[2];
+  assign fpu_last = (state_q == FPU) && has_q[2];
   assign ctrl_o = c;
   assign fpu_rm_o = (c.funct3 == 3'b111) ? frm_i : c.funct3;
 
   // ---- Vectors ----
-  logic vec_ls;
+  logic vec_ls, waits;
   assign vec_ls = c.mem_read || c.mem_write;
   assign insn_o = run_q.insn;
   assign konst_o = run_q.konst;
   assign opnd_o = {b_q, a_q};
-  assign vec_set_o = (state_q == EXEC) && c.vset && !vec_illegal_i;
-  assign vec_start_o = (state_q == OPND) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
+  // The next one is asked about before it starts. vtype, VS, FS and frm stay as
+  // they are while a vector instruction runs, and it leaves vstart 0.
+  assign vec_next_o = !(state_q inside {OPND, HELD, EXEC});
+  assign {next_ctrl_o, next_insn_o, next_konst_o} = {first.c, first.insn, first.konst[7:0]};
+  assign vec_held_o = state_q == HELD;
+  // The result before it has to stay until the load pipe has read it. The vector
+  // unit may be done in its first cycle, for instance if vl is 0.
+  assign waits = c.vec && run_q.writes && (|has_q);
+  assign vec_wait_o = waits;
+  assign vec_set_o = (state_q == EXEC) && c.vset && !vec_illegal_i && !waits;
+  assign vset_last = vec_set_o && !(run_q.writes && book_taken_i);
+  assign vec_start_o = (state_q inside {OPND, HELD}) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
   assign vec_access_o = state_q == VLS;
   assign vec_last = (state_q == VEC) ? vec_done_i && !run_q.writes : vec_access_o && vec_over_i;
 
@@ -469,7 +525,7 @@ module slop_ooo_head
   logic        exec_steers;
   assign exec_steers = c.mret || c.sret || c.sfence || csr_steers;
   assign result_o = result_q;
-  assign book_o = '{valid: (state_q == BOOK) || fpu_book_q[0], rob: run_q.rob, dst: run_q.dst};
+  assign book_o = '{valid: (state_q == BOOK) || fpu_book_q[0] || (vec_set_o && run_q.writes), rob: run_q.rob, dst: run_q.dst};
   assign runs_o = '{valid: state_q != IDLE, rob: run_q.rob};
   assign trap_cause_o = cause_q;
   assign trap_tval_o = tval_q;
@@ -497,12 +553,16 @@ module slop_ooo_head
       report_o.at <= run_q.rob[ROB_W-1:0];
       over_o <= '{valid: 1'b0, rob: run_q.rob};
       unique case (state_q)
-        IDLE: if (start) state_q <= READ;
+        IDLE: if (start) state_q <= starts_in;
         READ: state_q <= OPND;
         OPND: begin
           state_q <= fpu_starts ? FPU : vec_start_o ? VEC
                    : (c.vec && vec_ls && !vec_illegal_i) ? VLS : EXEC;
           {report_o.valid, report_o.shut} <= {2{fpu_starts || vec_start_o}};
+        end
+        HELD: begin
+          state_q <= vec_start_o ? VEC : (vec_ls && !vec_illegal_i) ? VLS : EXEC;
+          {report_o.valid, report_o.shut} <= {2{vec_start_o}};
         end
         EXEC:
           if (exec_traps)
@@ -513,10 +573,12 @@ module slop_ooo_head
             {report_o.valid, report_o.fail} <= '1;
           end else if (c.mem_read || c.mem_write || fence_i)
             state_q <= MEM;
-          else if (run_q.writes) begin
+          else if (c.vset) begin
+            if (vec_set_o) state_q <= !vset_last ? BOOK : start ? starts_in : IDLE;
+            {report_o.valid, report_o.done} <= {2{vec_set_o && !run_q.writes}};
+          end else if (run_q.writes)
             state_q <= BOOK;
-            {report_o.valid, report_o.shut} <= {2{c.vset}};
-          end else begin
+          else begin
             state_q <= exec_steers ? FAIL : IDLE;
             {report_o.valid, report_o.done} <= '1;
             report_o.shut <= !exec_steers;
@@ -536,22 +598,22 @@ module slop_ooo_head
           end
         FPU:
           if (fpu_done_i) begin
-            if (run_q.writes && (fpu_has_q == '0) && !(fpu_book_q[0] && !book_taken_i))
+            if (run_q.writes && (has_q == '0) && !(fpu_book_q[0] && !book_taken_i))
               state_q <= BOOK;
             else
-              state_q <= start ? READ : IDLE;
+              state_q <= start ? starts_in : IDLE;
             {report_o.valid, report_o.done} <= {2{!run_q.writes}};
           end
         VEC:
           if (vec_done_i) begin
-            state_q <= run_q.writes ? BOOK : start ? READ : IDLE;
+            state_q <= run_q.writes ? BOOK : start ? starts_in : IDLE;
             {report_o.valid, report_o.done} <= {2{!run_q.writes}};
           end
         VLS:
           if (vec_fault_i)
             state_q <= TRAP;
           else if (vec_over_i) begin
-            state_q <= start ? READ : IDLE;
+            state_q <= start ? starts_in : IDLE;
             {report_o.valid, report_o.done, report_o.shut} <= '1;
             over_o.valid <= 1'b1;
           end
@@ -577,7 +639,7 @@ module slop_ooo_head
   always_ff @(posedge clk_i) begin
     count_q <= (state_q == BOOK) ? '0 : count_q + 3'd1;
     if (state_q == EXEC) begin
-      result_q <= c.vset ? vec_vl_i : csr_rdata_i;
+      if (has_q == '0) result_q <= c.vset ? vec_vl_i : csr_rdata_i;
       cause_q  <= exec_cause;
       tval_q   <= exec_tval;
       effect_q <= exec_traps ? TAKE_TRAP : (c.mret || c.sret) ? RETURN : c.sfence ? FLUSH_TLB
@@ -588,7 +650,7 @@ module slop_ooo_head
     end
     if ((state_q == MEM) && done) result_q <= loaded;
     if (fpu_done_i) result_q <= fpu_result_i;
-    if ((state_q == VEC) && vec_done_i) result_q <= vec_scalar_i;
+    if ((state_q == VEC) && vec_done_i && run_q.writes) result_q <= vec_scalar_i;
     if (traps || (vec_access_o && vec_fault_i)) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
       if (vec_access_o && vec_access_i.misalign) cause_q <= {61'd0, 1'b1, c.mem_write, 1'b0};  // 4, 6
@@ -604,14 +666,14 @@ module slop_ooo_head
   logic [2:0]  chk_booked_q;          // cycles until the load pipe reads result_o
   logic        chk_late_q;            // which the FPU still has to give,
   logic [63:0] chk_result_q;          // or which is this
-  logic [1:0]  chk_over_q;            // a vector load or store ended here 1, 2 cycles ago, without a trap,
-  rob_t        chk_over_rob_q;        // this one. progress_i still calls it open when the next one is in X
+  logic             chk_told_q;       // report_o said in the last cycle that this one cannot fail any more.
+  logic [ROB_W-1:0] chk_told_at_q;    // progress_i does not know yet
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       chk_live_q   <= 1'b1;
       chk_booked_q <= '0;
-      chk_over_q   <= '0;
+      chk_told_q   <= 1'b0;
     end else if (chk_live_q) begin
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (enters[l] && !flush_i.valid && valid_q[put[l]]) $error("slop_ooo_head: the queue is full");
@@ -622,20 +684,21 @@ module slop_ooo_head
         $error("slop_ooo_head: a CSR or the TLB changes, but older instructions are left");
       if ((req_o || fpu_req_o || vec_set_o || vec_start_o || vec_access_o) &&
           !certain(progress_i.any_other, progress_i.other, run_q.rob) &&
-          !(chk_over_q[1] && (progress_i.other == chk_over_rob_q)))
+          !(chk_told_q && (progress_i.other[ROB_W-1:0] == chk_told_at_q)))
         $error("slop_ooo_head: an access, flags or a vector of an instruction that can still be removed");
       if (req_o && (left_i.store != run_q.store))
         $error("slop_ooo_head: an access before the older stores");
       if (vec_access_o && vec_over_i && vec_fault_i)
         $error("slop_ooo_head: a vector load or store ends and traps");
-      chk_over_q <= {chk_over_q[0], vec_access_o && vec_over_i};
-      if (vec_access_o) chk_over_rob_q <= run_q.rob;
+      chk_told_q <= report_o.valid && report_o.shut;
+      chk_told_at_q <= report_o.at;
       if (rsp_i && !req_o) $error("slop_ooo_head: an answer that nobody waits for");
       if (fpu_last && !fpu_done_i) $error("slop_ooo_head: the FPU takes longer than it may");
       if (access_o && put_i.valid) $error("slop_ooo_head: a store of the window goes to the cache during an access");
       chk_booked_q <= (book_o.valid && !book_taken_i) ? 3'd4 : chk_booked_q - 3'(chk_booked_q != '0);
       if (book_o.valid && !book_taken_i) chk_late_q <= state_q == FPU;
       if (state_q == BOOK) chk_result_q <= result_o;
+      if (vec_set_o && run_q.writes) chk_result_q <= vec_vl_i;
       if (fpu_done_i) {chk_late_q, chk_result_q} <= {1'b0, fpu_result_i};
       if ((chk_booked_q == 3'd1) && (chk_late_q || (result_o != chk_result_q)))
         $error("slop_ooo_head: the load pipe reads another result than that of the head");

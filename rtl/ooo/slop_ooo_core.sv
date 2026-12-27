@@ -99,6 +99,7 @@ module slop_ooo_core
   came_t                         came;
   logic                          m2_ok;
   head_go_t                      head_go;
+  logic                          head_gone;
   pause_t                        slow_pause, head_pause;
   logic      [1:0][63:0]         slow_opnd;
   logic      [2:0][63:0]         opnd;
@@ -174,8 +175,10 @@ module slop_ooo_core
   logic [63:0] fpu_result;
   logic [4:0]  fpu_flags;
   logic [2:0]  fpu_rm, frm;
-  slop_pkg::ctrl_t head_ctrl;
-  logic [31:0] head_insn;
+  slop_pkg::ctrl_t head_ctrl, next_ctrl;
+  logic [7:0]  next_konst;
+  logic        vec_next, vec_held, vec_wait;
+  logic [31:0] head_insn, next_insn;
   logic [63:0] head_konst;
   logic [1:0][63:0] head_opnd;
   // Vectors
@@ -348,7 +351,7 @@ module slop_ooo_core
   slop_ooo_rename u_rename (
       .clk_i, .rst_ni, .dec_i(dec), .take_o(take), .uop_o(uop), .empty_o(rename_empty), .irq_i(irq),
       .commit_i(commit), .flush_i(flush), .resolve_i(resolve), .places_i(places), .left_i(mem_left),
-      .mem_gone_i(mem_gone), .slow_gone_i(slow_pause.alu), .head_gone_i(head_pause.mem),
+      .mem_gone_i(mem_gone), .slow_gone_i(slow_pause.alu), .head_gone_i(head_gone),
       .over_i(head_over));
   always_ff @(posedge clk_i) ctrl_q <= ctrl;     // beside uop
 
@@ -403,7 +406,8 @@ module slop_ooo_core
   slop_ooo_head u_head (
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .ctrl_i(ctrl_q), .wait_i(waits),
       .places_i(places), .won_i(won), .wake_i(wake), .progress_i(progress), .left_i(mem_left),
-      .pause_o(head_pause), .go_o(head_go), .opnd_i(opnd[1:0]), .book_o(head_book), .book_taken_i(slow_book.valid),
+      .pause_o(head_pause), .go_o(head_go), .gone_o(head_gone), .opnd_i(opnd[1:0]), .book_o(head_book),
+      .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .report_o(head_report),
       .next_o(head_next),
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata),
@@ -422,7 +426,9 @@ module slop_ooo_core
       .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .ctrl_o(head_ctrl), .fpu_rm_o(fpu_rm),
       .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
       .insn_o(head_insn), .konst_o(head_konst), .opnd_o(head_opnd), .vec_set_o(vec_set),
-      .vec_start_o(vec_start), .vec_access_o(vec_access), .vec_illegal_i(vec_illegal),
+      .vec_start_o(vec_start), .vec_wait_o(vec_wait), .vec_access_o(vec_access), .vec_illegal_i(vec_illegal),
+      .vec_held_o(vec_held), .vec_next_o(vec_next), .next_ctrl_o(next_ctrl), .next_insn_o(next_insn),
+      .next_konst_o(next_konst),
       .vec_done_i(vec_done), .vec_scalar_i(vec_scalar), .vec_vl_i(vec_vl), .vec_access_i(vec_tell),
       .vec_req_i(vec_req), .vec_over_i(vec_over), .vec_fault_i(vec_fault),
       .clean_o(clean), .inval_o(icache_inval_o));
@@ -439,8 +445,9 @@ module slop_ooo_core
       .strm_i(vec_fpu_strm), .strm_done_o(vec_fpu_sdone));
   slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
       .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
-      .scalar_i(opnd[0]), .opnd_i(head_opnd), .illegal_o(vec_illegal), .vset_i(vec_set),
-      .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .done_o(vec_done),
+      .scalar_i(vec_held ? head_opnd[0] : opnd[0]), .opnd_i(head_opnd), .next_i(vec_next),
+      .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_imm_i(next_konst), .illegal_o(vec_illegal), .vset_i(vec_set),
+      .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
       .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
       .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype),
       .vset_keep_o(keep_vl), .vset_max_o(max_vl), .dirty_o(vec_dirty), .vstart_we_o(vstart_we),

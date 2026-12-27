@@ -25,9 +25,9 @@ constexpr int kSize[kQueues] = {kAluPlaces, kAluPlaces, 8, 3, 4};
 constexpr int kStopIrq = 3;
 
 // The fields of dec_t, the first one in the highest bits.
-enum Dec { dValid, dUnit, dOp, dBars, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
+enum Dec { dValid, dUnit, dOp, dBars, dSafe, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
            dRs3, dRd, dUseKonst, dKonst, dOffset, dTarget, dTaken, dBranch, dPc, dHalf, dInsn, kDecFields };
-constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
+constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
 constexpr int kReg = 1 + 2 + 6, kSource = 2 + kReg;       // reg_t, source_t
 constexpr int kBehindDec = 2 + 6 + 4 + 3 * kSource + kReg;  // uop_t: lane, rob, store, src, dst
 constexpr int kCommit = 11, kFlush = 67, kResolve = 71;
@@ -114,7 +114,7 @@ static Expect Rename(const Inputs& in) {
     if (marker) {
       x.d.f[dUnit] = kStop;
       x.d.f[dOp] = kStopIrq;
-      for (int f : {dBars, dUses1, dUses2, dUses3, dWrites}) x.d.f[f] = 0;
+      for (int f : {dBars, dSafe, dUses1, dUses2, dUses3, dWrites}) x.d.f[f] = 0;
     } else if (l == 0 && first && (x.d.unit() == kLoad || x.d.unit() == kStore)) {
       x.d.f[dUnit] = kHead;
       x.d.f[dBars] = 1;
@@ -375,6 +375,7 @@ static Insn NewInsn(const Mix& mix) {
   x.f[dUnit] = unit;
   for (int f : {dRs1, dRs2, dRs3, dRd}) x.f[f] = Rnd(mix.names);
   x.f[dBars] = unit == kHead && Percent(40);
+  x.f[dSafe] = unit == kHead && !x.f[dBars] && Percent(50);
   const bool only_x = unit != kLoad && unit != kHead;
   x.f[dFpd] = !only_x && Percent(mix.f);
   if (unit == kStore || unit == kNone) x.f[dWrites] = 0;
