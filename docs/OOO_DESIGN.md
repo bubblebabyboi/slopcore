@@ -56,7 +56,7 @@ instructions per cycle, 4.94 CoreMark/MHz,** with everything in the window that 
 take today (`+slop_slower=00`). Quicksort gets slower per cycle,
 because a wrong guess costs 9 cycles instead of 3. **The larger part must come from
 the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
-as many as 300 MHz allows (#149). Joined, [one path has 9 and one through today's D$ has 12](#size-and-longest-paths),
+as many as 300 MHz allows (#149). Joined, [one path has 9, and one through today's D$ has 12](#size-and-longest-paths) until the new one takes its place,
 and today's divider has 10; today's longest path has 31. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
@@ -311,11 +311,14 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **Today's D$** gives no hits during a miss. Steps 6 to 8 live with that: an adapter
   gives it the offset one cycle ahead, as MEM does now. A load that may not ask for its
   line yet uses a [command that only looks](CORE.md#d-look-ahead-and-store-buffer), so a
-  miss changes nothing. Step 9 brings a new D$ (+1.6%, real programs 3.2%).
-  To be fast it picks the way by 8 bits of the tag, so no two lines of a set may have
-  the same 8: a miss replaces the one that has. A second miss at once needs numbers on
-  the [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs 11%, or 6
-  to 7% with a second-level cache.
+  miss changes nothing.
+- **The new D$** of step 9 ([circuit](OOO_CIRCUITS.md#data-cache), model: +1.6%, real
+  programs 3.2%) goes on with loads and stores that hit while it fetches one line and
+  writes one back. A load for the line that is coming gets *later*, too, and a hint when
+  it is there. To be fast it picks the way by 8 bits of the tag, so no two
+  lines of a set may have the same 8: a miss replaces the one that has. A second miss at
+  once needs numbers on the [memory bus](CORE.md#second-level-cache). It brings 0.9%,
+  real programs 11%, or 6 to 7% with a second-level cache.
 - **Eight ways at a high clock,** learned from [today's D$](CORE.md#32-kib-at-the-same-clock):
   comparing eight whole tags and joining the words with an AND-OR takes one level more
   than four ways, as long as nothing waits for the number of the way. So the store
@@ -450,6 +453,7 @@ those that only the test puts around a block.
 | Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,677 | 1,411 | 10 |
 | Head, with its queue | 3,210 | 1,951 | 7 |
 | Who uses the port of the D$ | 410 | 37 | 3 |
+| New D$, 32 KiB in 16 block RAMs, in place of that port and of today's D$ (2,995 + 368, 9 levels, 16 block RAMs) | 3,680 + 1,024 | 3,863 with those around it | 8 |
 | Slow queue, rest of load pipe and front end (e) | about 1,500 | | |
 | Parts of today's pipeline that go away (e) | about -5,500 | | |
 
@@ -474,8 +478,8 @@ tool maps it in another way each time, so one level more or less says little.
 |---|---|---|
 | Operand, ALU, bypass, operand | 8, also [behind the real queues](OOO_CIRCUITS.md#registers-alus-and-branches) | the 14 rarest operations in two cycles: -0.2%; all shifts in two: -1.5% |
 | M2: tags, way, store data, align, bypass | 7 | load in 4 cycles: -3.8%, CoreMark -8% |
-| M2: a load has its data, and all queues hear it, steps 6 to 9 | 9 from the answer of the store queue; from the hit in the D$ about 7 (e). 3 of them in the queues | the early wakeup takes this path away |
-| M2: search in the store queue or page of a load, then today's D$: does it take the request, address of its tags. Steps 6 to 8 | 12 | the new D$ of step 9 |
+| M2: a load has its data, and all queues hear it, steps 6 to 9 | 9 from the answer of the store queue, also with the new D$ (`ooo-levels_load`). 3 of them in the queues | the early wakeup takes this path away |
+| M2: search in the store queue or page of a load, then today's D$: does it take the request, address of its tags. Steps 6 to 8 | 12 | gone with the new D$: it takes a load in every cycle |
 | M1: small TLB, page number, allowed or not | 6 | the compare ends in M2, beside the hit |
 | Q: a new store takes its place in the ring of the store data | 6 | |
 | Search in the store queue | 6 | one more stage in front of it |
