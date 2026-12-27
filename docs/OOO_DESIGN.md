@@ -494,13 +494,41 @@ cycles behind it. What the head does now:
 
 **`fflags` need no way back,** because the FPU starts only when nothing older can fail.
 
-**Vector** instructions keep their registers and units and run at the head. They wait
-only for older instructions that can fail and for their own operands. So that one
-follows directly behind the other, as today, the head reads the operands of the next
-one in the last cycle of the one before, it does not wait for the open bit of what it
-runs itself, and arithmetic clears its open bit as soon as it has started. With these
-three rules the 15 vector loops together need 2.5% fewer cycles than today, and the
-slowest one 0.3% more (m).
+**Vector** instructions keep their registers and units and run at the head, one at a
+time, when nothing older can fail. `slop_ooo_vec.sv` holds today's four modules
+unchanged: registers, arithmetic, loads and stores, and what is legal. It shares the FPU
+and the multiplier with the rest of the core. So that one follows directly behind the
+other, as today:
+
+- **Operands ahead of time.** The oldest instruction in the queue of the head reads its
+  operands as soon as they are there, while the one before it still works. If it is
+  removed later, nothing has happened. When a `vset*` starts, the one behind it reads.
+- **No cycle in between.** The next one starts in the last cycle of the one before. A
+  load or store goes straight to its first access; only behind a `vset*` it is judged one
+  cycle later, with the new `vtype`.
+- **`vset*` cannot fail** (`safe` in `dec_t`): decode knows all that could stop it. So
+  what is behind it does not wait for it.
+- **Arithmetic cannot fail** once it has started, and says so then.
+- **A result stays** until the load pipe has read it, four cycles after its booking. An
+  instruction that has the next one ready sooner waits for that: the vector unit in its
+  last cycle, a `vset*` before it starts.
+
+The RVV kernels, measured in the same way:
+
+| Cycles | Today's core | New core | |
+|---|---:|---:|---:|
+| `dgemm`, `sgemm` | 468,973; 333,795 | 460,137; 324,808 | 1.02x; 1.03x |
+| `fir_f32` | 180,161 | 179,332 | 1.00x |
+| `mac_i8`, `mac_i16` | 42,476; 18,453 | 42,702; 18,646 | 0.99x |
+| `ddot`, `idot` | 12,731; 13,855 | 12,850; 14,043 | 0.99x |
+| `daxpy`, `saxpy`, both `vadd` | 63,642 | 64,119 | 0.99x |
+| `memcpy` and `memset`, each with e8 and with the widest elements | 27,760 | 28,101 | 0.99x |
+| All 15 | 1,161,846 | **1,144,738** | 1.01x |
+
+The model says 2.5% fewer cycles for all of them; it is 1.5%. Without reading operands
+ahead it would be 1,176,178 cycles, more than today. Twelve kernels are still 0.5 to 1.8%
+slower than today, `memset` the most. They lose 11 to 56 cycles per call. In `memset` that is
+one for each store, because it stands behind a `vset*`, and the rest between the calls.
 
 ## Blocks
 
@@ -520,6 +548,7 @@ holds the wires between them and today's modules.
 | `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, "taken" from the D$ | `found_t`, `report_t`, `store_put_t`, `mem_left_t` for stores |
 | `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
+| `slop_ooo_vec.sv`: vectors | the instruction at the head and the one behind it, operands, CSRs, answers of MMU, PMP and D$ | `vec_access_t`, result, changes of the CSRs, requests to FPU and multiplier |
 | `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
 
 | Today's module | In the new core |
