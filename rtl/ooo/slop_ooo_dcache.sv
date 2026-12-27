@@ -689,6 +689,9 @@ module slop_ooo_dcache
         $error("slop_ooo_dcache: the head asks before the older stores are written");
       if ((side_q != FREE) && !walker_q && !head_req_i)
         $error("slop_ooo_dcache: the head has given up its request");
+      if ((side_q != FREE) && walker_q && !dropped_q &&
+          !(walk_req_i && (walk_addr_i == side_addr_q) && (walk_we_i == (side_op_q == DOP_STORE))))
+        $error("slop_ooo_dcache: the walker has given up its request, or asks for something else");
       if (page_i.fetch && !page_i.ok) $error("slop_ooo_dcache: a load without a page");
     end
 `endif
