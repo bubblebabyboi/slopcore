@@ -35,6 +35,7 @@ struct Window {
   int numbered = 0;             // with a number
   int steered = -1;             // item behind which fetch goes on, until it commits
   int64_t waits = 0;            // the oldest one does not commit before this cycle: a cache miss
+  bool steady = false;          // no such waits, and every branch finds out at once
 
   // What happens in this cycle.
   bool trap = false;
@@ -58,7 +59,7 @@ struct Window {
     wrong = -1;
     commits = 0;
     committed = nullptr;
-    if (Chance(1)) waits = now + int64_t(rng() % 100);
+    if (!steady && Chance(1)) waits = now + int64_t(rng() % 100);
     while (!trap && now >= waits && commits < 2 && commits < int(items.size()) && Chance(commit)) {
       const Item& x = items[size_t(commits)];
       if (now < x.born + 4) break;
@@ -71,11 +72,11 @@ struct Window {
     // Old and young ones in turns, so that wrong guesses nest.
     if (Chance(find)) {
       const int end = steered < 0 ? int(items.size()) : steered;
-      const bool up = Chance(50);
+      const bool up = steady || Chance(50);
       for (int k = 0; k < end; k++) {
         const int i = up ? k : end - 1 - k;
         Item& x = items[size_t(i)];
-        if (!x.op.numbered || x.found >= 0 || now < x.born + 3 || !Chance(40)) continue;
+        if (!x.op.numbered || x.found >= 0 || now < x.born + 3 || !(steady || Chance(40))) continue;
         x.found = now;
         if (x.op.wrong) wrong = i;
         break;

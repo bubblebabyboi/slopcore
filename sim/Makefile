@@ -108,6 +108,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             store_buffer_directed shift_directed
 TESTS    += write_back_buffer_directed
 TESTS    += bpred_irq_directed
+TESTS    += fetch_queue_directed judge_directed verdict_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -594,6 +595,7 @@ OOO_fetch := NEAR=256
 OOO_fetch_small := NEAR=32 FAR=64 TAG=1 PAGES=2
 $(foreach s,fetch fetch_small,$(eval $(call OOO_RULE,$(s),fetch)))
 $(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: $(ROOT)/tb/cpp/ooo_window.h
+$(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: VFLAGS := +define+SLOP_RANDOM_TABLES $(VFLAGS)
 .PHONY: ooo_fetch ooo_fetch_small
 ooo: ooo_fetch ooo_fetch_small
 ooo-lint: ooo-lint_fetch
@@ -635,6 +637,8 @@ ooo-lint_core:
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_fetch_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
 	  $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
+	  $(OOO_CPU_ooo_fetch_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(OOO_CPU_ooo_fpga) \
 	  $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(FPGA_RTL))
 .PHONY: ooo-lint_core

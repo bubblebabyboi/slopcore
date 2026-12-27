@@ -168,6 +168,9 @@ run mem53_walk_contend mem53_walk_contend_directed.bin
 run vm_ctx_switch vm_ctx_switch_directed.bin
 run vm_ctx_switch_irq vm_ctx_switch_directed.bin 2000000 --irq-timer-after 20000
 run fetch_page fetch_page_directed.bin
+run fetch_queue fetch_queue_directed.bin
+run judge judge_directed.bin 4000000
+run verdict verdict_directed.bin 4000000
 run vec_vm vec_vm_directed.bin 4000000
 run vec_vm_irq vec_vm_directed.bin 4000000 --irq-timer-after 150000
 run vm_walk_overlap vm_walk_overlap_directed.bin 3000000

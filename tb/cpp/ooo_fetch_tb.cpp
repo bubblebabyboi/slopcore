@@ -9,13 +9,18 @@
 //   - a page fault or access fault comes with the instruction and the half of it
 //     that has it, and nothing comes behind it
 //   - the I$ is asked only for words that the program may read now, and for
-//     uncached ones only if the oldest instruction in the core needs them, once.
-//     Never while block_i is set
+//     uncached ones only if the oldest instruction in the core needs them, once for
+//     each step that needs them. Never while block_i is set
+//   - a page that the program moves or takes away without SFENCE.VMA: the old one or
+//     the new one, but never the address of one with the permissions of the other
 //   - something comes out before long
 // The tables always hold wrong targets: at traps, pages get other code, move, or
 // are not allowed any more, and the two halves of the program lie so that the
 // tables cannot tell them apart.
+// It begins with short runs of many programs, each with something random in all
+// RAMs and registers, for nothing clears the tables.
 // At the end: two instructions per cycle, also over pages and behind jumps.
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -87,11 +92,15 @@ struct Op {
 };
 
 enum State { kCached, kUncached, kNoPage, kNoAccess, kDenied, kNowhere, kStates };
-struct Page {
+struct Place {
   State state = kCached;
   uint64_t at = 0;              // physical address
   bool split = false;           // the PMP does not allow all of it
   bool denied[1024] = {};
+};
+struct Page : Place {
+  bool moved = false;           // since fetch had to forget all pages, and it was there:
+  Place was;
   uint8_t bytes[4096] = {};
 };
 struct Fault {
@@ -129,10 +138,16 @@ struct Bench {
   bool asked = false, asked_wide = false;   // the I$ owes an answer
   uint64_t asked_data = 0;
   std::map<uint64_t, bool> read_once;       // uncached words since the last instruction that came out
-  int silent = 0;
+  int silent = 0;               // cycles without an instruction, with nothing left in the core
+  bool pause = false;           // of decode
+  std::map<const Page*, int> answers;       // of the MMU since fetch had to forget all pages
+  const Page* answered = nullptr;           // the first one was in the last cycle, and "yes"
+  bool calm = false;            // no page changes, and every branch always goes the same way
   bool ideal = false;           // no waits, and everything runs at once
+  bool closed = false;          // but decode takes nothing
+  bool dry = false;             // or the I$ is silent
   long given = 0, pairs = 0, numbered = 0, faults = 0, second_half = 0, uncached = 0, over_pages = 0;
-  long taken_back = 0, returns = 0, returns_right = 0, branches = 0, branches_right = 0, indirect_guessed = 0, split_words = 0;
+  long moves = 0, moves_at_once = 0, taken_back = 0, returns = 0, returns_right = 0, branches = 0, branches_right = 0, indirect_guessed = 0, split_words = 0;
 
   // ---- memory ----
   Page* Find(uint64_t va) {
@@ -140,16 +155,23 @@ struct Bench {
       if (va - kBase[h] < kBytes) return &pages[h][(va - kBase[h]) >> 12];
     return nullptr;
   }
-  Page* Physical(uint64_t pa) {
+  // The page there, and as which of its two places.
+  Page* Physical(uint64_t pa, const Place** place) {
     for (auto& half : pages)
       for (Page& p : half)
-        if (p.at == pa >> 12 << 12) return &p;
+        for (const Place* x : {static_cast<const Place*>(&p), static_cast<const Place*>(&p.was)})
+          if (x->at == pa >> 12 << 12 && (x != &p.was || p.moved)) return *place = x, &p;
     return nullptr;
   }
-  Fault Look(uint64_t va) {
+  static Fault Look(const Place& p, uint64_t va) {
+    if (p.state == kNoPage) return {true, true};
+    return {p.state > kNoPage || (p.split && p.denied[va >> 2 & 1023]), false};
+  }
+  // May this be what fetch finds at va?
+  bool May(uint64_t va, bool there, bool page) {
+    const auto same = [&](const Fault& f) { return f.there == there && (!there || f.page == page); };
     const Page* p = Find(va);
-    if (!p || p->state == kNoPage) return {true, true};
-    return {p->state > kNoPage || (p->split && p->denied[va >> 2 & 1023]), false};
+    return !p ? there && page : same(Look(*p, va)) || (p->moved && same(Look(p->was, va)));
   }
   uint32_t Parcel(uint64_t va) {
     const Page* p = Find(va);
@@ -218,19 +240,48 @@ struct Bench {
       va += uint64_t(length);
     }
   }
-  // Other code, another place, other permissions.
-  void Renew(int half, int page) {
+  // The code of the other half, but its branches and JALs lead to other places: only
+  // the targets in the tables are wrong then.
+  void Retarget(int half, int page) {
+    std::copy_n(pages[1 - half][page].bytes, 4096, pages[half][page].bytes);
+    const uint64_t from = kBase[half] + uint64_t(page) * 4096;
+    for (uint64_t va = from; va + 4 <= from + 4096;) {
+      const Insn x = At(va);
+      const int64_t d = 2 * int64_t(Rnd(120)) - 120;
+      const bool is_short = x.length == 2;
+      if (x.kind == kBranch) Store(va, is_short ? ShortBranch(d) : Branch(d, x.code >> 12 & 7), x.length);
+      if (x.kind == kJump || x.kind == kCall) Store(va, is_short ? ShortJump(d) : Jal(d, x.code >> 7 & 31), x.length);
+      va += uint64_t(x.length);
+    }
+  }
+  // Another place, other permissions.
+  void Move(int half, int page, uint64_t good, uint64_t split) {
     Page& p = pages[half][page];
     const uint64_t r = Rnd(100);
-    p.state = r < 80 ? kCached : r < 90 ? kUncached : State(kNoPage + Rnd(kStates - kNoPage));
+    p.state = r < good ? kCached : r < good + 10 ? kUncached : State(kNoPage + Rnd(kStates - kNoPage));
     p.at = (rng() & 0xfffffffff000) << 8 | uint64_t(half * kPages + page) << 12;
     if (p.state == kNowhere) p.at |= 1ULL << (56 + Rnd(8));
-    p.split = Percent(25);
+    p.split = Percent(unsigned(split));
     for (bool& d : p.denied) d = Percent(8);
     if (p.split) p.denied[Rnd(1024)] = true;
+  }
+  // The program does it without SFENCE.VMA.
+  void Change(uint64_t va) {
+    Page& p = *Find(va);
+    p.was = p;
+    p.moved = true;
+    const int half = va - kBase[1] < kBytes;
+    Move(half, int((va - kBase[half]) >> 12), 40, 50);
+    moves++;
+  }
+  // And other code.
+  void Renew(int half, int page) {
+    Page& p = pages[half][page];
+    Move(half, page, 80, 25);
     const uint64_t va = kBase[half] + uint64_t(page) * 4096;
-    if (Percent(10)) for (uint8_t& b : p.bytes) b = uint8_t(rng());
-    else Write(va, va + 4096, unsigned(Rnd(50)));
+    if (Percent(40)) Retarget(half, page);
+    else if (Percent(15)) for (uint8_t& b : p.bytes) b = uint8_t(rng());
+    else Write(va, va + 4096, Percent(20) ? 85 : unsigned(Rnd(50)));
   }
 
   // ---- the program ----
@@ -246,7 +297,7 @@ struct Bench {
     op.taken = guess;
     if (x.kind == kBranch) {
       // Hard to guess, but not random: it depends on the last three.
-      op.taken = ((pc >> 1) * 0x9e37 + (program.dirs & 7) * 0x79b9) >> 5 & 1;
+      op.taken = ((pc >> 1) * 0x9e37 + (calm ? 0 : program.dirs & 7) * 0x79b9) >> 5 & 1;
       goes = guess ? x.target : behind;
       op.next = op.taken ? x.target : behind;
       program.dirs = program.dirs << 1 | op.taken;
@@ -307,7 +358,8 @@ struct Bench {
     group.gives = 0;
     trapped_program = window.items.empty() ? program : window.items.front().op.before;
     if (ideal) window.items.clear();
-    else window.Plan(commit, find, faulted && window.items.empty() ? 50 : Percent(10) ? trap_rate : 0);
+    else window.Plan(commit, find, faulted && window.items.empty() ? 50 :
+                                   silent < 100 && Percent(10) ? trap_rate : 0);    // it would end a hang
     const bool trap = window.trap, wrong = window.wrong >= 0;
     const Op back = wrong ? window.items[size_t(window.wrong)].op : Op();
     const Op old = window.committed ? *window.committed : Op();
@@ -327,12 +379,14 @@ struct Bench {
     dut->calls_i = 0;
     for (int i = 0; i < window.commits; i++)
       if (window.items[size_t(i)].op.kind == kCall) dut->calls_i |= 1 << i;
-    const bool room = ideal || (window.Room() >= 2 && !Percent(unsigned(stall)));
+    // Long pauses from 50% on: they fill the queue.
+    if (Rnd(16) == 0) pause = Percent(unsigned(stall));
+    const bool room = !closed && (ideal || (window.Room() >= 2 && !(stall >= 50 ? pause : Percent(unsigned(stall)))));
     dut->room_i = room;
     dut->block_i = Percent(unsigned(slow) / 8);
 
     // The I$ says what was in memory when it was asked.
-    const bool answer = asked && !Percent(unsigned(slow));
+    const bool answer = asked && !dry && !Percent(unsigned(slow));
     dut->irsp_valid_i = answer;
     dut->irsp_rdata_i = answer ? asked_data : rng();
     dut->irsp_wide_i = answer ? asked_wide : Rnd(2);
@@ -340,25 +394,33 @@ struct Bench {
     dut->eval();
     const uint64_t va = dut->va_o;
     const Page* p = Find(va);
+    // Often the page changes in the cycle after the first answer: fetch may have asked,
+    // but has nothing of it yet.
+    if (p && !calm && !p->moved && (p == answered ? Percent(20) : Rnd(1000) == 0)) {
+      moves_at_once += p == answered;
+      Change(va);
+    }
     const bool ready = !Percent(unsigned(slow)), here = p && p->state != kNoPage && p->state != kNoAccess;
     dut->fault_i = ready && !here;
     dut->fault_page_i = ready && !here ? !p || p->state == kNoPage : Rnd(2);
     dut->pa_ok_i = ready && here;
     dut->pa_i = ready && here ? p->at | (va & 4095) : rng();
     dut->allow_i = ready && here ? p->state != kDenied && !(p->split && p->denied[va >> 2 & 1023]) : Rnd(2);
-    const Page* judged = Physical(uint64_t(dut->page_o) << 12);
-    dut->page_allow_i = ready && here && judged == p ? !p->split && p->state != kDenied : Rnd(2);
+    // It may say no too often (slop_pmp).
+    dut->page_allow_i = ready && here ? !p->split && p->state != kDenied && (calm || Rnd(16)) : Rnd(2);
+    answered = ready && here && ++answers[p] == 1 && dut->allow_i && p->state <= kUncached ? p : nullptr;
     dut->ireq_ready_i = 0;
     dut->eval();
     Check("asks the I$ while it takes no requests", 0, dut->ireq_valid_o && dut->block_i, 0);
     // The I$ takes a request. An uncached one only if nothing older is left.
     if (dut->ireq_valid_o) {
       const uint64_t pa = dut->ireq_addr_o;
-      const Page* asks = Physical(pa);
-      const bool allowed = asks && asks->state <= kUncached && !(asks->split && asks->denied[pa >> 2 & 1023]);
+      const Place* place = nullptr;
+      const Page* asks = Physical(pa, &place);
+      const bool allowed = asks && place->state <= kUncached && !Look(*place, pa).there;
       Check("asks the I$ for a word that the program may not read", 0, allowed, 1);
-      const bool device = asks && asks->state == kUncached;
-      dut->ireq_ready_i = (!asked || answer) && !Percent(unsigned(slow) / 2) &&
+      const bool device = asks && place->state == kUncached;
+      dut->ireq_ready_i = !dry && (!asked || answer) && !Percent(unsigned(slow) / 2) &&
                           !(device && !(dut->ireq_first_o && window.items.empty()));
       if (dut->ireq_ready_i && asks) {
         asked_wide = !device;
@@ -367,7 +429,7 @@ struct Bench {
           const bool counts = asked_wide || (i >> 2) == (pa >> 2 & 1);
           asked_data |= uint64_t(counts ? asks->bytes[(pa & 4088) + i] : rng() & 255) << (8 * i);
         }
-        split_words += asks->split;
+        split_words += place->split;
         if (device) {
           // The word lies in the instruction at pc.
           const Insn x = At(pc);
@@ -391,8 +453,8 @@ struct Bench {
       Check("something in a cycle with a redirect or without room", 0, trap || wrong || !room, 0);
       Check("the second lane alone", 1, gives == 2, 0);
       Check("something behind a fault", 0, faulted, 0);
-    } else if (room && !faulted && !trap && !wrong) {
-      if (++silent == 3000) Check("nothing comes out for a long time: cycles", 0, uint64_t(silent), 0);
+    } else if (room && !faulted && !trap && window.items.empty()) {
+      if (++silent == 1500) Check("nothing comes out for a long time: cycles", 0, uint64_t(silent), 0);
     }
     window.Apply();
     if (trap) {
@@ -401,6 +463,11 @@ struct Bench {
       faulted = false;
       read_once.clear();
       program = trapped_program;
+      if (forgets) {
+        answers.clear();
+        for (auto& half : pages)
+          for (Page& p : half) p.moved = false;
+      }
       if (forgets && Percent(30)) Renew(int(Rnd(kHalves)), int(Rnd(kPages)));
       silent = 0;
     } else if (wrong) {
@@ -424,30 +491,27 @@ struct Bench {
   // The group is right: compare it with the program.
   void Take() {
     const uint64_t next_number = uint64_t(window.Next());
-    const Fault one = Look(pc);
-    const bool long_one = !one.there && (Parcel(pc) & 3) == 3;
-    const Fault two = long_one ? Look(pc + 2) : Fault();
-    if (one.there || two.there) {
-      Check("a fault", 0, group.fault, 1);
+    if (group.fault) {
+      const bool second = group.fault_addr != pc;
       Check("alone", 1, uint64_t(group.gives), 1);
-      Check("page fault", 0, group.fault_page, one.there ? one.page : two.page);
-      Check("its address", 0, group.fault_addr, one.there ? pc : pc + 2);
       Check("pc of a fault", 0, group.lane[0].pc, pc);
+      Check("a fault that is there", second, May(group.fault_addr, true, group.fault_page), 1);
+      if (second) {
+        Check("its address", 1, group.fault_addr, pc + 2);
+        Check("a second half", 1, May(pc, false, false) && (Parcel(pc) & 3) == 3, 1);
+      }
       faulted = true;
       faults++;
-      second_half += !one.there;
+      second_half += second;
       return;
     }
-    Check("a fault", 0, group.fault, 0);
     int numbers = 0;
     for (int lane = 0; lane < 2; lane++) {
       if (!(group.gives >> lane & 1)) break;
-      if (lane == 1) {
-        const Fault a = Look(pc), b = (Parcel(pc) & 3) == 3 ? Look(pc + 2) : Fault();
-        Check("a fault in the second lane", 1, a.there || b.there, 0);
-        if (a.there || b.there) return;
-        pairs++;
-      }
+      const bool good = May(pc, false, false) && ((Parcel(pc) & 3) != 3 || May(pc + 2, false, false));
+      Check("an instruction that the program can fetch", lane, good, 1);
+      if (!good) return;
+      pairs += lane;
       const Insn x = See(lane);
       if (HasNumber(x.kind)) {
         numbers++;
@@ -466,6 +530,7 @@ struct Bench {
     Put(dut->flush_i, 1, 64, to);
     Put(dut->flush_i, 0, 1, 0);
     Put(dut->resolve_i, 70, 1, 0);
+    Put(dut->resolve_i, 0, 1, 0);
     dut->irsp_valid_i = asked;
     dut->commit_i = dut->calls_i = dut->fault_i = dut->pa_ok_i = dut->room_i = 0;
     window.Apply();
@@ -479,11 +544,52 @@ struct Bench {
     program = trapped_program = Program();
     pc = to;
   }
+  // No waits, and no faults.
+  void Ideal() {
+    ideal = calm = true;
+    for (auto& half : pages)
+      for (Page& p : half) p.state = kCached, p.split = p.moved = false, p.at &= (1ULL << 56) - 1;
+  }
+  // Decode stands still, and the queue fills up. At the end lies a jump that leads
+  // somewhere else than the last time, so the tables are wrong about its target, with
+  // 0 to 63 instructions in front. How often was the queue as good as full then?
+  long FullQueue() {
+    long full = 0;
+    Ideal();
+    const uint64_t at = kBase[0] + 0x27e, to[2] = {kBase[0] + 0x400, kBase[0] + 0x600};
+    for (int i = 0; i < 63; i++) Store(at - 2 * uint64_t(i + 1), 0x0505, 2);
+    for (uint64_t there : to)
+      for (int i = 0; i < 32; i++) Store(there + uint64_t(2 * i), 0x0505, 2);
+    for (int trial = 0; trial < 256; trial++) {
+      const int before = trial % 64;
+      Store(at, ShortJump(int64_t(to[(trial + trial / 64) & 1] - at)), 2);
+      GoTo(at - 2 * uint64_t(before));
+      closed = true;
+      for (int i = 0; i < 40; i++) Cycle(0, 0, 0, 0, 0);
+      closed = false;
+      dry = true;                 // so only what is in there comes out
+      const long already = given;
+      for (int i = 0; i < 30; i++) Cycle(0, 0, 0, 0, 0);
+      dry = false;
+      full += before + 1 >= 29 && given - already > before;
+      for (int i = 0; i < 30; i++) Cycle(0, 0, 0, 0, 0);
+    }
+    ideal = false;
+    return full;
+  }
+  // Cycles for so many instructions, with branches that find out as in the core.
+  uint64_t Cycles(uint64_t from, long instructions) {
+    Ideal();
+    ideal = false;
+    window.steady = true;
+    GoTo(from);
+    const int64_t start = window.now;
+    for (const long end = given + instructions; given < end && !fails;) Cycle(100, 100, 0, 0, 0);
+    return uint64_t(window.now - start);
+  }
   // Instructions per 100 cycles without waits, the second time.
   uint64_t Speed(uint64_t from) {
-    for (auto& half : pages)
-      for (Page& p : half) p.state = kCached, p.split = false, p.at &= (1ULL << 56) - 1;
-    ideal = true;
+    Ideal();
     GoTo(from);
     for (int i = 0; i < 9000; i++) Cycle(0, 0, 0, 0, 0);
     GoTo(from);
@@ -496,10 +602,8 @@ struct Bench {
 };
 constexpr uint64_t Bench::kBase[];
 
-int main(int argc, char** argv) {
-  Verilated::commandArgs(argc, argv);
-  Bench b;
-  auto* dut = b.dut = new Vslop_ooo_fetch;
+static void Reset(Bench& b) {
+  auto* dut = b.dut;
   for (int h = 0; h < Bench::kHalves; h++)
     for (int p = 0; p < Bench::kPages; p++) b.Renew(h, p);
   dut->clk_i = dut->rst_ni = 0;
@@ -510,11 +614,40 @@ int main(int argc, char** argv) {
   dut->ireq_ready_i = dut->irsp_valid_i = 0;
   for (int i = 0; i < 4; i++) Clock(dut);
   dut->rst_ni = 1;
+  b.Cycle(0, 0, 0, 0, 0);       // nothing can trap yet
+}
 
+// ooo_fetch_tb [cycles per mix] [seed]
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+  const int cycles = argc > 1 && argv[1][0] != '+' ? std::atoi(argv[1]) : 40000;
+  const int seed = argc > 2 && argv[2][0] != '+' ? std::atoi(argv[2]) : 0;
+  if (seed) rng.seed(uint64_t(seed));
   static const int mixes[][5] = {{90, 90, 2, 0, 0},   {90, 60, 2, 5, 10},   {60, 90, 5, 10, 30}, {95, 95, 2, 0, 60},
                                  {40, 40, 10, 20, 0}, {80, 30, 20, 0, 0},   {20, 90, 2, 0, 0},   {90, 90, 100, 0, 20},
-                                 {95, 95, 2, 60, 0},  {90, 90, 1000, 0, 0}, {90, 15, 2, 0, 0},   {90, 90, 0, 0, 0}};
-  const int cycles = argc > 1 && argv[1][0] != '+' ? std::atoi(argv[1]) : 40000;
+                                 {95, 95, 2, 60, 0},  {90, 90, 1000, 0, 0}, {90, 15, 2, 0, 0},   {90, 90, 0, 0, 0},
+                                 {95, 95, 2, 70, 0},  {95, 60, 2, 50, 10}, {90, 90, 0, 0, 30},  {60, 40, 0, 10, 60},
+                                 {6, 90, 2, 0, 0},    {4, 5, 2, 0, 0}};
+  for (int start = 1; start <= 400; start++) {
+    VerilatedContext context;
+    context.randReset(2);
+    context.randSeed(1000 * seed + start);
+    Bench b;
+    b.dut = new Vslop_ooo_fetch(&context);
+    b.window.rng.seed(uint64_t(1000 * seed + start));
+    Reset(b);
+    for (const auto& m : mixes)
+      for (int i = 0; i < 60; i++) b.Cycle(m[0], m[1], m[2], m[3], m[4]);
+    b.dut->final();
+    delete b.dut;
+    if (fails) return std::printf("OOO TB FAIL fetch: with random contents, start %d\n", start), 1;
+    Verilated::threadContextp(Verilated::defaultContextp());     // not the one that goes away
+  }
+
+  Bench b;
+  auto* dut = b.dut = new Vslop_ooo_fetch;
+  Reset(b);
+  if (seed) b.window.rng.seed(uint64_t(seed));
   for (int round = 0; round < 5 && fails == 0; round++)
     for (const auto& m : mixes)
       for (int i = 0; i < cycles; i++) b.Cycle(m[0], m[1], m[2], m[3], m[4]);
@@ -527,6 +660,8 @@ int main(int argc, char** argv) {
   Happened("branches and JALR", b.numbered);
   Happened("groups taken back", b.taken_back);
   Happened("faults", b.faults);
+  Happened("pages that change without SFENCE.VMA", b.moves);
+  Happened("in the cycle after the first answer", b.moves_at_once);
   Happened("faults in the second half of an instruction", b.second_half);
   Happened("instructions across two pages", b.over_pages);
   Happened("uncached words", b.uncached);
@@ -536,6 +671,8 @@ int main(int argc, char** argv) {
               b.returns_right, b.returns);
   // The return stack comes back right from wrong guesses and D1's repairs.
   Check("returns guessed right: at least 95%", 0, b.returns_right * 100 >= b.returns * 95, 1);
+
+  Happened("jumps with a wrong target behind 28 to 31 waiting instructions", b.FullQueue());
 
   // Two per cycle over 16 and 32 bits, lines and pages, once the pages are known.
   const uint64_t base = Bench::kBase[0];
@@ -552,5 +689,36 @@ int main(int argc, char** argv) {
   const uint64_t jumps = b.Speed(base + 0x100);
   std::printf("  a jump behind every 8 instructions: %.2f instructions per cycle\n", double(jumps) / 100);
   if (NEAR >= 256) Check("no cycle lost behind known jumps: at least 1.98", 0, jumps >= 198, 1);
+  // 700 pieces of three instructions and a jump, one behind the other, and in another
+  // order: only the second level knows them all.
+  constexpr int kPieces = 700;
+  for (int step : {1, 271}) {
+    const auto piece = [&](int i) { return base + uint64_t(i * step % kPieces) * 32; };
+    for (int i = 0; i < kPieces; i++) {
+      for (int k = 0; k < 3; k++) b.Store(piece(i) + uint64_t(2 * k), 0x0505, 2);
+      b.Store(piece(i) + 6, Bench::Jal(int64_t(piece((i + 1) % kPieces) - piece(i) - 6), 0), 4);
+    }
+    const uint64_t many = b.Speed(piece(0));
+    std::printf("  700 pieces of 4, %d apart: %.2f instructions per cycle\n", step, double(many) / 100);
+    if (NEAR >= 256) Check("the second level knows them", step, many >= (step == 1 ? 190 : 130), 1);
+  }
+  // One function, called from 100 places, and behind each call a branch.
+  for (int i = 0; i < 100; i++) {
+    const uint64_t call = base + uint64_t(16 * i);
+    b.Store(call, Bench::Jal(int64_t(base + 0x2000 - call), 1), 4);
+    b.Store(call + 4, Bench::ShortBranch(6), 2);
+    for (int k = 3; k < 8; k++) b.Store(call + uint64_t(2 * k), 0x0505, 2);
+  }
+  for (int k = 0; k < 7; k++) b.Store(base + 0x2000 + uint64_t(2 * k), 0x0505, 2);
+  b.Store(base + 0x200e, 0x8082, 2);
+  b.Store(base + 1600, Bench::Jal(-1600, 0), 4);
+  b.Cycles(base, 3000);
+  b.branches = b.branches_right = 0;
+  const uint64_t calls = b.Cycles(base, 1400);
+  std::printf("  100 calls: %llu cycles, %ld of %ld branches guessed right\n", (unsigned long long)calls,
+              b.branches_right, b.branches);
+  Check("branches that always go the same way", 0, b.branches_right, uint64_t(b.branches));
+  // A small table has forgotten them all, so D1 guesses: 1,653 cycles, 1,910 without that.
+  Check("cycles for 100 calls", 0, calls <= (NEAR >= 256 ? 800 : 1700), 1);
   return Finish(dut, "fetch");
 }
