@@ -10,11 +10,6 @@
 # A%..B%/N: N runs, spread over this part of the cycles that the program takes
 #   without the interrupt. (run_directed.sh has numbers that fit today's core.)
 #
-# Not here yet, because they need the vector unit: its tests, and crypto_pipe,
-# csr_intent, fp_stall, hpm, md, md_kill, mem53_wf_*, mem53r_*, mmio_bypass,
-# pa56_trap, pipe53_*, pmp_modes, pmp_whole64, priv, vm_bound_trap, vm_irq,
-# write_back_buffer.
-#
 # riscv-tests, which sim/Makefile builds
 same ../riscv-tests/rv64ui-p-* 2000000
 same ../riscv-tests/rv64um-p-* 2000000
@@ -50,6 +45,29 @@ own  tlb2_directed.bin
 same spec_fetch_io_directed.bin
 same fs_dirty_load_directed.bin
 same fp_flags_directed.bin
+same fp_stall_directed.bin
+same md_directed.bin
+same md_kill_directed.bin
+own  crypto_pipe_directed.bin 4000000
+own  hpm_directed.bin
+own  csr_intent_directed.bin
+same mmio_bypass_directed.bin
+same write_back_buffer_directed.bin
+# Vectors
+same vec_directed.bin 4000000
+same fpvec_directed.bin 4000000
+same fpvec_nanbox_directed.bin 4000000
+same vfcvt_sew16_directed.bin 1000000
+same viota_directed.bin 4000000
+same viota_cases_directed.bin 1000000
+same viota_vstart_directed.bin 4000000
+same viota_overlap_directed.bin 4000000
+same vstart_illegal_directed.bin
+same vls_io_once_directed.bin 2000000
+same vls_pack_directed.bin 20000000
+same vec_vm_directed.bin 4000000
+same vm_vec_directed.bin 4000000
+same vm_bound_trap_directed.bin
 same no_hyp_directed.bin 4000000
 # Traps
 same trap_ebreak.bin 100000 --expect-trap 3
@@ -70,6 +88,23 @@ same irq_mip_rmw_variants.bin
 same irq_seip_rmw.bin
 # PMP and page tables
 same pmp_partial_directed.bin
+same pmp_modes_directed.bin
+same pmp_whole64_directed.bin
+same pa56_trap_directed.bin
+same mem53_wf_sum_directed.bin
+same mem53_wf_ctx_directed.bin
+same mem53r_pmpvec_directed.bin 4000000
+same mem53r_pmpwalk_directed.bin 4000000
+same mem53r_race_directed.bin 4000000
+same mem53r_tlbthrash_directed.bin 4000000
+same mem53r_vmisal_directed.bin 4000000
+same mem53r_vmisal_dbit_directed.bin 4000000
+same mem53r_vmisal_fault_directed.bin 4000000
+same mem53r_vst_ad_directed.bin 4000000
+same pipe53_page_hazard_directed.bin 3000000
+same pipe53_page_rand_1_directed.bin 8000000
+same pipe53_page_rand_2_directed.bin 8000000
+same pipe53_page_rand_user_1_directed.bin 8000000
 same mem53_ifault_kind_directed.bin
 same mem53_ctx_directed.bin
 same mem53_itlb_remap_directed.bin
@@ -103,3 +138,10 @@ own  bpred_irq_directed.bin 100000 --irq-timer-after 7%..93%/100
 own  irq_mie_sweep_directed.bin 2000000 --irq-timer-after 1%..95%/20
 own  irq_mie_io_sweep_directed.bin 2000000 --irq-timer-after 1%..95%/20
 own  vm_ctx_switch_directed.bin 2000000 --irq-timer-after 1%..97%/30
+own  vm_irq_directed.bin 200000 --irq-timer-after 1%..97%/60
+own  vls_io_once_directed.bin 2000000 --irq-timer-after 1%..97%/8
+own  vec_vm_directed.bin 4000000 --irq-timer-after 1%..97%/4
+own  pipe53_page_hazard_directed.bin 3000000 --irq-timer-after 1%..97%/4
+# It waits for its interrupt in a loop of long vector instructions
+own  vec_trap_directed.bin 4000000 --irq-timer-after 8%..90%/12
+own  priv_directed.bin 6000000 --irq-timer-after 2000

@@ -598,7 +598,7 @@ ooo: ooo_chain
 # core stays the default. core_tb_ooo_fpga: with the structures of the FPGA build.
 OOO_CPU_RTL := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv \
                $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
-                 sq.sv slow.sv mem.sv decode.sv head.sv dport.sv core.sv) \
+                 sq.sv slow.sv mem.sv decode.sv vec.sv head.sv dport.sv core.sv) \
                $(filter-out $(addprefix $(RTL)/slop_,pkg.sv bext_pkg.sv cache_pkg.sv core.sv),$(CPU_RTL))
 OOO_CPU_ooo       = +define+SLOP_OOO
 OOO_CPU_ooo_fpga  = +define+SLOP_OOO $(SRAM_DEF_fpga)
