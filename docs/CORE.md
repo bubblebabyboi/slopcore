@@ -288,6 +288,9 @@ Pipeline behaviour:
   count is a few cycles old when read. In simulation `slop_perf.svh`
   compares every pulse with its own, separately derived counters. No
   overflow interrupt (Sscofpmf).
+  In the out-of-order core (`slop_ooo_core.sv`) events 12 to 15 are the cycles in
+  which nothing retires because the oldest instruction is a load, a multiply or
+  divide, an FP or a vector instruction.
 - **Block timer** (#115). Two read-only custom CSRs: `0xCC0` counts clock
   cycles since reset, `0xCC1` counts traps taken (interrupts in bits
   31:0, exceptions in 63:32). Neither can be written or stopped, and the

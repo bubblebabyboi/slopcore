@@ -738,8 +738,10 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
 - **Interrupts after a number of cycles** hit today's core and this one at different
   places. So the list says in which part of a program they have to come, in per cent of
   the cycles that it takes without one.
-- **Random programs** ([below](#our-own-random-programs)) with `v=0`, which leaves out
-  the vectors.
+- **Random programs** ([below](#our-own-random-programs)), on five builds and settings.
+- **Vector instructions right behind others**: `vec_follow_directed`, each case with 0 to
+  8 instructions in between. The head starts one in the last cycle of the other and has
+  read its operands before; results, legality and order are what can go wrong then.
 - **The front end** (#155) has three programs for what its tables may get wrong: a page
   that goes away (`judge_directed`) or moves to a place with other permissions
   (`verdict_directed`) in the very cycle in which fetch asks for it, both without
@@ -776,7 +778,9 @@ Each seed gives three programs:
   situation each: long chains of dependent instructions, wrong guesses inside
   wrong guesses, loads and stores of all sizes in the same 64 bytes, divides
   next to short instructions, traps, interrupts, CSR writes and FENCE.I with
-  a lot of unfinished work before them, and code that a store changes. The
+  a lot of unfinished work before them, and code that a store changes. Vector
+  instructions are among all of these in some blocks, and in one kind of block
+  their loads and stores overlap with scalar ones. The
   second one also reads and writes a test device that counts accesses, and
   gets timer interrupts at any time; Spike has neither and does not run it.
 - **One with every instruction in every mode**
