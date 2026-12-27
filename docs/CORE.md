@@ -387,14 +387,15 @@ sky130hd flow and the sky130 simulation builds set
 `rtl/slop_soc_files.mk`; see `docs/SOC_AREA.md`). Arrays are
 `slop_sram_sp` instances: single-port, synchronous read, per-lane
 write mask, no read-during-write forwarding needed — i.e. an SRAM
-macro or a BRAM in NO_CHANGE mode. Read latency is one cycle, or two
+macro or a BRAM in NO_CHANGE mode (the D$'s data ways: READ_FIRST mode,
+see the write-back buffer below). Read latency is one cycle, or two
 with registered SRAM outputs (`slop_cache_pkg::SRAM_OREG`: always
 on for the sky130 macro build, `+define+SLOP_SRAM_OREG` elsewhere;
 off by default). Hit latency is one cycle after acceptance (two with
 `SRAM_OREG`: an `S_RD` wait state before the lookup), or the accept
 cycle itself for a D$ look-ahead hit; a miss adds a
-line refill (one burst) plus, for a dirty victim, a line
-write-back (one burst) before it, then a one-cycle replay.
+line refill (one burst) and a one-cycle replay. A dirty victim is
+written back (one burst) after that, while the program goes on.
 Uncached responses are registered in the cache (one extra
 cycle), so no bus input reaches the core combinationally: the
 core sees only cache state and SRAM outputs.
@@ -433,6 +434,38 @@ Tests: `dcache_tb` (right, wrong, stale and missing look-ahead) and
 `store_buffer_directed.S` (every store size and offset against every
 load in the doubleword, evictions with the buffer full, AMO, LR/SC and
 FENCE.I straight after a store).
+
+### D$ write-back buffer
+
+A miss often replaces a line that was written to (a dirty victim). The D$
+asks for the new line at once and keeps the old one in a buffer of one line
+until the new one is there. Then it writes it back. The access that missed
+does not wait for that (#275).
+
+- **Out of the array.** The refill's beats cannot be held back, and the
+  array has one port. So the block RAMs run in READ_FIRST mode: the access
+  that writes a word of the new line also reads the old word at that place,
+  which goes into the buffer. This costs no cycle. The ASIC macros cannot
+  do it (`slop_cache_pkg::SRAM_SWAP = 0`, also with `SRAM_OREG`): there the
+  D$ first reads the whole old line, 9 or 10 cycles, and then asks for the
+  new one.
+- **Order.** Whatever needs the bus or an up-to-date memory waits until
+  memory has acknowledged the write-back: the next refill, a device access
+  and FENCE.I. An access to the old line itself misses, waits like any other
+  miss and reads the line back from memory, so the buffer is never searched.
+  Hits do not wait. Stores, page walks, vector accesses and the two phases
+  of AMO, LR and SC are ordinary requests here and need no rule of their own.
+- **On the bus** the write-back follows the refill without a gap, so no
+  other transaction gets between the two. The memory bus carries one
+  transaction at a time, so a read cannot overtake the write-back.
+- **Bus errors** do not reach the D$: the AXI bridge records them and
+  answers normally. The old line is written back whatever the refill brought.
+- A reset drops the buffer, like every dirty line.
+
+Tests: `dcache_tb` compares every bus transaction with a model of the tags
+and fails if one of the cases above never happened;
+`write_back_buffer_directed.S` uses a line right after it was replaced with
+every kind of access; and the proof ([VERIFICATION.md](VERIFICATION.md#formal-proofs)).
 
 ### Cacheability (PMA)
 

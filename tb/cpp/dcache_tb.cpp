@@ -18,13 +18,22 @@
 //     when req_fast_i allows it (look-ahead hits);
 //   - look-ahead hints (pre_*) that are right, wrong, stale, of the
 //     other kind (load/store) or missing never change an answer;
-//   - I/O accesses reach the bus as single beats, in order,
-//     with the exact address/lanes/data, and never as bursts;
-//   - cacheable traffic reaches the bus only as whole-line
-//     bursts (refill reads, write-back writes);
-//   - after every CLEAN the bus-side memory equals the golden
-//     memory for every cacheable address (no lost write-back),
-//     and the cache_en strap = 0 phase makes everything I/O.
+//   - the bus carries exactly the transactions that a model of the
+//     tags (Tags, below) expects, in that order: a refill, then the
+//     dirty line it replaced, then whatever the next request needs;
+//     device accesses as single beats with their address, lanes and
+//     data; CLEAN's write-backs set by set. The cache_en strap = 0
+//     phase makes everything I/O;
+//   - a refill never reads a line whose last stores are not in
+//     memory yet, and a write-back carries the line as it was when
+//     it had to go;
+//   - nobody waits for a write-back who does not need the bus: hits,
+//     and the request whose miss caused it;
+//   - after every CLEAN the bus is quiet and the bus-side memory
+//     equals the golden memory for every cacheable address.
+// The reset also falls in the middle of refills and write-backs.
+// At the end the testbench lists what happened while a line was in
+// the write-back buffer, and fails if one of the cases never did.
 #include "Vslop_dcache.h"
 #include "verilated.h"
 #include "verilated_cov.h"
@@ -35,11 +44,13 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace {
-constexpr int kLineBytes = 32;
+constexpr int kSets = 4, kWays = 2, kLineBytes = 32;
 constexpr uint64_t kC0Base = 0x1000, kC0Size = 0x2000;
 // C1 is the upper half of the 56-bit PA space so random lines
 // in it toggle every tag bit.
@@ -74,6 +85,42 @@ struct Req {
   uint8_t be;
 };
 
+// One transaction the bus should see. A victim is written back behind
+// the refill that replaced it.
+struct Txn {
+  bool write, victim;
+  uint64_t addr;
+  uint8_t be;
+  std::vector<uint64_t> data;  // one word per beat
+  size_t sent = 0;             // request beats so far
+};
+
+// Which lines the cache holds: the first invalid way is filled, else the
+// next one in turn, for all sets together.
+struct Tags {
+  struct Line { bool valid = false, dirty = false; uint64_t addr = 0; };
+  Line line[kSets][kWays];
+  int next = 0;
+  Line* Find(uint64_t a) {
+    for (Line& l : line[a / kLineBytes % kSets])
+      if (l.valid && l.addr == a / kLineBytes * kLineBytes) return &l;
+    return nullptr;
+  }
+  // Puts the line in and returns the one that was there.
+  Line Fill(uint64_t a) {
+    Line* set = line[a / kLineBytes % kSets];
+    int w = 0;
+    while (w < kWays && set[w].valid) w++;
+    if (w == kWays) {
+      w = next;
+      next = (next + 1) % kWays;
+    }
+    const Line old = set[w];
+    set[w] = {true, false, a / kLineBytes * kLineBytes};
+    return old;
+  }
+};
+
 int g_errors = 0;
 
 // Now and then the look-ahead names the request being presented
@@ -100,10 +147,23 @@ int main(int argc, char** argv) {
 
   Mem golden;   // architectural memory
   Mem busmem;   // what the bus slave holds
-  // I/O log: single beats the bus saw (addr, be, write, data).
-  struct Beat { uint64_t addr; uint8_t be; bool write; uint64_t data; };
-  std::deque<Beat> io_seen;
-  bool bad_burst = false;
+  auto line_of = [&](uint64_t a) {
+    std::vector<uint64_t> words;
+    for (int b = 0; b < kLineBytes; b += 8) words.push_back(golden.Get(a + b));
+    return words;
+  };
+  // How often each case came up. Those with a line in the write-back
+  // buffer are counted twice: "sent" is still going out, "ack" waits for
+  // the acknowledgement.
+  std::map<std::string, long> seen;
+  for (const char* what : {"load hit", "store hit", "load of the old line", "store to the old line",
+                           "miss, dirty victim", "miss, clean victim", "device load",
+                           "device store", "clean"})
+    for (const char* when : {"sent", "ack"}) seen[std::string(when) + ": " + what] = 0;
+  for (const char* what : {"refill", "write-back", "acknowledgement"})
+    seen[std::string("reset during ") + what] = 0;
+  seen["victim with a store in the store buffer"] = 0;
+  seen["first word of the new line one cycle after the request"] = 0;
 
   // Address pool: lines that alias onto the 4 sets (stride 4*32)
   // in both windows, plus I/O addresses.
@@ -118,7 +178,7 @@ int main(int argc, char** argv) {
   // should not (all pool addresses are below 2^56).
 
   long checks = 0, n_load = 0, n_store = 0, n_clean = 0, n_io = 0, n_fast = 0;
-  for (int phase = 0; phase < 12; ++phase) {
+  for (int phase = 0; phase < 24; ++phase) {
     MbusConfig cfg;
     cfg.seed = 100 + phase;
     switch (phase % 6) {
@@ -138,41 +198,59 @@ int main(int argc, char** argv) {
     io.push_back((rng() & (kC1Base - 1) & ~uint64_t(7)) | 0x100000);
     io.push_back((rng() | (1ULL << 63)) & ~uint64_t(31));
     const bool cache_en = phase != 5;  // one phase with the strap off
-    MbusModel bus(
-        cfg,
-        [&](uint64_t a, uint8_t be, bool, bool burst) {
-          if (!burst) io_seen.push_back({a, be, false, 0});
-          return busmem.Get(a);
-        },
-        [&](uint64_t a, uint8_t be, uint64_t d) {
-          busmem.Put(a, be, d);
-          // Single-beat writes are I/O; bursts are full lines.
-          if (be != 0xFF || !Cacheable(a) || !cache_en) io_seen.push_back({a, be, true, d});
-        });
-
-    // Reset (the D$ is not cleaned across phases: reset drops
-    // its contents, so flush first if anything may be dirty).
-    dut->clk_i = 0;
-    dut->rst_ni = 0;
-    dut->cache_en_i = cache_en;
-    dut->req_valid_i = 0;
-    dut->bus_req_ready_i = 0;
-    dut->bus_rsp_valid_i = 0;
-    dut->eval();
-    dut->clk_i = 1;
-    dut->eval();
-    dut->clk_i = 0;
-    dut->rst_ni = 1;
-    dut->eval();
+    // Later phases have five lines in two sets, so that most misses
+    // meet a dirty line, often the one that was replaced just before.
+    if (phase >= 12) lines = {lines[0], lines[1], lines[2], lines[6], lines[7]};
 
     bool have_req = false, pending = false, have_next = false;
     Req next{};
     Req cur{};
-    std::deque<Beat> io_expect;
     int idle = 0;
     int ops_left = 3000;
     long cyc = 0;
+    // The bus: what it should carry, the front being under way.
+    std::deque<Txn> expect;
+    Tags tags;
+    std::optional<MbusModel> bus;
+    long accept_cyc = 0, request_cyc = 0, fill_cyc = 0;  // the last one of each
+    bool hit = false;                 // the request under way hits
+    uint64_t store_addr = 0;          // of the last request, if it was a store
+    uint64_t old_word = 0;            // what the store under way overwrote
+
+    // Reset: whatever only the cache held is lost.
+    auto reset = [&] {
+      dut->clk_i = 0;
+      dut->rst_ni = 0;
+      dut->cache_en_i = cache_en;
+      dut->req_valid_i = 0;
+      dut->bus_req_ready_i = 0;
+      dut->bus_rsp_valid_i = 0;
+      dut->eval();
+      dut->clk_i = 1;
+      dut->eval();
+      dut->clk_i = 0;
+      dut->rst_ni = 1;
+      dut->eval();
+      bus.emplace(
+          cfg, [&](uint64_t a, uint8_t, bool, bool) { return busmem.Get(a); },
+          [&](uint64_t a, uint8_t be, uint64_t d) { busmem.Put(a, be, d); });
+      cfg.seed += 1000;
+      golden = busmem;
+      tags = {};
+      expect.clear();
+      have_req = pending = false;
+      store_addr = 0;
+    };
+    reset();
     while (ops_left > 0 || have_next || have_req || pending) {
+      if (rnd(200) == 0 && ops_left > 1 && !expect.empty() && expect[0].sent != 0 &&
+          expect[0].data.size() > 1) {
+        const Txn& t = expect[0];
+        if (!t.write) seen["reset during refill"]++;
+        else if (t.sent < t.data.size()) seen["reset during write-back"]++;
+        else seen["reset during acknowledgement"]++;
+        reset();
+      }
       if (++cyc > 2000000) {
         CHECK(false, "phase %d hang", phase);
         break;
@@ -229,15 +307,13 @@ int main(int argc, char** argv) {
       dut->req_wdata_i = cur.wdata;
       dut->req_be_i = cur.be;
       dut->clk_i = 0;
-      MbusDrive(&bus, dut.get());
+      MbusDrive(&*bus, dut.get());
       dut->eval();
 
       const bool fire = have_req && dut->req_ready_o;
+      CHECK(pending || !have_req || fire, "phase %d the cache is idle and takes no request", phase);
       // Sample the bus beat before the edge.
       const MbusModel::Req br = MbusSample(dut.get());
-      if (br.fire && br.len != 0 && !br.write && (br.addr % kLineBytes) != 0) bad_burst = true;
-      if (br.fire && br.len != 0 && (!Cacheable(br.addr) || !cache_en)) bad_burst = true;
-      if (br.fire && br.len != 0 && br.len != kLineBytes / 8 - 1) bad_burst = true;
       static Req inflight;
       static uint64_t expect_load;
       // The accept comes first: its response may be in this cycle.
@@ -246,20 +322,52 @@ int main(int argc, char** argv) {
         inflight = cur;
         pending = true;
         const bool c = cache_en && Cacheable(cur.addr);
-        if (cur.op == kOpLoad) {
-          expect_load = golden.Get(cur.addr);
-          ++n_load;
-          if (!c) { io_expect.push_back({cur.addr, cur.be, false, 0}); ++n_io; }
-        } else if (cur.op == kOpStore) {
-          golden.Put(cur.addr, cur.be, cur.wdata);
-          ++n_store;
-          if (!c) {
-            io_expect.push_back({cur.addr, cur.be, true, cur.wdata});
-            ++n_io;
-          }
-        } else {
-          ++n_clean;
+        const bool store = cur.op == kOpStore;
+        // The victim of an earlier miss that is still on its way.
+        std::string when, what;
+        if (!expect.empty()) {
+          CHECK(expect.size() == 1 && expect[0].victim, "more than a victim left on the bus");
+          when = expect[0].sent < expect[0].data.size() ? "sent: " : "ack: ";
         }
+        hit = false;
+        if (cur.op == kOpClean) {
+          ++n_clean;
+          what = "clean";
+          for (auto& set : tags.line)
+            for (Tags::Line& l : set) {
+              if (l.valid && l.dirty) expect.push_back({true, false, l.addr, 0xFF, line_of(l.addr)});
+              l.dirty = false;
+            }
+        } else {
+          ++(store ? n_store : n_load);
+          if (!c) {
+            ++n_io;
+            what = store ? "device store" : "device load";
+            expect.push_back({store, false, cur.addr, cur.be, {cur.wdata}});
+          } else if (tags.Find(cur.addr)) {
+            hit = true;
+            what = store ? "store hit" : "load hit";
+          } else {
+            const uint64_t line = cur.addr / kLineBytes * kLineBytes;
+            const bool again = !expect.empty() && expect[0].addr == line;
+            expect.push_back({false, false, line, 0xFF, line_of(line)});
+            const Tags::Line old = tags.Fill(cur.addr);
+            const bool dirty = old.valid && old.dirty;
+            if (dirty) expect.push_back({true, true, old.addr, 0xFF, line_of(old.addr)});
+            if (dirty && store_addr / kLineBytes * kLineBytes == old.addr)
+              seen["victim with a store in the store buffer"]++;
+            what = dirty ? "miss, dirty victim" : "miss, clean victim";
+            if (again && !when.empty())
+              seen[when + (store ? "store to the old line" : "load of the old line")]++;
+          }
+          old_word = golden.Get(cur.addr);
+          expect_load = old_word;
+          if (store) golden.Put(cur.addr, cur.be, cur.wdata);
+          if (store && c) tags.Find(cur.addr)->dirty = true;
+        }
+        if (!when.empty()) seen[when + what]++;
+        store_addr = (store && c) ? cur.addr : 0;
+        accept_cyc = cyc;
         have_req = false;
       }
       // Response for the outstanding request.
@@ -271,6 +379,12 @@ int main(int argc, char** argv) {
                 "phase %d same-cycle response to an uncached access", phase);
           ++n_fast;
         }
+        // Only the bus is slow: a hit takes 2 cycles at most, a miss as
+        // many after the last word (one more each with SRAM_OREG).
+        if (hit) CHECK(cyc - accept_cyc <= 2, "phase %d hit after %ld cycles", phase, cyc - accept_cyc);
+        else if (inflight.op != kOpClean && cache_en && Cacheable(inflight.addr))
+          CHECK(cyc - fill_cyc <= 3, "phase %d miss answered %ld cycles after the line", phase,
+                cyc - fill_cyc);
         pending = false;
       }
       if (dut->rsp_valid_o && inflight.op == kOpLoad) {
@@ -293,28 +407,49 @@ int main(int argc, char** argv) {
             ++checks;
           }
         }
-        // I/O beats so far must match, in order.
-        CHECK(io_seen.size() == io_expect.size(), "phase %d io count %zu vs %zu",
-              phase, io_seen.size(), io_expect.size());
-        while (!io_seen.empty() && !io_expect.empty()) {
-          const Beat s = io_seen.front(), e = io_expect.front();
-          CHECK(s.addr == e.addr && s.be == e.be && s.write == e.write &&
-                    (!s.write || s.data == e.data),
-                "phase %d io beat 0x%llx/%02x/%d vs 0x%llx/%02x/%d", phase,
-                (unsigned long long)s.addr, s.be, s.write,
-                (unsigned long long)e.addr, e.be, e.write);
-          io_seen.pop_front();
-          io_expect.pop_front();
-          ++checks;
+        CHECK(expect.empty(), "phase %d clean: %zu transactions left", phase, expect.size());
+      }
+      // The bus against the front of the list.
+      if (dut->bus_rsp_valid_i) {
+        CHECK(!expect.empty() && expect[0].sent != 0, "answer to nothing");
+        const bool line = !expect.empty() && !expect[0].write && expect[0].data.size() > 1;
+        if (line && cyc == request_cyc + 1)
+          seen["first word of the new line one cycle after the request"]++;
+        if (line) fill_cyc = cyc;
+        if (dut->bus_rsp_last_i && !expect.empty()) expect.pop_front();
+      }
+      if (br.fire) {
+        Txn* t = expect.empty() ? nullptr : &expect[0];
+        CHECK(t && t->sent < (t->write ? t->data.size() : 1) && br.write == t->write &&
+                  br.addr == t->addr + 8 * t->sent && br.be == t->be &&
+                  br.len == t->data.size() - 1 && (!t->write || br.wdata == t->data[t->sent]),
+              "phase %d bus: %s 0x%llx len %d be %02x data 0x%016llx not expected", phase,
+              br.write ? "write" : "read", (unsigned long long)br.addr, br.len, br.be,
+              (unsigned long long)br.wdata);
+        ++checks;
+        // A line that is read must be up to date in memory, but for the
+        // store that asks for it.
+        if (t && !br.write && br.len != 0) {
+          for (int b = 0; b < kLineBytes; b += 8) {
+            const uint64_t a = br.addr + b;
+            const bool own = inflight.op == kOpStore && a == (inflight.addr & ~7ull);
+            CHECK(busmem.Get(a) == (own ? old_word : golden.Get(a)),
+                  "phase %d refill of 0x%llx before its stores are in memory", phase,
+                  (unsigned long long)a);
+            ++checks;
+          }
         }
-        io_seen.clear();
-        io_expect.clear();
+        request_cyc = cyc;
+        if (t) t->sent++;
       }
       dut->clk_i = 1;
       dut->eval();
-      bus.Edge(br);
+      bus->Edge(br);
     }
-    CHECK(!bad_burst, "phase %d illegal burst on the bus", phase);
+  }
+  for (const auto& [what, n] : seen) {
+    std::printf("  %-60s %ld\n", what.c_str(), n);
+    CHECK(n != 0, "never happened: %s", what.c_str());
   }
   std::printf("dcache_tb: %ld checks, %ld loads, %ld stores, %ld cleans, %ld I/O, "
               "%ld same-cycle hits, %d errors\n",

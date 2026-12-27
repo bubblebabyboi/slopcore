@@ -64,7 +64,7 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 |---|---|
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | transactions of the two caches never mix; every answer goes to the cache that asked |
-| `slop_dcache` | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and write-backs; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order |
+| `slop_dcache` | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch |
 | `slop_ooo_iq` | every instruction that goes in leaves once, unless a wrong guess drops it; not before its operands are there; the oldest ready ones first, and none is left behind for a younger one |
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a wrong guess and a trap; a new register is used by nobody else; none is ever lost |

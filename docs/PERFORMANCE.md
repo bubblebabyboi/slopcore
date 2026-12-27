@@ -131,6 +131,24 @@ On CoreMark 23% of instructions retire in the second lane and IPC is
 1.01. None of the 61 measured regions got slower. The tables in §11–14
 are from before these ten changes.
 
+The data cache asks for the new line before it writes the old one back
+(#275, [CORE.md](CORE.md#d-write-back-buffer)). That helps programs with
+more data than the cache holds. Memory answers after 40 cycles here
+(`MEM=soc PERF_SOC_ARGS="--mem-lat 40:40 --mem-gap 0 --mem-ready 100"`):
+
+| Cycles, [`programs`](../sw/bench/programs/README.md) | Before | After | Speedup | Core model |
+|---|---:|---:|---:|---:|
+| `large`: hash table | 15,234,572 | 11,790,488 | 1.29x | 1.28x |
+| `large`: quicksort | 25,937,173 | 22,894,061 | 1.13x | 1.14x |
+| `large`: compression | 9,058,835 | 8,591,108 | 1.05x | 1.05x |
+| `scalar`: hash table | 115,493 | 105,484 | 1.09x | 1.09x |
+| `scalar`: compression | 358,762 | 347,069 | 1.03x | 1.03x |
+| `scalar`: quicksort | 633,523 | 625,156 | 1.01x | 1.01x |
+
+Tree search and the interpreter, which hardly write, stay within 0.03%.
+The mean of all ten is 1.059x. CoreMark fits into the cache and takes the
+same number of cycles.
+
 The hash and field engine ("accelerator") was removed on 2026-12-26.
 Its rows in §11–14 are kept as the record of what was measured;
 `sha256chain` and `sha256chain_bulk` now cover plain C, Zknh and RVV
@@ -329,7 +347,7 @@ single-issue and in order, so the slot is read at WB:
    | `stk_vls` | vector load/store sequencing |
    | `stk_dc_clean` | FENCE.I D$ clean |
    | `stk_io` | uncached device access (UART, CLINT, crypto, ...) |
-   | `stk_dc_miss` | D$ miss: write-back and/or refill, from the lookup that missed until the response |
+   | `stk_dc_miss` | D$ miss: refill, and before it the write-back of the last miss if that still runs, from the lookup that missed until the response |
    | `stk_dc_lat` | D$ hit latency: cycles MEM waits for a hit. About zero since #110 (a look-ahead hit answers in its first cycle); one cycle for an access without a look-ahead, two per access with `SRAM_OREG` |
 
 3. **An instruction retires** → `stk_retire`.
@@ -1239,7 +1257,7 @@ were dropped.
 | I$ that accepts a request during a hit lookup, after #1 | +2.9% CoreMark on `default`; +7.6% CoreMark and +14.3% SHA C on sky130 (*model*) | about 0.5 kµm² | High fmax risk on FPGA: the tag compare would sit in front of the I$ enable, on #53 path family B. On sky130 the registered SRAM read already makes it a 2-stage pipeline. |
 | 16-byte fetch blocks, sky130 respin | sky130 CoreMark +7.7% over #1 (*model*); `default` +3.8% | queue +2 × 64 b | The sky130 L1 macro already reads 128 bits. |
 | D$ next-line prefetch (1-line stream buffer) | Bulk accelerator on `axi` 1.08x (*estimate*), about 1.14x at 100 MHz. No change on the headline benchmarks. | about 7.4 kµm² | Its value grows with the core clock on F2. |
-| Write-back buffer (refill first, write the victim back after) | sky130 Dhrystone `axi` 1.046x. About 1.00x on `default`. | about 0.8 kµm² | `linebuf_q` already exists. |
+| Write-back buffer (refill first, write the victim back after) | sky130 Dhrystone `axi` 1.046x. About 1.00x on `default`. | about 0.8 kµm² | Built (#275). |
 | sky130 respin: 2-line D$ victim buffer | sky130 Dhrystone 1.04x (`soc`), 1.12x (`axi`) | about 0.06 mm² on sky130 | Next tapeout only. Do not disturb the in-flight GDS. |
 
 **Software only (no RTL change).**
