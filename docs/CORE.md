@@ -301,15 +301,19 @@ Pipeline behaviour:
   the core: it is the CLINT's `mtime`, one cycle late (input `time_i`).
   C interface: `slop_time.h` ([PROGRAMMING.md](PROGRAMMING.md#13-performance-counters)).
   Tests: `block_timer_directed.S`, `sw/examples/block_timer`.
-- **PMP verdicts from a table** (#151, `FPGA_TIMING` only; `slop_pmp`).
+- **PMP verdicts from a table** (#151, #327, `FPGA_TIMING` only; `slop_pmp`).
   Fetch, data accesses and the page-table walker each have a small table
-  of verdicts: four blocks of 4 KiB or 2 MiB that one PMP entry covers
-  as a whole (or none touches), and one exact verdict for an access
-  inside a block that the PMP splits. A verdict that is not there is
-  worked out from registers, by a checker the three share, in 3 cycles;
-  the core waits as for a translation. A write to a PMP register empties
-  the tables. Every verdict is compared with the direct check in
-  simulation, and with a model of the specification in `csr_tb`.
+  of verdicts for four blocks of memory. A block is as large as the PMP
+  allows, from one word to all of memory: the largest aligned one around
+  an access that no bound of a PMP entry cuts. The PMP treats all of it
+  alike, so its entry holds the permissions of M mode and of S and U mode.
+  A verdict that is not there is worked out by a checker the three share.
+  It goes through the PMP entries from the first to the one that covers
+  the access, one bound per cycle, so it takes 4 to 34 cycles (19 if all
+  entries are off); the core waits as for a translation. A write to a PMP
+  register empties the tables. Every verdict is compared with the direct
+  check in simulation, and with a model of the specification in `csr_tb`.
+  Sizes and speed: [below](#sizes-of-the-pmp-tables).
 - **Uncached fetches are never speculative** (#131). `ireq_spec_o`
   is high while any older instruction is in the pipeline, and the I$
   does not accept an uncached fetch until it is low. So a wrong path,
