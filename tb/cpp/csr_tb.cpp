@@ -969,6 +969,7 @@ int main(int argc, char** argv) {
       d->pmp_addr_b_i = wide ? 0x40 : 0x1001 * 4; d->pmp_wide_b_i = wide; d->eval();
       for (int n = 0; n < kWait && !(d->pmp_rdy_o & 2); ++n) tick();
       CHECK((d->pmp_rdy_o & 2) && d->pmp_allow_b_o);
+      tick();
     }
     d->pmp_vld_i = 0;
   }
