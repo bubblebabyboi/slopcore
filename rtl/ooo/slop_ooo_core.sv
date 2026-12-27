@@ -115,6 +115,8 @@ module slop_ooo_core
   page_t                         page;
   store_put_t                    store_put;
   logic                          store_put_ready;
+  logic                          store_next_valid;
+  logic                   [11:3] store_next;
   /* verilator lint_off UNUSEDSIGNAL */      // its store is 0
   mem_left_t                     load_left;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -353,7 +355,8 @@ module slop_ooo_core
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit),
       .flush_i(flush), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
-      .report_o(store_report), .put_o(store_put), .left_o(store_left));
+      .report_o(store_report), .put_o(store_put), .next_valid_o(store_next_valid),
+      .next_o(store_next), .left_o(store_left));
 
   // ------------------------------------------------------------
   // Head
@@ -392,7 +395,8 @@ module slop_ooo_core
       .head_bytes_i(head_bytes), .head_data_i(head_data), .head_rsp_o(head_rsp),
       .head_pre_i(head_pre), .head_pre_load_i(head_pre_load), .head_pre_addr_i(head_va[11:0]),
       .ask_i(cache_ask), .search_i(search), .page_i(cache_page), .tell_o(cache_tell),
-      .put_i(store_put), .put_ready_o(store_put_ready),
+      .put_i(store_put), .next_valid_i(store_next_valid), .next_i(store_next),
+      .put_ready_o(store_put_ready),
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
       .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
       .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant),

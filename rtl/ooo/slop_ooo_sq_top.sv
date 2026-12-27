@@ -38,6 +38,8 @@ module slop_ooo_sq_top
     output wire  [55:3]                 put_addr_o,
     output wire  [7:0]                  put_bytes_o,
     output wire  [63:0]                 put_data_o,
+    output wire                         next_valid_o,
+    output wire  [11:3]                 next_o,
     output wire  [STORE_W:0]            left_o
 );
   search_t                 search_q;
@@ -71,7 +73,8 @@ module slop_ooo_sq_top
   slop_ooo_sq #(.PLACES(PLACES)) u_sq (
       .clk_i, .rst_ni, .search_i(search_q), .found_o(found), .leave_i(leave_q),
       .data_go_i(data_go_q), .commit_i(commit_q), .flush_i(flush_q), .data_i(data_q),
-      .report_o(report), .put_o(put), .put_ready_i(put_ready_q), .left_o);
+      .report_o(report), .put_o(put), .put_ready_i(put_ready_q), .next_valid_o, .next_o,
+      .left_o);
   assign overlap_o   = found.overlap;
   assign covers_o    = found.covers;
   assign page_o      = found.page;

@@ -41,6 +41,8 @@ module slop_ooo_dport
     output cache_tell_t        tell_o,
     // Store queue
     input  wire store_put_t    put_i,
+    input  wire                next_valid_i,   // put_i of the next cycle is here
+    input  wire         [11:3] next_i,
     output wire                put_ready_o,
     // Page walker
     input  wire                walk_req_i,
@@ -76,6 +78,22 @@ module slop_ooo_dport
   logic goes, walk_goes;
   logic looks;                         // a load that may not fetch its line
   assign looks = page_i.ok && !page_i.other && !page_i.fetch;
+  // Stores: only when the cache has read the tags for this one. Else it would
+  // need its RAMs again, and the load in M1 would lose its look-ahead. It also
+  // does when the store before was written in the last cycle, for then the
+  // cache has to write the data of that one now.
+  logic load_pre;                      // a load is in M1
+  logic ahead_q, wrote_q, put_may;
+  assign load_pre = search_i.valid && !search_i.is_store;
+  assign put_may = put_i.valid && ahead_q && !(load_pre && wrote_q);
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      ahead_q <= 1'b0;
+      wrote_q <= 1'b0;
+    end else begin
+      ahead_q <= !load_pre && !head_pre_i && next_valid_i;
+      wrote_q <= put_i.valid && put_ready_o;
+    end
   always_comb begin
     if (walk_lock_i)       who = WALK;
     else if (head_req_i)   who = HEAD;
@@ -83,13 +101,13 @@ module slop_ooo_dport
     else if (put_i.valid)  who = STORE;
     else                   who = WALK;
     walk_goes = (who == WALK) && walk_req_i && walk_ok_i && !pend_q;
-    goes = !pend_q && ((who != WALK) || (walk_goes && walk_allow_i));
+    goes = !pend_q && ((who == STORE) ? put_may : (who != WALK) || (walk_goes && walk_allow_i));
   end
   assign dreq_valid_o = goes;
   // Not for a load that only looks: the next one would lose its look-ahead, and
   // loads that try again one behind the other could go on so for ever.
   assign dreq_may_o = head_may_i || walk_lock_i ||
-                      (!looks && (page_i.fetch || put_i.valid || walk_req_i));
+                      (!looks && (page_i.fetch || put_may || (!put_i.valid && walk_req_i)));
   assign dreq_fast_o = who != WALK;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -139,12 +157,11 @@ module slop_ooo_dport
       end
     endcase
 
-  // The cache reads its RAMs one cycle ahead: for the load in M1, else for the head.
-  logic load_pre;
-  assign load_pre = search_i.valid && !search_i.is_store;
-  assign dpre_valid_o = load_pre || head_pre_i;
-  assign dpre_load_o = load_pre || head_pre_load_i;
-  assign dpre_addr_o = load_pre ? search_i.offset : head_pre_addr_i;
+  // The cache reads its RAMs one cycle ahead: for the load in M1, else for the
+  // head, which has no older store left, else for the next store.
+  assign dpre_valid_o = load_pre || head_pre_i || next_valid_i;
+  assign dpre_load_o = load_pre || (head_pre_i && head_pre_load_i);
+  assign dpre_addr_o = load_pre ? search_i.offset : head_pre_i ? head_pre_addr_i : {next_i, 3'b000};
 
   // ---- M2: to the load pipe ----
   logic [1:0][11:3] offset_q;          // [0] in M1, [1] in M2: which bytes, and what becomes of them

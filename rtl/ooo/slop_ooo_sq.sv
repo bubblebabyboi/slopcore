@@ -20,6 +20,8 @@
 //              report
 //   flush_i    all that are not final are gone. The other inputs do not count
 //   put_o      the oldest final store, until put_ready_i
+//   next_o     where put_o will be in the next cycle. Without next_valid_o it will
+//              not be valid then
 //   left_o     mem_left_t.store. A place is free one cycle after the write
 //
 // A store that the cache takes in cycle t is found until t + 1. The load in M1
@@ -46,6 +48,8 @@ module slop_ooo_sq
     output found_t                        found_o,
     output report_t                       report_o,
     output store_put_t                    put_o,
+    output wire                           next_valid_o,
+    output wire          [11:3]           next_o,
     output store_t                        left_o
 );
   typedef logic [$clog2(PLACES)-1:0] at_t;       // a place without its lap
@@ -215,6 +219,8 @@ module slop_ooo_sq
   logic [63:0] put_data_q;
   assign put_load = !put_valid_q || put_ready_i;
   assign put_o = '{valid: put_valid_q, addr: put_addr_q, bytes: put_bytes_q, data: put_data_q};
+  assign next_valid_o = !put_load || known_q[at_t'(next_q)];
+  assign next_o = put_load ? offset_m[at_t'(next_q)] : put_addr_q[11:3];
   assign left_o = left_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -239,7 +245,8 @@ module slop_ooo_sq
 
 `ifndef SYNTHESIS
   // What this block promises (docs/VERIFICATION.md) and what it relies on.
-  logic chk_live_q, chk_flushed_q;
+  logic        chk_live_q, chk_flushed_q, chk_next_valid_q;
+  logic [11:3] chk_next_q;
   // How many places there are from a to b, which was filled later.
   function automatic int chk_count(input store_t a, input store_t b);
     return int'(b[STORE_W-1:0]) - int'(a[STORE_W-1:0]) + ((a[STORE_W] != b[STORE_W]) ? int'(PLACES) : 0);
@@ -252,13 +259,18 @@ module slop_ooo_sq
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      chk_live_q    <= 1'b1;
-      chk_flushed_q <= 1'b0;
+      chk_live_q       <= 1'b1;
+      chk_flushed_q    <= 1'b0;
+      chk_next_valid_q <= 1'b0;
     end else if (chk_live_q) begin
-      chk_flushed_q <= flush_i.valid;
+      chk_flushed_q    <= flush_i.valid;
+      chk_next_valid_q <= next_valid_o;
+      chk_next_q       <= next_o;
       if (put_valid_q && (!final_q[at_t'(left_q)] ||
                           (put_addr_q != {page_m[at_t'(left_q)], offset_q[at_t'(left_q)]})))
         $error("slop_ooo_sq: a store goes to the cache before it retired, or out of order");
+      if (put_valid_q && !(chk_next_valid_q && (put_addr_q[11:3] == chk_next_q)))
+        $error("slop_ooo_sq: a store goes to the cache that next_o has not named");
       if (($countones(final_q) != chk_count(free_q, commit_q)) ||
           (chk_flushed_q && (((known_q | page_q | data_q) & ~final_q) != '0)))
         $error("slop_ooo_sq: a flush removed a store that had retired, or left one that had not");

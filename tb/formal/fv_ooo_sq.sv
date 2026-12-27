@@ -171,10 +171,16 @@ module fv_ooo_sq
   report_t    report;
   store_put_t put;
   store_t     left;
+  logic        next_valid, next_valid_q;
+  logic [11:3] next, next_n;
   slop_ooo_sq #(.PLACES(PLACES)) dut (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit),
       .flush_i, .data_i(data_in), .put_ready_i, .found_o(found), .report_o(report), .put_o(put),
-      .left_o(left));
+      .next_valid_o(next_valid), .next_o(next), .left_o(left));
+  always_ff @(posedge clk_i) begin
+    next_valid_q <= next_valid;
+    next_n <= next;
+  end
 
   // ---- What the queue should show ----
   at_t  first, told;
@@ -297,6 +303,7 @@ module fv_ooo_sq
       a_order: assert ((put.addr == {page[first], word[first]}) && (put.bytes == bytes[first]) &&
                        (!bytes[first][lane_n] ||
                         (put.data[8*lane_n+:8] == byte_of(data[first], bytes[first], lane_n))));
+    a_next:  assert (!put.valid || (next_valid_q && (put.addr[11:3] == next_n)));
     a_left:  assert (left == left_q);
     c_youngest: cover (asked_q && watched_q && !wait_for && found.overlap && (want_q != cache_q) &&
                        ($countones(writes & there) > 1));

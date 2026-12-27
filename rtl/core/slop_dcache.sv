@@ -347,8 +347,8 @@ module slop_dcache import slop_cache_pkg::*; #(
                        (state_q == S_UNC_DONE) ||
                        ((state_q == S_CLEAN) && buf_empty && !sc_dirty && sc_last);
   assign rsp_rdata_o = (state_q == S_UNC_DONE) ? unc_rdata_q : hit_rdata;
+  assign req_ready_o = (state_q == S_IDLE);  // not in the block below: look-aheads may depend on it
   always_comb begin
-    req_ready_o = 1'b0;
     tag_en = '0;
     tag_we = '0;
     data_en = '0;
@@ -367,7 +367,6 @@ module slop_dcache import slop_cache_pkg::*; #(
     bus_req_last_o = 1'b1;
     unique case (state_q)
       S_IDLE: begin
-        req_ready_o = 1'b1;
         if (!PRE || slow_req) begin
           tag_addr = f_idx(req_addr_i);
           data_addr = {f_idx(req_addr_i), f_beat(req_addr_i)};

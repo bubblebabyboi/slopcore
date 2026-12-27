@@ -39,6 +39,8 @@ module slop_ooo_pair
     output found_t                            found_o,
     output report_t                           store_report_o,
     output store_put_t                        put_o,
+    output wire                               next_valid_o,
+    output wire                        [11:3] next_o,
     output store_t                            store_left_o
 );
   slop_ooo_mem #(.EARLY(EARLY)) u_mem (.found_i(found_o), .*);
