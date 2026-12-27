@@ -106,7 +106,8 @@ module slop_cpu import slop_cache_pkg::*; #(
   logic        ev_dmiss;
 `endif
   // +define+SLOP_OOO: the out-of-order core (docs/OOO_DESIGN.md), which has the same ports.
-  // +define+SLOP_OOO_DCACHE with it: its own data cache, which is inside.
+  // +define+SLOP_OOO_DCACHE with it: its own data cache is inside, with a memory bus in place
+  // of the data port.
 `ifdef SLOP_OOO
   slop_ooo_core #(
 `ifdef SLOP_OOO_DCACHE
