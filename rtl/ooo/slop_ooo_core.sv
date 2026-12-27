@@ -382,7 +382,8 @@ module slop_ooo_core
     data_came.valid = data_go.valid && came.data;
   end
   slop_ooo_mem u_mem (
-      .clk_i, .rst_ni, .flush_i(mem_flush), .progress_i(progress), .uop_i(uop),
+      .clk_i, .rst_ni, .flush_i(mem_flush), .forget_i(sfence || context_changes),
+      .mode_i({data_priv, sum, mxr}), .progress_i(progress), .uop_i(uop),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
       .book_i({head_book, slow_book}), .no_bets_i(slower.bet), .go_o(mem_go),
       .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]),

@@ -92,7 +92,7 @@ package slop_ooo_pkg;
     U_STORE,                      // memory queue and store queue
     U_HEAD,                       // FP arithmetic, vector, atomics, a FENCE that orders, a load or store done again: head queue
     U_STOP,                       // CSR, xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal, fetch fault, interrupt:
-                                  // head queue, and nothing is renamed behind it until it has left
+                                  // head queue, and nothing is renamed behind it until it is over
     U_NONE                        // nothing to do: direct jump without a link, a FENCE without effect
   } unit_e;
 

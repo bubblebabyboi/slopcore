@@ -329,11 +329,12 @@ module slop_ooo_head
   assign csr_addr_o = run_q.konst[11:0];
   assign csr_intent_o = (c.funct3[1:0] == 2'b01) || (run_q.insn[19:15] != 5'd0);
   assign csr_writes = c.csr && csr_intent_o;
-  // satp, the PMP, and a new value of FS, VS, MPP, MPRV, SUM or MXR in mstatus or
-  // sstatus: younger instructions were fetched, decoded or translated under the old
-  // one. The other bits are only read here, or by rename, which is closed until this
-  // instruction has left. A kernel changes SIE all the time.
-  localparam logic [63:0] STEERING = 64'h000E_7E00;
+  // satp, the PMP, and a new value of FS or VS in mstatus or sstatus: younger
+  // instructions were fetched or decoded under the old one. The other bits are only
+  // read here, by the MMU, or by rename, and that is closed until this instruction is
+  // over. The small TLB knows for which mode its pages are. A kernel changes SIE all
+  // the time, and the firmware MPRV.
+  localparam logic [63:0] STEERING = 64'h0000_6600;
   logic [63:0] csr_src, changes;      // the bits that change
   assign csr_src = c.csr_imm ? {59'd0, run_q.insn[19:15]} : a_q;
   always_comb

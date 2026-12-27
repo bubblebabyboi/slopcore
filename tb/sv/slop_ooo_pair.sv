@@ -9,6 +9,8 @@ module slop_ooo_pair
     input  wire                               clk_i,
     input  wire                               rst_ni,
     input  wire flush_t                       flush_i,
+    input  wire                               forget_i,
+    input  wire  [3:0]                        mode_i,
     // As in slop_ooo_mem
     input  wire progress_t                    progress_i,
     input  wire uop_t    [NUM_LANES-1:0]      uop_i,
