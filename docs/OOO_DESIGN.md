@@ -421,7 +421,9 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **The head's port of the D$** has to be as fast as today's, or vector loops lose: with 3
   to 4 cycles for each access they took 1.78 times as long. The head says one cycle ahead
   where it goes, and the D$ guesses what a vector load wants after that
-  ([circuit](OOO_CIRCUITS.md#data-cache)). So an access takes no longer than today.
+  ([circuit](OOO_CIRCUITS.md#data-cache)). So a load of the next word takes as long as today,
+  and so do consecutive and strided stores. Strided, segment and indexed loads and indexed
+  stores take one or two cycles more for each element or segment, even when they hit.
 - **Eight ways at a high clock,** learned from [today's D$](CORE.md#32-kib-at-the-same-clock):
   comparing eight whole tags and joining the words with an AND-OR takes one level more
   than four ways, as long as nothing waits for the number of the way. So the store
