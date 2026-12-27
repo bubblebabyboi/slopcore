@@ -611,13 +611,18 @@ ooo: ooo_chain
 
 # The whole out-of-order core (#188): slop_cpu with +define+SLOP_OOO. Today's
 # core stays the default. core_tb_ooo_fpga: with the structures of the FPGA build.
+# ooo_fetch, ooo_fetch_fpga: with the front end of step 11 (#155) in place of
+# slop_fetch. `make ooo-core OOO=ooo_fetch` runs all tests with it.
+OOO ?= ooo
 OOO_CPU_RTL := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv \
                $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
-                 sq.sv slow.sv mem.sv decode.sv vec.sv head.sv dport.sv core.sv) \
+                 sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv dport.sv core.sv) \
                $(filter-out $(addprefix $(RTL)/slop_,pkg.sv bext_pkg.sv cache_pkg.sv core.sv),$(CPU_RTL))
 OOO_CPU_ooo       = +define+SLOP_OOO
 OOO_CPU_ooo_fpga  = +define+SLOP_OOO $(SRAM_DEF_fpga)
-$(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp \
+OOO_CPU_ooo_fetch      = $(OOO_CPU_ooo) +define+SLOP_OOO_FETCH
+OOO_CPU_ooo_fetch_fpga = $(OOO_CPU_ooo_fpga) +define+SLOP_OOO_FETCH
+$(addprefix $(BUILD)/core_tb_,ooo ooo_fpga ooo_fetch ooo_fetch_fpga): $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp \
     $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu +define+SLOP_COMMIT_TRACE \
 	  $(OOO_CPU_$*) "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
@@ -627,6 +632,7 @@ $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/c
 ooo-lint_core:
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_fetch_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
 	  $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(OOO_CPU_ooo_fpga) \
@@ -646,20 +652,20 @@ ooo-levels: ooo-levels_core
 # instruction alone; 1f lets loads and stores into the window, 00 all.
 .PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
 ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
-ooo-riscv-tests: $(BUILD)/core_tb_ooo
-	CORE_TB=build/sim/core_tb_ooo bash $(ROOT)/sim/run_riscv_tests.sh
+ooo-riscv-tests: $(BUILD)/core_tb_$(OOO)
+	CORE_TB=build/sim/core_tb_$(OOO) bash $(ROOT)/sim/run_riscv_tests.sh
 ooo-alone ooo-open ooo-fpga: ooo-riscv-tests directed-bins $(BUILD)/core_tb
 ooo-alone:
-	JOBS=$(JOBS) bash run_ooo.sh alone
+	CORE_TB=./core_tb_$(OOO) JOBS=$(JOBS) bash run_ooo.sh alone
 ooo-open:
-	JOBS=$(JOBS) bash run_ooo.sh open $(CORE_RAND_ARGS) +slop_slower=00
-ooo-fpga: $(BUILD)/core_tb_ooo_fpga
-	CORE_TB=./core_tb_ooo_fpga JOBS=$(JOBS) bash run_ooo.sh fpga $(CORE_RAND_ARGS) \
+	CORE_TB=./core_tb_$(OOO) JOBS=$(JOBS) bash run_ooo.sh open $(CORE_RAND_ARGS) +slop_slower=00
+ooo-fpga: $(BUILD)/core_tb_$(OOO)_fpga
+	CORE_TB=./core_tb_$(OOO)_fpga JOBS=$(JOBS) bash run_ooo.sh fpga $(CORE_RAND_ARGS) \
 	  +slop_slower_random +verilator+seed+1
-ooo-random: $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga random-programs)
+ooo-random: $(addprefix $(BUILD)/,core_tb core_tb_$(OOO) core_tb_$(OOO)_fpga random-programs)
 	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) v=0 \
-	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb $(BUILD)/core_tb_ooo "$(BUILD)/core_tb_ooo +slop_slower=1f" \
-	  "$(BUILD)/core_tb_ooo +slop_slower=00" "$(BUILD)/core_tb_ooo_fpga +slop_slower=00"
+	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb $(BUILD)/core_tb_$(OOO) "$(BUILD)/core_tb_$(OOO) +slop_slower=1f" \
+	  "$(BUILD)/core_tb_$(OOO) +slop_slower=00" "$(BUILD)/core_tb_$(OOO)_fpga +slop_slower=00"
 
 ## ---- RVC decompressor unit test --------------------------------------------
 $(BUILD)/rvc_tb: $(ROOT)/tb/cpp/rvc_tb.cpp $(RTL)/slop_rvc.sv | $(BUILD) $(OBJ)
@@ -1374,9 +1380,9 @@ $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 
 # The SoC with the out-of-order core
-$(BUILD)/soc_rtl_tb_ooo: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) $(SOC_RTL) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl_ooo --top-module slop_soc_top "-GRAM_CACHE_SIZE=$(SOC_RAM)" \
-	  $(OOO_CPU_ooo) +define+SLOP_COMMIT_TRACE -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
+$(BUILD)/soc_rtl_tb_ooo $(BUILD)/soc_rtl_tb_ooo_fetch: $(BUILD)/soc_rtl_tb_%: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) $(SOC_RTL) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl_$* --top-module slop_soc_top "-GRAM_CACHE_SIZE=$(SOC_RAM)" \
+	  $(OOO_CPU_$*) +define+SLOP_COMMIT_TRACE -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(SOC_RTL)) \
 	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
 

@@ -309,7 +309,7 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Fetch, decode, rename
   // ------------------------------------------------------------
-  logic clean, fetch_stall;
+  logic clean, fetch_stall, fetch_first, take_back;
   logic                 branch_commits;
   logic [NUM_LANES-1:0] calls;
   always_comb begin
@@ -319,6 +319,21 @@ module slop_ooo_core
       calls[l] = commit[l].valid && commit[l].is_call;
     end
   end
+`ifdef SLOP_OOO_FETCH                           // the front end of step 11 (#155)
+  logic fetch_fault_page;
+  slop_ooo_fetch u_fetch (
+      .clk_i, .rst_ni, .boot_pc_i, .room_i(room), .give_o({give2, give1}), .take_back_o(take_back),
+      .instr_o(fetched), .branch_o(fetch_no), .fault_o(fetch_fault), .fault_page_o(fetch_fault_page),
+      .fault_addr_o(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .commit_i(branch_commits),
+      .calls_i(calls), .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
+      .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch), .page_o(fetch_page),
+      .page_allow_i(pmp_fetch_page), .block_i(clean), .ireq_valid_o, .ireq_ready_i, .ireq_addr_o,
+      .ireq_first_o(fetch_first), .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
+  assign fetch_cause = fetch_fault_page ? 64'd12 : 64'd1;
+  assign fetch_stall = room && !give1;
+`else
+  assign fetch_first = 1'b1;
+  assign take_back = 1'b0;
   slop_pkg::outcome_t outcome;
   always_comb begin
     outcome = '0;
@@ -340,11 +355,13 @@ module slop_ooo_core
       .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch),
       .page_o(fetch_page), .page_allow_i(pmp_fetch_page), .inval_i(icache_inval_o), .block_i(clean),
       .ireq_valid_o, .ireq_ready_i, .ireq_addr_o, .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
+`endif
   // An uncached fetch may have side effects, so it waits for all older instructions.
-  assign ireq_spec_o = !(rename_empty && decode_empty);
+  assign ireq_spec_o = !(rename_empty && decode_empty && fetch_first);
 
   slop_ooo_decode u_decode (
-      .clk_i, .rst_ni, .room_o(room), .give_i({give2, give1}), .instr_i(fetched),
+      .clk_i, .rst_ni, .room_o(room), 
+      .give_i({give2, give1}), .take_back_i(take_back), .instr_i(fetched),
       .branch_i({fetch_no, fetch_no}), .fault_i(fetch_fault), .fault_page_i(fetch_cause == 64'd12),
       .fault_addr_i(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .fs_i(fs), .vs_i(vs),
       .slower_i(slower), .dec_o(dec), .ctrl_o(ctrl), .take_i(take), .alone_i(rename_empty),
@@ -713,6 +730,8 @@ module slop_ooo_core
       // Into decode and out of it
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (take[l]) tr_raw_q[l] <= tr_raw.pop_front();
+      if (take_back)
+        for (int l = 0; l < $countones(u_decode.in_v_q); l++) void'(tr_raw.pop_back());
       if (flush.valid ? flush.steer : (resolve.valid && resolve.redirect))
         tr_raw.delete();
       else

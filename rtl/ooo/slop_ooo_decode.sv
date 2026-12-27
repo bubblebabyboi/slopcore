@@ -6,6 +6,7 @@
 //   give_i     a group from fetch in program order, from lane 0 on, and only if
 //              room_o says that there is room for a whole one. That comes from
 //              registers: what rename takes does not run on into fetch
+//   take_back_i  the group of the last cycle was a mistake
 //   fault_i    lane 0 could not be fetched: a page fault, or else an access fault
 //   fs_i, vs_i mstatus, 0: off. A write to it ends with a flush, so nothing
 //              that was decoded before it is left
@@ -231,6 +232,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
     // Fetch
     output wire                                     room_o,
     input  wire                     [NUM_LANES-1:0] give_i,
+    input  wire                                     take_back_i,
     input  wire slop_pkg::fetched_t [NUM_LANES-1:0] instr_i,
     input  wire branch_t            [NUM_LANES-1:0] branch_i,
     input  wire                                     fault_i,
@@ -270,9 +272,10 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
 
   // ---- A group as it came from fetch ----
   in_t  [1:0] in_q;
-  logic [1:0] in_v_q;
+  logic [1:0] in_v_q, in_v;
   logic       moves;                      // it goes on into the row that is free
   assign room_o = (in_v_q == '0) || moves;
+  assign in_v = in_v_q & {2{!take_back_i}};
   always_ff @(posedge clk_i)
     if (room_o) begin
       for (int l = 0; l < 2; l++)
@@ -283,7 +286,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) in_v_q <= '0;
     else if (drop) in_v_q <= '0;
-    else if (room_o) in_v_q <= give_i;
+    else in_v_q <= room_o ? give_i : in_v;
 
   // ---- Decode ----
   out_t [1:0] fresh;
@@ -311,14 +314,14 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
   rows_t [2:0]      after;                // if rename takes 0, 1, 2
   logic             fill_q, fill;         // the row for the next group. With two groups here, it has the older one
   assign moves = rows_q.v[fill_q] == '0;
-  assign fill = fill_q ^ (moves && in_v_q[0]);
+  assign fill = fill_q ^ (moves && in_v[0]);
   always_comb
     for (int n = 0; n <= 2; n++) begin
       logic [1:0][1:0] v;
       logic            old, whole;
       v = rows_q.v;
       for (int l = 0; l < n; l++) v[rows_q.at[l].row][rows_q.at[l].lane] = 1'b0;
-      if (moves) v[fill_q] = in_v_q;
+      if (moves) v[fill_q] = in_v;
       old = ((v[0] != '0) && (v[1] != '0)) ? fill : (v[1] != '0);
       whole = &v[old];
       after[n].v = v;
@@ -340,7 +343,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
         rows_q.there <= '0;
       end
     end
-  assign empty_o = !rows_q.there[0] && !in_v_q[0];
+  assign empty_o = !rows_q.there[0] && !in_v[0];
 
   // ---- For rename ----
   // An instruction that has to run alone is shown alone, and only when the
