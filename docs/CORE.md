@@ -1388,7 +1388,7 @@ per cycle in steady state:
 | Stage | Work |
 |---|---|
 | S0 | slot sequencer over `[vstart, vl)` (plus a seed and a final-write slot for reductions, one word per slot for `vmv<nr>r`); issues the three word reads, samples `v0[i]`; slide/gather-by-scalar source indices are computed here |
-| S1 | extracts each operand element from its word (byte shift + width mask); `vrgather.vv`/`vrgatherei16` spend a second S1 cycle turning the vs1 element into a vs2 read |
+| S1 | extracts each operand element from its word (byte shift + width mask), and extends, swaps and inverts it for the adder and the shifter of S2; `vrgather.vv`/`vrgatherei16` spend a second S1 cycle turning the vs1 element into a vs2 read |
 | S2 | single-cycle integer ALU, compares/mask bits, fixed-point rounding (`vxrm`) and whether the result fits (`vxsat`), reduction/iota/compress/cpop/first accumulators; or a multi-cycle sub-unit (below); mask-destination ops accumulate 64 bits in a word register seeded from the old vd word |
 | S3 | write-back register: puts in the largest or smallest value if the result did not fit, places the element in its word with byte enables (or writes a whole word) |
 

@@ -232,7 +232,7 @@ module slop_vec
   endfunction
 
   /* verilator lint_off UNUSEDSIGNAL */ // only some classes have a result of their own
-  function automatic int_ctl_t ctl_of(input logic [6:0] op, input vec_class_t k);
+  function automatic int_ctl_t ctl_of(input logic [6:0] op, input vec_class_t k, input logic [2:0] imm);
   /* verilator lint_on UNUSEDSIGNAL */
     ctl_of = int_ctl(op);
     if (k.red) ctl_of.res = R_ACC;
@@ -240,6 +240,9 @@ module slop_vec
     else if (k.div) ctl_of.res = R_DIV;
     else if (k.fp) ctl_of.res = R_FP;
     else if (k.mul) ctl_of.res = R_MUL;
+    if ((op == VOP_EXT) || (op == VOP_WRED)) ctl_of.sgn = imm[0];
+    if (op == VOP_RED) ctl_of.sgn = imm[2] && imm[0];             // min, max
+    if ((op == VOP_DIV) || (op == VOP_REM)) ctl_of.sgn = 1'b1;
   endfunction
 
   // One step of an element on the FPU: the operation, and where its operands come from.
@@ -583,42 +586,44 @@ module slop_vec
   assign s0_issue = s0_want && !s1_gwant && !coll_s0;
 
   // ---- Element operands in S2 ----
-  logic [63:0] a, b, a_s, b_s, old_el, ones_s, ones_v;
-  logic [5:0]  shamt, shamt_w;
-  int unsigned shamt_bits;
+  logic [63:0] a, b, old_el, ones_s, ones_v;
   assign a = s2_a_q;
   assign b = s2_b_q;
   assign old_el = s2_old_q;
-  assign a_s = sext_el(a, aw_q);
-  assign b_s = sext_el(b, sew_q);
   assign ones_s = ones_w(sew_q);
   assign ones_v = ones_w(dw_q);
-  assign shamt_bits = 3 + int'(sew_q);  // log2(SEW)
-  // The VI shift amount is the zero-extended 5-bit immediate.
-  assign shamt = ((form_q == VFORM_VI) ? {1'b0, b[4:0]} : b[5:0]) &
-                 6'((7'd1 << shamt_bits) - 7'd1);
-  assign shamt_w = ((form_q == VFORM_VI) ? {1'b0, b[4:0]} : b[5:0]) &
-                   6'((7'd1 << (shamt_bits + 1)) - 7'd1);
 
   // ---- Single-cycle integer / fixed-point element result ----
   // One adder for all that adds, subtracts or compares, one right shifter that
   // rounds, and one saturation. What they do is decoded once, at the start.
   int_ctl_t    c_q;
-  logic [64:0] op_a, op_b, op_x, op_y, sum;   // bit 64: the sign, or 0
-  logic        cin, less;
-  assign op_a = c_q.sgn ? {a_s[63], a_s} : {1'b0, c_q.a_all ? a : (a & ones_v)};
+  // The operands are cut or extended to their width on the way into S2, and swapped and
+  // inverted for a subtraction (op_x_q, op_y_q; bit 64 is the sign, or 0). So S2 does not
+  // wait for the width.
+  logic [63:0] x_a, x_b;                 // the elements, still in S1
+  logic [64:0] op_a, op_b, op_x_q, op_y_q, sum;
+  logic [5:0]  shamt_all, shift_n_q;
+  logic        cin_q, less;
+  assign op_a = c_q.sgn ? 65'(signed'(sext_el(x_a, aw_q))) : {1'b0, c_q.a_all ? x_a : (x_a & ones_v)};
   always_comb begin
     unique case (c_q.b_is)
-      B_ALL:   op_b = {1'b0, b};
-      B_SEW:   op_b = {1'b0, b & ones_s};
-      default: op_b = {1'b0, b & ones_v};
+      B_ALL:   op_b = {1'b0, x_b};
+      B_SEW:   op_b = {1'b0, x_b & ones_s};
+      default: op_b = {1'b0, x_b & ones_v};
     endcase
-    if (c_q.sgn) op_b = {b_s[63], b_s};
+    if (c_q.sgn) op_b = 65'(signed'(sext_el(x_b, sew_q)));
   end
-  assign op_x = c_q.swap ? op_b : op_a;
-  assign op_y = c_q.swap ? op_a : op_b;
-  assign cin = c_q.carry && s2_m_q && !(c_q.to_mask && vm_q);
-  assign sum = op_x + (op_y ^ {65{c_q.sub}}) + {64'd0, cin ^ c_q.sub};
+  // The VI shift amount is the zero-extended 5-bit immediate. log2(SEW) bits of it count,
+  // and one more if the operand is twice as wide.
+  assign shamt_all = {(form_q != VFORM_VI) && x_b[5], x_b[4:0]};
+  always_ff @(posedge clk_i)
+    if (s1_adv) begin
+      op_x_q <= c_q.swap ? op_b : op_a;
+      op_y_q <= (c_q.swap ? op_a : op_b) ^ {65{c_q.sub}};
+      cin_q <= (c_q.carry && s1_m_q && !(c_q.to_mask && vm_q)) ^ c_q.sub;
+      shift_n_q <= shamt_all & 6'((7'd8 << (sew_q + 3'(c_q.narrow))) - 7'd1);
+    end
+  assign sum = op_x_q + op_y_q + {64'd0, cin_q};
   assign less = sum[64];                 // after a subtraction: op_x < op_y
 
   // Shifts to the right, averages and saturating additions. What falls out of a shift,
@@ -626,16 +631,14 @@ module slop_vec
   logic [63:0] r_shift, r_avg, r_other;
   logic [64:0] shift_v;
   logic [61:0] below;                    // the bits below the highest one that falls out
-  logic [5:0]  shift_n;
   logic        guard, rest, odd, shift_up, shift_over, sum_over;
-  assign shift_n = c_q.narrow ? shamt_w : shamt;
   assign odd = c_q.rnd && (vxrm_q == 2'b11);
-  assign shift_v = 65'(signed'(op_a) >>> shift_n);
+  assign shift_v = 65'(signed'(op_x_q) >>> shift_n_q);   // no shift swaps or inverts
   for (genvar i = 0; i < 62; i++) begin : g_below
-    assign below[i] = shift_n > 6'(i + 1);
+    assign below[i] = shift_n_q > 6'(i + 1);
   end
-  assign guard = 1'({op_a[62:0], 1'b0} >> shift_n);
-  assign rest = |(op_a[61:0] & below);
+  assign guard = 1'({op_x_q[62:0], 1'b0} >> shift_n_q);
+  assign rest = |(op_x_q[61:0] & below);
   assign shift_up = c_q.rnd && rnd_up(vxrm_q, shift_v[0], guard, rest);
   always_comb begin
     logic [1:0] over;
@@ -657,7 +660,7 @@ module slop_vec
       VOP_MV: r_other = b;
       VOP_MVSX: r_other = scalar_q;
       VOP_MERGE: r_other = s2_m_q ? b : a;
-      VOP_EXT: r_other = imm_q[0] ? a_s : a;
+      VOP_EXT: r_other = op_x_q[63:0];
       VOP_ID: r_other = 64'(s2_i_q);
       VOP_IOTA: r_other = 64'(cnt_q);
       VOP_GATHER, VOP_GATHEREI16, VOP_SLIDEDOWN: r_other = s2_skip_q ? 64'd0 : a;
@@ -666,13 +669,17 @@ module slop_vec
     endcase
   end
 
+  // Smallest and largest element: is what there is so far less than this one?
+  logic acc_less;
+  assign acc_less = signed'({c_q.sgn && acc_q[63], acc_q}) < signed'(op_x_q);
+
   // ---- Mask-destination bit ----
   logic mbit;
   logic src_act;     // in range (by construction) and mask-enabled
   assign src_act = vm_q || s2_m_q;
   always_comb begin
     unique case (c_q.bit_is)
-      M_EQ: mbit = (op_a == op_b) ^ c_q.bit_not;
+      M_EQ: mbit = (op_x_q == op_y_q) ^ c_q.bit_not;
       M_LESS: mbit = less ^ c_q.bit_not;
       M_CARRY: mbit = sum[7'd8 << sew_q];
       M_LOGIC: begin
@@ -777,22 +784,20 @@ module slop_vec
 
   // ---- Divider ----
   logic [6:0]  div_n;        // SEW bits = iterations
-  logic        div_signed;
   logic [63:0] dvd_v, dvs_v;
   assign div_n = 7'd8 << sew_q;
-  assign div_signed = (op_q == VOP_DIV) || (op_q == VOP_REM);
-  assign dvd_v = div_signed ? sext_el(a & ones_s, sew_q) : (a & ones_s);
-  assign dvs_v = div_signed ? sext_el(b & ones_s, sew_q) : (b & ones_s);
+  assign dvd_v = op_x_q[63:0];
+  assign dvs_v = op_y_q[63:0];
   logic        dvd_n, dvs_n;  // operand signs (signed forms only)
-  assign dvd_n = div_signed && dvd_v[63];
-  assign dvs_n = div_signed && dvs_v[63];
+  assign dvd_n = op_x_q[64];
+  assign dvs_n = op_y_q[64];
   logic [64:0] div_t;
   logic        div_ge;
   assign div_t = {drem_q[63:0], dquo_q[63]};
   assign div_ge = div_t >= {1'b0, my_q};
   logic [63:0] r_div;
   always_comb begin
-    if ((b & ones_s) == 64'd0) begin
+    if (dvs_v == 64'd0) begin
       r_div = ((op_q == VOP_DIV) || (op_q == VOP_DIVU)) ? ones_v : a;
     end else if ((op_q == VOP_DIV) || (op_q == VOP_DIVU)) begin
       r_div = mneg_q ? (64'd0 - dquo_q) : dquo_q;
@@ -956,7 +961,7 @@ module slop_vec
       $error("slop_vec: op %0d has elements %0d to %0d, and any_i is %0d", op_i, beg_i, end_i, any_i);
   // What was decoded belongs to the instruction that runs.
   always_ff @(posedge clk_i)
-    if (chk_armed && run_q && ((c_q != ctl_of(op_q, k_q)) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
+    if (chk_armed && run_q && ((c_q != ctl_of(op_q, k_q, imm_q[2:0])) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
       $error("slop_vec: decoded for another instruction than op %0d", op_q);
   for (genvar i = 0; i < 3; i++) begin : g_chk_step
     always_ff @(posedge clk_i)
@@ -980,6 +985,47 @@ module slop_vec
       if (chk != fp_est_fin(fp.rsqrt, fp.dbl, fp.rm, eu_q))
         $error("slop_vec: estimate rsqrt=%0d d=%0d a=%h mismatch",
                fp.rsqrt, fp.dbl, fp_a);
+    end
+  end
+`endif
+
+`ifndef SYNTHESIS
+  // The operands and the reduction as they are defined, from the elements in S2.
+  logic [63:0] chk_as, chk_bs, chk_acc_q;
+  logic [64:0] chk_a, chk_b;
+  logic [5:0]  chk_n;
+  logic        chk_sgn;
+  assign chk_as = sext_el(a, aw_q);
+  assign chk_bs = sext_el(b, sew_q);
+  assign chk_sgn = (op_q == VOP_RED) ? (imm_q[2:0] inside {3'd5, 3'd7}) :
+                   (op_q inside {VOP_EXT, VOP_WRED}) ? imm_q[0] : ((op_q inside {VOP_DIV, VOP_REM}) || c_q.sgn);
+  assign chk_a = chk_sgn ? {chk_as[63], chk_as} : {1'b0, c_q.a_all ? a : (a & ones_v)};
+  assign chk_b = chk_sgn ? {chk_bs[63], chk_bs} :
+                 {1'b0, (c_q.b_is == B_ALL) ? b : (c_q.b_is == B_SEW) ? (b & ones_s) : (b & ones_v)};
+  assign chk_n = ((form_q == VFORM_VI) ? {1'b0, b[4:0]} : b[5:0]) &
+                 6'((7'd1 << (3 + int'(sew_q) + int'(c_q.narrow))) - 7'd1);
+  always_ff @(posedge clk_i) begin
+    if (chk_armed && s2_v_q && (s2_kind_q == K_ELEM) &&
+        ((op_x_q != (c_q.swap ? chk_b : chk_a)) || (shift_n_q != chk_n) ||
+         (op_y_q != ((c_q.swap ? chk_a : chk_b) ^ {65{c_q.sub}})) ||
+         (cin_q != ((c_q.carry && s2_m_q && !(c_q.to_mask && vm_q)) ^ c_q.sub))))
+      $error("slop_vec: operands %h %h %0d, shift by %0d of op %0d, elements %h %h", op_x_q, op_y_q,
+             cin_q, shift_n_q, op_q, a, b);
+    if (run_q && s2_v_q && (op_q == VOP_RED)) begin
+      if (s2_kind_q == K_SEED) chk_acc_q <= a;
+      else if ((s2_kind_q == K_ELEM) && src_act)
+        unique case (imm_q[2:0])
+          3'd0: chk_acc_q <= (chk_acc_q + a) & ones_v;
+          3'd1: chk_acc_q <= chk_acc_q & a;
+          3'd2: chk_acc_q <= chk_acc_q | a;
+          3'd3: chk_acc_q <= chk_acc_q ^ a;
+          3'd4: if (a < chk_acc_q) chk_acc_q <= a;
+          3'd5: if (signed'(chk_as) < signed'(sext_el(chk_acc_q, sew_q))) chk_acc_q <= a;
+          3'd6: if (a > chk_acc_q) chk_acc_q <= a;
+          default: if (signed'(chk_as) > signed'(sext_el(chk_acc_q, sew_q))) chk_acc_q <= a;
+        endcase
+      else if (chk_armed && (s2_kind_q == K_FIN) && ((acc_q & ones_v) != (chk_acc_q & ones_v)))
+        $error("slop_vec: reduction %0d gives %h, not %h", imm_q[2:0], acc_q, chk_acc_q);
     end
   end
 `endif
@@ -1091,29 +1137,27 @@ module slop_vec
   always_comb begin
     s2_clip = 1'b0;
     s2_neg = 1'b0;
+    s2_wdata = r_other;
     unique case (c_q.res)
       R_SUM:   s2_wdata = sum[63:0];
       R_CLIP: begin
         s2_wdata = sum[63:0];
         {s2_clip, s2_neg} = {sum_over, sum[64]};
       end
-      R_SHIFT: begin
-        s2_wdata = r_shift;
-        {s2_clip, s2_neg} = {shift_over, op_a[64]};
-      end
+      R_SHIFT: {s2_clip, s2_neg} = {shift_over, op_x_q[64]};
       R_AVG:   s2_wdata = r_avg;
-      R_LEFT:  s2_wdata = a << shamt;
+      R_LEFT:  s2_wdata = a << shift_n_q;
       R_LESS:  s2_wdata = less ? a : b;  // min, max
       R_ACC:   s2_wdata = acc_q;
       R_MASK:  s2_wdata = mword;
       R_DIV:   s2_wdata = r_div;
-      R_MUL: begin
-        s2_wdata = r_mul;
-        s2_clip = c_q.sat && sat_mul;
-      end
+      R_MUL:   s2_clip = c_q.sat && sat_mul;
       R_FP:    s2_wdata = fp_res.result;
-      default: s2_wdata = r_other;
+      default: ;
     endcase
+    // The two that take the longest come in last.
+    if (c_q.res == R_SHIFT) s2_wdata = r_shift;
+    if (c_q.res == R_MUL) s2_wdata = r_mul;
   end
 
   // ------------------------------------------------------------
@@ -1215,7 +1259,7 @@ module slop_vec
 `endif
 
   // S1 operand extraction.
-  logic [63:0] x_a, x_b, x_old, x_seed;
+  logic [63:0] x_old, x_seed;
   logic [2:0]  seed_w;
   assign seed_w = (op_q == VOP_FWRED) ? 3'd3 :
                   ((op_q == VOP_RED) || (op_q == VOP_FRED)) ? sew_q : dw_q;
@@ -1398,7 +1442,7 @@ module slop_vec
   always_ff @(posedge clk_i) begin
     if (start_i && !run_q) begin
       op_q <= op_i;
-      c_q <= ctl_of(op_i, class_i);
+      c_q <= ctl_of(op_i, class_i, imm_i[2:0]);
       k_q <= class_i;
       fp_end_q <= (op_i == VOP_FMACCW) ? 2'd2 : (op_i == VOP_FBINW) ? (imm_i[7] ? 2'd1 : 2'd2)
                 : (op_i == VOP_FWRED) ? 2'd1 : 2'd0;
@@ -1517,8 +1561,8 @@ module slop_vec
           if (s2_step_q == 7'd0) begin
             mneg_q <= dvd_n ^ dvs_n;
             rneg_q <= dvd_n;
-            my_q <= dvs_n ? (64'd0 - dvs_v) : dvs_v;
-            dquo_q <= (dvd_n ? (64'd0 - dvd_v) : dvd_v) << (7'd64 - div_n);
+            my_q <= (dvs_v ^ {64{dvs_n}}) + 64'(dvs_n);
+            dquo_q <= ((dvd_v ^ {64{dvd_n}}) + 64'(dvd_n)) << (7'd64 - div_n);
             drem_q <= '0;
           end else if (s2_step_q <= div_n) begin
             drem_q <= 64'(div_ge ? (div_t - {1'b0, my_q}) : div_t);
@@ -1545,7 +1589,9 @@ module slop_vec
           if (op_q == VOP_FRED) begin
             acc_q <= (sew_q == 3'd2) ? {32'hffff_ffff, a[31:0]} : a;
           end else begin
-            acc_q <= a;
+            // As wide as the elements that it is compared with. Of the result nobody
+            // sees more than its width.
+            acc_q <= ((op_q == VOP_RED) && c_q.sgn) ? sext_el(a, sew_q) : a;
           end
         end else if (s2_kind_q == K_ELEM) begin
           if (is_mask_dest) begin
@@ -1555,7 +1601,7 @@ module slop_vec
           end
           if (is_red && src_act) begin
             unique case (op_q)
-              VOP_WRED: acc_q <= acc_q + (imm_q[0] ? a_s : a);
+              VOP_WRED: acc_q <= acc_q + op_x_q[63:0];
               VOP_FRED, VOP_FWRED: begin
                 acc_q <= fp_res.result;
                 ff_q <= ff_q | fp_res.flags |
@@ -1567,12 +1613,7 @@ module slop_vec
                   3'd1: acc_q <= acc_q & a;
                   3'd2: acc_q <= acc_q | a;
                   3'd3: acc_q <= acc_q ^ a;
-                  3'd4: if (!((acc_q & ones_v) < a)) acc_q <= a;
-                  3'd5: if (!(signed'(sext_el(acc_q, sew_q)) <
-                              signed'(sext_el(a, sew_q)))) acc_q <= a;
-                  3'd6: if (!((acc_q & ones_v) > a)) acc_q <= a;
-                  default: if (!(signed'(sext_el(acc_q, sew_q)) >
-                                 signed'(sext_el(a, sew_q)))) acc_q <= a;
+                  default: if (acc_less == imm_q[1]) acc_q <= op_x_q[63:0];  // min, max
                 endcase
               end
             endcase
