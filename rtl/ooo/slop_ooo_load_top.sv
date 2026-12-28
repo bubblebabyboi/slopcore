@@ -20,6 +20,8 @@ module slop_ooo_load_top
     output logic                              none_o,
     input  wire book_t   [1:0]                book_i,
     input  wire  [1:0][63:0]                  book_data_i,
+    input  wire                               book_bet_i,
+    input  wire                               book_ok_i,
     input  wire page_t                        page_i,
     input  wire page_end_t                    page_end_i,
     input  wire                               head_req_i,
@@ -63,6 +65,7 @@ module slop_ooo_load_top
   before_t                      before_q;
   book_t   [1:0]                book_q;
   logic    [1:0][63:0]          book_data_q;
+  logic                         book_bet_q, book_ok_q;
   page_t                        page_q;
   page_end_t                    page_end_q;
   store_t                       store_left;
@@ -100,6 +103,8 @@ module slop_ooo_load_top
     before_q    <= before_i;
     book_q      <= book_i;
     book_data_q <= book_data_i;
+    book_bet_q  <= book_bet_i;
+    book_ok_q   <= book_ok_i;
     page_q      <= page_i;
     page_end_q  <= page_end_i;
     wait_o      <= waits;
@@ -118,7 +123,7 @@ module slop_ooo_load_top
   slop_ooo_mem u_mem (
       .clk_i, .rst_ni, .flush_i(flush_q), .forget_i(1'b1), .mode_i('0), .progress_i(progress_q), .uop_i(uop_q),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(pause_q), .hold_i(hold_q),
-      .unlock_i(unlock_q), .book_i(book_q), .no_bets_i(1'b0), .go_o(mem_go), .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]), .ask_o(ask), .search_o(search),
+      .unlock_i(unlock_q), .book_i(book_q), .book_bet_i(book_bet_q), .book_ok_i(book_ok_q), .no_bets_i(1'b0), .go_o(mem_go), .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]), .ask_o(ask), .search_o(search),
       .found_i(found), .book_data_i(book_data_q), .cache_page_o(cache_page), .cache_tell_i(tell),
       .leave_o(leave), .gone_o(gone), .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(report_o[2]),
       .page_ask_o(), .page_ahead_o(), .page_end_i(page_end_q), .page_i(page_q),

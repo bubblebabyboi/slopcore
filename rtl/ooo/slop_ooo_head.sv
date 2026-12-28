@@ -26,7 +26,9 @@
 //                    goes to VLS at once, but behind a vset*. Without a vector unit
 //                    (slop_pkg::HAS_V) nothing gets into VEC, VLS and HELD
 //   BOOK   book_o    a result goes through the load pipe. That reads it four
-//                    cycles later, so the FPU books before it is done
+//                    cycles later, so the FPU books before it is done. So does an
+//                    atomic: if the result is not there in time, it was a lost bet of the
+//                    load pipe, and BOOK comes after all
 //   LOOK             a CSR instruction may have made an interrupt possible that already
 //                    waits. That has to come before the next instruction, so all younger
 //                    ones are removed. irq_i knows two cycles after EXEC: BOOK or WAIT
@@ -65,6 +67,8 @@ module slop_ooo_head
     input  wire          [1:0][63:0]            opnd_i,        // the FPU takes its operands itself
     // Results: the slot of a load, if the slow units do not want it
     output book_t                               book_o,
+    output wire                                 book_bet_o,    // with book_o: it may not be there in time,
+    output wire                                 result_ok_o,   // and in M2: it is
     input  wire                                 book_taken_i,  // by a slow unit
     output wire               [63:0]            result_o,
     // Reorder buffer and rename
@@ -264,11 +268,13 @@ module slop_ooo_head
   /* verilator lint_on UNUSEDSIGNAL */
   logic   start, is_mem, alone, drained;
   logic   asked_q, early;             // the store queue has answered; no older store of its bytes is left
-  logic   [HEADQ-1:0] ready;          // the operands of a place are there when it reads them
+  logic   [HEADQ-1:0][2:0] there;     // this operand of a place is there when it reads it,
+  logic   [HEADQ-1:0] ready;          // and so are all
   at_t    second;
   // Reading ahead: the oldest one in the queue, but not FP arithmetic or a load or store,
   typedef enum logic [1:0] {NOT_YET, IN_G, IN_X, KEPT} ahead_e;  // has its operands or gets them: G, X, ahead_opnd_q
   ahead_e            ahead_q;
+  logic              whole_q, whole;  // ... all of them. Else it is an atomic that has only its address
   logic              reads_ahead, reads_second;
   logic  [1:0][63:0] ahead_opnd_q;
   logic   fpu_last, vec_last;         // it is over in this cycle: the next one starts already,
@@ -292,14 +298,16 @@ module slop_ooo_head
   assign alone = progress_i.oldest == first.rob;
   always_comb begin
     second = take_q + at_t'(1);
-    ready = '1;
-    for (int i = 0; i < int'(HEADQ); i++)
+    for (int i = 0; i < int'(HEADQ); i++) begin
       for (int s = 0; s < 3; s++)
-        ready[i] &= !(|(need_q[i][s].place & ~won_i)) &&
-                    (!need_q[i][s].load || bet_q[i][s] || (m2_q[i][s] && wake_i.sure));
+        there[i][s] = !(|(need_q[i][s].place & ~won_i)) &&
+                      (!need_q[i][s].load || bet_q[i][s] || (m2_q[i][s] && wake_i.sure));
+      ready[i] = &there[i];
+    end
   end
+  assign whole = (ahead_q != NOT_YET) && whole_q;
   assign start = ((state_q == IDLE) || fpu_last || vec_last || (vset_last && first.c.vec) || book_last) &&
-                 valid_q[take_q] && (ready[take_q] || (ahead_q != NOT_YET)) && !flush_i.valid &&
+                 valid_q[take_q] && (ready[take_q] || whole) && !flush_i.valid &&
                  (first.stop ? alone && drained
                              : certain(progress_i.any_other, progress_i.other, first.rob) &&
                                (!is_mem || drained || early) &&
@@ -308,24 +316,34 @@ module slop_ooo_head
                                (!(first.status && gets_dirty) || alone)) &&
                  !((first.c.csr || first.c.sc) && fpu_left_q);
   // It reads as soon as it can: that does not hurt if it is removed later. When
-  // a vset* starts that has read, the one behind it reads in the same cycle.
-  assign reads_ahead = !start && (ahead_q == NOT_YET) && valid_q[take_q] &&
-                       (first.c.vec || first.atomic || first.source) && ready[take_q] && !flush_i.valid;
+  // a vset* starts that has read, the one behind it reads in the same cycle. An atomic does not
+  // wait for its data: loads behind it wait for its address. Then it reads again when it starts.
+  assign reads_ahead = !start && (ahead_q == NOT_YET) && valid_q[take_q] && !flush_i.valid &&
+                       (((first.c.vec || first.source) && ready[take_q]) || (first.atomic && there[take_q][0]));
   assign reads_second = start && first.c.vset && (ahead_q inside {IN_X, KEPT}) && valid_q[second] &&
                         item_q[second].c.vec && ready[second];
   assign gone_o = start;
-  assign pause_o = '{alu: 1'b0, mem: (start && (ahead_q == NOT_YET) && !direct) || reads_ahead || reads_second};
+  assign pause_o = '{alu: 1'b0, mem: (start && !whole && !direct) || reads_ahead || reads_second ||
+                                     reads_soon};
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) ahead_q <= NOT_YET;
     else if (start || flush_i.valid) ahead_q <= reads_second ? IN_G : NOT_YET;
     else if (ahead_q == NOT_YET) ahead_q <= reads_ahead ? IN_G : NOT_YET;
     else ahead_q <= (ahead_q == IN_G) ? IN_X : KEPT;
-  always_ff @(posedge clk_i) if (ahead_q == IN_X) ahead_opnd_q <= opnd_i[1:0];
+  always_ff @(posedge clk_i) begin
+    if (ahead_q == IN_X) ahead_opnd_q <= opnd_i[1:0];
+    if (start || reads_ahead) whole_q <= start || ready[take_q];
+  end
+  // An atomic is in EXEC in the next cycle. Then no load is in X while it is in MEM for the first
+  // time, and it can read the RAMs of the cache.
+  logic   to_exec, reads_soon;        // `first` starts and has its operands
+  assign to_exec = start && whole && (ahead_q != IN_G);
+  assign reads_soon = (to_exec && (first.c.lr || first.c.amo)) || ((state_q == OPND) && (run_q.c.lr || run_q.c.amo));
   // Where one that starts goes.
   logic   first_ls;
   state_e starts_in;
   assign first_ls = first.c.mem_read || first.c.mem_write;
-  assign starts_in = direct ? EXEC : (ahead_q == NOT_YET) ? READ : (ahead_q == IN_G) ? OPND
+  assign starts_in = direct ? EXEC : !whole ? READ : (ahead_q == IN_G) ? OPND
                    : (first.c.vset || first.atomic || first.c.csr || !HAS_V) ? EXEC
                    : (!first_ls || (state_q == EXEC)) ? HELD : VLS;   // behind a vset* vl is new one cycle later
 
@@ -418,7 +436,10 @@ module slop_ooo_head
 
   // ---- G, X ----
   logic [63:0] va_q, a_q, b_q;        // the address, rs1, rs2
-  assign go_o = '{valid: (state_q == READ) || (ahead_q == IN_G), src: (ahead_q == IN_G) ? first.src : run_q.src};
+  always_comb begin
+    go_o = '{valid: (state_q == READ) || (ahead_q == IN_G), src: (ahead_q == IN_G) ? first.src : run_q.src};
+    if ((ahead_q == IN_G) && !whole_q) go_o.src[2:1] = '0;
+  end
   always_ff @(posedge clk_i)
     if (state_q == OPND) begin
       va_q <= opnd_i[0] + run_q.konst;
@@ -641,6 +662,32 @@ module slop_ooo_head
     sent_q <= {sent_q[1:0], fp_q ? fpu_result_i : result_q};
   end
 
+  // ---- The result of an atomic ----
+  // What it reads is there two cycles after EXEC if it hits, and one more if a load was in X in
+  // EXEC. An SC knows one cycle after EXEC if it writes. So the place in the load pipe is booked in
+  // EXEC, that of an SC one cycle before. If the answer comes later (another line, a walk, a
+  // device), the place is lost, as if a load had not found its line. An AMO still has to write
+  // then, and report_o says when it has. If its page has to be asked for, the answer is always too
+  // late. So if a walk for it has written a PTE (`removes`), nobody has its result.
+  logic       bets;                   // books in this cycle
+  logic [3:0] bet_at_q;               // where that is in the load pipe: M2, M1, X, G
+  logic       reads_it, given_q, given;  // the first answer; it is in time, or was
+  logic       result_ok_q;
+  assign bets = ((state_q == EXEC) && (c.lr || c.amo) && run_q.writes) ||
+                ((state_q == IDLE) && to_exec && first.c.sc && first.writes) ||
+                ((state_q == OPND) && c.sc && run_q.writes);
+  assign reads_it = (state_q == MEM) && run_q.atomic && (c.sc ? done : rsp_i && !writing);
+  assign given = given_q || (reads_it && (|bet_at_q[2:0]));
+  assign book_bet_o = bets;
+  assign result_ok_o = result_ok_q;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) {bet_at_q, given_q, result_ok_q} <= '0;
+    else begin
+      bet_at_q    <= {bet_at_q[2:0], bets && !book_taken_i};
+      given_q     <= given && !start;
+      result_ok_q <= given && bet_at_q[2];
+    end
+
   // ---- FPU ----
   // It starts in X, and a result comes 4 cycles later at the latest. A fused
   // multiply-add takes 6, a divide or square root many. So the place in the load pipe
@@ -696,8 +743,9 @@ module slop_ooo_head
   logic        exec_steers;
   logic        steers_q, looks_q;     // csr_steers and csr_looks in EXEC
   assign exec_steers = c.mret || c.sret || c.sfence || csr_steers;
-  assign result_o = fpu_has_q[3] ? fpu_result_i : sent_q[2];
-  assign book_o = '{valid: (state_q == BOOK) || fpu_book_q[0] || (vec_set_o && run_q.writes), rob: run_q.rob, dst: run_q.dst};
+  assign result_o = fpu_has_q[3] ? fpu_result_i : bet_at_q[3] ? result_q : sent_q[2];
+  assign book_o = '{valid: (state_q == BOOK) || fpu_book_q[0] || (vec_set_o && run_q.writes) || bets,
+                    rob: (state_q == IDLE) ? first.rob : run_q.rob, dst: (state_q == IDLE) ? first.dst : run_q.dst};
   assign runs_o = '{valid: state_q != IDLE, rob: run_q.rob};
   assign trap_cause_o = cause_q;
   assign trap_tval_o = tval_q;
@@ -766,7 +814,7 @@ module slop_ooo_head
           if (traps)
             state_q <= TRAP;
           else if (done) begin
-            state_q <= run_q.writes ? BOOK : (fence_i || removes) ? FAIL : IDLE;
+            state_q <= (run_q.writes && !given) ? BOOK : (fence_i || removes) ? FAIL : IDLE;
             report_o.valid <= !(run_q.writes && removes);  // BOOK
             report_o.done <= !run_q.writes;
             report_o.shut <= !fence_i && !removes;
@@ -844,7 +892,7 @@ module slop_ooo_head
       next_o.pc <= (c.mret || c.sret) ? ret_pc_i : run_q.pc + (run_q.half ? 64'd2 : 64'd4);
       if (run_q.stop && (run_q.what == STOP_IRQ)) next_o <= '{to_head: 1'b1, pc: run_q.pc};
     end
-    if ((state_q == MEM) && done) result_q <= loaded;
+    if ((state_q == MEM) && (done || reads_it)) result_q <= loaded;
     if ((state_q == VEC) && vec_done_i && run_q.writes) result_q <= vec_scalar_i;
     if (traps || (vec_access_o && vec_fault_i)) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
@@ -858,9 +906,11 @@ module slop_ooo_head
 `ifndef SYNTHESIS
   // Is there anything here for which the load or store in place p has to wait, and that
   // lock_o does not name? The core asks for the one in M1.
+  logic chk_named_q;                  // run_q is an atomic that has read its address before it started
+  always_ff @(posedge clk_i) if (start) chk_named_q <= first.atomic && (ahead_q inside {IN_X, KEPT});
   function automatic logic chk_waits(input rob_t p, input logic is_store);
     chk_waits = run_q.bars && (!is_store || run_q.stores) && !run_mild_q && rob_before(run_q.rob, p) &&
-                (state_q inside {READ, OPND} || (!run_q.atomic && (state_q inside {HELD, EXEC, MEM, VLS})));
+                (((state_q inside {READ, OPND}) && !chk_named_q) || (!run_q.atomic && (state_q inside {HELD, EXEC, MEM, VLS})));
     for (int i = 0; i < int'(HEADQ); i++)
       chk_waits |= valid_q[i] && item_q[i].bars && (!is_store || item_q[i].stores) && rob_before(item_q[i].rob, p) &&
                    !((item_q[i].atomic || mild) && (at_t'(i) == take_q) && (ahead_q == KEPT));
@@ -871,6 +921,7 @@ module slop_ooo_head
   logic [3:0]  chk_late_q;            // which the FPU still has to give,
   logic [3:0][63:0] chk_result_q;     // or which is this
   logic        chk_done_q;            // the result of the FPU came in the last cycle
+  logic [63:0]      chk_read_q;       // of the last atomic
   logic             chk_told_q;       // report_o said in the last cycle that this one cannot fail any more.
   logic [ROB_W-1:0] chk_told_at_q;    // progress_i does not know yet
   initial chk_live_q = 1'b0;
@@ -912,7 +963,7 @@ module slop_ooo_head
       if (fpu_last && !fpu_done_i) $error("slop_ooo_head: the FPU takes longer than it may");
       if (access_o && put_i.valid && (!run_q.atomic || (put_i.addr[11:3] == va_q[11:3])))
         $error("slop_ooo_head: a store of the window goes to the cache during an access");
-      chk_booked_q <= {chk_booked_q[2:0], book_o.valid && !book_taken_i};
+      chk_booked_q <= {chk_booked_q[2:0], book_o.valid && !bets && !book_taken_i};
       chk_result_q <= {chk_result_q[2:0], (state_q != BOOK) ? vec_vl_i : c.fp_op ? fpu_result_i : result_q};
       chk_late_q   <= {chk_late_q[2:0], state_q == FPU};
       chk_done_q   <= fpu_done_i && (state_q == FPU);
@@ -920,6 +971,11 @@ module slop_ooo_head
         if (chk_done_q && chk_late_q[i-1]) {chk_late_q[i], chk_result_q[i]} <= {1'b0, fpu_result_i};
       if (chk_booked_q[3] && (chk_late_q[3] ? !chk_done_q || (result_o != fpu_result_i) : (result_o != chk_result_q[3])))
         $error("slop_ooo_head: the load pipe reads another result than that of the head");
+      if (reads_it) chk_read_q <= loaded;
+      if (result_ok_o && (!bet_at_q[3] || (result_o != chk_read_q)))
+        $error("slop_ooo_head: the load pipe reads another result than that of the atomic");
+      if ((state_q == MEM) && done && given && removes)
+        $error("slop_ooo_head: an atomic that removes all behind it has given its result");
     end
 `endif
 endmodule

@@ -433,7 +433,8 @@ module slop_ooo_dcache
   logic        cached_q;
   logic        missed_q;                          // its line was not there: wait until the cache can fetch it, or has
   logic [1:0]  waits_q;                           // so many cycles for a cycle without a load in X
-  logic        side_free, side_wants, side_goes, head_goes;
+  logic        side_idle, side_free, side_wants, side_goes, head_goes;
+  logic        apart_q;                           // a store was taken in the last cycle, not for the word that the head named then
   logic        walk_goes, walked_q;               // walk_reads, one cycle ago
   logic        put_may, put_looks;                // a store of the queue may be taken; it is compared with the tags
   // The head has said where it goes, and that was read in the last cycle:
@@ -450,7 +451,8 @@ module slop_ooo_dcache
   logic            then_q;                        // or said where it may go
   logic            early_q;                       // head_early_i or walk_guess_i of the access in side_q
   assign head_asks = head_req_i && !walk_lock_i;
-  assign tries = ready_q && !tried_q;
+  // A load whose word was not read ahead goes the long way at once.
+  assign tries = ready_q && !tried_q && ((head_op_i != DOP_LOAD) || read_q || guess2_q);
   logic [63:0] side_addr;
   logic [1:0]  side_op;
   assign walk_goes = walk_req_i && walk_ok_i && walk_allow_i && (walk_lock_i || (!head_req_i && !put_i.valid));
@@ -460,9 +462,11 @@ module slop_ooo_dcache
   assign walk_at = walk_addr_i[3+:AT_W];
   assign pre_at = head_pre_addr_i[3+:AT_W];
   assign guess_at = head_then_addr_i[3+:AT_W];
-  // Not in the cycle of a write: the RAMs would give the old word.
-  assign side_free = (side_q == FREE) && !w_q && !(missed_q && (line_q != IDLE));
-  assign head_wants = side_free && head_asks && !tries;
+  // Not in the cycle of a write: the RAMs would give the old word. The head has said one cycle
+  // ago where it goes, so it may be known that the write is for another one.
+  assign side_idle = (side_q == FREE) && !(missed_q && (line_q != IDLE));
+  assign side_free = side_idle && !w_q;
+  assign head_wants = side_idle && !(w_q && !apart_q) && head_asks && !tries;
   assign side_wants = head_wants || (side_free && walk_goes);
   assign load_reads = ask_i.valid && (waits_q != '1);
   assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
@@ -484,6 +488,7 @@ module slop_ooo_dcache
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       ahead_q <= 1'b0;
+      apart_q <= 1'b0;
       asked_q <= 1'b0;
       then_q  <= 1'b0;
       walked_q <= 1'b0;
@@ -495,6 +500,7 @@ module slop_ooo_dcache
       guess1_q <= head_then_i && !head_pre_i && !head_wants && !walk_reads && !load_reads && !tags_move && !w_q;
       guess2_q <= guess1_q && !w_q && head_pre_i && (pre_at == guess_at_q);
       ahead_q <= head_pre_i;
+      apart_q <= head_pre_i && put_may && (pre_at != put_i.addr[3+:AT_W]);
       asked_q <= head_req_i;
       then_q  <= head_then_i;
       walked_q <= walk_reads;
@@ -853,6 +859,7 @@ module slop_ooo_dcache
   // What this block promises (docs/VERIFICATION.md) and what it relies on.
   logic  chk_live_q, chk_old_q;                   // an old line is on its way to memory
   ways_t chk_same;                                // ways with the PART bits of the line that goes in
+  logic [8:0] chk_put_q;                          // which word the store in w_q is for, if it came from the queue
   initial chk_live_q = 1'b0;
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_check
     always @(posedge clk_i)
@@ -868,6 +875,7 @@ module slop_ooo_dcache
       chk_live_q <= 1'b1;
       chk_old_q  <= 1'b0;
     end else if (chk_live_q) begin
+      chk_put_q <= put_i.addr[11:3];
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= 1'b1;
       else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
       if (swaps && (chk_same != '0))
@@ -893,6 +901,8 @@ module slop_ooo_dcache
         $error("slop_ooo_dcache: an answer of memory that nobody waits for");
       if (head_req_i && put_i.valid && ((put_i.addr[11:3] == head_addr_i[11:3]) || !head_early_i))
         $error("slop_ooo_dcache: the head asks for a word before the older stores of it are written");
+      if (head_wants && w_q && (chk_put_q == head_addr_i[11:3]))
+        $error("slop_ooo_dcache: the head reads a word that is being written");
       if (bus_takes && (side_q == DEVICE) && (line_q == IDLE) && !walker_q && head_early_i)
         $error("slop_ooo_dcache: the head reaches a device before the older stores are written");
       if (bus_takes && (side_q == DEVICE) && (line_q == IDLE) && walker_q && !dropped_q && walk_guess_i)

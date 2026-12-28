@@ -29,7 +29,9 @@
 //     away one cycle after it has come for a device while the queue still has stores.
 //     Between the two halves of an AMO it stays
 //   - it says a cycle ahead that it asks for a word (pre_i), and two cycles ahead where it
-//     may go (then_i): any word, in any cycle
+//     may go (then_i): any word, in any cycle. But if a store is taken in the cycle in which
+//     it says another word, it does not ask for the word of that store in the next one, nor
+//     for one with the same place in the RAMs
 //   - the walker keeps its request, too, until the answer, until it drops it or until it
 //     hears that it has to come again (walk_later_o). It writes only what it has just read,
 //     with walk_lock_i. The PMP says the same as long as the request stays. A walk that
@@ -159,6 +161,17 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     paused_q <= rst_ni && walk_grant && pause_i;
     tried_q <= rst_ni && head_q.on && !head_rsp && !(cache_en && head_q.addr[8]) && (head_req || tried_q);
   end
+  logic       took_q, said_q;              // a store was taken in the last cycle; the head said a word
+  logic [4:3] took_word_q, said_word_q;    // the place in the RAMs
+  always_ff @(posedge clk_i) begin
+    took_q <= rst_ni && put_q.valid && put_ready;
+    said_q <= rst_ni && pre_i;
+    took_word_q <= put_q.addr[4:3];
+    said_word_q <= pre_word_i[4:3];
+  end
+  always_comb
+    m_said: assume (!(head_req && said_q && took_q && (took_word_q != said_word_q) &&
+                      (took_word_q == head_q.addr[4:3])));
   assign busy = dut.side_q != '0;
   assign walks = busy && dut.walker_q;     // the turn of the walker
   assign walk_ends = walk_drop_i || walk_grant || walk_later;
@@ -543,6 +556,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (dut.wrote_q) h_wrote: assert (wrote_right && ready[dut.wrote_at_q[1]]);
     if (dut.put_looks || ((side == LOOK) && dut.cached_q && !dut.tags_move))
       h_looked: assert (looked);
+    if (dut.apart_q) h_apart: assert (said_q && (dut.ahead_at_q == said_word_q) &&
+                                      (!dut.w_q || (took_q && (dut.w_at_q == took_word_q) && (took_word_q != said_word_q))));
     if (dut.ready_q) h_ready: assert (dut.ahead_q && (dut.tags_move || busy || ahead));
     if (dut.read_q) h_read: assert (dut.m1_lost_q || !m1_q.valid);
     if (dut.ready_q && dut.read_q && !dut.stale && !dut.tags_move && (dut.ahead_at_q == {set, word}))
@@ -602,7 +617,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     end
     if (busy && (!walks || dut.dropped_q)) h_lock: assert (!(walk_q.on && (walk_q.op == DOP_STORE)));
     if (paused_q) h_paused: assert (!busy);
-    if (side == LOOK) h_look: assert (!dut.wrote_q && ((now.op != DOP_LOAD) || dut.m1_lost_q || !m1_q.valid));
+    if (side == LOOK) h_look: assert ((!dut.wrote_q || (dut.wrote_at_q != now.addr[4:3])) &&
+                                      ((now.op != DOP_LOAD) || dut.m1_lost_q || !m1_q.valid));
     if (!busy || walks) h_head_new: assert (!head_q.on || !head_q.done);
     if (!walks || dut.dropped_q) h_walk_new: assert (!walk_q.on || !walk_q.done);
     if (side == DATA) h_data: assert (dut.cached_q && (now.op == DOP_LOAD) && (dut.m2_lost_q || !m2_q.valid));
