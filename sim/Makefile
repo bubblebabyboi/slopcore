@@ -654,6 +654,13 @@ ooo-levels_core:
 	@$(ROOT)/build/tools/ooo_levels slop_ooo_head $(OOO_HEAD_RTL)
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
+# The whole core with the settings of the FPGA, about 20 minutes. LIST=9 also lists the longest
+# path between any two registers, if it has 9 levels or more, with the blocks on the way.
+ooo-levels_cpu:
+	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
+	@$(ROOT)/build/tools/ooo_levels slop_cpu -I$(RTL) -DSLOP_OOO -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG \
+	  $(if $(LIST),--list=$(LIST) --blocks --depth) $(OOO_CPU_RTL)
+.PHONY: ooo-levels_cpu
 # All that this core passes, against today's (sim/ooo_tests.txt), and random programs.
 # +slop_slower=<slower_t in hex>: 00, the default, lets everything into the window;
 # ff runs every instruction alone; 1f lets loads and stores into the window; 80 is 00
