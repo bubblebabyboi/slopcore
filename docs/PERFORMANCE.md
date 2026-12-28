@@ -273,7 +273,7 @@ The out-of-order core, the default since #370 (cycles as the program counts them
 | Users of a load start before its data are there (#343) | 4,048,757 | 4.94 | 1.093x | 1.25x |
 | New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x | 1.39x |
 | Lines that stores write as a whole are not fetched (#368) | 3,652,351 | 5.48 | unchanged | 1.39x |
-| Shorter paths, cheaper atomics and page lookups (#366 to #385) | 3,652,347 | 5.48 | unchanged | 1.39x |
+| Shorter paths, cheaper atomics and page lookups (#366 to #397) | 3,652,347 | 5.48 | unchanged | 1.39x |
 
 It retires 1.44 instructions per cycle there, the in-order core 1.04. To run it on both:
 
