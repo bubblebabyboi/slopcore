@@ -120,7 +120,7 @@ module slop_muldiv_mc #(
     state_e      state_q, state_d;
     logic [1:0]  f3_q;               // funct3[1:0] (op class known by state)
     logic        word_q;
-    logic        neg_q_q, neg_r_q;   // divide: negate quotient / remainder
+    logic        neg_q;              // divide: negate the result, quotient or remainder
     logic        special_q;          // divide: b == 0 or signed overflow
     // Shared operand/working registers (mul and div never overlap):
     //   x_q  : MUL1 a (65-bit signed) | MUL2 pLH | PREP |a| | ITER quotient
@@ -226,12 +226,11 @@ module slop_muldiv_mc #(
       else              begin qd = 2'd0; rem_nx = r4[63:0]; end
     end
 
-    // ---------------- FIX: signs, select, W extension ------------
-    logic [63:0] quo_s, rem_s, div_sel, div_res;
-    assign quo_s   = neg_q_q ? (~x_q[63:0] + 64'd1) : x_q[63:0];
-    assign rem_s   = neg_r_q ? (~w0_q + 64'd1) : w0_q;
-    assign div_sel = f3_q[1] ? rem_s : quo_s;
-    assign div_res = word_q ? {{32{div_sel[31]}}, div_sel[31:0]} : div_sel;
+    // ---------------- FIX: select, sign, W extension -------------
+    logic [63:0] div_mag, div_s, div_res;
+    assign div_mag = f3_q[1] ? w0_q : x_q[63:0];
+    assign div_s   = (div_mag ^ {64{neg_q}}) + 64'(neg_q);
+    assign div_res = word_q ? {{32{div_s[31]}}, div_s[31:0]} : div_s;
 
     // ---------------- completion --------------------------------
     always_comb begin
@@ -279,8 +278,7 @@ module slop_muldiv_mc #(
         S_IDLE: if (req_i) begin
           f3_q      <= funct3_i[1:0];
           word_q    <= word_op_i;
-          neg_q_q   <= a_neg != b_neg;
-          neg_r_q   <= a_neg;
+          neg_q     <= a_neg != (b_neg && !is_rem);
           special_q <= div0 || ovf;
           w0_q      <= spec;
           clz_a_q   <= clz64(a_mag);
