@@ -114,7 +114,8 @@ module slop_ooo_fetch_pages #(
   logic [43:0]      page_q;
   logic             split_q;
   assign e = ram[pc_i[12+:AW]];
-  assign ok_o = valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]) && (!e.split || word_q);
+  // With word_q the entry has just been written for this pc.
+  assign ok_o = word_q || (valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]) && !e.split);
   assign page_o = e.page;
   assign split_o = e.split;
   assign l = ram[look_i[12+:AW]];
@@ -156,6 +157,11 @@ module slop_ooo_fetch_pages #(
     if (empty_i) va_q <= next_i[63:2];
     else if (!ask_q && !keep_q) va_q <= pc_i[63:2];
   end
+`ifndef SYNTHESIS
+  always @(posedge clk_i or negedge rst_ni) if (rst_ni)
+    if (word_q && !(valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW])))
+      $error("slop_ooo_fetch_pages: the answer for %h is not in the table", {pc_i, 1'b0});
+`endif
 endmodule
 
 // What a step meets, from its bytes, and whether that is what F1 said.
@@ -660,6 +666,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        near_hit, stored;            // stored: near or the registers for a step made again know it
   meets_t      info, meets;                 // what is known; and does it count?
   logic        fits, known, word, taken, ends;
+  logic        runs;                        // F1 makes steps, if it knows the page
   logic        can_go, meets_one;           // the step can be made; it is, and has a branch or jump
   guess_t      f1_guess, late_guess;
   logic [63:3] at, after;                   // the doubleword of the step, and the next one
@@ -687,12 +694,13 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     taken = known && f1_guess.taken;
     ends = known && f1_guess.ends;                // behind the branch or jump
     // What F1 knows needs nothing from the second level.
-    meets_one = stored && can_go && !known_far && fits && ((info.kind != NOTHING) && !f1_guess.waits);
+    // The page comes last. (With a fault the step meets nothing: fits.)
+    meets_one = page_ok && (runs && stored && !known_far && fits && (info.kind != NOTHING) && !f1_guess.waits);
   end
 
   // Steps on their way: put_q is the place of the next one, take_q that of the one in D1.
   step_no_t    put_q, take_q;
-  logic        room, runs, hold;
+  logic        room, hold;
   logic        commit_waits_q;              // the last wrong guess has not committed
   // The last branch or jump before that step: what F1 goes back to
   number_t     sure_no_q;                   // the next number,
