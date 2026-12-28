@@ -342,7 +342,7 @@ const vector<Proof> kProofs = {
       {"tags that were read for the walker count for the next request of the head",
        "head_pre_i && !head_goes && !walk_reads", "head_pre_i && !head_goes", true},
       {"a store is compared with tags that were read for the walker", "put_i.valid && !walked_q", "put_i.valid"},
-      {"it comes from any way", "((look_match & w_way_q) != '0)", "1'b1"},
+      {"it comes from any way", "((head_match & w_way_q) != '0)", "1'b1"},
       {"it was read while a line went in", "!load_reads && !tags_move && !w_q", "!load_reads && !w_q"},
       {"the guess was another word", "head_pre_i && (pre_at == guess_at_q)", "head_pre_i"},
       {"the head goes somewhere else than it said", "(head_addr_i[3+:AT_W] == ahead_at_q)", "1'b1"},
