@@ -214,9 +214,12 @@ int main(int argc, char** argv) {
   //            this register seen so far (post-increment)
   //   +0x08 R  number of write beats seen at +0x10
   //   +0x10 W  write counter
+  //   +0x18 W  the address of a page to watch
+  //   +0x18 R  how often the bus has read there since, for fetches and for data
   // Any burst or instruction fetch into the device window is a
   // harness error (it must never be cached).
   uint64_t dev_reads = 0, dev_writes = 0;
+  uint64_t watched = 1, watched_reads = 0;   // no page
   uint64_t mtime = 0;  // counts cycles, the time CSR shows it
   bool dev_bad = false;
   auto in_dev = [](uint64_t a) { return a >= kDevBase && a < kDevBase + 0x100; };
@@ -230,14 +233,17 @@ int main(int argc, char** argv) {
           }
           if ((a & ~7ull) == kDevBase) return dev_reads++;
           if ((a & ~7ull) == kDevBase + 8) return dev_writes;
+          if ((a & ~7ull) == kDevBase + 0x18) return watched_reads;
           return 0;
         }
+        watched_reads += (a & ~0xfffull) == watched;
         if ((a & ~7ull) == kMtimeAddr) return mtime;
         return mem.R64(a & ~7ull);
       },
       [&](uint64_t a, uint8_t be, uint64_t wdata) {
         if (in_dev(a)) {
           if ((a & ~7ull) == kDevBase + 0x10) dev_writes++;
+          if ((a & ~7ull) == kDevBase + 0x18) watched = wdata & ~0xfffull, watched_reads = 0;
           return;
         }
         const uint64_t base = a & ~7ull;
