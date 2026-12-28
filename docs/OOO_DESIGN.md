@@ -475,7 +475,7 @@ stores. In M2 it gets one of three answers, always after the same time:
 | two loads of one address in order | nobody else writes between them |
 | load after an AMO or SC to the same address | the load tries again until the head is done |
 | `.aq` and `.rl` | nobody else can see in which order cacheable memory is read and written: there is one hart, and no DMA that the caches see. So a load of other bytes may read before an older atomic, and an atomic may write before an older store of other bytes. Younger stores are written after it, and devices are served by the head, in order, when all older stores are written |
-| FENCE | only "store, then load" needs work: such a FENCE runs at the head and waits until older stores are written, and younger loads wait in the memory queue. The others do nothing |
+| FENCE | one that orders only memory (`rw,rw`, FENCE.TSO) does nothing, for the same reason as `.aq` and `.rl`. One that names devices, too, and orders a write before a read runs at the head: it waits until older stores are written, and younger loads wait in the memory queue |
 | LR/SC | never on a wrong path. The reservation works as today: a store from the store queue ends it, too, when it goes to the D$. An SC waits for the older stores of its 8 bytes, the only ones that can end it |
 | address, data and control dependences | no value is guessed |
 

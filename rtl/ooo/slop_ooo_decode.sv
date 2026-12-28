@@ -143,10 +143,10 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     ctrl_o.valid = legal;
 
     // ---- Where it runs ----
-    // A FENCE has work to do only if it orders a store before a load
-    // ("Memory model" in the design). FENCE.TSO does not.
+    // A FENCE has work to do only if it orders a write before a read, and one of its
+    // sets has devices, too ("Memory model" in the design).
     orders = (opcode == MISC_MEM) && (funct3 == 3'b000) && insn[24] && insn[21] &&
-             (insn[31:20] != 12'h833);
+             (insn[27] || insn[26] || insn[23] || insn[22]);
     // Multiply and divide, bit counts, carry-less multiply, XPERM, AES and SHA-2.
     if (opcode inside {OP, OP_32})
       slow = (funct7 == 7'b0000001) || ((funct7 == 7'b0000101) && !funct3[2]) ||
