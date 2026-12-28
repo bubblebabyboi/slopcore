@@ -6,6 +6,7 @@
 //   4:  a stopped counter keeps its value, also while its event happens
 //   5:  user copies: the same value; S and U mode need the counteren bits
 //   6:  counters without hardware: read 0 in M-mode, trap below it
+//   7:  exact counts, too, when equal ones retire together: they wait behind a divide
 // (Every event, every cycle: the check in rtl/core/slop_perf.svh.)
 // Convention: t0 = test number, exit store 0 = pass.
 #define EXIT_PASS li t1, 0x10000000; sd x0, 0(t1); 1: j 1b
@@ -190,6 +191,54 @@ _start:
     csrr a0, mcounteren
     li a1, 0x7ff
     bne a0, a1, fail
+
+    // 7
+    li t0, 7
+    STOP
+    SETTLE
+    pick 3, 1
+    pick 4, 3
+    pick 5, 5
+    pick 6, 6
+    pick 7, 7
+    pick 8, 8
+    START
+    SETTLE
+    li a0, -1
+    li a1, 3
+    li s2, 20
+1:
+    div  a2, a0, a1
+    div  a2, a2, a1
+    .rept 6
+    ld   a3, 0(s1)
+    .endr
+    .rept 6
+    sd   a3, 8(s1)
+    .endr
+    .rept 6
+    fadd.d fa1, fa0, fa0
+    .endr
+    .rept 6
+    vadd.vv v4, v1, v1
+    .endr
+    .rept 6
+    bnez x0, fail
+    .endr
+    .rept 6
+    jal  x0, 2f
+2:
+    .endr
+    addi s2, s2, -1
+    bnez s2, 1b
+    SETTLE
+    STOP
+    expect 3, 140
+    expect 4, 120
+    expect 5, 120
+    expect 6, 120
+    expect 7, 120
+    expect 8, 120
 
     EXIT_PASS
 fail:

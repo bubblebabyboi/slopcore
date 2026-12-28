@@ -254,7 +254,7 @@ module slop_ooo_core
       .trap_target_o(trap_target), .irq_pend_o(irq_pend_now), .irq_valid_o(irq_now), .irq_cause_o(irq_cause_now),
       .time_i, .irq_m_timer_i, .irq_m_soft_i, .irq_m_ext_i, .irq_s_timer_i, .irq_s_ext_i,
       .priv_o(priv), .sum_o(sum), .mxr_o(mxr), .satp_o(satp), .mstatus_o(mstatus),
-      .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .fs_o(fs), .vec_vs_o(vs),
+      .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .ev_two_i({two_q, 1'b0}), .fs_o(fs), .vec_vs_o(vs),
       .fp_load_pend_i(1'b0),
       // Flags are final as soon as the FPU has them. Compares change nothing else.
       .fflags_we_i(flags_we_q), .fflags_i(flags_q), .frm_o(frm), .fp_dirty_i(fp_written || flags_dirty_q),
@@ -566,6 +566,7 @@ module slop_ooo_core
   kind_t                 holds;               // the oldest one, in a cycle without a commit
   /* verilator lint_on UNUSEDSIGNAL */
   logic  [25:1]          ev_q, ev;
+  logic  [25:1]          two_q, two;          // two of this kind commit in the same cycle
   logic                  fetch_waits, data_waits, fetch_waits_q, data_waits_q;
   always_ff @(posedge clk_i)
     for (int l = 0; l < int'(NUM_LANES); l++)
@@ -587,16 +588,24 @@ module slop_ooo_core
                  kind_q[progress.oldest[ROB_W-1:0]] : '0;
   assign fetch_waits = !fetch_xlate && !fetch_mmu_fault;
   assign data_waits = data_on && !data_xlate && !data_fault;
+  /* verilator lint_off UNUSEDSIGNAL */ // a multiply or divide is no event
+  function automatic logic [25:1] by_kind(input kind_t k);
+    by_kind = '0;
+    by_kind[1] = k.branch;
+    by_kind[3] = k.jump;
+    by_kind[5] = k.load;
+    by_kind[6] = k.store;
+    by_kind[7] = k.fp;
+    by_kind[8] = k.vec;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
   always_comb begin
     ev = '0;
+    two = '0;                                 // a third lane needs a third value here
     for (int l = 0; l < int'(NUM_LANES); l++) begin
       kind[l] = commit[l].valid ? kind_q[ROB_W'(progress.oldest[ROB_W-1:0] + ROB_W'(l))] : '0;
-      ev[1] |= kind[l].branch;
-      ev[3] |= kind[l].jump;
-      ev[5] |= kind[l].load;
-      ev[6] |= kind[l].store;
-      ev[7] |= kind[l].fp;
-      ev[8] |= kind[l].vec;
+      two |= ev & by_kind(kind[l]);
+      ev |= by_kind(kind[l]);
     end
     ev[2] = flush.valid && !flush.steer && kind[0].branch;  // wrong guesses
     ev[4] = flush.valid && !flush.steer && kind[0].jump;
@@ -620,10 +629,12 @@ module slop_ooo_core
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       ev_q          <= '0;
+      two_q         <= '0;
       fetch_waits_q <= 1'b0;
       data_waits_q  <= 1'b0;
     end else begin
       ev_q          <= ev;
+      two_q         <= two;
       fetch_waits_q <= fetch_waits;
       data_waits_q  <= data_waits;
     end

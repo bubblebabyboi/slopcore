@@ -67,6 +67,7 @@ module slop_csr #(
     output logic [63:0] xret_pc_o,    // mepc or sepc per sys_op_i
     input  wire [1:0]  retire_i,      // instructions retiring in WB, one bit per lane
     input  wire [25:0] ev_i,          // events for mhpmcounter3-10, by mhpmevent value
+    input  wire [25:0] ev_two_i,      // ... of which there are two in this cycle: ev_i is set, too
     output logic [2:0] frm_o,
     output logic [1:0] fs_o,
     input  wire        fflags_we_i,   // OR flags from the FPU
@@ -268,23 +269,25 @@ module slop_csr #(
   localparam logic [4:0] HPM_LAST_EV = 5'd25;
   logic [7:0][63:0] hpm_cnt_q;
   logic [7:0][4:0]  hpm_sel_q;
-  logic [7:0]       hpm_ev_q;
+  logic [7:0][1:0]  hpm_add_q;         // 0, 1 or 2
   for (genvar g = 0; g < 8; g++) begin : g_hpm
-    logic cnt_we, sel_we;
+    logic cnt_we, sel_we, two;
+    assign two = ev_two_i[hpm_sel_q[g]];
     assign cnt_we = wr_en_i && (addr_i == 12'hB03 + 12'(g));
     assign sel_we = wr_en_i && (addr_i == 12'h323 + 12'(g));
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         hpm_cnt_q[g] <= 64'd0;
         hpm_sel_q[g] <= 5'd0;
-        hpm_ev_q[g] <= 1'b0;
+        hpm_add_q[g] <= 2'd0;
       end else begin
-        hpm_ev_q[g] <= (hpm_sel_q[g] <= HPM_LAST_EV) && ev_i[hpm_sel_q[g]];
+        hpm_add_q[g] <= (hpm_sel_q[g] <= HPM_LAST_EV) ? {two, ev_i[hpm_sel_q[g]] && !two} : 2'd0;
         if (sel_we) begin
           hpm_sel_q[g] <= (wdata_i[4:0] <= HPM_LAST_EV) ? wdata_i[4:0] : 5'd0;
         end
         if (cnt_we) hpm_cnt_q[g] <= wdata_i;
-        else if (hpm_ev_q[g] && !mcountinhibit_q[3 + g]) hpm_cnt_q[g] <= hpm_cnt_q[g] + 64'd1;
+        else if ((hpm_add_q[g] != 2'd0) && !mcountinhibit_q[3 + g])
+          hpm_cnt_q[g] <= hpm_cnt_q[g] + 64'(hpm_add_q[g]);
       end
     end
   end
