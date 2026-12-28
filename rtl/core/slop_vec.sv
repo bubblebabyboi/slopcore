@@ -441,17 +441,16 @@ module slop_vec
   logic [2:0]  frm_q;
   logic [9:0]  vl10_q, vlmax10_q, beg_q, end_q;
   logic [9:0]  off10_q, lim_q;     // slide offset / slidedown limit
-  logic        off_ok_q;           // slideup offset < 512 / slidedown ok
-  logic [9:0]  step_q;             // the source element is so far behind the one of vd
-  logic        fixed_q;            // or always this one: vrgather .vx/.vi
-  logic        gidx_ok_q;
+  logic        off_ok_q;           // slideup offset < 512 / slidedown offset or gather index ok
+  logic [9:0]  ai_q;               // the element of vs2 that S0 reads. It goes along with i0_q,
+  logic        fixed_q;            // or stays: vrgather .vx/.vi
 
   // Start-time decode of the incoming instruction.
   logic [2:0]  dw_i, aw_i;
   logic [9:0]  vl10_i, vstart10_i, beg_i, end_i;
   logic        any_i;              // beg_i < end_i, but without waiting for them
   logic        wide_i, narrow_i;
-  logic [63:0] off64_i, gidx64_i;
+  logic [63:0] off64_i;
   assign wide_i = f_wide(op_i, imm_i[4:0]);
   assign narrow_i = f_narrow(op_i, imm_i[4:0]);
   assign dw_i = wide_i ? ((sew_i >= 3'd3) ? 3'd3 : (sew_i + 3'd1)) : sew_i;
@@ -500,7 +499,27 @@ module slop_vec
     endcase
   end
   assign off64_i = (form_i == VFORM_VX) ? scalar_i : {59'd0, imm_i[4:0]};
-  assign gidx64_i = off64_i;
+  // The first element of vs2: beg_i, moved by a slide, or the index of vrgather.vx/.vi. If there
+  // are elements, beg_i is vstart, so nothing waits for it. An offset is subtracted as
+  // its complement, with a carry from the lowest bit.
+  logic [9:0] ai_from, ai_by, ai_i;
+  logic       ai_carry;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic       ai_below;
+  /* verilator lint_on UNUSEDSIGNAL */
+  always_comb begin
+    ai_from = (op_i inside {VOP_GATHER, VOP_MVXS, VOP_FMVFS}) ? 10'd0 : vstart_i[9:0];
+    ai_by = 10'd0;
+    ai_carry = 1'b0;
+    unique case (op_i)
+      VOP_SLIDEUP:                {ai_by, ai_carry} = {~off64_i[9:0], 1'b1};
+      VOP_SLIDEDOWN, VOP_GATHER:  ai_by = off64_i[9:0];
+      VOP_SLIDE1UP:               ai_by = '1;
+      VOP_SLIDE1DOWN:             ai_carry = 1'b1;
+      default: ;
+    endcase
+  end
+  assign {ai_i, ai_below} = {ai_from, 1'b1} + {ai_by, ai_carry};
 
   // ------------------------------------------------------------
   // Run-time classification (decoded at the start)
@@ -1213,13 +1232,11 @@ module slop_vec
   // S0 slot generation and VRF read addressing
   // ------------------------------------------------------------
   logic [1:0]  s0_kind;
-  logic [9:0]  s0_ai;
   logic        s0_scal, s0_skip, s0_last;
   always_comb begin
     s0_kind = (s0_ph_q == PH_SEED) ? K_SEED :
               (s0_ph_q == PH_FIN) ? K_FIN : K_ELEM;
     s0_last = (i0_q == (end_q - 10'd1));
-    s0_ai = (fixed_q ? 10'd0 : i0_q) + step_q;
     s0_scal = 1'b0;
     s0_skip = 1'b0;
     unique case (op_q)
@@ -1232,7 +1249,7 @@ module slop_vec
       end
       VOP_SLIDE1UP: s0_scal = (i0_q == 10'd0);
       VOP_SLIDE1DOWN: s0_scal = ((i0_q + 10'd1) >= vl10_q);
-      VOP_GATHER: s0_skip = !gidx_ok_q;   // .vx/.vi; .vv resolves in S1
+      VOP_GATHER: s0_skip = !off_ok_q;    // .vx/.vi; .vv resolves in S1
       default: ;
     endcase
     s0_skip = s0_skip || s0_scal;
@@ -1254,29 +1271,23 @@ module slop_vec
   // is taken off the address of the write, which is in a register. So nothing waits for
   // the addresses to be ready, and the VRF does not compare them again.
   logic       s0_re_a, s0_re_b, s0_re_c, w_part;
-  logic [7:0] s0_row_a, c_row_a, s0_row_b, s0_row_c, g_row;
+  logic [7:0] s0_row_a, s0_row_b, s0_row_c, g_row;
   logic       hit_a, hit_b, hit_c, hit_g;
-  logic [9:0] c_ai_q;                    // s0_ai. Wrong in the first cycle, when S3 is empty
   function automatic logic same_row(input logic [7:0] row, input logic [4:0] r, input logic [7:0] addr);
     same_row = row == {addr[7:3] - r, addr[2:0]};
   endfunction
-  always_ff @(posedge clk_i)
-    c_ai_q <= (s0_issue && (s0_ph_q == PH_ELEM) && !fixed_q) ? s0_ai + 10'd1 : s0_ai;
   assign g_row = el_row(g_idx[9:0], sew_q);
   always_comb begin
     s0_re_a = (s0_kind == K_ELEM) && !is_gvv;
     s0_re_b = (s0_kind == K_ELEM) || (s0_kind == K_SEED);
     s0_re_c = s0_kind == K_ELEM;
-    s0_row_a = el_row(s0_ai, aw_q);
-    c_row_a = el_row(c_ai_q, aw_q);
-    if (is_mask_src) {s0_row_a, c_row_a} = {2{bit_row(i0_q)}};
-    if (is_mvr) {s0_row_a, c_row_a} = {2{i0_q[7:0]}};
+    s0_row_a = is_mvr ? i0_q[7:0] : is_mask_src ? bit_row(i0_q) : el_row(ai_q, aw_q);
     s0_row_b = (s0_kind == K_SEED) ? 8'd0
              : is_mask_b ? bit_row(i0_q) : el_row(i0_q, bw_q);
     s0_row_c = is_mask_dest ? bit_row(i0_q) : el_row(i0_q, dw_q);
   end
   assign hit_g = same_row(g_row, vs2_q, w_addr_q);
-  assign hit_a = same_row(c_row_a, vs2_q, w_addr_q);
+  assign hit_a = same_row(s0_row_a, vs2_q, w_addr_q);
   assign hit_b = same_row(s0_row_b, vs1_q, w_addr_q);
   assign hit_c = same_row(s0_row_c, vd_q, w_addr_q);
   assign w_part = w_v_q && (wbe_o != 8'hff);
@@ -1295,12 +1306,19 @@ module slop_vec
     if (chk_armed && s1_gwant &&
         (g_idx != ext_el(rdata_b_i, s1_i_q, (op_q == VOP_GATHEREI16) ? 3'd1 : sew_q)))
       $error("slop_vec: element %0d of op %0d has the index %0d", s1_i_q, op_q, g_idx);
-  // The register that is compared holds the source element of this cycle, and same_o is
-  // what a comparison of the addresses gives.
+  // The element of vs2, from that of vd.
+  logic [9:0] chk_step_q;
+  always @(posedge clk_i) begin
+    if (start_i && !run_q)
+      chk_step_q <= (op_i == VOP_SLIDEUP) ? 10'd0 - off64_i[9:0]
+                  : (op_i inside {VOP_SLIDEDOWN, VOP_GATHER}) ? off64_i[9:0]
+                  : (op_i == VOP_SLIDE1UP) ? -10'd1 : (op_i == VOP_SLIDE1DOWN) ? 10'd1 : 10'd0;
+    if (chk_armed && run_q && (s0_ph_q == PH_ELEM) && !is_mvr && (ai_q != (fixed_q ? 10'd0 : i0_q) + chk_step_q))
+      $error("slop_vec: reads source element %0d for element %0d of op %0d", ai_q, i0_q, op_q);
+  end
+  // same_o is what a comparison of the addresses gives.
   always @(posedge clk_i)
     if (chk_armed && run_q && w_v_q) begin
-      if ((s0_ph_q == PH_ELEM) && (c_ai_q != s0_ai))
-        $error("slop_vec: compares source element %0d, reads %0d (op %0d)", c_ai_q, s0_ai, op_q);
       if ((re_a_o && (same_o[0] != (raddr_a_o == w_addr_q))) ||
           (re_b_o && (same_o[1] != (raddr_b_o == w_addr_q))) ||
           (re_c_o && (same_o[2] != (raddr_c_o == w_addr_q))))
@@ -1528,23 +1546,13 @@ module slop_vec
       i0_q <= beg_i;
       // Slides: vslideup needs offset < 512 to place anything;
       // vslidedown reads vs2[i+off] while i+off < VLMAX.
-      if (op_i == VOP_SLIDEDOWN) begin
-        off_ok_q <= off64_i < vlmax_i;
-        lim_q <= vlmax_i[9:0] - off64_i[9:0];
-      end else begin
-        off_ok_q <= off64_i < 64'd512;
-        lim_q <= 10'd0;
-      end
+      // So does an index of vrgather.vx/.vi. VLMAX is at most 512.
+      off_ok_q <= (off64_i[63:10] == '0) &&
+                  ((op_i == VOP_SLIDEUP) ? !off64_i[9] : (off64_i[9:0] < vlmax_i[9:0]));
+      lim_q <= vlmax_i[9:0] - off64_i[9:0];
       off10_q <= off64_i[9:0];
+      ai_q <= ai_i;
       fixed_q <= op_i == VOP_GATHER;
-      unique case (op_i)
-        VOP_SLIDEUP:                step_q <= 10'd0 - off64_i[9:0];
-        VOP_SLIDEDOWN, VOP_GATHER:  step_q <= off64_i[9:0];   // the index of vrgather comes the same way
-        VOP_SLIDE1UP:               step_q <= -10'd1;
-        VOP_SLIDE1DOWN:             step_q <= 10'd1;
-        default:                    step_q <= 10'd0;
-      endcase
-      gidx_ok_q <= gidx64_i < vlmax_i;
       // Op-level accumulators.
       cnt_q <= (op_i == VOP_COMPRESS) ? vstart10_i : 10'd0;
       cnt_ok_q <= vstart_i < (64'd512 >> sew_i);
@@ -1554,13 +1562,16 @@ module slop_vec
       // vfirst with no set active bit returns -1.
       sres_q <= (op_i == VOP_FIRST) ? 64'hffff_ffff_ffff_ffff : 64'd0;
     end else if (run_q) begin
-      if (s0_issue && (s0_ph_q == PH_ELEM)) i0_q <= i0_q + 10'd1;
+      if (s0_issue && (s0_ph_q == PH_ELEM)) begin
+        i0_q <= i0_q + 10'd1;
+        if (!fixed_q) ai_q <= ai_q + 10'd1;
+      end
 
       // ---- S0 -> R (VRF_OREG) ----
       if (s0_issue) begin
         r_kind_q <= s0_kind;
         r_i_q <= i0_q;
-        r_ai_q <= s0_ai;
+        r_ai_q <= ai_q;
         r_m_q <= v0_i[i0_q[8:0]];
         r_first_q <= (i0_q == beg_q);
         r_last_q <= s0_last;
@@ -1580,7 +1591,7 @@ module slop_vec
         end else begin
           s1_kind_q <= s0_kind;
           s1_i_q <= i0_q;
-          s1_ai_q <= s0_ai;
+          s1_ai_q <= ai_q;
           s1_m_q <= v0_i[i0_q[8:0]];
           s1_first_q <= (i0_q == beg_q);
           s1_last_q <= s0_last;
