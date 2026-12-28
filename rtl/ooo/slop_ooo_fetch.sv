@@ -120,10 +120,9 @@ module slop_ooo_fetch_pages #(
   typedef struct packed {
     logic [63:12+AW] tag;
     logic [43:0]     page;
-    logic            split;
   } entry_t;
   (* ram_style = "distributed" *) entry_t ram [PAGES];
-  logic [PAGES-1:0] valid_q;
+  logic [PAGES-1:0] valid_q;            // not that of a split page: only word_q knows one
   entry_t           e, l;
   logic             ask_q, keep_q;      // the MMU is asked; its answer goes into the table
   logic             word_q, fault_q, fault_page_q;  // answers for pc_i
@@ -131,12 +130,12 @@ module slop_ooo_fetch_pages #(
   logic [43:0]      page_q;
   logic             split_q;
   assign e = ram[pc_i[12+:AW]];
-  // With word_q the entry has just been written for this pc.
-  assign ok_o = word_q || (valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]) && !e.split);
+  // With word_q the entry has just been written for this pc, and split_q still belongs to it.
+  assign ok_o = word_q || (valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]));
   assign page_o = e.page;
-  assign split_o = e.split;
+  assign split_o = word_q && split_q;
   assign l = ram[look_i[12+:AW]];
-  assign look_ok_o = valid_q[look_i[12+:AW]] && (l.tag == look_i[63:12+AW]) && !l.split;
+  assign look_ok_o = valid_q[look_i[12+:AW]] && (l.tag == look_i[63:12+AW]);
   assign look_page_o = l.page;
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;
@@ -153,7 +152,7 @@ module slop_ooo_fetch_pages #(
         fault_q <= fault_i || (pa_ok_i && (!allow_i || (|pa_i[63:56])));
         ask_q <= !fault_i && !pa_ok_i;
       end else if (keep_q) begin
-        valid_q[va_q[12+:AW]] <= 1'b1;
+        valid_q[va_q[12+:AW]] <= !split_q;
         word_q <= 1'b1;
       end else begin
         ask_q <= wants_i && !ok_o && !fault_q;
@@ -170,13 +169,13 @@ module slop_ooo_fetch_pages #(
       split_q <= !page_allow_i;
       fault_page_q <= fault_i && fault_page_i;
     end
-    if (keep_q) ram[va_q[12+:AW]] <= '{tag: va_q[63:12+AW], page: page_q, split: split_q};
+    if (keep_q) ram[va_q[12+:AW]] <= '{tag: va_q[63:12+AW], page: page_q};
     if (empty_i) va_q <= next_i[63:2];
     else if (!ask_q && !keep_q) va_q <= pc_i[63:2];
   end
 `ifndef SYNTHESIS
   always @(posedge clk_i or negedge rst_ni) if (rst_ni)
-    if (word_q && !(valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW])))
+    if (word_q && ((valid_q[pc_i[12+:AW]] == split_q) || (e.tag != pc_i[63:12+AW])))
       $error("slop_ooo_fetch_pages: the answer for %h is not in the table", {pc_i, 1'b0});
 `endif
 endmodule
