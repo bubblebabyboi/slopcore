@@ -758,6 +758,11 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   addresses and values that come late, wrong paths, page walks and D bits; SUM, MXR, MPRV
   and MPP between accesses that they allow or not, FS and VS, interrupts that the program
   makes for itself, and traps.
+- **Mode changes and vector accesses with a neighbour at a set distance**:
+  `mode_edges_directed` (FS and VS off and on, MPP with MPRV, `csrrwi` of `sstatus`,
+  interrupts that a CSRRW makes possible) and `vec_atomic_directed` (an atomic in the last
+  cycle of a vector load or store). They find five bugs that were put in on purpose and that
+  the window tests above miss. Three of those went through the whole list.
 - **A failing SC right behind the FPU**: `sc_fp_directed`, 256 cases with multiplies and
   empty cycles between them. The SC ends in one cycle and must not touch a result that
   still has to be read.
