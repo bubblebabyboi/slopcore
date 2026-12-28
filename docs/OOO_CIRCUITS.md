@@ -36,7 +36,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | the same, before the early wakeup | 2 queues of 6 | 5 / 2,391 | | | |
 | before #190: one queue | 12 / 16 / 16 entries, pairs 8 each | 7 / 3,802 | 8 / 9,279 | 8 / 12,193 | 7 / 7,922 |
 | the same, smaller | 8 / 12 / 12 entries, pairs 6 each | 7 / 2,468 | 7 / 6,874 | 8 / 9,139 | 7 / 6,537 |
-| Rename, for x and f, and all places (#189) | 64 + 64 registers | 6 / 1,279 | | | |
+| Rename, for x and f, and all places (#189) | 64 + 64 registers | 7 / 1,156 | | | |
 | before #189: x only | 64 / 80 / 96 registers, 8 / 12 / 12 snapshots | 7 / 2,196 | 7 / 4,357 | 7 / 4,858 | |
 | Load against stores | 8 stores, 1 load per cycle | 6 / 880 | | | |
 | before #191 | 8 / 12 / 16 stores, 1 / 2 / 2 loads per cycle | 7 / 1,334 | 7 / 5,731 | 8 / 8,201 | |
@@ -44,11 +44,14 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,497 | | | |
 | Slow units, the queue with today's units | queue of 3 | **10** / 6,923 | | | |
-| Memory queue and load pipe | 8 places, 64 pages | 6 / 2,506 | | | |
-| Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
-| Head | 4 places | 7 / 4,548 | | | |
+| Memory queue and load pipe | 8 places, 64 pages | 7 / 2,603 | | | |
+| Decode | two groups of two decoded instructions wait | 8 / 2,699 | | | |
+| Head | 4 places | 7 / 4,475 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
 | Data cache | 32 KiB, 8 ways | 8 / 5,387 | | | |
+
+Until the script behind the command changed, the same files gave one level less for
+Rename and Decode.
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -364,14 +367,18 @@ instructions that need the result.
 - What changes how others are fetched or decoded, or which pages there are (privilege,
   `satp`, PMP, the TLB, FS and VS) changes in the cycle of the flush, in which fetch
   starts somewhere else. So no instruction meets half of a change, and a trap needs no
-  special case. SUM, MXR and MPRV change without a flush: rename is closed until the
-  CSR has its new value, and each page in the small TLB says for which mode it is.
+  special case. SUM, MXR and MPRV change without a flush: younger loads and stores wait
+  until the CSR has its new value, and each page in the small TLB says for which mode it is.
+- A CSR instruction of a trap handler takes one cycle, two with a result, and one more
+  ahead to read its register. The CSR unit has the number in the cycle in which the
+  instruction starts. If it can let an interrupt in, it stays two cycles longer, to see
+  whether one has to come right behind it.
 - An interrupt is an instruction of its own that rename puts in. The head asks again when
   it is the oldest one. So an interrupt can come in any cycle, also in one in which the
   program switches it off.
 - A result moves along in a delay line until the load pipe reads it. So the next atomic
   can be done while the result of the one before it is still on its way.
-- 2,308 of its bits are registers, most of them the four places of its queue. They could
+- 2,338 of its bits are registers, most of them the four places of its queue. They could
   go into LUT RAM. It adds an address of 64 bits, and has the arithmetic of the atomics
   and the shifter for its loads, as MEM of today's core.
 

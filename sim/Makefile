@@ -87,7 +87,7 @@ CPU_RTL  := $(CPU_PKG) \
               sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv pages.sv dcache.sv core.sv) \
             $(filter-out $(CPU_PKG),$(CORE_RTL) $(CACHE_RTL)) $(RTL)/slop_cpu.sv
 INORDER  := +define+SLOP_INORDER
-TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
+TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed csr_window_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
             viota_vstart_directed viota_overlap_directed vstart_illegal_directed \
             vm_directed \
             trap_illegal trap_misalign trap_ecall trap_ebreak \
@@ -1240,7 +1240,7 @@ $(BUILD)/%.bin: $(ROOT)/sw/core-tests/%.S $(ROOT)/sw/core-tests/link.ld | $(BUIL
 	$(RISCV_GCC) $(SWFLAGS) $< -o $(BUILD)/$*.elf
 	$(RISCV_OBJCOPY) -O binary $(BUILD)/$*.elf $@
 
-$(BUILD)/amo_window_directed.bin: $(ROOT)/sw/core-tests/window_ops.h
+$(BUILD)/amo_window_directed.bin $(BUILD)/csr_window_directed.bin: $(ROOT)/sw/core-tests/window_ops.h
 
 # Tests written by a program (sw/core-tests/gen_*.cpp) are generated here,
 # not kept in git. The output is the same on every run (fixed seeds).

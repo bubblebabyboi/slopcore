@@ -126,6 +126,8 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
   logic [6:0] funct7;
   logic       fused, fp_mem, vec_mem, scalar_mem, needs_f, needs_v;
   logic       legal, orders, jumps, slow, reads1, reads2, bars, alone;
+  logic       csr, open_csr, new_mode;           // a CSR instruction; behind it rename stays open;
+                                                 // it may change more of mstatus than SIE and MIE
   unit_e      unit;                              // if it is legal
   always_comb begin
     opcode = insn[6:2];
@@ -155,11 +157,20 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
       slow = (opcode inside {OP_IMM, OP_IMM_32}) && (funct3 == 3'b001) &&
              ((funct7[6:1] inside {6'b000100, 6'b001100}) ||
               ((funct7[6:1] == 6'b011000) && !insn[22]));
-    if ((opcode == SYSTEM) || ((opcode == MISC_MEM) && (funct3 == 3'b001)))  // FENCE.I
+    // CSRs that only the head looks at: sstatus, sie, stvec, sscratch, sepc, scause, stval,
+    // sip, the same of machine mode, and time.
+    csr = (opcode == SYSTEM) && (funct3[1:0] != 2'b00);
+    open_csr = csr && (((insn[31:30] == 2'b00) && insn[28] && !insn[27] && (insn[25:23] == 3'b000) &&
+                        ((insn[22:20] inside {3'd0, 3'd4}) || (!insn[26] && (insn[22:20] == 3'd5)) ||
+                         (insn[26] && !insn[22]))) ||
+                       (insn[31:20] == 12'hC01));
+    new_mode = csr && !insn[31] && !insn[26] && !insn[22] &&  // sstatus, mstatus
+               ((funct3[1:0] == 2'b01) || (!funct3[2] && (rs1 != 5'd0)));
+    if (((opcode == SYSTEM) && !open_csr) || ((opcode == MISC_MEM) && (funct3 == 3'b001)))  // FENCE.I
       unit = U_STOP;
     else if (opcode inside {BRANCH, JALR})
       unit = U_BRANCH;
-    else if (fused || needs_v || orders || (opcode inside {OP_FP, AMO}) ||
+    else if (fused || needs_v || orders || (opcode inside {OP_FP, AMO, SYSTEM}) ||
              (fp_mem ? slower_i.fp : (opcode == LOAD) ? slower_i.load
                                                       : (opcode == STORE) && slower_i.store))
       unit = U_HEAD;
@@ -170,7 +181,7 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     else
       unit = slow ? U_SLOW : U_ALU;
     bars = (unit == U_HEAD) && (scalar_mem || ((opcode == AMO) && (insn[31:27] != 5'b00010)) || orders ||
-                                (vec_mem && opcode[3]));  // 00010: LR
+                                (vec_mem && opcode[3]) || new_mode);  // 00010: LR
     unique case (unit)
       U_ALU, U_NONE: alone = slower_i.alu;
       U_BRANCH:      alone = slower_i.branch;

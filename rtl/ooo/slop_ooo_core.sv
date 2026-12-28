@@ -170,7 +170,7 @@ module slop_ooo_core
   logic [63:0] csr_read, csr_rmw_read, csr_rdata, csr_rmw_rdata, csr_wdata;
   logic        csr_bad, csr_illegal, csr_intent, csr_we;
   logic [2:0]  sys_op;
-  logic        sys_bad, sys_illegal, ret, irq_now, irq;
+  logic        sys_bad, sys_illegal, ret, irq_now, irq, irq_pend_now, irq_pend;
   logic [63:0] ret_pc, irq_cause_now, irq_cause;
   logic        trap, trap_halted;
   logic [63:0] trap_cause, trap_pc, trap_tval, trap_target;
@@ -229,9 +229,10 @@ module slop_ooo_core
   // interrupt comes one cycle later. The flags of the FPU have time until the next CSR
   // instruction, too.
   always_ff @(posedge clk_i or negedge rst_ni)
-    if (!rst_ni) {irq, flags_we_q, flags_dirty_q} <= '0;
+    if (!rst_ni) {irq, irq_pend, flags_we_q, flags_dirty_q} <= '0;
     else begin
       irq <= irq_now;
+      irq_pend <= irq_pend_now;
       flags_we_q <= fpu_done || vec_flags_we;
       flags_dirty_q <= (fpu_done && (fpu_flags != '0)) || vec_flags_we;
     end
@@ -250,7 +251,7 @@ module slop_ooo_core
       .wr_en_i(csr_we), .wr_intent_i(csr_intent), .wdata_i(csr_wdata),
       .sys_illegal_o(sys_bad), .sys_op_i(sys_op), .ret_en_i(ret),
       .trap_take_i(trap), .trap_cause_i(trap_cause), .trap_pc_i(trap_pc), .trap_tval_i(trap_tval),
-      .trap_target_o(trap_target), .irq_valid_o(irq_now), .irq_cause_o(irq_cause_now),
+      .trap_target_o(trap_target), .irq_pend_o(irq_pend_now), .irq_valid_o(irq_now), .irq_cause_o(irq_cause_now),
       .time_i, .irq_m_timer_i, .irq_m_soft_i, .irq_m_ext_i, .irq_s_timer_i, .irq_s_ext_i,
       .priv_o(priv), .sum_o(sum), .mxr_o(mxr), .satp_o(satp), .mstatus_o(mstatus),
       .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .fs_o(fs), .vec_vs_o(vs),
@@ -465,7 +466,7 @@ module slop_ooo_core
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata), .mstatus_i(mstatus),
       .csr_illegal_i(csr_illegal), .csr_intent_o(csr_intent), .csr_we_o(csr_we),
       .csr_wdata_o(csr_wdata), .sys_op_o(sys_op), .sys_illegal_i(sys_illegal), .ret_o(ret),
-      .ret_pc_i(ret_pc), .priv_i(priv), .irq_i(irq), .irq_cause_i(irq_cause),
+      .ret_pc_i(ret_pc), .priv_i(priv), .irq_i(irq), .irq_pend_i(irq_pend), .irq_cause_i(irq_cause),
       .trap_o(trap), .trap_cause_o(trap_cause), .trap_pc_o(trap_pc), .trap_tval_o(trap_tval),
       .trap_target_i(trap_target), .trap_halt_i, .trap_halted_o(trap_halted),
       .sfence_o(sfence), .sfence_one_o(sfence_one), .sfence_va_o(sfence_va), .context_o(context_changes),
@@ -630,9 +631,9 @@ module slop_ooo_core
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q) begin
-      // Loads and the instructions of the head that they wait for.
-      if (search.valid && !search.is_store && !flush.valid && u_head.chk_waits(search.rob))
-        $error("slop_ooo_core: a load does not wait for an access of the head before it");
+      // Loads and stores, and the instructions of the head that they wait for.
+      if (search.valid && !flush.valid && u_head.chk_waits(search.rob, search.is_store))
+        $error("slop_ooo_core: a load or store does not wait for the head");
       // What the table of pages says is what the PMP says now, and where nothing is translated,
       // the address itself.
       if (head_access && head_pa_ok) begin

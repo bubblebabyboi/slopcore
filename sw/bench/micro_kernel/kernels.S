@@ -253,7 +253,7 @@ MICRO_FUNC(in_s_mode)
 	add	a5, a5, a4
 	li	a6, 0x10000000
 	mv	sp, t3
-	li	t0, 3 << 11
+	li	t0, (3 << 11) | (3 << 13) | (3 << 9)	// FS and VS off, as in the kernel
 	csrc	mstatus, t0
 	li	t0, (1 << 11) | (1 << 1)	// S mode, with interrupts on (sie = 0)
 	csrs	mstatus, t0
@@ -290,6 +290,8 @@ m_entry:				// ecall of S mode
 	beqz	a7, 1f
 	mret
 1:	csrr	sp, mscratch
+	li	t1, (3 << 13) | (3 << 9)
+	csrs	mstatus, t1
 	ld	t1, 8(sp)
 	csrw	mtvec, t1
 	ld	ra, 0(sp)
