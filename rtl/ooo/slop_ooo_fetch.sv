@@ -19,7 +19,9 @@
 //       there, they come from D1 in the same cycle
 //
 // So nothing that a table says can do harm: it holds addresses, never code, and
-// nobody has to empty it. A wrong entry costs a few cycles.
+// nobody has to empty it. A wrong entry costs a few cycles. Where returns and
+// indirect jumps lead cannot be checked here, and until they are the core runs what is
+// there: slop_jpred knows which privilege level said it.
 //
 // The predictors are asked in F1 and know what every step before it did. To take
 // steps back, fetch uses what they have for wrong guesses: a branch or JALR
@@ -570,6 +572,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     input  wire resolve_t resolve_i,
     input  wire         commit_i,           // the oldest branch or JALR commits
     input  wire  [1:0]  calls_i,            // direct calls that commit
+    input  wire  [1:0]  priv_i,             // the privilege level: another one from the cycle behind a steer on
+    input  wire         satp_i,             // satp is written, in the cycle of a steer
     // Translation and PMP of va_o, which stays until there is an answer
     output wire  [63:0] va_o,
     input  wire         pa_ok_i,            // translated, and the PMP's verdict is known
@@ -666,11 +670,11 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     logic waits;                            // it cannot be guessed yet
   } guess_t;
   logic [1:0]  guesses;                     // for a branch at pc_q, at really_pc_q
-  logic        jump_known, jump_busy, no_number;
+  logic        jump_known, jump_busy, return_known, no_number;
   target_t     return_to, jump_to;
-  function automatic guess_t guess(input meets_t m, input logic branch_taken, input logic known, input logic busy,
-                                   input logic none);
-    guess.taken = (m.kind == BRANCH) ? branch_taken :
+  function automatic guess_t guess(input meets_t m, input logic branch_taken, input logic back_known, input logic known,
+                                   input logic busy, input logic none);
+    guess.taken = (m.kind == BRANCH) ? branch_taken : (m.kind == RETURN) ? back_known :
                   ((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) ? known : m.kind != NOTHING;
     guess.ends = (m.kind == BRANCH) ? branch_taken || m.more : m.kind != NOTHING;
     guess.waits = (has_number(m.kind) && none) || (((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) && busy);
@@ -694,8 +698,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     // Behind the word that this step ends with: no matter
     fits = !page_fault && !(word && info.last[1] && !pc_q[2]);
     known = stored && fits;
-    f1_guess = guess(info, guesses[0], jump_known, jump_busy, 1'b0);
-    late_guess = guess(really_q, guesses[1], jump_known, jump_busy, no_number);
+    f1_guess = guess(info, guesses[0], return_known, jump_known, jump_busy, 1'b0);
+    late_guess = guess(really_q, guesses[1], return_known, jump_known, jump_busy, no_number);
     at = bad_q ? really_pc_q[63:3] : pc_q[63:3];
     after = at + 61'd1;
     last = bad_q ? really_q.last : info.last;
@@ -969,7 +973,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       .commit_wrong_i(flush_i.valid && !flush_i.steer), .oldest_i(5'(oldest_q[BRANCH_W-1:0])));
   slop_jpred #(.IW(JPRED_IW), .ANY_ORDER(1'b1), .BRANCHES(32)) u_jpred (
       .clk_i, .rst_ni, .pc_i(went_q), .jump_i(gives.taken),
-      .call_i(gives.call), .after_i(behind[38:1]), .ret_i(gives.ret), .ind_i(gives.indirect), .ret_o(return_to),
+      .call_i(gives.call), .after_i(behind[38:1]), .ret_i(gives.ret), .ind_i(gives.indirect), .ret_known_o(return_known),
+      .ret_o(return_to), .priv_i, .satp_i,
       .known_o(jump_known), .to_o(jump_to), .busy_o(jump_busy), .ex_jump_i(back_taken),
       .ex_to_i(resolve_i.pc[38:1]),         // only a wrong guess learns something
       .done_i(1'b0), .ex_call_i(1'b0), .ex_ret_i(1'b0), .ex_ind_i(1'b0), .ex_guessed_i(1'b0),

@@ -388,7 +388,8 @@ module slop_ooo_core
       .clk_i, .rst_ni, .boot_pc_i, .room_i(room), .give_o({give2, give1}), .take_back_o(take_back),
       .instr_o(fetched), .branch_o(fetch_no), .fault_o(fetch_fault), .fault_page_o(fetch_fault_page),
       .fault_addr_o(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .commit_i(branch_commits),
-      .calls_i(calls), .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
+      .calls_i(calls), .priv_i(priv), .satp_i(context_changes && (csr_addr == 12'h180)),
+      .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
       .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch),
       .page_allow_i(pmp_fetch_page), .block_i(clean), .ireq_valid_o, .ireq_ready_i, .ireq_addr_o,
       .ireq_first_o(fetch_first), .page_first_o(page_first), .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);

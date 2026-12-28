@@ -31,6 +31,8 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
     // What came of the guesses
     input  wire outcome_t outcome_i,
     input  wire [6:1]   mem_pc_i,           // the instruction after EX: with go_i nothing before it can trap
+    input  wire [1:0]   priv_i,             // the privilege level: another one from the cycle behind a redirect on
+    input  wire         satp_i,             // satp is written, in the cycle of a redirect
     // Translation and PMP of va_o, in the same cycle
     output wire [63:0]  va_o,
     input  wire         pa_ok_i,            // translated, and the PMP's verdict is known
@@ -230,10 +232,10 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   // ID: a conditional branch by the direction predictor (slop_bpred), a
   // JAL always, both to the target in the instruction itself, a return
   // (JALR through x1/x5) to the top of the return stack, and any other
-  // JALR where slop_jpred thinks it goes, if it knows it. EX checks
-  // every prediction (flush_i), so the state here is only a hint and
-  // needs no invalidation.
-  logic        jp_known;                // a target for the next indirect jump
+  // JALR where slop_jpred thinks it goes, both if it knows it. EX checks
+  // every prediction (flush_i), so the state here is only a hint.
+  logic        jp_ret_known;            // a target for the next return,
+  logic        jp_known;                // and for the next indirect jump
   logic [38:1] jp_ret_va, jp_ind_va;    // bit 38 is the sign (Sv39)
   logic [63:0] jp_ret, jp_ind;
   assign jp_ret = {{25{jp_ret_va[38]}}, jp_ret_va, 1'b0};
@@ -250,7 +252,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   assign bp_call = (bp_jal || bp_jalr) && bp_link_rd;
   assign bp_ret  = bp_jalr && bp_link_rs1 && !bp_link_rd;
   assign bp_taken = !fault_o && (bp_jal || (bp_br && bp_dir) ||
-                                     (bp_jalr && (bp_ret || jp_known)));
+                                     (bp_jalr && (bp_ret ? jp_ret_known : jp_known)));
   assign bp_seq = pc_q + (fetch_rvc ? 64'd2 : 64'd4);
   assign bp_imm = bp_jal ?
       {{43{fetch_instr[31]}}, fetch_instr[31], fetch_instr[19:12], fetch_instr[20],
@@ -305,7 +307,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
     assign f2c_call[c] = (jal || jalr) && link_rd;
     assign f2c_ret[c] = jalr && link_rs1 && !link_rd;
     assign f2c_ind[c] = jalr && !f2c_ret[c];
-    assign f2c_taken[c] = jal || (f2c_br[c] && f2c_dir[c]) || f2c_ret[c] ||
+    assign f2c_taken[c] = jal || (f2c_br[c] && f2c_dir[c]) || (f2c_ret[c] && jp_ret_known) ||
                           (f2c_ind[c] && jp_known);
     assign imm = jal ?
         {{43{ins[31]}}, ins[31], ins[19:12], ins[20], ins[30:21], 1'b0} :
@@ -441,6 +443,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .after_i       (bp_call ? bp_seq[38:1] : f2_seq[38:1]),
       .ret_i         (give1_o && !fault_o && (bp_ret || (give2_o && f2_ret))),
       .ind_i         (give1_o && !fault_o && ((bp_jalr && !bp_ret) || (give2_o && f2_ind))),
+      .ret_known_o   (jp_ret_known),
       .ret_o         (jp_ret_va),
       .known_o       (jp_known),
       .to_o          (jp_ind_va),
@@ -465,7 +468,9 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .commit_wrong_i('0),
       .calls_i       ('0),
       .redirect_i    (if_redirect),
-      .trap_i        (trap_i)
+      .trap_i        (trap_i),
+      .priv_i        (priv_i),
+      .satp_i        (satp_i)
   );
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
