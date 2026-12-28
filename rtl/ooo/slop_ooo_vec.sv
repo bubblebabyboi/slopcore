@@ -228,12 +228,14 @@ module slop_ooo_vec
   // The table of the head's pages is read one cycle before the access, so the address has
   // to be known by then. What the instruction does with each element is decoded one cycle
   // before it begins. What runs leaves vstart 0, but a fault-only-first load may leave a
-  // shorter vl.
-  slop_vec_pkg::vls_ctl_t ls_ctl, ls_ctl_q;
+  // shorter vl. That is known late, so both are decoded.
+  slop_vec_pkg::vls_ctl_t ls_ctl, ls_ctl_trim, ls_ctl_q;
   assign ls_ctl = slop_vec_pkg::vls_ctl(begins.mem_read, begins.bext_op, begins.funct3, begins_insn[25],
-                                        begins_insn[31:29], sew, lmul, trim ? {54'd0, vl_o} : vl_i,
-                                        (access_i || busy_o) ? 64'd0 : vstart_i);
-  always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= ls_ctl;
+                                        begins_insn[31:29], sew, lmul, vl_i[9:0],
+                                        (access_i || busy_o) ? 9'd0 : vstart_i[8:0]);
+  assign ls_ctl_trim = slop_vec_pkg::vls_ctl(begins.mem_read, begins.bext_op, begins.funct3, begins_insn[25],
+                                             begins_insn[31:29], sew, lmul, vl_o, 9'd0);
+  always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= trim ? ls_ctl_trim : ls_ctl;
   slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE),
              .ADDR_REG(1'b1)) u_vls (
       .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctl_i(ls_ctl_q),
@@ -280,6 +282,13 @@ module slop_ooo_vec
       /* verilator lint_off PINCONNECTEMPTY */
       .vstart0_o());
       /* verilator lint_on PINCONNECTEMPTY */
+  // The bytes of the group, with shifters
+  logic [9:0]  chk_len, chk_first;
+  logic [63:0] chk_at;
+  assign chk_len = ls_ctl_q.whole ? 10'((64'(insn_i[31:29]) + 64'd1) << 6)
+                 : (ctrl_i.bext_op == VLS_MASK) ? 10'((vl_i + 64'd7) >> 3) : 10'(vl_i << ls_ctl_q.eew);
+  assign chk_at = vstart_i << (ls_ctl_q.whole ? ls_ctl_q.idx_eew : ls_ctl_q.eew);
+  assign chk_first = (chk_at > 64'd512) ? 10'd512 : chk_at[9:0];
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_new_q <= 1'b0;
@@ -295,8 +304,11 @@ module slop_ooo_vec
         $error("slop_ooo_vec: an illegal instruction runs");
       if (chk_new_q && (illegal_o != chk_illegal))
         $error("slop_ooo_vec: judged with another vtype or vstart");
+      if (access_i && ((vl_i > 64'd512) || (vstart_i > 64'd511) || (ls_ctl_q.len != chk_len) || (ls_ctl_q.first != chk_first)))
+        $error("slop_ooo_vec: a load or store of the bytes %0d to %0d, not %0d to %0d", ls_ctl_q.first, ls_ctl_q.len,
+               chk_first, chk_len);
       if (access_i && (ls_ctl_q != slop_vec_pkg::vls_ctl(ctrl_i.mem_read, ctrl_i.bext_op, ctrl_i.funct3, insn_i[25],
-                                                         insn_i[31:29], sew, lmul, vl_i, vstart_i)))
+                                                         insn_i[31:29], sew, lmul, vl_i[9:0], vstart_i[8:0])))
         $error("slop_ooo_vec: decoded for another instruction");
     end
 `endif

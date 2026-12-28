@@ -1317,7 +1317,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .kill_i      (trap_fire),
       .ctl_i       (slop_vec_pkg::vls_ctl(exmem_ctrl_q.mem_read, exmem_ctrl_q.bext_op,
                                           exmem_ctrl_q.funct3, exmem_vm_q, exmem_vec_nf_q,
-                                          csr_vtype[5:3], csr_vtype[2:0], csr_vl, csr_vstart)),
+                                          csr_vtype[5:3], csr_vtype[2:0], csr_vl[9:0], csr_vstart[8:0])),
       .vs2_i       (exmem_vs2_q),
       .vd_i        (exmem_rd_q),
       .base_i      (exmem_addr_q),
