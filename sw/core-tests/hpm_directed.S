@@ -9,6 +9,7 @@
 //   7:  exact counts, too, when equal ones retire together: they wait behind a divide
 //   8:  each page that the TLB does not have counts once, also if an early question for it
 //       got no answer; later the second level has all that the first one does not have
+//   9:  a write in U-mode traps, and neither the counter nor its event changes
 // (Every event, every cycle: the check in rtl/core/slop_perf.svh.)
 // Convention: t0 = test number, exit store 0 = pass.
 #define ROOT 0x100000
@@ -300,9 +301,35 @@ _start:
     bne a0, a1, fail
 1:
 
+    // 9
+    li t0, 9
+    csrw satp, zero
+    sfence.vma
+    pick 3, 5               // Load
+    li a0, 77
+    csrw mhpmcounter3, a0
+    mv s4, s10
+    jal ra, to_user
+    csrw mhpmcounter3, zero // traps, and goes on in M-mode
+    jal ra, to_user
+    csrw mhpmevent3, zero
+    addi s4, s4, 2
+    bne s4, s10, fail
+    expect 3, 77
+    csrr a0, mhpmevent3
+    li a1, 5
+    bne a0, a1, fail
+
     EXIT_PASS
 fail:
     EXIT_FAIL
+
+// Returns in U-mode.
+to_user:
+    li t2, 3 << 11
+    csrc mstatus, t2
+    csrw mepc, ra
+    mret
 
 // a0 = hpmcounter3 read in U-mode, or -1 if that trapped.
 try_user:

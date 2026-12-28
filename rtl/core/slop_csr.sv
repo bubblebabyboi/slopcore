@@ -257,14 +257,16 @@ module slop_csr #(
   // The chosen event is registered per counter, so a count is up to
   // three cycles old when it is read. Counters 11-31 read 0.
   localparam logic [4:0] HPM_LAST_EV = 5'd25;
+  logic wr_ok;                         // an illegal write changes nothing
+  assign wr_ok = wr_en_i && (WR_LEGAL || !illegal_o);
   logic [7:0][63:0] hpm_cnt_q;
   logic [7:0][4:0]  hpm_sel_q;
   logic [7:0][1:0]  hpm_add_q;         // 0, 1 or 2
   for (genvar g = 0; g < 8; g++) begin : g_hpm
     logic cnt_we, sel_we, two;
     assign two = ev_two_i[hpm_sel_q[g]];
-    assign cnt_we = wr_en_i && (addr_i == 12'hB03 + 12'(g));
-    assign sel_we = wr_en_i && (addr_i == 12'h323 + 12'(g));
+    assign cnt_we = wr_ok && (addr_i == 12'hB03 + 12'(g));
+    assign sel_we = wr_ok && (addr_i == 12'h323 + 12'(g));
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         hpm_cnt_q[g] <= 64'd0;
@@ -923,7 +925,7 @@ module slop_csr #(
           mstatus_spie_q <= 1'b1;
           mstatus_spp_q <= 1'b0;
         end
-      end else if (wr_en_i && (WR_LEGAL || !illegal_o)) begin
+      end else if (wr_ok) begin
         if (fp_csr) mstatus_fs_q <= 2'b11;
         if (vec_csr) mstatus_vs_q <= 2'b11;
         unique case (addr_i)
