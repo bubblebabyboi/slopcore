@@ -399,7 +399,8 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Head
   // ------------------------------------------------------------
-  logic        head_pre;
+  logic        head_pre, head_then;
+  logic [11:3] head_then_addr;
   logic        head_req, head_rsp;
   logic [1:0]  head_op;
   logic [7:0]  head_bytes;
@@ -461,6 +462,7 @@ module slop_ooo_core
       .mul_req_o(vec_mul_req), .mul_sgn_o(vec_mul_sgn), .mul_a_o(vec_mul_a), .mul_b_o(vec_mul_b),
       .mul_prod_i(vec_mul_prod),
       .access_o(vec_tell), .access_req_o(vec_req), .access_done_o(vec_over), .access_fault_o(vec_fault),
+      .then_o(head_then), .then_addr_o(head_then_addr),
       .pa_ok_i(data_ok), .pa_i(data_pa), .pa_allow_i(pmp_data),
       .pa_fault_i(data_fault), .rsp_i(head_rsp), .rsp_data_i(side_data));
 
@@ -477,6 +479,7 @@ module slop_ooo_core
       .put_i(store_put), .next_i(store_next), .put_ready_o(store_put_ready),
       .head_req_i(head_req), .head_addr_i(data_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
       .head_data_i(head_data), .head_rsp_o(head_rsp), .head_pre_i(head_pre), .head_pre_addr_i(head_va[11:3]),
+      .head_then_i(head_then), .head_then_addr_i(head_then_addr),
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
       .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
       .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant), .side_data_o(side_data),

@@ -37,8 +37,8 @@
 // The head says one cycle ahead where it goes (head_pre_i). Tags and RAMs are read
 // then, if they are free. So with its request comes LOOK at once (quick): a store that
 // hits is taken and answered in this cycle, a load answered in the next one. If that
-// fails, the request goes the long way. While the head asks for a word, the cache reads
-// what a vector load wants next, mostly the next word: then its answer comes at once.
+// fails, the request goes the long way. A vector load says two cycles ahead where it goes
+// (head_then_i), and the cache reads that word when it can: then its answer comes at once.
 //
 // Misses. One line at a time (line_q), for whoever finds the cache free. Nobody
 // is remembered: loads, stores, head and walker ask again. A load that is not
@@ -105,6 +105,8 @@ module slop_ooo_dcache
     input  wire                head_pre_i,        // it may ask in the next cycle,
     /* verilator lint_off UNUSEDSIGNAL */         // only the set and the word
     input  wire         [11:3] head_pre_addr_i,   // for this word. No older store is left then
+    input  wire                head_then_i,       // or in the one after that, for this one. In the
+    input  wire         [11:3] head_then_addr_i,  // next cycle put_i has no store
     /* verilator lint_on UNUSEDSIGNAL */
     // Page walker
     input  wire                walk_req_i,
@@ -382,7 +384,7 @@ module slop_ooo_dcache
   logic            read_q;                        // and so is what the RAMs give in the next cycle
   logic            tried_q;                       // but that was not enough: now the long way
   logic [AT_W-1:0] ahead_at_q;
-  logic            guess1_q;                      // what a vector wants next was read in the last cycle,
+  logic            guess1_q;                      // the word of head_then_addr_i was read in the last cycle,
   logic            guess2_q;                      // or one before, and the head has said that it comes for it
   logic [AT_W-1:0] guess_at_q;
   logic            head_asks, tries, quick, at_once, stale;
@@ -395,7 +397,7 @@ module slop_ooo_dcache
   assign side_op = !walk_goes ? head_op_i : walk_we_i ? DOP_STORE : DOP_LOAD;
   assign side_at = side_addr[3+:AT_W];
   assign pre_at = head_pre_addr_i[3+:AT_W];
-  assign guess_at = ahead_at_q + AT_W'(head_bytes_i[7]);  // the same word again if its end is still missing
+  assign guess_at = head_then_addr_i[3+:AT_W];
   // Not in the cycle of a write: the RAMs would give the old word.
   assign side_wants = (side_q == FREE) && !w_q && !(missed_q && (line_q != IDLE)) &&
                       (walk_goes || (head_asks && !tries));
@@ -406,7 +408,7 @@ module slop_ooo_dcache
   assign side_set = (near || cleans_q) ? set_q
                   : side_goes ? side_at[WORD_W+:SET_W]
                   : head_pre_i ? pre_at[WORD_W+:SET_W]
-                  : head_req_i ? guess_at[WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
+                  : head_then_i ? guess_at[WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
   always_ff @(posedge clk_i) look_tags_q <= side_tags;
 
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -417,7 +419,7 @@ module slop_ooo_dcache
       guess1_q <= 1'b0;
       guess2_q <= 1'b0;
     end else begin
-      guess1_q <= head_req_i && !head_pre_i && !side_wants && !load_reads && !tags_move && !w_q;
+      guess1_q <= head_then_i && !head_pre_i && !side_wants && !load_reads && !tags_move && !w_q;
       guess2_q <= guess1_q && !w_q && head_pre_i && (pre_at == guess_at_q);
       ahead_q <= head_pre_i;
       ready_q <= head_pre_i && !side_goes;
@@ -491,9 +493,10 @@ module slop_ooo_dcache
     for (int r = 0; r < int'(WAYS); r++) side_word |= {64{side_pick_q[r]}} & ram[r];
   end
   always_ff @(posedge clk_i) begin
+    // It stays when nobody asks: a vector load goes on in the page of its last request.
+    if ((side_q == FREE) && (head_req_i || walk_goes)) side_addr_q <= side_addr;
     if (side_q == FREE) begin
       walker_q     <= walk_goes;
-      side_addr_q  <= side_addr;
       side_op_q    <= side_op;
       side_bytes_q <= walk_goes ? 8'hFF : head_bytes_i;
       side_wdata_q <= walk_goes ? walk_data_i : head_data_i;
@@ -721,7 +724,7 @@ module slop_ooo_dcache
 `ifndef SYNTHESIS
   // What this block promises (docs/VERIFICATION.md) and what it relies on.
   logic  chk_live_q, chk_old_q;                   // an old line is on its way to memory
-  logic  chk_asked_q;                             // the head asked in the last cycle
+  logic  chk_then_q;                              // head_then_i in the last cycle
   ways_t chk_same;                                // ways with the PART bits of the line that goes in
   initial chk_live_q = 1'b0;
   always_comb
@@ -732,9 +735,9 @@ module slop_ooo_dcache
     if (!rst_ni) begin
       chk_live_q <= 1'b1;
       chk_old_q  <= 1'b0;
-      chk_asked_q <= 1'b0;
+      chk_then_q <= 1'b0;
     end else if (chk_live_q) begin
-      chk_asked_q <= head_req_i;
+      chk_then_q <= head_then_i;
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= 1'b1;
       else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
       if (swaps && (chk_same != '0))
@@ -758,9 +761,9 @@ module slop_ooo_dcache
       if (bus_rsp_valid_i && !((line_q == FILL) ? bus_rsp_last_i == last_word
                                : bus_rsp_last_i && ((old_state_q == ACK) || (side_q == ANSWER))))
         $error("slop_ooo_dcache: an answer of memory that nobody waits for");
-      // In the cycle after a request the tags are those of the word behind it (guess_at).
-      if ((head_req_i || chk_asked_q || ahead_q) && put_i.valid && (side_q == FREE))
-        $error("slop_ooo_dcache: the head asks before the older stores are written, or a store follows at once");
+      // In the cycle after head_then_i the tags are those of its word.
+      if ((head_req_i || chk_then_q || ahead_q) && put_i.valid && (side_q == FREE))
+        $error("slop_ooo_dcache: the head asks before the older stores are written, or a store follows head_then_i");
       if ((side_q != FREE) && !walker_q && !head_req_i)
         $error("slop_ooo_dcache: the head has given up its request");
       if ((side_q != FREE) && walker_q && !dropped_q &&

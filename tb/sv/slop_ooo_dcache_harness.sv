@@ -39,6 +39,8 @@ module slop_ooo_dcache_harness
     output wire         head_works_o,      // the cache works on it: the request has to stay
     input  wire         head_pre_i,
     input  wire  [11:3] head_pre_addr_i,
+    input  wire         head_then_i,
+    input  wire  [11:3] head_then_addr_i,
     input  wire         walk_req_i,
     input  wire         walk_ok_i,
     input  wire         walk_allow_i,

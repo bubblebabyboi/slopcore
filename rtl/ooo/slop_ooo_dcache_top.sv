@@ -26,6 +26,8 @@ module slop_ooo_dcache_top
     output logic               head_rsp_o,
     input  wire                head_pre_i,
     input  wire         [11:3] head_pre_addr_i,
+    input  wire                head_then_i,
+    input  wire         [11:3] head_then_addr_i,
     input  wire                walk_req_i,
     input  wire                walk_ok_i,
     input  wire                walk_allow_i,
@@ -59,8 +61,8 @@ module slop_ooo_dcache_top
   store_put_t  put_q;
   cache_tell_t tell;
   logic [11:3] next_q;
-  logic        head_pre_q;
-  logic [11:3] head_pre_addr_q;
+  logic        head_pre_q, head_then_q;
+  logic [11:3] head_pre_addr_q, head_then_addr_q;
   logic        head_req_q, walk_req_q, walk_ok_q, walk_allow_q, walk_lock_q, walk_drop_q, walk_we_q;
   logic [63:0] head_addr_q, head_data_q, walk_addr_q, walk_data_q, bus_rdata_q;
   logic  [1:0] head_op_q;
@@ -77,6 +79,8 @@ module slop_ooo_dcache_top
     next_q       <= next_i;
     head_pre_q      <= head_pre_i;
     head_pre_addr_q <= head_pre_addr_i;
+    head_then_q      <= head_then_i;
+    head_then_addr_q <= head_then_addr_i;
     head_req_q   <= head_req_i;
     head_addr_q  <= head_addr_i;
     head_op_q    <= head_op_i;
@@ -113,7 +117,8 @@ module slop_ooo_dcache_top
       .clk_i, .rst_ni, .cache_en_i, .ask_i(ask_q), .page_i(page_q), .tell_o(tell), .put_i(put_q),
       .next_i(next_q), .put_ready_o(put_ready), .head_req_i(head_req_q), .head_addr_i(head_addr_q),
       .head_op_i(head_op_q), .head_bytes_i(head_bytes_q), .head_data_i(head_data_q),
-      .head_rsp_o(head_rsp), .head_pre_i(head_pre_q), .head_pre_addr_i(head_pre_addr_q), .walk_req_i(walk_req_q), .walk_ok_i(walk_ok_q),
+      .head_rsp_o(head_rsp), .head_pre_i(head_pre_q), .head_pre_addr_i(head_pre_addr_q),
+      .head_then_i(head_then_q), .head_then_addr_i(head_then_addr_q), .walk_req_i(walk_req_q), .walk_ok_i(walk_ok_q),
       .walk_allow_i(walk_allow_q), .walk_lock_i(walk_lock_q), .walk_drop_i(walk_drop_q),
       .walk_addr_i(walk_addr_q), .walk_we_i(walk_we_q), .walk_data_i(walk_data_q),
       .walk_grant_o(walk_grant), .side_data_o(side_data), .load_o(loads), .store_o(stores),

@@ -22,9 +22,11 @@
 //   - the head asks when the queue is empty and wants the same until the answer. Its request
 //     goes away while the MMU has no translation: in the cycle after an answer to the
 //     walker (pause_i), whatever the cache does, and for any time while the cache does not
-//     work on it (gone_i). No store of the queue comes in the cycle after a request
+//     work on it (gone_i)
 //   - it says a cycle ahead that it asks for a word (pre_i), and may be wrong. But then no
 //     store of the queue comes in the next cycle
+//   - it says two cycles ahead where it may go (then_i): any word, in any cycle, but no store
+//     of the queue comes in the next one
 //   - the walker keeps its request, too, until the answer or until it drops it. It
 //     writes only what it has just read, with walk_lock_i. The PMP says the same as
 //     long as the request stays
@@ -63,6 +65,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     input wire        gone_i,
     input wire        pre_i,
     input wire [8:3]  pre_word_i,
+    input wire        then_i,
+    input wire [8:3]  then_word_i,
     input wire        bus_ready_i,
     input wire        bus_go_i,
     input wire [63:0] bus_any_i,           // what memory returns elsewhere
@@ -195,6 +199,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       .head_req_i(head_req), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
       .head_bytes_i(head_q.bytes), .head_data_i(head_q.data), .head_rsp_o(head_rsp),
       .head_pre_i(pre_i && !put_n.valid), .head_pre_addr_i({3'd0, pre_word_i}),
+      .head_then_i(then_i && !put_n.valid), .head_then_addr_i({3'd0, then_word_i}),
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
       .walk_we_i(walk_q.op == DOP_STORE), .walk_data_i(walk_q.data), .walk_grant_o(walk_grant),
@@ -504,7 +509,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
 
     // Head and walker
     if (put_q.valid) h_put: assert (cache_en && (put_q.addr[55:8] == 48'd1));
-    // The word behind the last one of the head
+    // The word of then_i
     if (dut.guess1_q) h_guess1: assert (!put_q.valid && !dut.ahead_q && !dut.ready_q && guessed && (side != LOOK) &&
                                         !(line inside {INIT, SWAP, POST}));
     if (dut.guess1_q && !dut.w_q && (dut.guess_at_q == {set, word}))

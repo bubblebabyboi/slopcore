@@ -1344,6 +1344,10 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .unpack_o    (vls_unpack),
       .next_o      (vls_next),
       .late_o      (vls_late),
+      /* verilator lint_off PINCONNECTEMPTY */ // for the D$ of the out-of-order core
+      .blind_o     (),
+      .then_o      (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .wait_i      (data_xlate && !mmu_d_ok && !mmu_d_fault),
       .pa_ok_i     (mmu_d_ok),
       .pa_i        (mmu_d_pa),

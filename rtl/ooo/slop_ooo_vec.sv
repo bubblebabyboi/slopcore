@@ -89,6 +89,8 @@ module slop_ooo_vec
     output wire          access_req_o,   // it has its translation, and goes to memory
     output wire          access_done_o,  // the instruction is over, without a trap
     output wire          access_fault_o, // or it traps, at access_o.va
+    output wire          then_o,         // access_o.next may come in the next cycle, for this
+    output wire [11:3]   then_addr_o,    // doubleword. It may be wrong
     input  wire          pa_ok_i,        // translated, and the PMP has its verdict
     input  wire [63:0]   pa_i,
     input  wire          pa_allow_i,
@@ -190,10 +192,10 @@ module slop_ooo_vec
   assign done_o = busy_o && vec_done && !wait_i;
 
   // ---- Loads and stores ----
-  logic trim, acc, unpack, refused, misalign, xlate, next, late, wide;
+  logic trim, acc, unpack, refused, misalign, xlate, next, late, blind, wide;
   logic [7:0]  bytes;
   logic [63:0] va, data;
-  assign access_o = '{misalign: misalign, xlate: xlate, next: next, late: late,
+  assign access_o = '{misalign: misalign, xlate: xlate, next: next && !(late && blind), late: late,
                       wide: wide, bytes: bytes, va: va, data: data};
   assign access_req_o = xlate && pa_ok_i && !refused && !unpack;
   slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vls (
@@ -206,8 +208,10 @@ module slop_ooo_vec
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),
       .acc_o(acc), .addr_o(va), .wide_o(wide), .mem_be_o(bytes), .mem_wdata_o(data),
       .misalign_o(misalign), .unpack_o(unpack), .next_o(next), .late_o(late),
+      .blind_o(blind), .then_o(then_addr_o),
       .wait_i(xlate && !pa_ok_i && !pa_fault_i), .pa_ok_i, .pa_i, .allow_i(pa_allow_i),
       .fault_i(acc && (pa_fault_i || refused)), .mem_done_i(rsp_i), .mem_rdata_i(rsp_data_i));
+  assign then_o = access_i && !next;
   // A misaligned element traps, whatever its page: it does not ask for one.
   assign xlate = acc && !misalign;
   assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56])) && !unpack;
