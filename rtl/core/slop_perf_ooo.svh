@@ -1,7 +1,7 @@
 // Simulation-only record of a measured region on the out-of-order core, for
 // `make -C sim perf` (docs/PERFORMANCE.md). It takes the place of slop_perf.svh,
 // which knows the pipeline of the in-order core: the same markers and the same
-// line for each region, and a counter that both have counts the same thing.
+// line for each region, and the counters of both files (all but stk_*) count the same things.
 // It only reads signals.
 //
 // Every cycle of a region is one of these, by the oldest instruction in the window:
@@ -18,6 +18,7 @@
     PE_STK_FLUSH, PE_STK_FETCH,
     PE_CYCLES, PE_INSTRET, PE_RET_LANE1,
     PE_RET_LOAD, PE_RET_STORE, PE_RET_BRANCH, PE_RET_JUMP, PE_RET_MULDIV, PE_RET_FP, PE_RET_VEC,
+    PE_RET_VLS, PE_RET_VSET,
     PE_BR_MISS, PE_JALR_REDIR,    // committed branches and jumps that were guessed wrong
     PE_FLUSH,                     // all times that the window was emptied
     PE_TRAP_EXC, PE_TRAP_IRQ, PE_TLB2_HIT,
@@ -31,6 +32,8 @@
   logic [7:0]  perf_region;
   logic [63:0] perf_mcycle, perf_minstret;  // when it began
   longint      perf_cnt [int'(PE_COUNT)];
+  // The core only knows "vector" (event 8). By place in the window: which of the three classes.
+  perf_ev_e    perf_vec [slop_ooo_pkg::WINDOW];
   int          perf_seq, perf_fd;
   initial begin
     {perf_on, perf_flushed} = '0;
@@ -104,7 +107,7 @@
           perf(PE_RET_JUMP, u_core.kind[l].jump);
           perf(PE_RET_MULDIV, u_core.kind[l].muldiv);
           perf(PE_RET_FP, u_core.kind[l].fp);
-          perf(PE_RET_VEC, u_core.kind[l].vec);
+          perf(perf_vec[slop_ooo_pkg::ROB_W'(int'(u_core.progress.oldest) + l)], u_core.kind[l].vec);
         end
         perf(PE_RET_LANE1, u_core.commit[1].valid);
         // The events of the hardware counters (docs/CORE.md)
@@ -130,6 +133,11 @@
         perf(PE_BUS_REQ_WAIT, bus_req_valid_o && !bus_req_ready_i);
         perf(PE_BUS_RSP_WAIT, u_arb.busy_q && !bus_req_valid_o && !bus_rsp_valid_i);
       end
+      for (int l = 0; l < 2; l++)
+        if (u_core.uop[l].d.valid)
+          perf_vec[u_core.uop[l].rob[slop_ooo_pkg::ROB_W-1:0]] =
+              u_core.ctrl_q[l].vset ? PE_RET_VSET :
+              (u_core.ctrl_q[l].mem_read || u_core.ctrl_q[l].mem_write) ? PE_RET_VLS : PE_RET_VEC;
       if (u_core.flush.valid) perf_flushed = 1'b1;
       else if (|u_core.taken_q) perf_flushed = 1'b0;
     end
