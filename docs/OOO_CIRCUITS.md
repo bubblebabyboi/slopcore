@@ -45,11 +45,11 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,496 | | | |
 | Slow units, the queue with its units | queue of 3 | 8 / 7,131 | | | |
-| Memory queue and load pipe | 8 places, 64 pages | 7 / 2,630 | | | |
+| Memory queue and load pipe | 8 places, 128 pages, 32 blocks of 2 MiB | 8 / 3,351 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,646 | | | |
-| Head | 4 places | 7 / 4,458 | | | |
+| Head | 4 places | 7 / 5,445 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | **9** / 5,246 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 5,396 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 7,209 | | | |
 
 Until the script behind the command changed, the same files gave one level less for
 Rename, Decode and the front end.
@@ -312,6 +312,8 @@ instruction: it is done, it tries again later, or the head has to do it.
   that an older load has no data yet. Both bits are a cycle old. The answer has a wire of
   its own to the MMU and counts only for a question in that register: it decides whether a
   walk for fetch is given up, and from there the way goes on into the TLB.
+- The table for blocks of 2 MiB is read beside the small TLB, with other bits of the same
+  address, so it adds one OR behind the two compares.
 - Whether an entry counts with another SUM or MXR is two bits of the entry that switch
   off two bits of the compare.
 - Who has to try again remembers what it waits for: a page, the cache, a store, or its
@@ -474,7 +476,9 @@ core, that question took 12 levels.
   bit that says so is sampled as the walk starts, in the register that says for the head that
   older stores are not written yet.
 - **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
-  store that hits is answered in the cycle of its request, a load one cycle later.
+  store that hits is answered in the cycle of its request, a load one cycle later. A load whose
+  word could not be read ahead goes the long way at once. It may read in the cycle in which a store
+  is written, for it is known a cycle before whether that has another place in the RAMs.
 - **A vector load says two cycles ahead where it goes** (`head_then_i`), and the cache reads
   that word when it can. If the head comes for it, it gets its answer at once. If not, or
   if a load of the window needed the RAMs, it takes one cycle more. What was read counts
@@ -530,6 +534,44 @@ Each of them was fetched to be overwritten, and with the old line that has to le
 that keeps the bus busy for 18 cycles. The loops are `fill_64K_miss`,
 `copy_64K_miss` and `chase` of [`micro_kernel`](../sw/bench/micro_kernel). CoreMark takes
 3,652,351 cycles for 20 iterations in all three cases.
+
+Lists over many pages and atomics, measured in #399 with `micro_kernel` in S mode (memory after 1
+cycle). An atomic runs alone, one after the other, or between ordinary instructions; then the number is
+what it adds to them. "Pages in 2 MiB" are steps of a little more than 4 KiB through memory that is
+mapped in pages of 2 MiB:
+
+| Cycles for one | Reference core | This one before | Now |
+|---|---:|---:|---:|
+| Load whose result the next one needs, 16 pages of 4 KiB | 4.3 | 4.5 | 4.7 |
+| 128 pages of 4 KiB | 8.1 | 10.8 | 4.6 |
+| 128 pages in 2 MiB | 4.0 | 10.1 | 4.1 |
+| 1,024 pages of 4 KiB, lines not in the D$ | 19.1 | 18.7 | 18.7 |
+| 1,024 pages in 2 MiB, the same | 15.0 | 16.0 | 13.0 |
+| 3,000 pages of 4 KiB, with page walks | 25.1 | 30.3 | 30.5 |
+| Loads that do not wait for each other, 128 pages of 4 KiB | 7.1 | 4.9 | 2.8 |
+| 1,024 pages in 2 MiB, lines not in the D$ | 14.0 | 12.3 | 12.8 |
+| Compare and swap, alone / between others | 7.2 / 6.9 | 23.1 / 14.3 | 17.1 / 8.5 |
+| LR and SC | 6.1 / 5.9 | 21.1 / 13.7 | 16.1 / 9.2 |
+| `amoadd` | 2.2 / 1.9 | 5.1 / 4.6 | 5.1 / 2.5 |
+
+Linux boots to user space in 73.1 million cycles instead of 74.2, and a loop that copies 256 KiB without page
+tables is 12% faster. CoreMark does not change.
+
+Where the cycles go that are left:
+
+- **A page that only the MMU has** costs seven cycles: the load asks in M2, the second level answers
+  two cycles later, the first one after that, then the page goes through a register into the small TLB,
+  and the load starts again from S. A list over 1,024 pages of 4 KiB waits for that and for the line. To
+  start the load one cycle sooner made it 16.0 cycles, but loads that do not wait for each
+  other 9% slower over 3,000 pages, and in the F2 build the answer comes a cycle later anyway.
+- **Loads that do not wait for each other** and miss in the D$ cost 12.8 cycles, before and now, if their pages
+  are known (`read_64K_miss_stride64`). Now that is so for 1,024 pages in 2 MiB, too. Before, the
+  questions for pages held some of them back, and that was a little faster.
+- **LR, SC and compare and swap** run at the head. The branch between LR and SC needs the
+  result of the LR, and the SC may not start before the branch is known to be right: four to
+  five cycles on the way from the branch through the reorder buffer to the head.
+- **`amoadd` alone** reads, computes and writes through the one port of the head before the next
+  one starts.
 
 Vector loads and stores run at the head. The 15 vector loops of
 [`sw/bench/kernels`](../sw/bench/kernels/README.md), 4 calls each, memory after 1 cycle:
