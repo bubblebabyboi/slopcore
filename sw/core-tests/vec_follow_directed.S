@@ -9,6 +9,7 @@
 //  5: a load that traps at an element: what is behind it runs once
 //  6: operands that come straight from a load, behind a long instruction
 //  7: legal or not depends on the vset* just before, not on the one before that
+//     The same for one that waits while a long instruction runs
 //  8: a wrong guess removes a vector instruction that has read its operands
 //  9: scalar stores, a vector load of them, a vector store, scalar loads of it
 // 10: vector FP raises a flag: FS is Dirty. Without a flag only the trace shows it
@@ -112,10 +113,10 @@
     TRAPS 2
 .endm
 .macro CASE6 n
-    vsetvli x0, x0, e64, m8, ta, ma
+    vsetvli t2, x0, e64, m8, ta, ma
     addi s5, s5, 13
     sd s5, 0(s1)
-    vadd.vv v16, v16, v24       // long
+    vadd.vv v16, v16, v24       // long: 64 elements
     ld a1, 0(s1)
     vsetivli x0, 2, e64, m1, ta, ma
     GAP \n
@@ -135,29 +136,47 @@
     bne a5, t2, fail
 .endm
 .macro CASE7 n
-    vsetvli x0, x0, e64, m8, ta, ma
+    vsetvli t2, x0, e64, m8, ta, ma
     vadd.vv v16, v16, v24
     vsetivli x0, 4, e64, m1, ta, ma
     GAP \n
     vadd.vv v9, v9, v9          // not with m8
-    vsetvli x0, x0, e64, m8, ta, ma
+    vsetvli t2, x0, e64, m8, ta, ma
     vadd.vv v16, v16, v24
     vsetivli x0, 4, e64, m1, ta, ma
     GAP \n
     vle64.v v9, (s0)            // the same for a load, and a store
-    vsetvli x0, x0, e64, m8, ta, ma
+    vsetvli t2, x0, e64, m8, ta, ma
     vadd.vv v16, v16, v24
     vsetivli x0, 4, e64, m1, ta, ma
     GAP \n
     vse64.v v9, (s1)
     TRAPS 0
+    IS t2, 64                   // so many elements: they were long
     vsetivli x0, 4, e64, m1, ta, ma
     vadd.vv v9, v9, v9
-    vsetvli x0, x0, e64, m8, ta, ma
+    vsetvli t2, x0, e64, m8, ta, ma
     GAP \n
     vle64.v v9, (s0)
     vadd.vv v9, v9, v9
     TRAPS 2
+    vsetivli x0, 4, e64, m1, ta, ma
+    vwadd.vv v8, v9, v9         // not with e64. Behind its trap nothing runs,
+    vsetvli t2, x0, e64, m8, ta, ma  // so this one starts at once
+    GAP \n
+    vle64.v v9, (s0)
+    TRAPS 2
+    vsetvli t2, x0, e64, m8, ta, ma
+    vadd.vv v16, v16, v24       // the next one waits for it, and is judged meanwhile
+    GAP \n
+    vle64.v v9, (s0)
+    vadd.vv v16, v16, v24
+    GAP \n
+    vse64.v v9, (s1)
+    vadd.vv v16, v16, v24
+    GAP \n
+    vadd.vv v9, v9, v9
+    TRAPS 3
     vsetvl x0, x0, s6           // no such vtype
     GAP \n
     vadd.vv v8, v8, v8
@@ -171,7 +190,7 @@
     addi s3, s3, 0x5b
     srli t3, s3, 63
     add s9, s9, t3
-    vsetvli x0, x0, e64, m8, ta, ma
+    vsetvli t2, x0, e64, m8, ta, ma
     vadd.vv v16, v16, v24
     vsetivli x0, 4, e64, m1, ta, ma
     li t1, 1
@@ -263,7 +282,7 @@ _start:
     li s9, 0
     li t6, 0
     li a0, 5
-    vsetvli x0, x0, e8, m8, ta, ma
+    vsetvli t2, x0, e8, m8, ta, ma
     vmv.v.i v0, -1
     vmv.v.i v8, 0
     vmv.v.i v16, 0
