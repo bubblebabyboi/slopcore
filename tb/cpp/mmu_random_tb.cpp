@@ -14,6 +14,9 @@
 //   - a page fault is what one of these values gives;
 //   - an access fault comes only after the port refused;
 //   - a translation stays while the access that uses it is on its way.
+// Some loads and stores may only look (d_look_i), as if they were on a wrong path. They
+// get an answer from the TLB, or soon "none". For them the walker reads and writes no
+// PTE. Meanwhile they may go away, or be allowed to walk after all.
 // So nothing old can stay after SFENCE.VMA, in no order of events, and no D
 // bit can be used that is not in memory.
 #include <algorithm>
@@ -48,18 +51,19 @@ struct Page {
   bool global = false;
   std::vector<uint64_t> ptes;    // addresses
   std::vector<uint64_t> values;  // since the last SFENCE.VMA
+  mutable long fetched = -1000;  // the last cycle in which fetch asked for it
 };
 
 struct Access {
   uint64_t va = 0;
   int priv = 1;
-  bool write = false, fetch = false;
+  bool write = false, fetch = false, look = false;
   const Page* page = nullptr;
 };
 
 struct Counts {
   long ok[2], needs[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
-      satp, traps, old, calm;
+      satp, traps, old, calm, looks, none, allowed;
 };
 
 struct Bench {
@@ -218,6 +222,7 @@ Access NewAccess(Bench* b, bool fetch) {
   a.priv = Percent(70);
   a.fetch = fetch;
   a.write = !fetch && Percent(40);
+  a.look = !fetch && Percent(40);
   return a;
 }
 
@@ -257,6 +262,7 @@ void Cycle(Bench* b) {
   d->d_walk_i = b->data_state >= 2 ? b->early == 0 : Rnd(2);
   d->dl_ld_i = 1;
   d->dl_vld_i = b->data_state != 0;
+  d->d_look_i = b->data.look;
   d->d_done_i = 0;
   d->satp_i = UINT64_C(8) << 60 | uint64_t(kAsids[b->space]) << 44 | b->root[b->space] >> 12;
   d->sum_i = b->sum;
@@ -285,7 +291,7 @@ void Cycle(Bench* b) {
   d->walk_grant_i = 0;
   d->walk_pmp_allow_i = !Percent(b->refuse);
   d->eval();
-  const bool goes = b->data_state == 2 && d->d_ok_o && !b->walk_out && !d->walk_lock_o;
+  const bool goes = b->data_state == 2 && !b->data.look && d->d_ok_o && !b->walk_out && !d->walk_lock_o;
   const bool walk_goes = d->walk_req_o && !goes && b->data_state != 3;
   d->walk_grant_i = d->walk_req_o ? (b->walk_out || walk_goes) && Percent(b->grant) : Rnd(2);
   d->eval();
@@ -303,18 +309,38 @@ void Cycle(Bench* b) {
   b->n.calm += b->calm >= 8 && d->d_valid_i && !d->d_ok_o && !d->d_fault_o;
   b->was_walking = d->walk_req_o;
 
+  // Who may have caused this walk? A fetch may have moved on meanwhile.
+  b->fetch.page->fetched = b->now;
+  if (d->walk_req_o && d->walk_grant_i && b->now % 4096)       // in that cycle all is new
+    for (const auto& list : b->pages)
+      for (const Page& p : list) {
+        if (std::find(p.ptes.begin(), p.ptes.end(), at) == p.ptes.end()) continue;
+        const bool by_data = b->data_state == 2 && !b->data.look && d->d_walk_i && b->data.page == &p;
+        Check(b, by_data || b->now - p.fetched < 300, "a walk for an access that may only look");
+        if (update && (value & ~b->mem[at] & kD)) Check(b, by_data && b->data.write, "a D bit without a store");
+      }
+
   // Answers
   if (b->data_state == 2 && b->early > 0) b->early--;
+  const bool ok = goes || (b->data.look && d->d_ok_o);
+  Check(b, !d->d_none_o || (b->data_state == 2 && b->data.look && !d->d_ok_o && !d->d_fault_o), "none, and an answer");
   if (b->data_state == 2) {
     b->waited++;
     b->walked |= d->walk_req_o;
     if (d->flush_i || d->abort_i) b->waited = 0;
-    Check(b, b->waited < 1000, "a load or store never gets an answer");
-    if (goes || d->d_fault_o) {
+    Check(b, b->waited < (b->data.look ? 12 : 1000), "a load or store never gets an answer");
+    if (ok || d->d_fault_o) {
       CheckResult(b, b->data, d->d_ok_o, d->d_pa_o, d->d_fault_page_o, d->d_needs_sum_o | d->d_needs_mxr_o << 1);
       if (d->d_ok_o && !b->walked && b->waited > 3) b->n.quiet++;
+      b->n.looks += b->data.look && d->d_ok_o;
       b->data_state = goes && !d->flush_i && Percent(30) ? 3 : 0;
-      if (d->d_fault_o && Percent(70)) d->abort_i = 1;
+      if (d->d_fault_o && !b->data.look && Percent(70)) d->abort_i = 1;
+    } else if (b->data.look && (d->d_none_o || Percent(5))) {
+      // It is certain now, or goes away.
+      b->n.none += d->d_none_o;
+      b->waited = 0;
+      if (Percent(60)) b->data.look = false, b->n.allowed++;
+      else b->data_state = 0;
     }
   } else if (b->data_state == 3) {
     // Its translation has to stay, or slop_core would forget the access.
@@ -324,7 +350,7 @@ void Cycle(Bench* b) {
     if (d->flush_i || d->abort_i || Percent(20)) b->data_state = 0;
   } else if (b->data_state == 1) {
     b->data_state = 2;
-    b->early = Percent(80) ? 0 : 1 + Rnd(40);
+    b->early = b->data.look || Percent(80) ? 0 : 1 + Rnd(40);
     b->waited = 0;
     b->walked = false;
   }
@@ -431,6 +457,9 @@ int main(int argc, char** argv) {
   Happened(&b, "page faults of fetches", b.n.fault[1]);
   Happened(&b, "access faults of loads and stores", b.n.refused[0]);
   Happened(&b, "access faults of fetches", b.n.refused[1]);
+  Happened(&b, "translations for loads and stores that may only look", b.n.looks);
+  Happened(&b, "... that are not there without a walk", b.n.none);
+  Happened(&b, "... that may walk after all", b.n.allowed);
   Happened(&b, "PTEs read", b.n.reads);
   Happened(&b, "A and D bits set", b.n.updates);
   Happened(&b, "PTEs changed", b.n.changes);

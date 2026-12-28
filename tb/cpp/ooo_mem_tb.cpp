@@ -82,7 +82,9 @@ namespace wake { enum { bet, bet_won, bet_fp, bet_tag, m2_fp, m2_tag, sure, sure
                  using T = Packed<1, 1, 1, 6, 1, 6, 1, 1, 6>; }
 namespace writes_ { enum { valid, fp, tag, data }; using T = Packed<1, 1, 6, 64>; }
 namespace report { enum { valid, at, done, shut, fail }; using T = Packed<1, 5, 1, 1, 1>; }
-namespace page_ask { enum { valid, is_store, store, vpage }; using T = Packed<1, 1, 4, 52>; }
+namespace page_ask { enum { valid, walk, is_store, ahead, vpage }; using T = Packed<1, 1, 1, 1, 52>; }
+namespace page_ahead { enum { waits, is_store, vpage }; using T = Packed<1, 1, 52>; }
+namespace page_end { enum { done, none, wrote }; using T = Packed<1, 1, 1>; }
 namespace page { enum { valid, vpage, page, load_ok, store_ok, store_no, any_sum, any_mxr };
                  using T = Packed<1, 52, 44, 1, 1, 1, 1, 1>; }
 namespace commit { enum { valid, writes, fpd, rd, is_store, is_branch, is_load, is_call }; using T = Packed<1, 1, 1, 5, 1, 1, 1, 1>; }
@@ -120,7 +122,7 @@ struct Inst {
   long tried = kNotYet;              // the memory queue knows of it in the next cycle
   long data_sent = kNotYet;          // S of the data of a store
   long lost = kNever, data_lost = kNever;  // S of the last tries that lost their bet
-  bool away = false, left = false, page_found = false, asked = false;
+  bool away = false, left = false, page_found = false;
   long left_at = kNotYet;
   bool rests = false, tried_certain = false;
   long rests_since = 0, helped = kNotYet;
@@ -148,6 +150,12 @@ struct PageEntry {
   unsigned any;                      // 2: the same with the other value of SUM, 1: of MXR
 };
 struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool for_store; };
+struct Question {                    // for a page
+  bool valid = false, waits = false, certain = false;
+  long id = 0;                       // who asked
+  bool is_store = false;
+  uint64_t vpage = 0;
+};
 struct Queued {                      // a store in the store queue
   uint64_t number;
   uint32_t bytes = 0;
@@ -184,7 +192,7 @@ struct Mix {
 };
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
-      evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
+      walks, ptes_written, nothing, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
       written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
       held, locked, beside_lock;
 };
@@ -228,9 +236,22 @@ struct World {
   unsigned mode = unsigned(Rnd(16)), other_mode = mode ^ 1u << Rnd(4);
   std::map<std::pair<unsigned, uint64_t>, PageEntry> table;
   std::array<SmallEntry, kPages> small{};
-  bool asking = false, ask_store = false;
-  uint64_t ask_vpage = 0;
+  // The question for a page, as the block keeps it, and what goes with it
+  Question ask;
+  bool keeps = false, blocks = false, soon = false, page_event = false, came_1 = false, came_2 = false;
+  bool ahead_m1 = false, ahead_ask = false;
+  long keeps_for = 0;                // this one has to find its page in the small TLB, in
+  uint64_t keeps_place = 0;          // this place
+  bool asks = false, passes = false, mine = false, page_missed = false;    // what M2 does in this cycle
+  // The MMU
+  uint64_t asked = 0, told = 0;      // the question of the last cycle and what was told ahead, 0: none
   long answer_at = 0;
+  bool has_it = false;               // the TLB has the page: an answer without a walk
+  bool done = false, none = false, writes = false;    // page_end_t
+  bool wrote = false;                // the walk wrote an A or D bit, and there was no flush since:
+  long wrote_for = 0;                // the head has to do this one, and nothing behind it counts
+  bool page_comes = false, page_store = false, page_walk = false;
+  uint64_t page_vpage = 0;
   std::map<uint64_t, uint8_t> memory;
   std::map<uint64_t, bool> lines;    // those that were asked for: whether they are there
   uint64_t line_wanted = 0;
@@ -516,16 +537,16 @@ struct World {
       Set<flush::T>(dut->flush_i, flush::to_head, flush_to_head);
     }
 
-    const bool page_comes = asking && now >= answer_at;
+    if (flushed) page_comes = false;
     Randomize(dut->page_i, page::T::kBits);
     Set<page::T>(dut->page_i, page::valid, page_comes);
     if (page_comes) {
-      const PageEntry& e = table[{mode, ask_vpage}];
-      Set<page::T>(dut->page_i, page::vpage, ask_vpage);
+      const PageEntry& e = table[{mode, page_vpage}];
+      Set<page::T>(dut->page_i, page::vpage, page_vpage);
       Set<page::T>(dut->page_i, page::page, e.page);
       Set<page::T>(dut->page_i, page::load_ok, e.load_ok);
-      Set<page::T>(dut->page_i, page::store_ok, ask_store && e.store_ok);
-      Set<page::T>(dut->page_i, page::store_no, ask_store && !e.store_ok);
+      Set<page::T>(dut->page_i, page::store_ok, page_store && e.store_ok);
+      Set<page::T>(dut->page_i, page::store_no, page_store && !e.store_ok);
       Set<page::T>(dut->page_i, page::any_sum, e.any >> 1);
       Set<page::T>(dut->page_i, page::any_mxr, e.any & 1);
     }
@@ -564,7 +585,11 @@ struct World {
     written = false;
     Randomize(dut->cache_tell_i, tell::T::kBits);
     Set<tell::T>(dut->cache_tell_i, tell::again, hint);
+#ifndef STORE_QUEUE
+    dut->store_left_i = CData(in_cache % (2 * kStores));
+#endif
     dut->eval();
+    AnswerQuestion();
     // The oldest store that has retired is written, in cycles without a load.
     const bool cache_free = Percent(Read<ask::T>(dut->ask_o, ask::valid) ? unsigned(mix.beside) : 60);
     const uint64_t page = Read<cache_page::T>(dut->cache_page_o, cache_page::page);
@@ -629,7 +654,7 @@ struct World {
     CheckLeft();
     CheckQuestion();
     if (flushed) CheckEmpty();
-    int event = page_comes | (hint && !hinted) << 1;
+    int event = (page_comes || page_event) | (hint && !hinted) << 1;
     hinted = hint;
     bool leaves = false;
     Slot into_x = g;
@@ -683,12 +708,15 @@ struct World {
       }
     }
     if (page_comes) {
-      SmallEntry& e = small[ask_vpage % kPages];
-      seen.evicted += e.valid && e.vpage != ask_vpage;
-      seen.other_mode += e.valid && e.vpage == ask_vpage && e.mode != mode;
-      e = {true, mode, ask_vpage, table[{mode, ask_vpage}], ask_store};
-      asking = false;
+      SmallEntry& e = small[page_vpage % kPages];
+      seen.evicted += e.valid && e.vpage != page_vpage;
+      seen.other_mode += e.valid && e.vpage == page_vpage && e.mode != mode;
+      // In the cycle of a flush that takes pages out only the bits of the old one count.
+      const bool there = !(flushing && flush_steer && (!flush_to_head || wrote)) || (e.valid && Good(e));
+      e = {there, mode, page_vpage, table[{mode, page_vpage}], page_store};
+      if (wrote && page_walk) e.e.load_ok = e.e.store_ok = false, e.for_store = true;
     }
+    EndOfQuestion(flushing);
     // A load beside it may have read the cache just before, so the store is found
     // for one cycle more.
     if (!stores.empty() && stores.front().gone) stores.pop_front();
@@ -697,6 +725,7 @@ struct World {
       for (int b = 0; b < 8; b++)
         if (s.bytes >> b & 1) memory[s.page << 12 | s.offset | uint64_t(b)] = uint8_t(s.data >> (8 * b));
       s.gone = true;
+      in_cache++;
       written = true;
       seen.written++;
     }
@@ -980,7 +1009,8 @@ struct World {
     if (load && look.known) Check("cache: page", 0, page, i->paddr >> 12);
     // Done again if it has to be, and only then. The data is right, unless an
     // older store will be done again: then this load will be, too.
-    if (look.redo || got) Check("answer: the head has to do it", 0, look.redo, i->redo);
+    const bool in_vain = wrote && i->id > wrote_for;
+    if ((look.redo || got) && !(in_vain && look.redo)) Check("answer: the head has to do it", 0, look.redo, i->redo);
     if (data) {
       bool wrong_path = false;
       for (const Inst& o : window) wrong_path |= o.id < i->id && o.unit == kStore && o.redo;
@@ -1013,7 +1043,7 @@ struct World {
       i.rests_since = now;
       i.helped = kNotYet;
       i.helps = !look.known ? 1 : look.overlap ? 6 : 2;
-      i.tried_certain = look.certain;
+      i.tried_certain = look.certain || (page_missed && (asks || mine));    // its question is as good as a new try
       return;
     }
     i.left = true;
@@ -1067,34 +1097,111 @@ struct World {
     }
   }
 
+  // ---- The question for a page ----
+  // The MMU looks into its TLB, for one that may walk also into the page tables. In half
+  // of the time it wants to know the question one cycle ahead, as with FPGA_TIMING. Now
+  // and then it is busy with the head.
+  void AnswerQuestion() {
+    using T = page_ask::T;
+    const bool walk = Read<T>(dut->page_ask_o, page_ask::walk), is_store = Read<T>(dut->page_ask_o, page_ask::is_store);
+    const uint64_t vpage = Read<T>(dut->page_ask_o, page_ask::vpage);
+    done = none = writes = false;
+    Randomize(dut->page_end_i, page_end::T::kBits);
+    if (Read<T>(dut->page_ask_o, page_ask::valid)) {
+      const PageEntry& e = table[{mode, vpage}];
+      const uint64_t question = vpage << 3 | uint64_t(is_store) << 2 | uint64_t(walk) << 1 | 1;
+      // What the small TLB allows has its A and D bits: for that no walk writes one.
+      const SmallEntry& in_tlb = small[vpage % kPages];
+      const bool found = in_tlb.valid && in_tlb.vpage == vpage && (is_store ? in_tlb.for_store && in_tlb.e.store_ok : in_tlb.e.load_ok);
+      const bool passing = m2.valid && !m2.booked && ask.valid && ask.id == m2.id && look.known;
+      writes = question == asked && !page_comes && walk && !wrote && !found && !passing && Percent(10);
+      if (question != asked) {
+        answer_at = now + (Percent(60) ? 0 : long(Rnd(uint64_t(mix.slowness) * 2)));
+        has_it = Percent(70) && e.load_ok && (e.store_ok || !is_store);
+      }
+      asked = question;
+      const bool ahead = Read<T>(dut->page_ask_o, page_ask::ahead);
+      if (ahead) Check("question: told one cycle ahead", 0, told, vpage << 1 | uint64_t(is_store));
+      seen.blind += !ahead;
+      if (writes) answer_at = std::max(answer_at, now + 1);
+      if (now >= answer_at && (ahead || now / 1000 % 2) && Percent(90)) (walk || has_it ? done : none) = true;
+    } else {
+      asked = 0;
+    }
+    Set<page_end::T>(dut->page_end_i, page_end::done, done);
+    Set<page_end::T>(dut->page_end_i, page_end::none, none);
+    Set<page_end::T>(dut->page_end_i, page_end::wrote, writes);
+    told = Read<page_ahead::T>(dut->page_ahead_o, page_ahead::vpage) << 1 |
+           Read<page_ahead::T>(dut->page_ahead_o, page_ahead::is_store);
+  }
+  bool MayWalk(const Inst& i, bool certain) { return certain && (i.unit != kStore || i.store == in_cache); }
   void CheckQuestion() {
     using T = page_ask::T;
-    const bool asks = Read<T>(dut->page_ask_o, page_ask::valid);
-    if (asking) {
-      Check("question: until the answer", 0, asks, 1);
-      Check("question: the same", 0, Read<T>(dut->page_ask_o, page_ask::vpage) == ask_vpage &&
-                                         Read<T>(dut->page_ask_o, page_ask::is_store) == ask_store, 1);
-      Check("question: no flush", 0, now == flush_at, 0);
-      return;
+    const Inst* i = m2.booked ? nullptr : In(m2);
+    const Inst* const old = ask.valid ? Find(ask.id) : nullptr;
+    if (ask.valid) Check("question: who asked is still there", 0, old != nullptr, 1);
+    const bool old_walks = old && MayWalk(*old, ask.certain);
+    const bool busy = old && (old_walks || !ask.waits);
+    page_missed = i && !look.known && !look.redo;
+    passes = i && !page_missed;
+    mine = i && ask.valid && ask.id == i->id;
+    const uint64_t vpage = i ? i->address >> 12 : 0;
+    const bool coming = i && ask.vpage == vpage && ask.is_store == (i->unit == kStore) && (ask.valid || came_1 || came_2);
+    const bool kept = keeps && keeps_place == vpage % kPages;
+    asks = page_missed && !mine && (look.certain || (!busy && !kept && !coming));
+    seen.taken_over += asks && look.certain && busy;
+    seen.kept_out += page_missed && kept;
+    const Inst* const who = asks ? i : busy ? old : nullptr;
+    Check("question", 0, Read<T>(dut->page_ask_o, page_ask::valid), who != nullptr);
+    if (who) {
+      const bool walk = asks ? MayWalk(*i, look.certain) : old_walks;
+      Check("question: page", 0, Read<T>(dut->page_ask_o, page_ask::vpage), who->address >> 12);
+      Check("question: is_store", 0, Read<T>(dut->page_ask_o, page_ask::is_store), who->unit == kStore);
+      Check("question: may walk", 0, Read<T>(dut->page_ask_o, page_ask::walk), walk);
+      Check("question: ahead", 0, Read<T>(dut->page_ask_o, page_ask::ahead), asks ? ahead_m1 : ahead_ask);
+      if (Read<T>(dut->page_ask_o, page_ask::walk)) {
+        Check("question: no walk for one that can be removed", 0, Certain(*who), 1);
+        Check("question: no flush before the end of a walk", 0, now == flush_at, 0);
+        if (who->unit == kStore) Check("question: no walk before older stores are written", 0, who->store, in_cache);
+      }
+      seen.questions += asks;
+      seen.walks += walk && done;
+      seen.nothing += none;
     }
-    if (!asks) return;
-    Inst* who = nullptr;               // only the oldest one that can fail
-    for (Inst& i : window) if (!who && i.open) who = &i;
-    const bool right = who && Memory(*who) && who->entered < now;
-    Check("question: from one that nobody can remove", 0, right, 1);
-    if (!right) return;
-    ask_vpage = Read<T>(dut->page_ask_o, page_ask::vpage);
-    ask_store = Read<T>(dut->page_ask_o, page_ask::is_store);
-    Check("question: page", 0, ask_vpage, who->address >> 12);
-    Check("question: is_store", 0, ask_store, who->unit == kStore);
-    Check("question: store", 0, Read<T>(dut->page_ask_o, page_ask::store), who->store % (2 * kStores));
-    Check("question: once", 0, who->asked, 0);
-    who->asked = true;
-    asking = true;
-    answer_at = now + 1 + long(Rnd(uint64_t(mix.slowness) * 2));
-    seen.questions++;
+    Check("question of the next cycle: waits", 0, Read<page_ahead::T>(dut->page_ahead_o, page_ahead::waits), busy);
+    ahead_m1 = !busy;
+    ahead_ask = busy && !asks;
   }
-
+  void EndOfQuestion(bool flushing) {
+    const Inst* i = m2.booked ? nullptr : In(m2);
+    const bool goes = keeps && passes && keeps_for == i->id;    // it has its page
+    const bool kept = page_missed && keeps && keeps_place == (i->address >> 12) % kPages;
+    const long asker = asks ? i->id : ask.id;
+    const bool certain = asks ? look.certain : ask.certain && !(passes && mine);
+    page_event = none || soon || (goes && blocks);
+    soon = asks && !done && !none;
+    blocks = (blocks && !goes) || kept;
+    if (done && certain) keeps = true, keeps_for = asker, keeps_place = asked >> 3 & (kPages - 1);
+    else if (goes) keeps = false;
+    if (asks) ask = {true, false, false, i->id, i->unit == kStore, i->address >> 12};
+    ask.waits |= none;
+    seen.in_vain += flushing && ask.valid;
+    if (flushing || done || (passes && mine)) ask.valid = false;
+    if (flushing) keeps = false;
+    if (writes) {
+      seen.ptes_written++;
+      wrote = true;
+      wrote_for = asker;
+      Find(asker)->redo = true;
+    }
+    if (ask.valid) ask.certain = ToldCertain(*Find(ask.id));
+    came_2 = came_1 && !asks;
+    came_1 = done;
+    page_comes = done;
+    page_vpage = asked >> 3;
+    page_store = asked >> 2 & 1;
+    page_walk = asked >> 1 & 1;
+  }
   void CheckLeft() {
     Check("loads left", 0, Read<left::T>(dut->left_o, left::load), left_due);
     if (left_due) Check("loads left: the oldest", 0, Read<left::T>(dut->left_o, left::load_rob), left_rob % (2 * kWindow));
@@ -1131,9 +1238,9 @@ struct World {
     StoresDone();
   }
 
+  uint64_t in_cache = 0;             // the number of the oldest store that is not
 #ifdef STORE_QUEUE
   // ---- The real store queue: does it do what the model does? ----
-  uint64_t in_cache = 0;             // the number of the oldest store that is not
   // The data of a store, as they were in the register, one cycle after its G.
   void StoreQueueInputs(bool) {
     Randomize(dut->data_i, 64);
@@ -1169,7 +1276,6 @@ struct World {
     Check("for the cache: address", 0, Read<T>(dut->put_o, put::addr), (s.page << 12 | s.offset) >> 3);
     Check("for the cache: bytes", 0, Read<T>(dut->put_o, put::bytes), s.bytes);
     CheckBytes("for the cache: data", s.bytes, Read<T>(dut->put_o, put::data), s.data);
-    in_cache += taken;
     return true;
   }
   void StoresDone() {                // it says so itself, in program order
@@ -1229,6 +1335,7 @@ struct World {
       seen.retired++;
     }
   }
+  static bool Good(const SmallEntry& e) { return e.e.load_ok && (e.e.store_ok || !e.for_store); }
   // The test goes on behind the failed one, or at the place of a load or store,
   // as if that had trapped. The registers of all removed ones come back at once.
   void Flush() {
@@ -1241,21 +1348,21 @@ struct World {
       next_f = i.f_before;
     }
     while (!stores.empty() && !stores.back().final) stores.pop_back();
-    if (flush_steer && !flush_to_head) {
+    if (flush_steer && (!flush_to_head || wrote)) {
       if (flush_forget) {
         seen.clears++;
         small = {};
         NewTable();
       } else {
         for (SmallEntry& e : small) {
-          const bool good = e.e.load_ok && (e.e.store_ok || !e.for_store);
-          seen.kept += e.valid && good;
-          e.valid = e.valid && good;
+          e.valid = e.valid && Good(e);
+          seen.kept += e.valid;
         }
         Allow();
       }
       if (Percent(50)) std::swap(mode, other_mode);
     }
+    wrote = false;
     window.clear();
     results.clear();
     for (Reg& r : regs) r.there = r.bet_from = r.bet_to = kNever;
@@ -1319,6 +1426,13 @@ int main(int argc, char** argv) {
   Happened("answers 'the head has to do it'", seen.by_head);
   Happened("times only the 16 cycles helped", seen.timer);
   Happened("questions for a page", seen.questions);
+  Happened("answers after a walk, if it was needed", seen.walks);
+  Happened("walks that wrote an A or D bit", seen.ptes_written);
+  Happened("questions that would need a walk, too early", seen.nothing);
+  Happened("questions taken over by an instruction that is certain", seen.taken_over);
+  Happened("questions removed by a flush", seen.in_vain);
+  Happened("cycles in M2 with a place in the small TLB that belongs to another one", seen.kept_out);
+  Happened("cycles with a question that was not told ahead", seen.blind);
   Happened("pages that replaced another one", seen.evicted);
   Happened("flushes", seen.flushes);
   Happened("of them all pages forgotten", seen.clears);

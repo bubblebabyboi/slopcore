@@ -15,6 +15,8 @@
 //  7: MXR in the same way, with a page that can be read and one that can only be
 //     executed.
 //  8: the D bit that a store, an AMO or an SC sets is there for the next load.
+//  9: so is the A bit that a load sets, behind FENCE R,R and FENCE.TSO as the manual asks,
+//     and on this core also without them. The page of the table is known before.
 // M builds the tables, the rest runs in S and U. t0 = test number; exit store 0 = pass.
     .option norvc
     .text
@@ -367,6 +369,33 @@ s_main:
     bnez a3, fail
     and a6, a6, s3
     beqz a6, fail
+    .endr
+    addi s0, s0, -1
+    bnez s0, 1b
+
+    // 9
+    li t0, 9
+    li s0, 10
+    li s1, NO_A
+    li s2, L0 + 8
+1:  .irp between, none, rr, tso
+    ld a2, 0(s2)
+    andi a2, a2, ~0xc0
+    sd a2, 0(s2)
+    sfence.vma
+    ld a3, 64(s2)
+    fence rw, rw
+    ld a4, 0(s1)
+    .ifc \between, rr
+    fence r, r
+    .endif
+    .ifc \between, tso
+    fence.tso
+    .endif
+    ld a6, 0(s2)
+    WANT a4, 104
+    andi a6, a6, 0xc0
+    WANT a6, 0x40
     .endr
     addi s0, s0, -1
     bnez s0, 1b

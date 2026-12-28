@@ -120,6 +120,8 @@ module slop_ooo_core
   leave_t                        leave;
   logic                          mem_gone;
   page_ask_t                     page_ask;
+  page_ahead_t                   page_ahead;
+  page_end_t                     page_end;
   page_t                         page;
   store_put_t                    store_put;
   logic                          store_put_ready;
@@ -274,20 +276,29 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // MMU: fetch, and data. That is the head, or a page for the load pipe
   // ------------------------------------------------------------
-  // Only an instruction that is certain asks for a page, and the head waits until older
-  // loads have their data and older stores their page, so never both.
+  // Only an instruction that is certain may walk, and the head waits until older loads
+  // have their data and older stores their page, so never both. The others only look, and
+  // the head goes first.
   logic [63:0] fetch_va, head_va, data_va;
   logic        fetch_mmu_fault, fetch_mmu_page, data_fault, data_fault_page, data_ok;
-  logic        needs_sum, needs_mxr;
+  logic        needs_sum, needs_mxr, data_none;
   logic        head_access, head_soon, head_write, head_wide, head_early, head_cached, asks;
   logic        head_asks, head_ask_write, head_pa_ok, head_allow, head_fault, head_fault_page;
   logic [63:0] head_ask_va, head_pa;
   logic [63:0] sfence_va;
   logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
   logic        tlb2_hit;
-  assign asks = page_ask.valid && !page.valid &&
-                (!page_ask.is_store || (page_ask.store == mem_left.store));
-  assign data_on = head_asks ? head_access : asks;
+  // With FPGA_TIMING the translation comes from a register, which has what the port of the
+  // MMU was asked for one cycle ago: head_ahead_q or page_ask.ahead say for whom.
+  logic head_asks_q, head_ahead_q;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) {head_asks_q, head_ahead_q} <= '0;
+    else begin
+      head_asks_q  <= head_asks;
+      head_ahead_q <= head_asks && head_access;
+    end
+  assign asks = page_ask.valid && !head_asks && (!FPGA_TIMING || (page_ask.ahead && !head_asks_q));
+  assign data_on = head_asks ? head_access && (!FPGA_TIMING || head_ahead_q) : asks;
   assign data_va = head_asks ? head_ask_va : {page_ask.vpage, 12'd0};
   assign data_write = head_asks ? head_ask_write : page_ask.is_store;
   assign data_ok = data_xlate && pmp_ready[1];
@@ -302,10 +313,10 @@ module slop_ooo_core
       .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
       .d_fault_o(data_fault), .d_fault_page_o(data_fault_page), .d_needs_sum_o(needs_sum),
       .d_needs_mxr_o(needs_mxr),
-      // With FPGA_TIMING the translation comes from a register. It is loaded
-      // until it has what is needed.
-      .dl_va_i(data_va), .dl_write_i(data_write), .dl_mem_i(data_on),
-      .dl_ld_i(!data_on || (!data_ok && !data_fault)), .dl_vld_i(data_on),
+      .d_look_i(asks && !page_ask.walk), .d_none_o(data_none),
+      .dl_va_i(head_asks ? head_ask_va : {page_ahead.vpage, 12'd0}),
+      .dl_write_i(head_asks ? head_ask_write : page_ahead.is_store),
+      .dl_mem_i(head_asks ? head_access : page_ahead.waits), .dl_ld_i(1'b1), .dl_vld_i(1'b1),
       .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
       .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
       .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
@@ -316,39 +327,33 @@ module slop_ooo_core
       .clk_i, .rst_ni, .empty_i(sfence || context_changes), .mode_i({data_priv, sum, mxr}),
       .soon_i(head_soon), .access_i(head_access), .va_i(head_va), .write_i(head_write),
       .ok_o(head_pa_ok), .pa_o(head_pa), .allow_o(head_allow), .fault_o(head_fault), .fault_page_o(head_fault_page),
-      .ask_o(head_asks), .va_o(head_ask_va), .write_o(head_ask_write), .pa_ok_i(data_ok), .pa_i(data_pa[63:12]),
-      .allow_i(pmp_data), .page_allow_i(pmp_data_page), .fault_i(data_fault),
+      .ask_o(head_asks), .va_o(head_ask_va), .write_o(head_ask_write), .pa_ok_i(data_on && data_ok),
+      .pa_i(data_pa[63:12]), .allow_i(pmp_data), .page_allow_i(pmp_data_page), .fault_i(data_fault),
       .fault_page_i(data_fault_page));
 
   // The answer to the load pipe. Not for a device, and only for whole pages.
   // Who may write a page may read it, too, in the page table and in the PMP.
-  // The program sees the D bit change with the store, not later (privileged
-  // architecture: "in program order"), but loads behind it may have read the PTE
-  // already. So if the walk writes a PTE, the head has to do the store, behind a
-  // flush, and the small TLB forgets this answer with it.
-  logic page_good, page_valid_q, walk_wrote_q;
+  logic page_good, page_valid_q;
   page_t page_q;
-  flush_t mem_flush;
-  always_ff @(posedge clk_i or negedge rst_ni)
-    if (!rst_ni) walk_wrote_q <= 1'b0;
-    else walk_wrote_q <= !flush.valid && (walk_wrote_q || (asks && page_ask.is_store && walk_we));
-  always_comb begin
-    mem_flush = flush;
-    if (walk_wrote_q) mem_flush.to_head = 1'b0;
-  end
   assign page_good = data_ok && pmp_data && pmp_data_page && !(|data_pa[63:56]) &&
                      pma_cacheable(data_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
   assign head_cached = pma_cacheable(head_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) page_valid_q <= 1'b0;
-    else         page_valid_q <= asks && !head_asks && (data_ok || data_fault);
+    else         page_valid_q <= page_end.done && !flush.valid;
+  // What the page does not allow is final only for an instruction that is certain.
+  logic page_done;
+  assign page_done = page_ask.walk ? data_ok || data_fault : page_good;
+  assign page_end = '{done: asks && page_done,
+                      none: asks && !page_ask.walk && !page_done && (data_none || data_fault || data_ok),
+                      wrote: asks && page_ask.walk && walk_we};
   always_ff @(posedge clk_i) begin
     page_q.valid    <= 1'b1;
     page_q.vpage    <= page_ask.vpage;
     page_q.page     <= data_pa[55:12];
     page_q.load_ok  <= page_good;
-    page_q.store_ok <= page_good && page_ask.is_store && !walk_wrote_q;
-    page_q.store_no <= !(page_good && !walk_wrote_q) && page_ask.is_store;
+    page_q.store_ok <= page_good && page_ask.is_store;
+    page_q.store_no <= !page_good && page_ask.is_store;
     page_q.any_sum  <= data_ok && !needs_sum;
     page_q.any_mxr  <= data_ok && !needs_mxr;
   end
@@ -423,7 +428,7 @@ module slop_ooo_core
     data_came.valid = data_go.valid && came.data;
   end
   slop_ooo_mem u_mem (
-      .clk_i, .rst_ni, .flush_i(mem_flush), .forget_i(sfence || context_changes),
+      .clk_i, .rst_ni, .flush_i(flush), .forget_i(sfence || context_changes),
       .mode_i({data_priv, sum, mxr}), .progress_i(progress), .uop_i(uop),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
       .hold_i(hold), .unlock_i(head_over.valid),
@@ -431,8 +436,9 @@ module slop_ooo_core
       .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]),
       .ask_o(cache_ask), .search_o(search), .found_i(found), .book_data_i({head_result, slow_result}),
       .cache_page_o(cache_page), .cache_tell_i(cache_tell), .leave_o(leave), .gone_o(mem_gone),
-      .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(load_report), .page_ask_o(page_ask),
-      .page_i(page), .left_o(load_left));
+      .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(load_report),
+      .page_ask_o(page_ask), .page_ahead_o(page_ahead), .page_end_i(page_end), .page_i(page),
+      .store_left_i(mem_left.store), .left_o(load_left));
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit),
       .flush_i(flush), .lock_i(locks), .before_i(before_head), .none_o(none_before), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
