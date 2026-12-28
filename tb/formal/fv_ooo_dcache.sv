@@ -477,7 +477,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     end
     m2_picks_new = dut.m2_new_q && (dut.m2_new_part_q == tag[1:0]);
     if (m2_picks_new) m2_word |= dut.m2_new_data_q[LANE*8+:8];
-    m2_right = !m2_found || (m2_word == m2_q.sees);
+    m2_right = !(m2_found || (dut.m2_comes_q && (dut.tag_q == tag))) || (m2_word == m2_q.sees);
     side_word = '0;
     for (int r = 0; r < 2; r++) if (dut.side_pick_q[r]) side_word |= read2[r];
   end
@@ -492,7 +492,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     // The line that comes, and its way
     if (comes) begin
       h_new:  assert (cache_en && (dut.tag_q[50:3] == 48'd1) && (holds_new == '0));
-      h_same: assert ((line == PICK) ? dut.same_q == same : !same[!dut.way_q]);
+      h_same: assert ((dut.same_q == same) && ((line == PICK) || !same[!dut.way_q]));
     end
     if (((line == FILL) || ((line == SWAP) && !dut.cleans_q)) && ({dut.tag_q, dut.set_q} == {tag, set}) &&
         ((line == SWAP) || (dut.count_q > word)) && !kept)
@@ -538,6 +538,12 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
         !((line == POST) && (dut.set_q == set)))
       h_m1: assert (m1_right);
     if (wants && !dut.m2_lost_q) h_m2: assert (m2_right && (side != DATA));
+    if (m1_q.valid && (line inside {FILL, SWAP}) && !dut.cleans_q && ({dut.tag_q, dut.set_q} == {tag, set}) &&
+        (m1_q.addr[8:3] == watch))
+      h_m1_new: assert (m1_q.sees == arch_q);
+    if (m2_q.valid && dut.m2_comes_q)
+      h_m2_new: assert (dut.m2_new_q && (line inside {FILL, SWAP, POST}) && !dut.cleans_q && (m2_q.addr[4] == dut.set_q) &&
+                        (dut.m2_new_part_q == dut.tag_q[1:0]));
     h_pipe: assert ((!m1_q.valid || ((dut.m1_offset_q == {3'd0, m1_q.addr}) && (dut.m1_funct3_q == m1_q.funct3))) &&
                     (!m2_q.valid || ((dut.m2_offset_q == {3'd0, m2_q.addr}) && (dut.m2_funct3_q == m2_q.funct3))));
     if (m2_q.valid && !(line inside {INIT, POST})) h_m2_tags: assert (m2_tags);
@@ -626,6 +632,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     c_put_ask:    cover (put_ready && (line == ASK));
     c_out_early:  cover (bus_beat && bus_write && !one && (line == SWAP));
     c_put_back:   cover (put_ready && (old == SEND));
+    c_from_fill:  cover (wants && page.ok && !page.other && tell.hit && (line == FILL) && (dut.tag_q == tag));
     c_join:       cover (dut.joins && (old == NONE));
     c_whole:      cover (dut.enters && kept);
     c_partly:     cover ((line == SWAP) && kept && !dut.whole_q);

@@ -48,7 +48,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 7 / 4,548 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 5,150 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 5,387 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -405,8 +405,13 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   whether it is a hit. For that a set never holds two lines with the same eight bits.
 - **A whole line goes in or out in one cycle.** There are as many ways as words in a
   line, and word w of way k is in RAM k ^ w. So a load finds its word of every way at one
-  place of all RAMs, and the words of one line are in different RAMs. A line is there or
-  not, never a part of it.
+  place of all RAMs, and the words of one line are in different RAMs. In the RAMs a line
+  is there or not, never a part of it.
+- **A load does not wait for the words behind its own.** The line that comes is collected
+  in a register, and a load gets its word from there as soon as it has come, as if from
+  one more way. The first hint that it may try again comes with the first word, or
+  later if its word is one of the last three. So the load that missed has its data 8 cycles
+  after its miss instead of 13, for these three 9 to 11 (memory after 1 cycle).
 - **The old line is read while the last three words of the new one come,** so it is on
   its way to memory right behind them. When that began some cycles later, a program with
   many written lines was 1.7% slower than with today's D$ (hash table, memory after 38
@@ -459,19 +464,23 @@ the first store to each line: it waits for the whole line, and today's D$ keeps 
 buffer. The core model expects 1.6% for small programs and 3.2% for real ones. Real ones
 need Linux and are not measured yet.
 
-Stores that write whole lines, measured in #350 (memory after 1 cycle):
+Lines that stores write as a whole, and loads that do not wait for the whole line, measured
+in #350 (memory after 1 cycle):
 
-| Cycles | Today's core | This one, every line fetched | This one |
-|---|---:|---:|---:|
-| Linux boot to user space, in millions | 82.0 | 84.3 | 80.4 |
-| One store of a loop that writes 64 KiB, lines not in the cache | 2.63 | 2.88 | 1.50 |
-| One pair of load and store of a loop that copies 64 KiB | 5.00 | 5.13 | 5.13 |
+| Cycles | Today's core | This one before | Whole lines not fetched | Loads do not wait, too |
+|---|---:|---:|---:|---:|
+| Linux boot to user space, in millions | 82.0 | 84.3 | 80.4 | 79.0 |
+| A store of a loop that writes 64 KiB, lines not in the cache | 2.63 | 2.88 | 1.50 | 1.50 |
+| Load and store of a loop that copies 64 KiB | 5.00 | 5.13 | 5.13 | 4.07 |
+| A load that misses, and the next one needs its result, pages of 2 MiB | 15.0 | 24.0 | 24.0 | 18.7 |
+| The same, 1,024 pages of 4 KiB | 19.1 | 32.0 | 32.0 | 21.4 |
 
-The kernel's `memset` writes about 350,000 lines in this boot, half of all that miss.
+The boot in the last column is of a later commit, which takes 79.5 million cycles without
+the last step. The kernel's `memset` writes about 350,000 lines, half of all that miss.
 Each of them was fetched to be overwritten, and with the old line that has to leave
-that keeps the bus busy for 18 cycles. The loops are `fill_64K_miss` and
-`copy_64K_miss` of [`micro_kernel`](../sw/bench/micro_kernel). CoreMark takes 3,652,351
-cycles for 20 iterations, with and without this.
+that keeps the bus busy for 18 cycles. The loops are `fill_64K_miss`,
+`copy_64K_miss` and `chase` of [`micro_kernel`](../sw/bench/micro_kernel). CoreMark takes
+3,652,351 cycles for 20 iterations in all three cases.
 
 Vector loads and stores run at the head. The 15 vector loops of
 [`sw/bench/kernels`](../sw/bench/kernels/README.md), 4 calls each, memory after 1 cycle:
