@@ -645,7 +645,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   target_t     redo_to_q;
   number_t     next_q, oldest_q;            // numbers
   logic [3:0]  mark_q;                      // the next mark without a number
-  logic [18:1] went_q;                      // where the code went on after the last branch or jump
+  logic [18:1] went_q;                      // where the code went on after the last branch or jump:
+                                            // only right in the cycle after that one
   // Pages
   logic        page_ok, page_split, page_fault, page_fault_page, look_ok;
   logic [43:0] page, look_page;
@@ -731,7 +732,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   assign go = goes && (page_ok || page_fault);
 
   logic        f2_new_q;                    // the last step: the table of F1 did not know it
-  logic [63:1] f2_pc_q;
+  logic [63:1] f2_pc_q;                     // where it began
   number_t     resolved;                    // the number behind the wrong guess
   assign resolved = {oldest_q[BRANCH_W] ^ (resolve_i.branch < oldest_q[BRANCH_W-1:0]), resolve_i.branch} +
                     number_t'(1);
@@ -780,7 +781,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       redo_word_q <= really_word_q;
       redo_to_q <= really_to[38:1];
     end
-    if (go) f2_pc_q <= pc_q;
+    f2_pc_q <= pc_q;                          // whether a step was made comes late: f2_new_q says it
   end
 
   slop_ooo_fetch_pages #(.PAGES(PAGES)) u_pages (
@@ -942,12 +943,15 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // (A trap needs neither of them.)
   assign back_no = resolve_i.redirect ? 5'(resolve_i.branch) : sure_at_q;
   assign back_taken = resolve_i.redirect ? resolve_i.taken : sure_taken_q;
+  // The predictors look at went_q only in the cycle after one of these or after a branch or
+  // jump. So it does not wait for meets_one, which comes last.
   always_ff @(posedge clk_i)
-    if (steer) went_q <= flush_i.pc[18:1];
+    if (boot_q) went_q <= '0;
+    else if (steer) went_q <= flush_i.pc[18:1];
     else if (wrong_guess) went_q <= resolve_i.pc[18:1];
     else if (undo) went_q <= bad_target_q ? really_to[18:1] : sure_went_q;
     else if (late_go) went_q <= late_to[18:1];
-    else if (meets_one) went_q <= f1_guess.taken ? to[18:1] : behind[18:1];
+    else went_q <= f1_guess.taken ? to[18:1] : behind[18:1];
   slop_bpred #(.IW(BPRED_IW), .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES), .PLACES(32)) u_bpred (
       .clk_i, .rst_ni, .pc_i(went_q[15:1]), .pc2_i({really_pc_q[6:1], pc_q[6:1]}), .br_i(1'b0),
       /* verilator lint_off PINCONNECTEMPTY */
@@ -1206,6 +1210,14 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     if (d1_there) goes_on_q <= d1.taken ? address(d1.to) : {d1.pc[63:3], d1.last} + 63'd1;
   number_t numbers;
   assign numbers = next_q - oldest_q;
+  // went_q, and what it was when it counted
+  logic        went_counts_q;
+  logic [18:1] went_was_q, went;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) went_counts_q <= 1'b1;
+    else went_counts_q <= redirect || late_go || meets_one;
+  assign went = went_counts_q ? went_q : went_was_q;
+  always_ff @(posedge clk_i) went_was_q <= went;
   // The last redirect of the predictors came from the core, not from D1.
   logic core_q;
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -1220,8 +1232,10 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       $error("slop_ooo_fetch: the predictors would learn from a redirect of D1");
     if (32'(numbers) > NUM_BRANCHES) $error("slop_ooo_fetch: too many branches on their way");
     if (d1_there && begun_q && (d1.pc != goes_on_q)) $error("slop_ooo_fetch: the path has a gap at %h", {d1.pc, 1'b0});
-    if (late && ((next_q != sure_no_q) || (mark_q != sure_mark_q) || (went_q != sure_went_q)))
+    if (late && ((next_q != sure_no_q) || (mark_q != sure_mark_q) || (went != sure_went_q)))
       $error("slop_ooo_fetch: a late guess, but the predictors have moved on");
+    if (!went_counts_q && (leave_mark_q || u_bpred.moved_q || u_jpred.jumped_q || u_jpred.start_q))
+      $error("slop_ooo_fetch: a predictor looks at went_q too late");
     if (late_go && (really_q.kind == NOTHING)) $error("slop_ooo_fetch: a late guess for nothing");
     if (right_target != (address(said_q) == really_to)) $error("slop_ooo_fetch: wrong about a target");
     if (bad_target_q && !(really_q.kind inside {BRANCH, JUMP, CALL}))
