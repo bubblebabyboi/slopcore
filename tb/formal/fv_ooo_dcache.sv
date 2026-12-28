@@ -20,7 +20,8 @@
 //   - the memory bus answers as its protocol says (fv_mbus) and memory returns what
 //     was written to it
 //   - loads are aligned, and those with a page and the stores of the queue are cacheable
-//   - a store of the queue stays until it is taken, and next_i names the next one
+//   - a store of the queue stays until it is taken, and next_i names the next one. While one
+//     waits, next_i is anything
 //   - the head asks when the queue is empty, or has only stores of other words (early_q), and
 //     wants the same until the answer. Its request goes away while the MMU has no
 //     translation: in the cycle after an answer to the walker (pause_i), whatever the cache
@@ -49,6 +50,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     input wire [63:0] page_data_i,
     input wire        put_i,
     input wire [8:3]  put_word_i,
+    input wire [11:3] behind_i,            // next_i while a store waits
     input wire [7:0]  put_bytes_i,
     input wire [63:0] put_data_i,
     input wire        head_i,
@@ -219,7 +221,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       .SETS(2), .WAYS(2), .PART(2), .C0_BASE(64'h100), .C0_SIZE(64'h100)
   ) dut (
       .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .page_i(page), .tell_o(tell),
-      .put_i(put_q), .next_i({3'd0, put_n.addr[8:3]}), .put_ready_o(put_ready),
+      .put_i(put_q), .next_i((put_q.valid && !put_ready) ? behind_i : {3'd0, put_n.addr[8:3]}), .put_ready_o(put_ready),
       .head_req_i(head_req), .head_early_i(head_q.on && early_q), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
       .head_bytes_i(head_q.bytes), .head_data_i(head_q.data), .head_rsp_o(head_rsp),
       .head_pre_i(pre_i), .head_pre_addr_i({3'd0, pre_word_i}),
@@ -367,14 +369,15 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   assign kept = have[word] && ({dut.tag_q, dut.set_q} == {tag, set});
   assign below = kept ? below_q : arch_q;
   assign there = dut.joined_q && (dut.w_at_q == {set, word}) && dut.w_bytes_q[LANE];
-  logic [1:0][1:0]        valid, load_valid, written;   // [way][set]
-  logic [1:0][1:0][50:0]  tags, load_tags;
+  logic [1:0][1:0]        valid, load_valid, head_valid, written;   // [way][set]
+  logic [1:0][1:0][50:0]  tags, load_tags, head_tags;
   logic [1:0][3:0][7:0]   ram;             // [RAM][{set, word}], the watched lane
   logic [1:0][7:0]        read1, read2;    // [RAM], one and two cycles after a read
   for (genvar k = 0; k < 2; k++) begin : g_way
     for (genvar i = 0; i < 2; i++) begin : g_set
       assign {valid[k][i], tags[k][i]} = dut.g_tag[k].side_m[i];
       assign {load_valid[k][i], load_tags[k][i]} = dut.g_tag[k].load_m[i];
+      assign {head_valid[k][i], head_tags[k][i]} = dut.g_tag[k].head_m[i];
       assign written[k][i] = dut.g_bits[k].written_m[i];
     end
     for (genvar i = 0; i < 4; i++) begin : g_word
@@ -440,6 +443,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       if (ready[i]) lines &= !(valid[0][i] && valid[1][i] && (tags[0][i][1:0] == tags[1][i][1:0]));
       for (int k = 0; k < 2; k++) if (ready[i]) begin
         lines &= (load_valid[k][i] == valid[k][i]) && (load_tags[k][i] == tags[k][i]);
+        lines &= (head_valid[k][i] == valid[k][i]) && (head_tags[k][i] == tags[k][i]);
         lines &= !valid[k][i] || (cache_en && (tags[k][i][50:3] == 48'd1));
         lines &= !written[k][i] || valid[k][i];
         if (dut.cleans_q && (1'(i) < dut.set_q)) cleaned &= !written[k][i];

@@ -478,6 +478,11 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   if a load of the window needed the RAMs, it takes one cycle more. What was read counts
   only if the tags, read again, say that its way was right and no line and no store has
   gone in since.
+- **What comes last does not choose what is read.** Whether the head goes, and whether a store is
+  taken, is known at the end of a cycle. So the tags of the head are read in any case, from
+  a copy of their own, and a store that is not taken finds its tags still in the register.
+  For the walker tags and RAMs are read before the PMP has its verdict. If it may not go
+  after all, a store that comes in the next cycle waits for one more.
 
 It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of an
 address that a page leaves alone, so more memory means more ways. A second miss at once
