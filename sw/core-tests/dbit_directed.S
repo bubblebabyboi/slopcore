@@ -4,7 +4,8 @@
 //  1: a store, also of an f register; 2: AMOs; 3: an SC that writes, 4: one that fails;
 //  5: vector stores; 6: stores and AMOs in uncached memory;
 //  7: an access that the PMP refuses: it traps, and what happens to D is compared with
-//     the in-order core; 8: an AMO, a store and an SC in a page that is only for reading.
+//     the in-order core; 8: an AMO, a store and an SC in a page that is only for reading;
+//  9: the A bit behind an LR or a vector load, and a FENCE.
 // M-mode with MPRV, so only loads and stores are translated. The table is mapped, too.
 // Meant for the "same" list (sim/ooo_tests.txt). t0 = test number; exit store 0 = pass.
     .option norvc
@@ -43,6 +44,28 @@
     .elseif \want == 0
     bnez a3, fail
     .endif
+    .set _gap, _gap + 1
+    .endr
+.endm
+
+// The same with a PTE without A, and a FENCE that orders loads before \op and the PTE.
+.macro CASE_A fence, op:vararg
+    .set _gap, 0
+    .rept 6
+    ld s1, 0(s0)
+    andi s1, s1, ~0xC0
+    sd s1, 0(s0)
+    sfence.vma
+    ld a0, 0(s0)
+    ld a1, 0(s0)
+    \op
+    .rept _gap
+    addi a2, a2, 1
+    .endr
+    \fence
+    ld a1, 0(s0)
+    andi a3, a1, 0x40
+    beqz a3, fail
     .set _gap, _gap + 1
     .endr
 .endm
@@ -130,6 +153,14 @@ _start:
     CASE 2, 0, nop, amoadd.d a5, a4, (s4)
     CASE 2, 0, nop, sd a4, 0(s4)
     CASE 2, 0, "lr.d a5, (s4)", sc.d a5, a4, (s4)
+    li t0, 9
+    .irp f, "fence r, r", "fence rw, rw", "fence.tso"
+    CASE_A "\f", lr.d a5, (s2)
+    CASE_A "\f", lr.w.aq x0, (s2)
+    CASE_A "\f", vle32.v v1, (s2)
+    CASE_A "\f", vlse32.v v1, (s2), a6
+    CASE_A "\f", vle32ff.v v1, (s2)
+    .endr
     li t0, 0
 fail:
     li t1, 1 << 17
