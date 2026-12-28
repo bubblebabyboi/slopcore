@@ -178,8 +178,13 @@ package slop_vec_pkg;
       default: vls_scale = {n[8:0], 3'b000};
     endcase
   endfunction
+  // Only for loads and stores: then the lowest bits of op say which one it is (VLS_*).
   function automatic vls_ctl_t vls_ctl(
-      input logic load, input logic [6:0] op, input logic [2:0] width, input logic vm, input logic [2:0] nf,
+      input logic load,
+      /* verilator lint_off UNUSEDSIGNAL */
+      input logic [6:0] op,
+      /* verilator lint_on UNUSEDSIGNAL */
+      input logic [2:0] width, input logic vm, input logic [2:0] nf,
       input logic [2:0] sew, input logic [2:0] lmul, input logic [9:0] vl, input logic [8:0] vstart);
     vls_ctl_t d;
     logic mask;
@@ -188,12 +193,12 @@ package slop_vec_pkg;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [11:0] len;
     /* verilator lint_on UNUSEDSIGNAL */
-    mask = op == VLS_MASK;
+    mask = op[3:0] == VLS_MASK[3:0];
     d.load = load;
-    d.whole = op == VLS_WHOLE;
-    d.strided = op == VLS_STRIDED;
-    d.indexed = op == VLS_INDEXED;
-    d.ff = op == VLS_FF;
+    d.whole = op[3:0] == VLS_WHOLE[3:0];
+    d.strided = op[3:0] == VLS_STRIDED[3:0];
+    d.indexed = op[3:0] == VLS_INDEXED[3:0];
+    d.ff = op[3:0] == VLS_FF[3:0];
     d.unmasked = d.whole || mask || vm;
     d.seg = !d.whole && (nf != 3'd0);
     d.last_field = d.seg ? nf : 3'd0;
