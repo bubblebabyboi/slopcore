@@ -404,9 +404,10 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **A and D bits** change in program order for a program that reads its own page table. For D
   the privileged architecture asks for that, for A it says that the update comes before
   the access in the order of memory, so a load behind it and a FENCE R,R has to see it. A
-  walk for a store starts when all older stores are in the D$. If a walk writes an entry,
-  a younger load may have read the old one already: the head does the load or store again,
-  behind a flush.
+  walk for a store starts when all older stores are in the D$ and all older loads have
+  their data: one of them may read that entry, and must not see the D bit yet. If a walk
+  writes an entry, a younger load may have read the old one already: the head does the load
+  or store again, behind a flush.
 - **A store** leaves its offset in M1 and its page in M2. Its data follow in program
   order. It commits with both, and only then is it written to the D$, in order, in
   any cycle. The store queue names the next one a cycle ahead, so that the D$ has its

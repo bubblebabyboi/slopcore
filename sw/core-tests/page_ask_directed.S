@@ -17,6 +17,8 @@
 //  8: the D bit that a store, an AMO or an SC sets is there for the next load.
 //  9: so is the A bit that a load sets, behind FENCE R,R and FENCE.TSO as the manual asks,
 //     and on this core also without them. The page of the table is known before.
+// 10: but the D bit that a store sets is not there for the loads before it. They wait for
+//     an older store into the same word, and all of them for two divisions.
 // M builds the tables, the rest runs in S and U. t0 = test number; exit store 0 = pass.
     .option norvc
     .text
@@ -399,6 +401,57 @@ s_main:
     .endr
     addi s0, s0, -1
     bnez s0, 1b
+
+    // 10
+    li t0, 10
+    li s0, 3
+    li s1, PLAIN                // not with the place of L0 in the small TLB
+    li s2, L0 + 32
+    li s3, 7
+    li s4, ((PHYS + 4 * 4096) >> 10) & 0xff   // byte 1 of the PTE
+1:  .irp muls, 8, 16, 24, 32, 40, 48
+    .irp kind, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+    ld a2, 0(s2)
+    andi a2, a2, ~0x80
+    sd a2, 0(s2)
+    fence
+    sfence.vma s1
+    ld t5, 0(s2)
+    li t5, 1000
+    fence rw, rw
+    div t5, t5, s3
+    div t5, t5, s3
+    .rept \kind % 6
+    addi t5, t5, 1
+    .endr
+    .if \kind < 6
+    mul t4, t5, s3
+    .endif
+    sb s4, 1(s2)
+    .irp r, a2, a3, a4, a5, a6, a7   // with both stores they fill the memory queue
+    ld \r, 0(s2)
+    .endr
+    sd x0, 48(s1)
+    .rept \muls
+    mul t4, t5, s3
+    .endr
+    .irp r, a3, a4, a5, a6, a7
+    or a2, a2, \r
+    .endr
+    andi a2, a2, 0x80
+    beqz a2, 2f
+    j fail
+2:  ld a2, 0(s2)                // and for the next one it is
+    andi a2, a2, 0x80
+    bnez a2, 2f
+    j fail
+2:
+    .endr
+    .endr
+    addi s0, s0, -1
+    beqz s0, 2f
+    j 1b
+2:
     li t0, 0
 
 fail:                           // and pass, with 0

@@ -154,6 +154,7 @@ struct PageEntry {
 struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool for_store; };
 struct Question {                    // for a page
   bool valid = false, waits = false, certain = false;
+  bool behind = false;               // some older load has no data yet
   long id = 0;                       // who asked
   bool is_store = false;
   uint64_t vpage = 0;
@@ -194,7 +195,7 @@ struct Mix {
 };
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
-      walks, ptes_written, nothing, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
+      walks, ptes_written, nothing, held_up, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
       written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
       held, held_stores, locked, beside_lock, own, not_own;
 };
@@ -235,7 +236,7 @@ struct World {
   // Two modes that differ in one bit (8, 4: the privilege, 2: SUM, 1: MXR), each with
   // its own pages, as machine and supervisor mode have them. If they differ in SUM or
   // MXR, that does not matter for half of the pages, and the MMU says so.
-  unsigned mode = unsigned(Rnd(16)), other_mode = mode ^ 1u << Rnd(4);
+  unsigned mode = 0, other_mode = 0;
   std::map<std::pair<unsigned, uint64_t>, PageEntry> table;
   std::array<SmallEntry, kPages> small{};
   // The question for a page, as the block keeps it, and what goes with it
@@ -293,8 +294,9 @@ struct World {
     NewTable();
   }
   // Half of them stand for the same memory, the others for a page that differs in
-  // one bit.
+  // one bit. Other modes, too.
   void NewTable() {
+    mode = unsigned(Rnd(16)), other_mode = mode ^ 1u << Rnd(4);
     for (unsigned m : {mode, other_mode})
       for (uint64_t v : vpages)
         table[{m, v}] = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), !mix.odd || Percent(92),
@@ -1164,13 +1166,14 @@ struct World {
     told = Read<page_ahead::T>(dut->page_ahead_o, page_ahead::vpage) << 1 |
            Read<page_ahead::T>(dut->page_ahead_o, page_ahead::is_store);
   }
-  bool MayWalk(const Inst& i, bool certain) { return certain && (i.unit != kStore || i.store == in_cache); }
+  // A store: only when all older stores are written, and all older loads have their data.
+  bool MayWalk(const Inst& i) { return ask.certain && (i.unit != kStore || (i.store == in_cache && !ask.behind)); }
   void CheckQuestion() {
     using T = page_ask::T;
     const Inst* i = m2.booked ? nullptr : In(m2);
     const Inst* const old = ask.valid ? Find(ask.id) : nullptr;
     if (ask.valid) Check("question: who asked is still there", 0, old != nullptr, 1);
-    const bool old_walks = old && MayWalk(*old, ask.certain);
+    const bool old_walks = old && MayWalk(*old);
     const bool busy = old && (old_walks || !ask.waits);
     page_missed = i && !look.known && !look.redo;
     passes = i && !page_missed;
@@ -1193,11 +1196,17 @@ struct World {
         Check("question: a walk, ahead", 0, Read<T>(dut->page_ask_o, page_ask::walk_ahead), ahead_ask);
         Check("question: no walk for one that can be removed", 0, Certain(*who), 1);
         Check("question: no flush before the end of a walk", 0, now == flush_at, 0);
-        if (who->unit == kStore) Check("question: no walk before older stores are written", 0, who->store, in_cache);
+        if (who->unit == kStore) {
+          Check("question: no walk before older stores are written", 0, who->store, in_cache);
+          for (const Inst& load : window)
+            if (load.unit == kLoad && load.rob < who->rob)
+              Check("question: no walk before older loads have their data", 0, load.left, 1);
+        }
       }
       seen.questions += asks;
       seen.walks += walk && done;
       seen.nothing += none;
+      seen.held_up += !asks && ask.certain && ask.behind && who->unit == kStore && who->store == in_cache;
     }
     Check("question of the next cycle: waits", 0, Read<page_ahead::T>(dut->page_ahead_o, page_ahead::waits), busy);
     ahead_m1 = !busy;
@@ -1209,13 +1218,13 @@ struct World {
     const bool kept = page_missed && keeps && keeps_place == (i->address >> 12) % kPages;
     const long asker = asks ? i->id : ask.id;
     const bool certain = asks ? look.certain : ask.certain && !(passes && mine);
-    page_sure = asks ? look.certain : ask.valid && MayWalk(*Find(ask.id), ask.certain);
+    page_sure = asks ? look.certain : ask.valid && MayWalk(*Find(ask.id));
     page_event = none || soon || (goes && blocks);
     soon = asks && !done && !none;
     blocks = (blocks && !goes) || kept;
     if (done && certain) keeps = true, keeps_for = asker, keeps_place = asked >> 3 & (kPages - 1);
     else if (goes) keeps = false;
-    if (asks) ask = {true, false, false, i->id, i->unit == kStore, i->address >> 12};
+    if (asks) ask = {true, false, false, false, i->id, i->unit == kStore, i->address >> 12};
     ask.waits |= none;
     seen.in_vain += flushing && ask.valid;
     if (flushing || done || (passes && mine)) ask.valid = false;
@@ -1227,6 +1236,7 @@ struct World {
       Find(asker)->redo = true;
     }
     if (ask.valid) ask.certain = ToldCertain(*Find(ask.id));
+    ask.behind = ask.valid && left_due && left_rob < Find(ask.id)->rob;
     came_2 = came_1 && !asks;
     came_1 = done;
     page_comes = done;
@@ -1462,6 +1472,7 @@ int main(int argc, char** argv) {
   Happened("answers after a walk, if it was needed", seen.walks);
   Happened("walks that wrote an A or D bit", seen.ptes_written);
   Happened("questions that would need a walk, too early", seen.nothing);
+  Happened("stores whose walk waits only for an older load", seen.held_up);
   Happened("questions taken over by an instruction that is certain", seen.taken_over);
   Happened("questions removed by a flush", seen.in_vain);
   Happened("cycles in M2 with a place in the small TLB that belongs to another one", seen.kept_out);
