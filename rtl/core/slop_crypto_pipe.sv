@@ -9,6 +9,10 @@
 //        (slop_clmul) after four more cycles, with busy_o high     (en_i)
 //   WB   hi_o = AES (slop_aes)
 //
+// LATE = 1: SHA, XPERM and the counts are in lo_o one cycle later, in WB, with
+// a register in the middle of the counting. For a pipeline that stops for
+// nothing but busy_o. The carry-less multiply stays where it is.
+//
 // Apart from that a new instruction can enter every cycle. None takes
 // longer for some operands than for others. en_i is the enable of the
 // pipeline registers; it must be low while busy_o is high.
@@ -17,7 +21,8 @@
 // its registers still when no instruction of its own does.
 `default_nettype none
 module slop_crypto_pipe import slop_bext_pkg::*; #(
-    parameter bit FPGA_TIMING = 1'b0      // S-box of slop_aes in block RAM
+    parameter bit FPGA_TIMING = 1'b0,     // S-box of slop_aes in block RAM
+    parameter bit LATE        = 1'b0
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -28,13 +33,16 @@ module slop_crypto_pipe import slop_bext_pkg::*; #(
     input  wire  [63:0] a_i,
     input  wire  [63:0] b_i,
     output wire         busy_o,       // a CLMUL* needs another cycle in MEM
-    output logic [63:0] lo_o,         // in MEM
+    output wire  [63:0] lo_o,         // in MEM
     output wire  [63:0] hi_o          // in WB
 );
 
+  function automatic logic is_clmul(input logic [5:0] op);
+    return (op >= BOP_CLMUL) && (op <= BOP_CLMULR);
+  endfunction
   logic req_aes, req_clmul, req_xperm, req_lo;
   assign req_aes = req_i && bop_wb(op_i);
-  assign req_clmul = req_i && (op_i >= BOP_CLMUL) && (op_i <= BOP_CLMULR);
+  assign req_clmul = req_i && is_clmul(op_i);
   assign req_xperm = req_i && ((op_i == BOP_XPERM4) || (op_i == BOP_XPERM8));
   assign req_lo = req_i && !bop_wb(op_i);
 
@@ -110,7 +118,12 @@ module slop_crypto_pipe import slop_bext_pkg::*; #(
       .result_o    (clmul)
   );
 
-  logic [63:0]      xperm;
+  logic [63:0]      xperm, m_lo;      // m_lo: all but the multiply and the set bits
+  cpop_part_t       m_part;
+  logic             m_clmul, m_pop;
+  assign m_part = cpop_part(m_x_q);
+  assign m_clmul = is_clmul(m_op_q);
+  assign m_pop = (m_op_q == BOP_CPOP) || (m_op_q == BOP_CPOPW);
   logic [3:0][15:0] col;              // bit j of all 16 nibbles
   logic [31:0]      w;
   assign w = m_x_q[31:0];
@@ -119,28 +132,42 @@ module slop_crypto_pipe import slop_bext_pkg::*; #(
     for (int i = 0; i < 16; i++)
       for (int j = 0; j < 4; j++) xperm[i*4 + j] = col[j][m_n_q[i*4 +: 4]] && !m_z_q[i/2];
     unique case (m_op_q)
-      BOP_SHA256SIG0: lo_o = sext32(ror32(w, 5'd7) ^ ror32(w, 5'd18) ^ (w >> 3));
-      BOP_SHA256SIG1: lo_o = sext32(ror32(w, 5'd17) ^ ror32(w, 5'd19) ^ (w >> 10));
-      BOP_SHA256SUM0: lo_o = sext32(ror32(w, 5'd2) ^ ror32(w, 5'd13) ^ ror32(w, 5'd22));
-      BOP_SHA256SUM1: lo_o = sext32(ror32(w, 5'd6) ^ ror32(w, 5'd11) ^ ror32(w, 5'd25));
-      BOP_SHA512SIG0: lo_o = ror64(m_x_q, 6'd1) ^ ror64(m_x_q, 6'd8) ^ (m_x_q >> 7);
-      BOP_SHA512SIG1: lo_o = ror64(m_x_q, 6'd19) ^ ror64(m_x_q, 6'd61) ^ (m_x_q >> 6);
-      BOP_SHA512SUM0: lo_o = ror64(m_x_q, 6'd28) ^ ror64(m_x_q, 6'd34) ^ ror64(m_x_q, 6'd39);
-      BOP_SHA512SUM1: lo_o = ror64(m_x_q, 6'd14) ^ ror64(m_x_q, 6'd18) ^ ror64(m_x_q, 6'd41);
-      BOP_CLMUL, BOP_CLMULH, BOP_CLMULR: lo_o = clmul;
-      BOP_XPERM4, BOP_XPERM8: lo_o = xperm;
-      BOP_CPOP, BOP_CPOPW:    lo_o = {57'd0, cpop64(m_x_q)};
-      default:                lo_o = {57'd0, lzc64(m_x_q)};
+      BOP_SHA256SIG0: m_lo = sext32(ror32(w, 5'd7) ^ ror32(w, 5'd18) ^ (w >> 3));
+      BOP_SHA256SIG1: m_lo = sext32(ror32(w, 5'd17) ^ ror32(w, 5'd19) ^ (w >> 10));
+      BOP_SHA256SUM0: m_lo = sext32(ror32(w, 5'd2) ^ ror32(w, 5'd13) ^ ror32(w, 5'd22));
+      BOP_SHA256SUM1: m_lo = sext32(ror32(w, 5'd6) ^ ror32(w, 5'd11) ^ ror32(w, 5'd25));
+      BOP_SHA512SIG0: m_lo = ror64(m_x_q, 6'd1) ^ ror64(m_x_q, 6'd8) ^ (m_x_q >> 7);
+      BOP_SHA512SIG1: m_lo = ror64(m_x_q, 6'd19) ^ ror64(m_x_q, 6'd61) ^ (m_x_q >> 6);
+      BOP_SHA512SUM0: m_lo = ror64(m_x_q, 6'd28) ^ ror64(m_x_q, 6'd34) ^ ror64(m_x_q, 6'd39);
+      BOP_SHA512SUM1: m_lo = ror64(m_x_q, 6'd14) ^ ror64(m_x_q, 6'd18) ^ ror64(m_x_q, 6'd41);
+      BOP_XPERM4, BOP_XPERM8: m_lo = xperm;
+      default:                m_lo = {57'd0, lzc64(m_x_q)};
     endcase
+  end
+
+  if (LATE) begin : g_late
+    logic        l_clmul_q, l_pop_q;
+    logic [63:0] l_lo_q;
+    cpop_part_t  l_part_q;
+    always_ff @(posedge clk_i) begin
+      l_clmul_q <= m_clmul;
+      l_pop_q   <= m_pop;
+      l_lo_q    <= m_lo;
+      l_part_q  <= m_part;
+    end
+    assign lo_o = l_clmul_q ? clmul : l_pop_q ? {57'd0, cpop_sum(l_part_q)} : l_lo_q;
+  end else begin : g_mem
+    assign lo_o = m_clmul ? clmul : m_pop ? {57'd0, cpop_sum(m_part)} : m_lo;
   end
 
 `ifndef SYNTHESIS
   // Every result must equal the one-cycle reference on the operands
   // sampled in EX.
   logic        chk_mv, chk_wv;
+  logic        chk_new;               // the one in WB has come with the last edge
   logic [5:0]  chk_mop, chk_wop;
   logic [63:0] chk_lo, chk_ma, chk_mb, chk_wa, chk_wb, chk_ref, chk_got;
-  assign chk_got = bop_wb(chk_wop) ? hi_o : chk_lo;
+  assign chk_got = bop_wb(chk_wop) ? hi_o : (LATE && !is_clmul(chk_wop)) ? lo_o : chk_lo;
   assign chk_ref = bop_ref(chk_wop, chk_wa, chk_wb);
   initial begin
     chk_mv = 1'b0;
@@ -158,7 +185,8 @@ module slop_crypto_pipe import slop_bext_pkg::*; #(
       chk_mop <= op_i;     chk_ma <= a_i;     chk_mb <= b_i;
       chk_wop <= chk_mop;  chk_wa <= chk_ma;  chk_wb <= chk_mb;
     end
-    if (chk_wv && (chk_got != chk_ref))
+    chk_new <= en_i;
+    if (chk_wv && (chk_new || !LATE) && (chk_got != chk_ref))
       $error("slop_crypto_pipe: op=%0d a=%h b=%h: got %h, ref %h",
              chk_wop, chk_wa, chk_wb, chk_got, chk_ref);
     if (en_i && busy_o) $error("slop_crypto_pipe: the pipeline moved during a CLMUL*");
