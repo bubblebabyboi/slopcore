@@ -167,13 +167,26 @@ package slop_vec_pkg;
     logic [6:0] step;                  // bytes of memory from one element to the next, if not strided
     logic [9:0] len, first;            // bytes of the group: where it ends, and where it begins
   } vls_ctl_t;
+  // Elements to bytes. A choice, not a shifter: Yosys lets two shifters that are never used in the
+  // same cycle share one, with the choice between them in front of it.
+  function automatic logic [11:0] vls_scale(input logic [9:0] n, input logic [2:0] w);
+    unique case (w)
+      3'd0:    vls_scale = {2'b00, n};
+      3'd1:    vls_scale = {1'b0, n, 1'b0};
+      3'd2:    vls_scale = {n, 2'b00};
+      default: vls_scale = {n[8:0], 3'b000};
+    endcase
+  endfunction
   function automatic vls_ctl_t vls_ctl(
       input logic load, input logic [6:0] op, input logic [2:0] width, input logic vm, input logic [2:0] nf,
-      input logic [2:0] sew, input logic [2:0] lmul, input logic [63:0] vl, input logic [63:0] vstart);
+      input logic [2:0] sew, input logic [2:0] lmul, input logic [9:0] vl, input logic [8:0] vstart);
     vls_ctl_t d;
     logic mask;
     logic signed [3:0] lmul_log2, emul_log2;
-    logic [63:0] first;
+    logic [11:0] first;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [11:0] len;
+    /* verilator lint_on UNUSEDSIGNAL */
     mask = op == VLS_MASK;
     d.load = load;
     d.whole = op == VLS_WHOLE;
@@ -194,9 +207,10 @@ package slop_vec_pkg;
     d.field_stride = 4'd1 << ((emul_log2 < 0) ? 3'd0 : emul_log2[2:0]);
     // A legal group has at most 512 bytes, but vstart may be any number. That of whole
     // registers counts elements of the width in the instruction.
-    d.len = d.whole ? {{1'b0, nf} + 4'd1, 6'd0} : mask ? 10'((vl + 64'd7) >> 3) : 10'(vl << d.eew);
-    first = vstart << (d.whole ? d.idx_eew : d.eew);
-    d.first = (first > 64'd512) ? 10'd512 : first[9:0];
+    len = vls_scale(vl, d.eew);
+    d.len = d.whole ? {{1'b0, nf} + 4'd1, 6'd0} : mask ? {3'd0, vl[9:3]} + {9'd0, |vl[2:0]} : len[9:0];
+    first = vls_scale({1'b0, vstart}, d.whole ? d.idx_eew : d.eew);
+    d.first = (first[11:9] != 3'd0) ? 10'd512 : first[9:0];
     return d;
   endfunction
 endpackage
