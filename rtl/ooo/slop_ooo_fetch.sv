@@ -85,7 +85,8 @@ endpackage
 // splits every word is asked for. Address and verdicts are from one cycle: in the
 // next one the MMU may know another page for this address, or none.
 //   pc_i     fetch waits here until ok_o or fault_o
-//   moves_i  pc_i will be another one
+//   moves_i  pc_i will be another one,
+//   step_i   also if there is an answer for this one: ok_o or fault_o
 //   empty_i  with moves_i: translation, PMP or privilege may be others from
 //            now on, and fetch goes on at next_i
 //   look_i   only a look: is the page of this one here, and not split?
@@ -97,6 +98,7 @@ module slop_ooo_fetch_pages #(
     input  wire  [63:1] pc_i,
     input  wire         wants_i,
     input  wire         moves_i,
+    input  wire         step_i,
     input  wire         empty_i,
     input  wire  [63:1] next_i,
     output wire         ok_o,
@@ -157,10 +159,10 @@ module slop_ooo_fetch_pages #(
       end else begin
         ask_q <= wants_i && !ok_o && !fault_q;
       end
-      if (moves_i) begin
-        {ask_q, keep_q, word_q, fault_q} <= '0;
-        ask_q <= empty_i;
-      end
+      // With step_i alone it is enough to look at the answers in registers: while the MMU is
+      // asked there is none, and with one from the table nothing is asked.
+      if (moves_i || (step_i && (word_q || fault_q))) {word_q, fault_q} <= '0;
+      if (moves_i) {ask_q, keep_q} <= {empty_i, 1'b0};
       if (empty_i) valid_q <= '0;
     end
   always_ff @(posedge clk_i) begin
@@ -628,6 +630,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        known_far;                   // F2: the step was not what F1 thought
   logic        late_go;                     // it is guessed in this cycle
   logic        go;                          // F1 makes the step at pc_q
+  logic        goes;                        // the same, if its page is known
   assign steer = flush_i.valid && flush_i.steer;
   assign wrong_guess = resolve_i.redirect && !flush_i.valid;       // (redirect only comes with valid)
   assign clear = flush_i.valid ? flush_i.steer : resolve_i.redirect;
@@ -678,7 +681,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   meets_t      info, meets;                 // what is known; and does it count?
   logic        fits, known, word, taken, ends;
   logic        runs;                        // F1 makes steps, if it knows the page
-  logic        can_go, meets_one;           // the step can be made; it is, and has a branch or jump
+  logic        meets_one;                   // the step is made, and has a branch or jump
   guess_t      f1_guess, late_guess;
   logic [63:3] at, after;                   // the doubleword of the step, and the next one
   logic [1:0]  last;
@@ -728,8 +731,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   assign late_moves = late_go && late_guess.ends;
   // (Without a number left, F1 does not look whether this step needs one.)
   assign runs = !boot_q && !leave_mark_q && !stop_q && !clear && !bad_q && room && !no_number;
-  assign can_go = runs && (page_ok || page_fault);
-  assign go = can_go && !known_far && !hold && !(known && f1_guess.waits);
+  assign goes = runs && !known_far && !hold && !(known && f1_guess.waits);
+  assign go = goes && (page_ok || page_fault);
 
   logic        f2_new_q;                    // the last step: the table of F1 did not know it
   logic [63:1] f2_pc_q;
@@ -786,7 +789,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
 
   slop_ooo_fetch_pages #(.PAGES(PAGES)) u_pages (
       .clk_i, .rst_ni, .pc_i(pc_q), .wants_i(!boot_q && !stop_q),
-      .moves_i(clear || undo || late_moves || known_far || go || boot_q),
+      .moves_i(clear || undo || late_moves || known_far || boot_q), .step_i(goes),
       .empty_i(steer && !flush_i.to_head), .next_i(flush_i.pc[63:1]), .ok_o(page_ok), .page_o(page),
       .split_o(page_split), .fault_o(page_fault), .fault_page_o(page_fault_page),
       .look_i(resolve_i.pc[63:1]), .look_ok_o(look_ok), .look_page_o(look_page), .va_o, .pa_ok_i, .pa_i,
