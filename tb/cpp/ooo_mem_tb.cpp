@@ -64,7 +64,7 @@ using T = Packed<1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 
 namespace waits { enum { place, load }; using T = Packed<12, 1>; }
 namespace places { enum { started, gone }; using T = Packed<12, 12>; }
 namespace pauses { enum { alu, mem }; using T = Packed<1, 1>; }
-namespace hold { enum { valid, rob }; using T = Packed<1, 6>; }
+namespace hold { enum { valid, stores, rob }; using T = Packed<1, 1, 6>; }
 namespace lock { enum { valid, rob, offset }; using T = Packed<1, 6, 9>; }
 namespace progress { enum { any_open, open, any_other, other, oldest }; using T = Packed<1, 6, 1, 6, 6>; }
 namespace flush { enum { valid, steer, pc, to_head }; using T = Packed<1, 1, 64, 1>; }
@@ -131,6 +131,8 @@ struct Inst {
   // At the head: what it keeps loads from; whether it will tell its address, then
   // since when lock_i has it, and which entry.
   Bar bar = kNone;
+  bool bars_stores = false;          // kHolds: stores, too
+  bool holding = false;              // a store that came in behind such a one
   bool atomic = false;
   long lock_from = 0;
   int lock = 0;
@@ -194,7 +196,7 @@ struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
       walks, ptes_written, nothing, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
       written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
-      held, locked, beside_lock;
+      held, held_stores, locked, beside_lock;
 };
 static Counts seen;
 
@@ -406,6 +408,7 @@ struct World {
     if (i.unit == kHead && Percent(60)) {
       i.bar = kHolds;
       i.atomic = Percent(70);
+      i.bars_stores = !i.atomic && Percent(60);
       i.locked = words[Rnd(words.size())];
     }
     if (Memory(i)) {
@@ -559,8 +562,12 @@ struct World {
       if (l < int(group.size())) PutUop(l, group[size_t(l)]);
       else Set<uop::T>(dut->uop_i, uop::valid, 0, l);
     }
-    for (size_t l = 0; l < group.size(); l++)
-      if (group[l].unit == kLoad && (holder || (l > 0 && group[0].bar))) group[l].held = now;
+    for (size_t l = 0; l < group.size(); l++) {
+      const bool beside = l > 0 && group[0].bar;
+      if (group[l].unit == kStore)
+        group[l].holding = (holder && holds_stores) || (beside && group[0].bars_stores);
+      if (group[l].holding || (group[l].unit == kLoad && (holder || beside))) group[l].held = now;
+    }
     seen.two += group.size() == 2 && Memory(group[0]) && Memory(group[1]);
     seen.thrown += flushing && !group.empty();
 
@@ -768,12 +775,15 @@ struct World {
 
   // The instructions of the head that loads wait for. Each keeps all younger loads
   // from starting until it is over; an atomic only until it has read its address. From
-  // then on, but not at once, lock_i names 8 bytes. Returns the one that is over.
-  bool holder = false, unlocks = false;
+  // then on, but not at once, lock_i names 8 bytes. Some keep younger stores, too: a store
+  // that comes in while there is one waits until the oldest of all is over, and so on.
+  // Returns the one that is over.
+  bool holder = false, holds_stores = false, unlocks = false;
   Inst* Bars() {
     Inst* over = nullptr;
     const Inst* first = nullptr;
     int used = 0;
+    holds_stores = false;
     for (const Inst& i : window) if (i.bar == kLocks) used |= 1 << i.lock;
     for (Inst& i : window) {
       if (i.bar == kNone || i.bar == kOver) continue;
@@ -786,6 +796,7 @@ struct World {
         used |= 1 << i.lock;
       }
       if (i.bar == kHolds && !first) first = &i;
+      holds_stores |= i.bar == kHolds && i.bars_stores;
     }
     holder = first != nullptr;
     unlocks = over || Percent(2);
@@ -793,8 +804,11 @@ struct World {
     Randomize(dut->hold_i, hold::T::kBits);
     Set<hold::T>(dut->hold_i, hold::valid, holder);
     if (holder) Set<hold::T>(dut->hold_i, hold::rob, first->rob);
-    for (Inst& i : window)
-      if (holder && i.unit == kLoad && i.id > first->id) i.held = now;
+    if (holder) Set<hold::T>(dut->hold_i, hold::stores, holds_stores);
+    for (Inst& i : window) {
+      i.holding &= holder && i.id > first->id;
+      if (i.holding || (holder && i.unit == kLoad && i.id > first->id)) i.held = now;
+    }
 #ifdef STORE_QUEUE
     Randomize(dut->lock_i, 2 * lock::T::kBits);
     for (int k = 0; k < 2; k++) Set<lock::T>(dut->lock_i, lock::valid, 0, k);
@@ -815,6 +829,7 @@ struct World {
     Set<U>(port, uop::unit, uint64_t(i.unit), lane);
     if (Memory(i)) Set<U>(port, uop::op, uint64_t(i.funct3), lane);
     Set<U>(port, uop::bars, i.bar != kNone, lane);
+    if (i.bar != kNone) Set<U>(port, uop::insn, uint64_t(i.bars_stores) << 6 | (rng() & 0xffffffbf), lane);
     Set<U>(port, uop::writes, i.dst >= 0, lane);
     Set<U>(port, uop::offset, uint64_t(i.offset), lane);
     Set<U>(port, uop::rob, i.rob, lane);
@@ -843,7 +858,7 @@ struct World {
     bool stores_tried = true;
     for (const Inst& i : window) {
       if (Memory(i) && !could && i.first == kNotYet && i.entered < s && i.lost + 1 < s && Usable(i.src[0], s) &&
-          (i.unit == kStore || (stores_tried && i.held + 1 < s))) could = &i;
+          i.held + 1 < s && (i.unit == kStore || stores_tried)) could = &i;
       if (i.unit == kStore && i.tried >= s) stores_tried = false;
     }
     if (blocked) Check("start: the slot is taken", 0, valid, 0);
@@ -858,7 +873,8 @@ struct World {
     if (could) Check("start: the oldest one", 0, i->rob <= could->rob, 1);
     Check("start: its operand is there", 0, Usable(i->src[0], s), 1);
     Check("start: the head does not hold it", 0, i->held + 1 < s, 1);
-    seen.held += i->held != kNever && i->first == kNotYet;
+    seen.held += i->held != kNever && i->first == kNotYet && i->unit == kLoad;
+    seen.held_stores += i->held != kNever && i->first == kNotYet && i->unit == kStore;
     for (const Inst& o : window)
       if (o.id < i->id && o.unit == kStore && i->unit == kLoad) Check("start: older stores first", 0, o.tried < s, 1);
     Check("go: store", 0, Read<T>(dut->go_o, go::store), i->store % (2 * kStores));
@@ -1446,6 +1462,7 @@ int main(int argc, char** argv) {
   Happened("two loads or stores in one cycle", seen.two);
   Happened("cycles with a full queue", seen.full);
   Happened("loads that the head held back", seen.held);
+  Happened("stores that the head held back", seen.held_stores);
   Happened("loads of 8 bytes that an atomic before them may write", seen.locked);
   Happened("loads of others, or before the atomic", seen.beside_lock);
   Happened("stores written", seen.written);

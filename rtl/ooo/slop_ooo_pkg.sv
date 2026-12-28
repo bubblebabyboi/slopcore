@@ -80,9 +80,11 @@ package slop_ooo_pkg;
 
   // Head to memory queue: loads younger than this place do not start yet. It is the
   // oldest instruction that `bars` them and that is not over; an AMO or SC only until it
-  // reads its address.
+  // reads its address. stores: one of them changes mstatus, and how addresses are
+  // translated. So younger stores wait, too.
   typedef struct packed {
     logic valid;
+    logic stores;
     rob_t rob;
   } hold_t;
 
@@ -116,8 +118,9 @@ package slop_ooo_pkg;
     U_SLOW,                       // multiply, divide, crypto: slow queue
     U_LOAD,                       // memory queue
     U_STORE,                      // memory queue and store queue
-    U_HEAD,                       // FP arithmetic, vector, atomics, a FENCE that orders, a load or store done again: head queue
-    U_STOP,                       // CSR, xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal, fetch fault, interrupt:
+    U_HEAD,                       // FP arithmetic, vector, atomics, the CSRs of a trap handler, a FENCE that orders,
+                                  // a load or store done again: head queue
+    U_STOP,                       // other CSRs, xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal, fetch fault, interrupt:
                                   // head queue, and nothing is renamed behind it until it is over
     U_NONE                        // nothing to do: direct jump without a link, a FENCE without effect
   } unit_e;
@@ -140,7 +143,8 @@ package slop_ooo_pkg;
     logic [OP_W-1:0] op;          // ALU: op_e. Branch, load, store: funct3. Slow: {0, word, funct3} or {1, BOP_*}.
                                   // Stop: stop_e
     logic            bars;        // U_HEAD: younger loads wait for it (hold_t). All that go to memory, but not LR and
-                                  // vector loads; and a FENCE that orders. Rename sets it for a redo, too
+                                  // vector loads; and a FENCE that orders. Rename sets it for a redo, too.
+                                  // And a CSR instruction that may change SUM, MXR, MPRV or MPP: bars_stores
     logic            safe;        // U_HEAD: it cannot fail. vset*: what may stop it is known here
     logic            uses1;       // reads rs1, and that is not x0
     logic            uses2;       // the same for rs2
@@ -163,6 +167,13 @@ package slop_ooo_pkg;
     logic            half;        // 16 bits long
     logic [31:0]     insn;        // expanded to 32 bits; an illegal one as it is in memory
   } dec_t;
+
+  // Of those that bar loads only a CSR instruction has this bit in its opcode.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic bars_stores(input dec_t d);
+    return d.bars && d.insn[6];
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // Slow is always right: each of these may be 1 in any cycle, also for single
   // instructions at random. For tests, and to find the class that makes a program

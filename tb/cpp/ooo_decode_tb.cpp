@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <deque>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -672,6 +673,19 @@ static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   w.bars = w.unit == kHead && w.is->Has("m") && (insn & 0xF800007F) != 0x1000002F;  // LR
   w.safe = w.unit == kHead && (insn & 0x707F) == 0x7057;  // vset*
   if ((w.unit == kAlu || w.unit == kSlow) && !w.writes) w.unit = kNone;
+  if ((insn & 0x7f) == 0x73 && (insn & 0x3000)) {           // CSR instructions
+    // Behind these rename stays open: sstatus, sie, stvec, sscratch, sepc, scause, stval, sip,
+    // the same of machine mode, and time.
+    static const std::set<uint32_t> kOpen = {0x100, 0x104, 0x105, 0x140, 0x141, 0x142, 0x143, 0x144,
+                                             0x300, 0x304, 0x305, 0x340, 0x341, 0x342, 0x343, 0x344, 0xc01};
+    const uint32_t number = insn >> 20, f3 = Field(insn, 14, 12), from = Field(insn, 19, 15);
+    if (kOpen.count(number)) {
+      w.unit = kHead;
+      w.op = f3;
+    }
+    // Loads and stores wait for one that may change more of mstatus than its low five bits.
+    if (number == 0x100 || number == 0x300) w.bars = f3 == 1 || f3 == 5 || (f3 < 4 && from != 0);
+  }
   if ((insn & 0x707f) == 0x000f) {                          // FENCE fm, pred, succ
     const bool store_before_load = Field(insn, 24, 24) && Field(insn, 21, 21);
     const bool devices = Field(insn, 27, 26) || Field(insn, 23, 22);  // FENCE.TSO has none

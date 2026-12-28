@@ -47,6 +47,7 @@ module slop_csr #(
     output logic [63:0] trap_target_o,
     output logic [1:0] trap_priv_o,   // privilege the trap is taken to
     // Interrupt injection (sampled in ID)
+    output logic       irq_pend_o,    // one is pending and enabled in mie, for M or S mode
     output logic       irq_valid_o,
     output logic [63:0] irq_cause_o,  // full xcause value (interrupt bit set)
     // External interrupt pins
@@ -571,6 +572,7 @@ module slop_csr #(
   assign take_s = !take_m && (pend_s != 64'd0) &&
                   ((priv_q == PRIV_U) ||
                    ((priv_q == PRIV_S) && mstatus_sie_q));
+  assign irq_pend_o = (mip_val & mie_q) != 64'd0;
   assign irq_valid_o = take_m || take_s;
   assign irq_cause_o = {1'b1, 63'd0} | pick_irq(take_m ? pend_m : pend_s);
 

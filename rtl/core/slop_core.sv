@@ -141,6 +141,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic        trap_fire, trap_take;
   logic [63:0] trap_target;
   logic [1:0]  trap_priv_unused;
+  logic        irq_pend_unused;
   logic        pmp_allow_fetch, pmp_allow_data, pmp_allow_walk;
   logic [2:0]  pmp_rdy;           // the verdict is known: fetch, data, walker
 
@@ -1868,6 +1869,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .trap_tval_i   (memwb_tval_q),
       .trap_target_o (trap_target),
       .trap_priv_o   (trap_priv_unused),
+      .irq_pend_o    (irq_pend_unused),
       .irq_valid_o   (irq_valid),
       .irq_cause_o   (irq_cause),
       .time_i        (time_i),

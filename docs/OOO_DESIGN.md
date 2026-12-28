@@ -157,8 +157,10 @@ page says which have one.
   read. It never writes memory, CSRs, vector registers or `fflags`, and the predictors
   learn only at commit. A load that is not allowed gives no data to anything behind it.
 - **Side channels.** Wrong paths leave traces in the caches, as in every out-of-order
-  core. Any CSR instruction stops them: it starts when nothing before it can fail any
-  more, and nothing behind it runs before it has read and written its CSR.
+  core. An instruction that closes rename stops them, for instance `csrr` of `cycle`
+  or FENCE.I ([Commit](#commit)): it starts when nothing before it can fail any
+  more, and nothing behind it runs before it is over. `csrr` of `sscratch`, `sstatus`
+  or `time` does not.
   All programs and the kernel share the [jump predictor](CORE.md#jump-predictor) and
   the return stack, and with loads on wrong paths one could steer the other (Spectre
   variant 2). So from step 6 on a jump entry counts only for the privilege level that
@@ -436,6 +438,8 @@ stores. In M2 it gets one of three answers, always after the same time:
   If the walk for an atomic or a vector load sets an A or D bit, all that is younger is
   removed when the instruction is over (#367): a load of that page table entry must see
   the bit, A at least behind a FENCE, and it may have read before.
+  Behind a CSR instruction that may change SUM, MXR, MPRV or MPP younger stores wait,
+  too (`hold_t.stores`), for the small TLB would look for the wrong mode.
 - **Where they go** is in a table of their own (`slop_ooo_pages.sv`), 16 pages for loads and
   16 for stores that the PMP allows as a whole. It is read in the cycle before the access,
   so that this starts from registers and not behind MMU and PMP. A page that is not there
@@ -487,11 +491,14 @@ an f register, and at most one is a branch or JALR, for the predictors learn one
 | Case | What happens |
 |---|---|
 | Trap | only the head raises it, for the oldest instruction. That one is not counted, so `instret` is exact |
-| *Stop* class: CSR (#81, #82), xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal | rename closes behind it, until it has read and written its CSR; behind those that end with a flush, until that. It starts when nothing older is left, the last commit has taken effect and all stores are written. So no other instruction sees half a change. FENCE.I then cleans the D$, empties the I$ and fetches again; WFI only checks `TW`, as today |
+| *Stop* class: most CSRs (#81, #82), xRET, ECALL, SFENCE.VMA, FENCE.I, WFI, illegal | rename closes behind it, until it has read and written its CSR; behind those that end with a flush, until that. It starts when nothing older is left, the last commit has taken effect and all stores are written. So no other instruction sees half a change. FENCE.I then cleans the D$, empties the I$ and fetches again; WFI only checks `TW`, as today |
+| The CSRs of a trap handler (#350): `tvec`, `scratch`, `epc`, `cause`, `tval`, `ie`, `ip` and `status` of S-mode and M-mode, and `time` | rename stays open, and one starts as soon as nothing older can fail. Only the head reads and writes them, in program order, so nobody else can see a change too early or too late. What `status` decides for others is below |
+| SUM, MXR, MPRV, MPP | decide how loads and stores are translated. One that may change them waits until all older loads have their data and all older stores their page. Younger loads and stores do not start before it is over. If it sets or clears only other bits, as the kernel does to give SIE back, nobody waits: the head sees that as soon as it has the operand |
+| An interrupt that a CSR instruction makes possible, by a new enable or pending bit | has to come before the next instruction. The head looks for one two cycles after the write; after one of `mstatus` or `sstatus` only if MIE or SIE changes while an interrupt is pending. If there is one, everything younger is removed, and rename starts again with the marker below |
 | Fetch fault | travels as a stop instruction, with cause and address. The head only raises it |
 | Interrupt | rename puts a stop instruction as a marker before the next one. When it is the oldest, the head asks again. If the interrupt is still there: trap. If not, the marker leaves like a redo, and the next instruction comes in without one |
 | `fflags`, FS and VS Dirty | set at the head when the FPU is done, or at commit for a write to an f register. Never taken back |
-| `frm`, `vl`, `vtype`; FS, VS | the head reads the first three, in order, and finds what is illegal with them. Decode reads FS and VS: a write to `mstatus` or `sstatus` that changes them ends with a flush. One that changes other bits does not: a kernel switches SIE off and on around many of its locks |
+| `frm`, `vl`, `vtype`; FS, VS | the head reads the first three, in order, and finds what is illegal with them. Decode reads FS and VS: a write to `mstatus` or `sstatus` that changes them ends with a flush. One that changes other bits does not: a kernel switches SIE off and on around many of its locks. While FS or VS is Initial or Clean, an older instruction can still make it Dirty: then an access to `mstatus` or `sstatus` waits until it is the oldest one |
 | `trap_halt_i` | holds commit, head and rename instead of taking the trap |
 | Retire trace | printed at commit in today's format. So Spike and today's core can both be the reference |
 
@@ -623,7 +630,7 @@ those that only the test puts around a block.
 |---|---:|---:|---:|
 | Two ALUs, branches, bypass, x and f registers | 4,878 + 1,680 | 880 | 8 |
 | ALU queues, with constants | 3,330 + 184 | 1,114 | 5 |
-| Memory queue, order of the store data, load pipe, small TLB | 2,160 + 176 | 1,368 | 7 |
+| Memory queue, order of the store data, load pipe, small TLB | 2,400 + 184 | 1,475 | 7 |
 | Store queue, with its search | 633 + 184 | 335 | 6 |
 | Reorder buffer | 1,401 + 96 | 211 | 6 |
 | Decode, with three groups that wait. About 1,200 of it are the two decoders, which today's core has as well | 2,618 | 1,716 | 7 |

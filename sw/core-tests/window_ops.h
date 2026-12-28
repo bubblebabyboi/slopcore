@@ -1,5 +1,5 @@
 // Random loads, stores, atomics and what makes them late, for the tests of what they do
-// close to each other (amo_window_directed.S). What is done where
+// close to each other (amo_window_directed.S, csr_window_directed.S). What is done where
 // is random, but the assembler decides it, so each run is the same.
 // a0 to a7 = values; s2 to s11 = addresses, the first 7 of them multiples of 8; t1 = a
 // line that nobody has touched yet: a load or store there misses, and what is younger

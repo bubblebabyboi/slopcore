@@ -81,7 +81,7 @@ module slop_ooo_memq
   spots_t [PLACES-1:0] before_q;           // [i][j], i < j: place i was filled before place j
   need_t  [PLACES-1:0] need_q;             // the address
   spots_t [PLACES-1:0] stores_q;           // a load: older stores that have not been started
-  spots_t              held_q;             // a load behind hold_i
+  spots_t              held_q;             // behind hold_i
   spots_t              tried_q;            // started at least once
   spots_t              open_q;             // started in the last cycle: on a bet
   spots_t              won_q;              // started two cycles ago, on a bet, and won it
@@ -200,9 +200,9 @@ module slop_ooo_memq
   need_t  [NUM_LANES-1:0][1:0] need;
   spots_t [NUM_LANES-1:0]      need_stores;
   logic   [NUM_LANES-1:0]      held;         // hold_i knows all before this group, but not lane 0
-  assign held[0] = hold_i.valid && rob_before(hold_i.rob, uop_i[0].rob);
-  assign held[1] = (hold_i.valid && rob_before(hold_i.rob, uop_i[1].rob)) ||
-                   (uop_i[0].d.valid && uop_i[0].d.bars);
+  assign held[0] = hold_i.valid && rob_before(hold_i.rob, uop_i[0].rob) && (!is_store[0] || hold_i.stores);
+  assign held[1] = (hold_i.valid && rob_before(hold_i.rob, uop_i[1].rob) && (!is_store[1] || hold_i.stores)) ||
+                   (uop_i[0].d.valid && (is_store[1] ? bars_stores(uop_i[0].d) : uop_i[0].d.bars));
   always_comb begin
     // Guessing about stores without an address would bring less than 1%
     // (docs/CORE_MODEL.md), so a load waits for the first try of each. One on a lost
@@ -222,7 +222,7 @@ module slop_ooo_memq
       away_q[i]  <= !fresh[i] && (start[i] || (away_q[i] && !answer[i] && !(g_at[i] && !came_i)));
       rest_q[i]  <= !fresh[i] && (rest_q[i] || answer[i]) && !wakes[i];
       tried_q[i] <= !fresh[i] && (tried[i] || tried_q[i]);
-      held_q[i]  <= place[1][i] ? !is_store[1] && held[1] : place[0][i] ? !is_store[0] && held[0]
+      held_q[i]  <= place[1][i] ? held[1] : place[0][i] ? held[0]
                                 : held_q[i] && hold_i.valid && rob_before(hold_i.rob, rob_q[i]);
       open_q[i]  <= open(need_q[i], wake_i, won_i);
       won_q[i]   <= g_at[i] && open_q[i] && came_i && !flush_i;

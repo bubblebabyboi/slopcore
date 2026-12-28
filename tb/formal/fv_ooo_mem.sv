@@ -336,8 +336,8 @@ module fv_ooo_mem
             tried_q[w] <= 1'b0;
             known_q[w] <= 1'b0;
             // The head knows all before this group, but not lane 0.
-            held_q[w]  <= !is_store[l] && ((hold_i.valid && rob_before(hold_i.rob, number[w])) ||
-                                           ((l == 1) && uop_i[0].d.valid && uop_i[0].d.bars));
+            held_q[w]  <= (hold_i.valid && rob_before(hold_i.rob, number[w]) && (!is_store[l] || hold_i.stores)) ||
+                          ((l == 1) && uop_i[0].d.valid && uop_i[0].d.bars && (!is_store[l] || uop_i[0].d.insn[6]));
             was_held_q[w] <= 1'b0;
             data_q[w]  <= is_store[l] && !flush;
             what_q[w]  <= '{is_store: is_store[l], store: uop_i[l].store, offset: uop_i[l].d.offset,
@@ -620,7 +620,7 @@ module fv_ooo_mem
           if (!away[w] && tried[w]) entry[w] &= dut.u_queue.helps_q[0][i] == for_page_q[w];
           if (late_q[w]) entry[w] &= dut.u_queue.late_q.helps[0] == for_page_q[w];
           if (dut.u_queue.rest_q[i]) entry[w] &= tried[w];
-          if (held_q[w]) entry[w] &= !tried[w] && !away[w] && !what_q[w].is_store;
+          if (held_q[w]) entry[w] &= !tried[w] && !away[w];
           // Who does not rest any more has a reason. Before the answer the queue only
           // collects what happens.
           if (tried_q[w] && !away[w])
@@ -739,6 +739,7 @@ module fv_ooo_mem
     c_keep:   cover (owed_q[0] && m2_q[1] && dut.misses && dut.kept);
     c_wrote:  cover (m2_q[0] && wrote_for_q[0] && (leave.answer == M_REDO) && !what_q[0].is_store && known_q[1] && in_q[1]);
     c_held:   cover (goes[0] && was_held_q[0] && in_q[1] && held_q[1]);
+    c_held_store: cover (goes[0] && was_held_q[0] && what_q[0].is_store);
   end
 endmodule
 `default_nettype wire
