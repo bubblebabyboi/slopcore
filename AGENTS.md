@@ -34,14 +34,12 @@ and `docs/evidence/`.
 
 ## No Python
 
-Building, testing and measuring work without Python (#247), all but
-riscv-dv, which leaves with the last `.py` files (#254). Do not add
+Building, testing and measuring work without Python (#247). Do not add
 `.py` files, calls of Python, or tools that need it, such as SymbiYosys.
 Write new tools in C++, like `regs/gen_regs.cpp` and `tools/core-model`, or
-in a few lines of shell. CI fails a pull request that adds a `.py` file,
-and its jobs replace `python3` by a script that fails
-(`.github/actions/no-python`): a new job does that, too, right after it
-has installed its packages.
+in a few lines of shell. CI fails if there is a `.py` file, and its jobs
+replace `python3` by a script that fails (`.github/actions/no-python`): a
+new job does that, too, right after it has installed its packages.
 
 ## Long-running commands
 
@@ -65,6 +63,5 @@ while it runs. Report wall-clock time with results.
   clone, which shares git objects instead of copying them.
 - Never write into symlinked `deps/` or `third_party/` from a worktree.
   `build/` is per-worktree. Flows that write into `third_party/` other
-  than ACT (`scripts/install_deps.sh`, the first run of
-  `scripts/riscv_dv_setup.sh`) must run in the main checkout, one at a
-  time.
+  than ACT (`scripts/install_deps.sh`) must run in the main checkout, one
+  at a time.
