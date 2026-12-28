@@ -21,6 +21,8 @@ module slop_ooo_mem_top
     input  wire hold_t                        hold_i,
     input  wire                               unlock_i,
     input  wire book_t   [1:0]                book_i,
+    input  wire                               book_bet_i,
+    input  wire                               book_ok_i,
     input  wire                               no_bets_i,
     output mem_go_t                           go_o,
     output data_go_t                          data_go_o,
@@ -72,7 +74,7 @@ module slop_ooo_mem_top
   leave_t                       leave;
   logic                         gone;
   logic                         m2_ok;
-  logic                         no_bets_q, came_q, data_came_q, forget_q;
+  logic                         no_bets_q, book_bet_q, book_ok_q, came_q, data_came_q, forget_q;
   logic                   [3:0] mode_q;
   always_ff @(posedge clk_i) begin
     flush_q      <= flush_i;
@@ -104,13 +106,15 @@ module slop_ooo_mem_top
     gone_o       <= gone;
     m2_ok_o      <= m2_ok;
     no_bets_q    <= no_bets_i;
+    book_bet_q   <= book_bet_i;
+    book_ok_q    <= book_ok_i;
     came_q       <= came_i;
     data_came_q  <= data_came_i;
   end
   slop_ooo_mem #(.EARLY(EARLY)) u_mem (
       .clk_i, .rst_ni, .flush_i(flush_q), .forget_i(forget_q), .mode_i(mode_q), .progress_i(progress_q), .uop_i(uop_q), .wait_i(wait_q),
       .places_i(places_q), .won_i(won_q), .pause_i(pause_q), .hold_i(hold_q), .unlock_i(unlock_q), .book_i(book_q),
-      .no_bets_i(no_bets_q), .go_o(go), .data_go_o(data_go), .came_i(came_q), .data_came_i(data_came_q),
+      .book_bet_i(book_bet_q), .book_ok_i(book_ok_q), .no_bets_i(no_bets_q), .go_o(go), .data_go_o(data_go), .came_i(came_q), .data_came_i(data_came_q),
       .base_i(base_q), .ask_o(ask), .search_o, .found_i(found_q), .book_data_i(book_data_q),
       .cache_page_o(cache_page), .cache_tell_i(cache_tell_q), .leave_o(leave), .gone_o(gone),
       .m2_ok_o(m2_ok), .wake_o, .write_o, .report_o, .page_ask_o(page_ask),

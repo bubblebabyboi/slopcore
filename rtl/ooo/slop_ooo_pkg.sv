@@ -232,7 +232,7 @@ package slop_ooo_pkg;
   typedef struct packed {
     logic bet;                    // in X, two cycles before M2: who starts in the next cycle, and only then, meets the
                                   // data in the bypass
-    logic bet_won;                // for certain, for it was booked (book_t). 0: a load, which may not find its data.
+    logic bet_won;                // for certain, for it was booked (book_t). 0: a load, which may not find its data, or an atomic.
                                   // Who starts on that has not started if came_t says so
     logic bet_fp;                 // it is an f register
     tag_t bet_tag;                // which one

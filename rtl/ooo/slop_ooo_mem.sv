@@ -18,7 +18,9 @@
 //
 // Results of the slow units and of the head take the slot of a load (book_t):
 // nothing starts in that cycle, and four cycles later their data go through the
-// same registers. A flush empties everything here.
+// same registers. The head books for an atomic before it has read (book_bet_i): that
+// slot bets like a load, and book_ok_i says in M2 if it has won. A flush empties
+// everything here.
 //
 // In X a load bets that it will have its data in M2, so that its users start two
 // cycles before that is known ("The early wakeup" in docs/OOO_DESIGN.md). Addresses
@@ -458,6 +460,7 @@ module slop_ooo_mem
     input  wire hold_t                        hold_i,
     input  wire                               unlock_i,      // a lock_t is gone
     input  wire book_t   [1:0]                book_i,        // [0] slow units; [1] head, if [0] is not valid
+    input  wire                               book_bet_i,    // that of the head may come too late: book_ok_i
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire                               no_bets_i,     // in X: a load does not bet (slower_t)
     // G
@@ -473,6 +476,7 @@ module slop_ooo_mem
     // M2
     input  wire found_t                       found_i,
     input  wire  [1:0][63:0]                  book_data_i,   // as book_i
+    input  wire                               book_ok_i,     // the head has the result of which it was not sure
     output cache_page_t                       cache_page_o,
     input  wire cache_tell_t                  cache_tell_i,
     output leave_t                            leave_o,       // this and the next two: not from registers
@@ -498,6 +502,7 @@ module slop_ooo_mem
   typedef struct packed {
     logic              booked;                   // a result of a slow unit or of the head,
     logic              which;                    // and of which: as book_i
+    logic              bets;                     // it may not be there: book_ok_i
     logic              is_store;
     logic [MEMQ_W-1:0] at;
     rob_t              rob;
@@ -543,6 +548,7 @@ module slop_ooo_mem
     book_q <= '0;
     book_q.booked <= 1'b1;
     book_q.which  <= !book_i[0].valid;
+    book_q.bets   <= !book_i[0].valid && book_bet_i;
     book_q.funct3 <= 3'b011;                     // all 8 bytes, at offset 0
     {book_q.rob, book_q.fp, book_q.tag} <= book_i[0].valid
         ? {book_i[0].rob, book_i[0].dst.fp, book_i[0].dst.tag}
@@ -550,7 +556,7 @@ module slop_ooo_mem
   end
   always_comb begin
     g = book_valid_q ? book_q
-        : '{booked: 1'b0, which: 1'b0, is_store: go_o.is_store, at: go_o.at, rob: go_o.rob,
+        : '{booked: 1'b0, which: 1'b0, bets: 1'b0, is_store: go_o.is_store, at: go_o.at, rob: go_o.rob,
             store: go_o.store, funct3: go_o.funct3, writes: 1'b0, fp: go_o.dst.fp,
             tag: go_o.dst.tag, known: go_o.known, page: go_o.page};
     g.writes = g.fp || (g.tag != '0);
@@ -570,7 +576,7 @@ module slop_ooo_mem
       2'd3: bytes = 8'hff;
     endcase
     bytes <<= sum[2:0];
-    ask_o = '{valid: x_valid_q && !x_q.is_store, offset: sum[11:0], funct3: x_q.funct3,
+    ask_o = '{valid: x_valid_q && !x_q.is_store && !x_q.booked, offset: sum[11:0], funct3: x_q.funct3,
               ones: x_q.fp && (x_q.funct3 == 3'b010)};
   end
 
@@ -641,7 +647,7 @@ module slop_ooo_mem
   logic             hit, data;
   always_comb begin
     hit = found_i.overlap ? found_i.covers && (found_i.page == m2_q.page) : cache_tell_i.hit;
-    data = m2_q.booked || (allowed_q && !m2_q.is_store && hit);
+    data = (m2_q.booked && (!m2_q.bets || book_ok_i)) || (allowed_q && !m2_q.is_store && hit);
     gets_page = m2_valid_q && allowed_q && m2_q.is_store;
     cache_page_o = '{ok: m2_valid_q && allowed_q && !m2_q.is_store,
                      fetch: m2_valid_q && allowed_q && !m2_q.is_store && !found_i.overlap &&
@@ -655,7 +661,8 @@ module slop_ooo_mem
     // What it waits for if it stays: {its line, which is on its way, the store queue, the cache, a page}.
     helps = !allowed_q ? 4'b0001 : found_i.overlap ? 4'b0110 : cache_tell_i.comes ? 4'b1000 : 4'b0010;
     m2_ok_o = data;
-    wake_o = '{bet: x_valid_q && x_q.writes && (x_q.booked || !no_bets_i), bet_won: x_q.booked,
+    wake_o = '{bet: x_valid_q && x_q.writes && ((x_q.booked && !x_q.bets) || !no_bets_i),
+               bet_won: x_q.booked && !x_q.bets,
                bet_fp: x_q.fp, bet_tag: x_q.tag, m2_fp: m2_q.fp, m2_tag: m2_q.tag,
                sure: write_o.valid, sure_fp: write_o.fp, sure_tag: write_o.tag};
   end

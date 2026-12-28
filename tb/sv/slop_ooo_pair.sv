@@ -21,6 +21,8 @@ module slop_ooo_pair
     input  wire hold_t                        hold_i,
     input  wire                               unlock_i,
     input  wire book_t   [1:0]                book_i,
+    input  wire                               book_bet_i,
+    input  wire                               book_ok_i,
     input  wire                               no_bets_i,
     output mem_go_t                           go_o,
     output data_go_t                          data_go_o,

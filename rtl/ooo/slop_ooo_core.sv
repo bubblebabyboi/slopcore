@@ -106,6 +106,7 @@ module slop_ooo_core
   /* verilator lint_on UNUSEDSIGNAL */
   write_t                        load_write;
   book_t                         slow_book, head_book;
+  logic                          head_bets, head_result_ok;
   logic      [63:0]              slow_result, head_result;
   report_t   [NUM_LANES-1:0]     alu_report;
   report_t                       load_report, store_report, head_report;
@@ -449,9 +450,9 @@ module slop_ooo_core
       .mode_i({data_priv, sum, mxr}), .progress_i(progress), .uop_i(uop),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
       .hold_i(hold), .unlock_i(head_over.valid),
-      .book_i({head_book, slow_book}), .no_bets_i(slower.bet), .go_o(mem_go),
+      .book_i({head_book, slow_book}), .book_bet_i(head_bets), .no_bets_i(slower.bet), .go_o(mem_go),
       .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]),
-      .ask_o(cache_ask), .search_o(search), .found_i(found), .book_data_i({head_result, slow_result}),
+      .ask_o(cache_ask), .search_o(search), .found_i(found), .book_data_i({head_result, slow_result}), .book_ok_i(head_result_ok),
       .cache_page_o(cache_page), .cache_tell_i(cache_tell), .leave_o(leave), .gone_o(mem_gone),
       .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(load_report),
       .page_ask_o(page_ask), .page_ahead_o(page_ahead), .page_end_i(page_end), .page_i(page),
@@ -474,7 +475,7 @@ module slop_ooo_core
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .ctrl_i(ctrl_q), .wait_i(waits),
       .places_i(places), .won_i(won), .wake_i(wake), .progress_i(progress), .left_i(mem_left),
       .pause_o(head_pause), .go_o(head_go), .gone_o(head_gone), .opnd_i(opnd[1:0]), .book_o(head_book),
-      .book_taken_i(slow_book.valid),
+      .book_bet_o(head_bets), .result_ok_o(head_result_ok), .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .hold_o(hold), .lock_o(locks),
       .before_o(before_head), .none_before_i(none_before), .pa_cached_i(head_cached), .early_o(head_early),
       .report_o(head_report),

@@ -9,7 +9,8 @@
 // youngest older store that writes it, else from memory. The answer to every
 // try, every report, every announced result and every question to the MMU must
 // come in exactly one cycle, and nothing may start before its operands are
-// there, or later than it could.
+// there, or later than it could. The head also books slots for results of which it
+// is not sure, and some of them do not come.
 //
 // Operands may also be bets, on the results of ALUs or on earlier loads. Who
 // starts on one that is lost must not be seen in the load pipe or the store
@@ -172,6 +173,7 @@ struct Slot {                        // of the load pipe
   bool valid = false, booked = false;
   int which = 0;
   long id = 0;
+  bool bets = false, comes = false;  // booked for a result that may not come, and whether it does
 };
 struct Look {                        // what a load or store finds in M1
   bool known = false, redo = false, was_known = false, certain = false;
@@ -197,7 +199,7 @@ struct Mix {
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
       walks, ptes_written, nothing, held_up, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
-      written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
+      result_won, result_lost, written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
       held, held_stores, locked, beside_lock, own, not_own;
 };
 static Counts seen;
@@ -502,6 +504,9 @@ struct World {
       Set<book::T>(dut->book_i, book::rob, booker[k]->rob, k);
       Set<book::T>(dut->book_i, book::dst, Bits(booker[k]->dst), k);
     }
+    const bool unsure = Percent(40);   // the result of the head may come too late
+    dut->book_bet_i = booker[1] ? unsure : Rnd(2);
+    dut->book_ok_i = m2.valid && m2.booked && m2.bets ? m2.comes : Rnd(2);
     Set<pauses::T>(dut->pause_i, pauses::alu, Rnd(2));
     Set<pauses::T>(dut->pause_i, pauses::mem, pausing);
     uint32_t started = 0, won = 0, gone = 0;
@@ -769,10 +774,10 @@ struct World {
     x = into_x;
     g = {};
     if (Inst* i = booker[booker[0] ? 0 : 1]) {
-      g = {true, true, booker[0] ? 0 : 1, i->id};
+      g = {true, true, booker[0] ? 0 : 1, i->id, !booker[0] && unsure, bool(Percent(60))};
       i->first = now;
       results[i->id] = rng();
-      if (i->open) Close(i, now);
+      if (i->open && !g.bets) Close(i, now);
       seen.booked++;
       seen.both += booker[0] && booker[1];
     }
@@ -949,17 +954,19 @@ struct World {
   void CheckX(bool bet, int bet_reg, bool no_bets) {
     using T = ask::T;
     const Inst* i = In(x);
-    const bool asks = i && (x.booked || i->unit == kLoad);
+    // The cache aligns a booked result, too, but it reads nothing for it.
+    const bool asks = i && !x.booked && i->unit == kLoad;
     Check("cache: asked", 0, Read<T>(dut->ask_o, ask::valid), asks);
-    if (asks) {
+    if (asks || (i && x.booked)) {
       Check("cache: offset", 0, Read<T>(dut->ask_o, ask::offset), x.booked ? 0 : i->address & 4095);
       Check("cache: funct3", 0, Read<T>(dut->ask_o, ask::funct3), x.booked ? 3 : uint64_t(i->funct3));
       Check("cache: ones", 0, Read<T>(dut->ask_o, ask::ones), !x.booked && i->dst >= 64 && i->funct3 == 2);
     }
-    const bool bets = i && i->dst >= 0 && (x.booked || !no_bets);
+    const bool sure = x.booked && !x.bets;
+    const bool bets = i && i->dst >= 0 && (sure || !no_bets);
     seen.quiet += i && i->dst >= 0 && !bets;
     Check("bet", 0, bet, bets);
-    if (bets) Check("bet: cannot be lost", 0, Read<wake::T>(dut->wake_o, wake::bet_won), x.booked);
+    if (bets) Check("bet: cannot be lost", 0, Read<wake::T>(dut->wake_o, wake::bet_won), sure);
     if (bets) Check("bet: register", 0, uint64_t(bet_reg), uint64_t(i->dst));
   }
 
@@ -1021,7 +1028,8 @@ struct World {
     const bool got = asked && (load ? data : look.known);
     Check("answer", 0, Read<T>(dut->leave_o, leave::valid), asked);
     Check("a place is free", 0, dut->gone_o, asked && (got || look.redo));
-    if (i) Check("a bet is won", 0, dut->m2_ok_o, m2.booked || data);
+    const bool result_comes = m2.booked && (!m2.bets || m2.comes);
+    if (i) Check("a bet is won", 0, dut->m2_ok_o, result_comes || data);
     if (i && i->dst >= 0)
       Check("in M2: register", 0, Read<wake::T>(dut->wake_o, wake::m2_fp) << 6 | Read<wake::T>(dut->wake_o, wake::m2_tag),
             uint64_t(i->dst));
@@ -1030,7 +1038,7 @@ struct World {
     Check("cache: fetch", 0, fetch, load && look.known && !look.overlap && (EARLY || look.certain));
     if (fetch && !EARLY && i) Check("cache: fetch for a certain one", 0, Certain(*i), 1);
     if (load || (i && m2.booked)) Check("cache: other", 0, other, m2.booked || look.overlap);
-    if (i && m2.booked) Check("booked result", 0, result, results[i->id]);
+    if (i && result_comes) Check("booked result", 0, result, results[i->id]);
     if (!asked) return;
     Check("answer: which", 0, Read<T>(dut->leave_o, leave::answer), look.redo ? kRedo : got ? kData : kLater);
     Check("answer: known", 0, Read<T>(dut->leave_o, leave::known), look.known);
@@ -1056,7 +1064,14 @@ struct World {
     report_due = {};
     if (!m2.valid) return;
     Inst& i = *Find(m2.id);
+    if (m2.booked && m2.bets) (m2.comes ? seen.result_won : seen.result_lost)++;
+    if (m2.booked && m2.bets && !m2.comes) {
+      i.first = kNotYet;               // it books again
+      i.act = now + 1 + long(Rnd(uint64_t(mix.slowness)));
+      return;
+    }
     if (m2.booked) {
+      if (i.open) Close(&i, now);
       report_due = {true, true, false, false};
       return;
     }
@@ -1488,6 +1503,8 @@ int main(int argc, char** argv) {
   Happened("groups thrown away in the cycle of a flush", seen.thrown);
   Happened("results of slow units and head", seen.booked);
   Happened("of them two at once", seen.both);
+  Happened("slots of the head that bet and won", seen.result_won);
+  Happened("slots of the head that bet and lost", seen.result_lost);
   Happened("pauses", seen.paused);
   Happened("two loads or stores in one cycle", seen.two);
   Happened("cycles with a full queue", seen.full);

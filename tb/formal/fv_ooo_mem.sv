@@ -6,7 +6,9 @@
 // try, and it starts again; each try gets one answer; who has to wait tries
 // again after 16 cycles at the latest, one that waits for a page also after every event that
 // may help, and never without a reason; only for one that nothing older can remove the page
-// tables are read, or a line; and such a one gets its question through, and then its page.
+// tables are read, or a line; and such a one gets its question through, and then its page. A
+// result that another unit has booked comes out once and under its name; one that the head did not
+// have in time does not.
 //
 // Two loads or stores, any two, are watched: whatever is in the queue under the
 // numbers (of the reorder buffer) that the solver chose during the first reset.
@@ -54,6 +56,8 @@ module fv_ooo_mem
     input wire hold_t                 hold_i,
     input wire                        unlock_i,
     input wire book_t   [1:0]         book_i,
+    input wire                        book_bet_i,
+    input wire                        book_ok_i,
     input wire  [63:0]                base_i,
     input wire found_t                found_i,
     input wire  [1:0][63:0]           book_data_i,
@@ -89,7 +93,7 @@ module fv_ooo_mem
   mem_left_t   left;
   slop_ooo_mem #(.PLACES(PLACES), .STORES(STORES), .PAGES(PAGES), .EARLY(EARLY)) dut (
       .clk_i, .rst_ni, .flush_i, .forget_i, .mode_i, .progress_i, .uop_i, .wait_i, .places_i, .won_i, .pause_i,
-      .hold_i, .unlock_i, .book_i, .no_bets_i, .go_o(go), .data_go_o(data_go), .came_i, .data_came_i, .base_i, .ask_o(ask), .search_o(search), .found_i,
+      .hold_i, .unlock_i, .book_i, .book_bet_i, .book_ok_i, .no_bets_i, .go_o(go), .data_go_o(data_go), .came_i, .data_came_i, .base_i, .ask_o(ask), .search_o(search), .found_i,
       .book_data_i, .cache_page_o(cache_page), .cache_tell_i, .leave_o(leave), .gone_o(gone),
       .m2_ok_o(m2_ok), .wake_o(wake), .write_o(write), .report_o(report), .page_ask_o(page_ask),
       .page_ahead_o(page_ahead), .page_end_i, .page_i, .store_left_i, .left_o(left));
@@ -530,7 +534,56 @@ module fv_ooo_mem
     end
   end
 
+  // The slots that another unit has booked: G, X, M1, M2. One cycle after M2 the result comes
+  // out, once. One of which the head was not sure only if it said in M2 that it has it.
+  typedef struct packed {
+    logic valid, bets;
+    rob_t rob;
+    logic fp;
+    tag_t tag;
+  } slot_t;
+  slot_t [3:0] booked_q;
+  slot_t       out_q;
+  logic        won_slot_q;
+  always_ff @(posedge clk_i)
+    if (!rst_ni || flush_i.valid) {booked_q, out_q, won_slot_q} <= '0;
+    else begin
+      booked_q <= {booked_q[2:0], book_i[0].valid
+          ? slot_t'{valid: 1'b1, bets: 1'b0, rob: book_i[0].rob, fp: book_i[0].dst.fp, tag: book_i[0].dst.tag}
+          : slot_t'{valid: book_i[1].valid, bets: book_bet_i, rob: book_i[1].rob, fp: book_i[1].dst.fp, tag: book_i[1].dst.tag}};
+      out_q      <= booked_q[3];
+      won_slot_q <= !booked_q[3].bets || book_ok_i;
+    end
+  always_comb if (started && rst_ni) begin
+    if (out_q.valid) begin
+      a_slot_lost: assert (won_slot_q || (!report.valid && !write.valid));
+      a_slot_won:  assert (!won_slot_q || (report.valid && report.done && (report.at == ROB_W'(out_q.rob)) &&
+                                           (write.valid == (out_q.fp || (out_q.tag != '0))) &&
+                                           (!write.valid || ({write.fp, write.tag} == {out_q.fp, out_q.tag}))));
+    end
+    if (booked_q[1].valid) a_slot_bet: assert (!wake.bet_won == booked_q[1].bets);
+    c_slot_lost: cover (out_q.valid && !won_slot_q);
+  end
+
   // ---- How the queue keeps it, for the induction ----
+  logic [3:0] in_pipe;
+  always_comb begin
+    in_pipe[0] = (booked_q[0].valid == (dut.book_valid_q && dut.book_q.booked)) && (!booked_q[0].valid ||
+        ((booked_q[0].bets == dut.book_q.bets) && (booked_q[0].rob == dut.book_q.rob) &&
+         ({booked_q[0].fp, booked_q[0].tag} == {dut.book_q.fp, dut.book_q.tag})));
+    in_pipe[1] = (booked_q[1].valid == (dut.x_valid_q && dut.x_q.booked)) && (!booked_q[1].valid ||
+        ((booked_q[1].bets == dut.x_q.bets) && (booked_q[1].rob == dut.x_q.rob) &&
+         ({booked_q[1].fp, booked_q[1].tag} == {dut.x_q.fp, dut.x_q.tag}) &&
+         (dut.x_q.writes == (dut.x_q.fp || (dut.x_q.tag != '0)))));
+    in_pipe[2] = (booked_q[2].valid == (dut.m1_valid_q && dut.m1_q.booked)) && (!booked_q[2].valid ||
+        ((booked_q[2].bets == dut.m1_q.bets) && (booked_q[2].rob == dut.m1_q.rob) &&
+         ({booked_q[2].fp, booked_q[2].tag} == {dut.m1_q.fp, dut.m1_q.tag}) &&
+         (dut.m1_q.writes == (dut.m1_q.fp || (dut.m1_q.tag != '0)))));
+    in_pipe[3] = (booked_q[3].valid == (dut.m2_valid_q && dut.m2_q.booked)) && (!booked_q[3].valid ||
+        ((booked_q[3].bets == dut.m2_q.bets) && (booked_q[3].rob == dut.m2_q.rob) &&
+         ({booked_q[3].fp, booked_q[3].tag} == {dut.m2_q.fp, dut.m2_q.tag}) && !dut.redo_q &&
+         (dut.m2_q.writes == (dut.m2_q.fp || (dut.m2_q.tag != '0)))));
+  end
   logic order, stores, items, slots, ring, room, pages, clock, asks, asker_here, lefts, kept_here;
   logic [1:0] entry, data_entry;
   function automatic logic is_at(input logic [MEMQ_W-1:0] p, input int i);
@@ -790,6 +843,7 @@ module fv_ooo_mem
     h_stores: assert (stores);
     h_items:  assert (items);
     h_slots:  assert (slots);
+    h_booked: assert (&in_pipe);
     h_room:   assert (room);
     h_pages:  assert (pages);
     h_clock:  assert (clock);
