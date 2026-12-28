@@ -58,7 +58,7 @@ struct Access {
 
 struct Counts {
   long ok[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
-      satp, traps, old;
+      satp, traps, old, calm;
 };
 
 struct Bench {
@@ -74,6 +74,9 @@ struct Bench {
   bool walk_out = false;  // a read or write of the walker is on its way
   int waited = 0;         // cycles
   bool walked = false;    // the port was used while it waited
+  int early = 0;          // cycles in which it may not begin a walk yet
+  int calm = 0;           // cycles in which nobody had a reason to begin one
+  bool was_walking = false;
   int fetch_waited = 0;
   long refused_at = -1000;
   // Percent, new every 4,096 cycles
@@ -245,6 +248,7 @@ void Cycle(Bench* b) {
   d->d_write_i = d->dl_write_i = b->data.write;
   d->d_priv_i = uint8_t(b->data.priv);
   d->d_valid_i = d->dl_mem_i = b->data_state >= 2;
+  d->d_walk_i = b->data_state >= 2 ? b->early == 0 : Rnd(2);
   d->dl_ld_i = 1;
   d->dl_vld_i = b->data_state != 0;
   d->d_done_i = 0;
@@ -287,7 +291,14 @@ void Cycle(Bench* b) {
   if (d->walk_req_o && d->walk_grant_i && !allowed) b->refused_at = b->now;
   if (d->walk_req_o && d->walk_grant_i && !d->walk_we_o) b->n.reads++;
 
+  // No walk without a reason. The second-level TLB looks for a few cycles first.
+  b->calm = (d->if_ok_o || d->if_fault_o) && !(d->d_valid_i && d->d_walk_i) ? b->calm + 1 : 0;
+  Check(b, b->calm < 8 || b->was_walking || !d->walk_req_o, "a walk for an access that may not begin one");
+  b->n.calm += b->calm >= 8 && d->d_valid_i && !d->d_ok_o && !d->d_fault_o;
+  b->was_walking = d->walk_req_o;
+
   // Answers
+  if (b->data_state == 2 && b->early > 0) b->early--;
   if (b->data_state == 2) {
     b->waited++;
     b->walked |= d->walk_req_o;
@@ -306,6 +317,7 @@ void Cycle(Bench* b) {
     if (d->flush_i || d->abort_i || Percent(20)) b->data_state = 0;
   } else if (b->data_state == 1) {
     b->data_state = 2;
+    b->early = Percent(80) ? 0 : 1 + Rnd(40);
     b->waited = 0;
     b->walked = false;
   }
@@ -387,7 +399,7 @@ int main(int argc, char** argv) {
   b.fetch = NewAccess(&b, true);
   b.data = NewAccess(&b, false);
   dut.clk_i = 0;
-  dut.flush_i = dut.abort_i = dut.d_valid_i = dut.walk_grant_i = 0;
+  dut.flush_i = dut.abort_i = dut.d_valid_i = dut.d_walk_i = dut.walk_grant_i = 0;
   dut.if_va_i = dut.d_va_i = dut.dl_va_i = dut.satp_i = 0;
   dut.if_priv_i = dut.d_priv_i = 3;
   dut.rst_ni = 0;
@@ -417,6 +429,7 @@ int main(int argc, char** argv) {
   Happened(&b, "SFENCE.VMA for one address", b.n.one);
   Happened(&b, "changes of satp, SUM and MXR", b.n.satp);
   Happened(&b, "traps", b.n.traps);
+  Happened(&b, "cycles without a walk that may not begin yet", b.n.calm);
   dut.final();
   if (const char* path = std::getenv("COV_FILE")) context.coveragep()->write(path);
   std::printf("MMU RANDOM TB %s (%ld checks, %ld wrong)\n", b.fails ? "FAIL" : "PASS", b.checks, b.fails);

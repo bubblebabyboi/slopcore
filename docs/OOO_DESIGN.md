@@ -410,6 +410,13 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **The head's accesses** (AMO, LR, SC, vector, devices, redone ones) wait until
   older loads have their data and older stores are written. They have a port of
   their own at the D$, with today's checks of every byte.
+- **An atomic does not wait for all older stores,** only for those of its own 8 bytes.
+  It asks the store queue for them (`before_t`) and gets the answer in the next cycle.
+  So it can write the cache before an older store of other bytes: nobody sees that, for
+  there is one hart, and both have retired or will. Between the read and the write of an
+  AMO the D$ takes no store. An atomic still waits for all older stores if it goes to a
+  device or to uncached memory, or if the small TLB does not know its page: the page
+  tables could be in one of those stores.
 - **Loads behind such an access.** Rename stays open, and a load waits in the memory
   queue. Behind a FENCE, a vector store, or a load or store that the head does, it does
   not start until that is over (`hold_t`). Behind an AMO or SC it waits only until the
@@ -457,9 +464,9 @@ stores. In M2 it gets one of three answers, always after the same time:
 | store after anything older | stores are written after commit |
 | two loads of one address in order | nobody else writes between them |
 | load after an AMO or SC to the same address | the load tries again until the head is done |
-| `.aq` and `.rl` | nobody else can see in which order cacheable memory is read: there is one hart, and no DMA that the caches see. So a load of other bytes may read before an older atomic. Older accesses are over before it, younger stores are written after it, and devices are served by the head, in order |
+| `.aq` and `.rl` | nobody else can see in which order cacheable memory is read and written: there is one hart, and no DMA that the caches see. So a load of other bytes may read before an older atomic, and an atomic may write before an older store of other bytes. Younger stores are written after it, and devices are served by the head, in order, when all older stores are written |
 | FENCE | only "store, then load" needs work: such a FENCE runs at the head and waits until older stores are written, and younger loads wait in the memory queue. The others do nothing |
-| LR/SC | never on a wrong path. The reservation works as today: a store from the store queue ends it, too, when it goes to the D$ |
+| LR/SC | never on a wrong path. The reservation works as today: a store from the store queue ends it, too, when it goes to the D$. An SC waits for the older stores of its 8 bytes, the only ones that can end it |
 | address, data and control dependences | no value is guessed |
 
 ## Commit
@@ -573,12 +580,12 @@ holds the wires between them and today's modules.
 | `slop_ooo_exec.sv`, `_regfile`, `_alu`, `_branch`: registers, ALUs, branches | `alu_go_t` x2, `slow_go_t`, `mem_go_t`, `data_go_t`, `head_go_t`, `wake_t`, `cache_tell_t`, `write_t` and `m2_ok` of the load pipe; `uop_t` x2 for its checks | `came_t`, `write_t` x2, `report_t` x2, `resolve_t`, operands for all other units |
 | `slop_ooo_slow.sv`: multiply, divide, crypto | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `wake_t`, operands | `slow_go_t`, `pause_t`, `book_t`, results |
 | `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head, `hold_t` | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
-| `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, `lock_t` x2, "taken" from the D$ | `found_t`, `report_t`, `store_put_t`, `mem_left_t` for stores |
+| `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, `lock_t` x2, `before_t`, "taken" from the D$ | `found_t`, "no such older store" for the head, `report_t`, `store_put_t`, `mem_left_t` for stores |
 | `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
 | `slop_ooo_vec.sv`: vectors | the instruction at the head and the one behind it, operands, CSRs, answers of MMU, PMP and D$ | `vec_access_t`, result, changes of the CSRs, requests to FPU and multiplier |
 | `slop_ooo_pages.sv`: pages of the head's accesses | the next access and its address, mode; answers of MMU and PMP | address, allowed or not, fault; requests to MMU and PMP |
-| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`, `hold_t`, `lock_t` x2; requests to CSRs, FPU, vector unit, MMU and D$ |
+| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`, `hold_t`, `lock_t` x2, `before_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
 
 | Today's module | In the new core |
 |---|---|

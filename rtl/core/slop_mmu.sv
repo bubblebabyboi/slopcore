@@ -59,6 +59,7 @@ module slop_mmu #(
     input  wire        d_write_i,
     input  wire [1:0]  d_priv_i,
     input  wire        d_valid_i,
+    input  wire        d_walk_i,       // if there is no translation, a walk may begin
     input  wire        d_done_i,       // MEM moves on: drop its walk fault
     output logic [63:0] d_pa_o,
     output logic       d_ok_o,
@@ -548,7 +549,7 @@ module slop_mmu #(
     assign d_ok_o = mt_live && mt_q.ok;
     assign d_fault_o = d_valid_i && mt_live && mt_q.fault;
     assign d_fault_page_o = mt_q.page;
-    assign miss_d = d_valid_i && mt_live && !mt_q.ok && !mt_q.fault;
+    assign miss_d = d_valid_i && d_walk_i && mt_live && !mt_q.ok && !mt_q.fault;
 `ifndef SYNTHESIS
     // Every cycle: the one-hot D lookup equals find_entry, and
     // whenever MEM uses mt_q it equals the lookup of MEM's own access
@@ -606,7 +607,7 @@ module slop_mmu #(
         end
       end
     end
-    assign miss_d = d_valid_i && d_trans && !d_ok_o && !d_fault_o;
+    assign miss_d = d_valid_i && d_walk_i && d_trans && !d_ok_o && !d_fault_o;
   end
 
   // Fill target: reuse an existing (A/D-stale) entry for this VA

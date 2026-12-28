@@ -24,6 +24,8 @@
 //   left_o     mem_left_t.store. A place is free one cycle after the write
 //   lock_i     bytes that an atomic at the head may write. To a younger load they
 //              look like those of a store that has no data yet
+//   before_i   an atomic asks whether an older store writes in its 8 bytes. none_o
+//              answers one cycle later, for all stores that have been in M1
 //
 // A store that the cache takes in cycle t is found until t + 1. The load in M1
 // then has read the RAM of the cache in t, maybe just before the write. So
@@ -45,6 +47,8 @@ module slop_ooo_sq
     input  wire flush_t                   flush_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire lock_t   [NUM_LOCKS-1:0]  lock_i,
+    input  wire before_t                  before_i,
+    output logic                          none_o,
     input  wire          [63:0]           data_i,
     input  wire                           put_ready_i,
     output found_t                        found_o,
@@ -143,6 +147,18 @@ module slop_ooo_sq
   end
   assign found_o = '{overlap: any_q, covers: all_q && (whole_q || (page_q[at_q] && data_q[at_q])),
                      page: page_m[at_q], data: lanes(size_m[at_q], data_m[at_q])};
+
+  // ---- For an atomic ----
+  logic [PLACES-1:0] low;                // this place is older, if it is of the same lap
+  logic              one;
+  assign low = ~({PLACES{1'b1}} << at_t'(before_i.store));
+  always_comb begin
+    one = 1'b0;
+    for (int i = 0; i < int'(PLACES); i++)
+      one |= known_q[i] && !(|(offset_q[i] ^ before_i.offset)) &&
+             ((lap_q[i] == before_i.store[STORE_W]) == low[i]);
+  end
+  always_ff @(posedge clk_i) none_o <= !one;
 
   // ---- What comes in, and who goes ----
   logic                 store, store_q;  // a store is in M1, in M2

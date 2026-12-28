@@ -9,7 +9,9 @@
 //                    nothing older can fail. A stop instruction waits until it
 //                    is the oldest one of all. What reads or writes memory, or
 //                    orders it, waits until all older loads have their data and
-//                    all older stores are in the cache
+//                    all older stores are in the cache. An atomic that knows its
+//                    address waits only for the stores of the same 8 bytes: before_o.
+//                    Then a page walk and a device still wait for all of them
 //   G, X   go_o      reads its operands; the address
 //   EXEC             all but memory accesses and FP arithmetic is done here
 //   MEM    req_o     translation, PMP, and the data port, twice for an AMO
@@ -63,6 +65,8 @@ module slop_ooo_head
     output head_runs_t                          over_o,        // its access is over
     output hold_t                               hold_o,        // which loads have to wait
     output lock_t               [NUM_LOCKS-1:0] lock_o,
+    output before_t                             before_o,      // is an older store of these bytes left?
+    input  wire                                 none_before_i, // one cycle later: no
     output report_t                             report_o,
     output head_next_t                          next_o,
     // CSR unit
@@ -105,6 +109,8 @@ module slop_ooo_head
     input  wire                                 pa_fault_page_i, // with a page fault, not an access fault
     input  wire                                 pa_allow_i,    // the PMP allows it
     input  wire                                 pte_written_i, // the walk for this access writes a PTE
+    input  wire                                 pa_cached_i,   // no device
+    output wire                                 early_o,       // older stores may be left: no page walk now
     // Data port. The request stays until its answer
     output wire                                 req_o,
     output wire                [1:0]            req_op_o,      // of slop_cache_pkg
@@ -226,6 +232,7 @@ module slop_ooo_head
   item_t  run_q;
   /* verilator lint_on UNUSEDSIGNAL */
   logic   start, is_mem, alone, drained;
+  logic   asked_q, early;             // the store queue has answered; no older store of its bytes is left
   logic   [HEADQ-1:0] ready;          // the operands of a place are there when it reads them
   at_t    second;
   // Reading ahead: the oldest one in the queue, a vector instruction or an atomic, has
@@ -238,6 +245,9 @@ module slop_ooo_head
   assign first = item_q[take_q];
   assign is_mem = first.c.mem_read || first.c.mem_write || first.orders;
   assign drained = left_i.store == first.store;
+  assign before_o = '{store: first.store, offset: ahead_opnd_q[0][11:3]};
+  always_ff @(posedge clk_i) asked_q <= (ahead_q == KEPT) && !start;
+  assign early = first.atomic && (ahead_q == KEPT) && asked_q && none_before_i;
   assign alone = progress_i.oldest == first.rob;
   always_comb begin
     second = take_q + at_t'(1);
@@ -251,8 +261,8 @@ module slop_ooo_head
                  valid_q[take_q] && (ready[take_q] || (ahead_q != NOT_YET)) && !flush_i.valid &&
                  (first.stop ? alone && drained
                              : certain(progress_i.any_other, progress_i.other, first.rob) &&
-                               (!is_mem || (drained && !(left_i.load &&
-                                                         rob_before(left_i.load_rob, first.rob)))));
+                               (!is_mem || ((drained || early) &&
+                                            !(left_i.load && rob_before(left_i.load_rob, first.rob)))));
   // It reads as soon as it can: that does not hurt if it is removed later. When
   // a vset* starts that has read, the one behind it reads in the same cycle.
   assign reads_ahead = !start && (ahead_q == NOT_YET) && valid_q[take_q] && (first.c.vec || first.atomic) &&
@@ -455,7 +465,6 @@ module slop_ooo_head
   // The PMP says no, or the address has more than 56 bits.
   assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56]));
   assign traps = accesses && (pa_fault_i || refused);
-  assign uses_port = accesses && pa_ok_i && !refused && !(c.sc && !sc_ok);
   // The program sees the D bit change with the instruction, not later (privileged
   // architecture: "in program order"). Loads do not wait for an AMO or SC, unless they
   // read the same 8 bytes, so one of them may have read the PTE already. So if the walk
@@ -463,9 +472,22 @@ module slop_ooo_head
   logic wrote_q, removes;
   always_ff @(posedge clk_i) wrote_q <= !start && (wrote_q || pte_written_i);
   assign removes = wrote_q && run_q.atomic && run_q.bars;
-  assign done = (state_q == MEM) &&
-                ((fence_i || uses_port) ? port_done
-                                        : pa_ok_i && !refused);  // an SC that fails writes nothing
+
+  // An atomic may be here before the older stores are written. It reaches a device only
+  // behind them; whether it is one comes too late for the first cycle, but the cache
+  // knows, too.
+  logic settled_q, device_q, req_q;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) settled_q <= 1'b1;
+    else         settled_q <= start ? drained : settled_q || (left_i.store == run_q.store);
+  always_ff @(posedge clk_i) begin
+    device_q <= accesses && pa_ok_i && !pa_cached_i;
+    req_q    <= req_o;
+  end
+  assign early_o = !settled_q;
+  assign uses_port = accesses && pa_ok_i && !refused && !(c.sc && !sc_ok) && (settled_q || !device_q);
+  // An answer, or an SC that fails: it writes nothing.
+  assign done = (state_q == MEM) && (port_done || (c.sc && !sc_ok && pa_ok_i && !refused));
   slop_amo u_amo (
       .clk_i, .rst_ni,
       .ctrl_i     (c),
@@ -511,7 +533,9 @@ module slop_ooo_head
     if (fence_i) req_bytes_o = 8'h00;
     if (vec_access_o) {req_bytes_o, req_data_o} = {vec_access_i.bytes, vec_access_i.data};
   end
-  assign pre_o = access_soon_o || (accesses && c.amo && !writing) || (vec_access_o && vec_access_i.next);
+  // For the second half of an AMO only when the first one is under way: the stores of the
+  // queue wait in the cycle after pre_o.
+  assign pre_o = access_soon_o || (accesses && c.amo && !writing && req_q) || (vec_access_o && vec_access_i.next);
   assign clean_o = (state_q == MEM) && fence_i;
   assign inval_o = clean_o && done;
 
@@ -775,15 +799,22 @@ module slop_ooo_head
           !certain(progress_i.any_other, progress_i.other, run_q.rob) &&
           !(chk_told_q && (progress_i.other[ROB_W-1:0] == chk_told_at_q)))
         $error("slop_ooo_head: an access, flags or a vector of an instruction that can still be removed");
-      if (req_o && (left_i.store != run_q.store))
+      if (req_o && (left_i.store != run_q.store) && !run_q.atomic)
         $error("slop_ooo_head: an access before the older stores");
+      if (accesses && done && !c.sc && !(req_o && rsp_i))
+        $error("slop_ooo_head: an instruction is done without its access");
+      if (writing && !req_o)
+        $error("slop_ooo_head: an AMO gives up its access between the two halves");
+      if ((writing || (rsp_i && c.amo)) && put_i.valid && put_ready_i)
+        $error("slop_ooo_head: a store of the window between the two halves of an AMO");
       if (vec_access_o && vec_over_i && vec_fault_i)
         $error("slop_ooo_head: a vector load or store ends and traps");
       chk_told_q <= report_o.valid && report_o.shut;
       chk_told_at_q <= report_o.at;
       if (rsp_i && !req_o) $error("slop_ooo_head: an answer that nobody waits for");
       if (fpu_last && !fpu_done_i) $error("slop_ooo_head: the FPU takes longer than it may");
-      if (access_o && put_i.valid) $error("slop_ooo_head: a store of the window goes to the cache during an access");
+      if (access_o && put_i.valid && (!run_q.atomic || (put_i.addr[11:3] == va_q[11:3])))
+        $error("slop_ooo_head: a store of the window goes to the cache during an access");
       chk_booked_q <= {chk_booked_q[2:0], book_o.valid && !book_taken_i};
       chk_result_q <= {chk_result_q[2:0], (state_q == BOOK) ? result_q : vec_vl_i};
       if (book_o.valid && !book_taken_i) chk_late_q <= state_q == FPU;

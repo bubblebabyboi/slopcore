@@ -44,6 +44,8 @@ module slop_ooo_pair
     // As in slop_ooo_sq
     input  wire commit_t [NUM_LANES-1:0]      commit_i,
     input  wire lock_t   [NUM_LOCKS-1:0]      lock_i,
+    input  wire before_t                      before_i,
+    output logic                              none_o,
     input  wire  [63:0]                       data_i,
     input  wire                               put_ready_i,
     output found_t                            found_o,

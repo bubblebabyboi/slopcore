@@ -72,6 +72,9 @@ struct Access {               // of the head or the walker
   int op = LOAD;
   u64 addr = 0, data = 0, since = 0;
   uint8_t bytes = 0xFF;
+  bool amo = false;           // this read is the first half of an AMO, or
+  bool second = false;        // this write the second one
+  bool asked = false;         // it has asked at least once
 };
 struct Mix {                  // how often, in percent
   int load, store, head, walk;
@@ -96,6 +99,9 @@ int stream = -1;              // the head does only this, one word after the oth
 int hop = 8;                  // so many bytes on, in the same line: 4 are one half of a word,
 bool paced = false;           // and says it one cycle ahead, not while it waits,
 int pause = 0;                // after so many cycles without a request, as between two segments
+bool early = false;           // the queue had stores in the last cycle: the head gets no device
+bool asks = false, asked_before = false;  // the head, in this cycle and in the last one
+bool said = false;            // it said in the last cycle where it goes
 std::deque<Access> devices;   // what has to reach them, in this order
 bool cached = true, dropping = false;
 bool answered = false;                    // the walker, in the last cycle
@@ -138,7 +144,8 @@ struct {
   long joined, whole, partly, back_joined, hits, no_page, two_loads, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
       quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, gone, dropped, device_reads,
-      device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
+      device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached,
+      amos, early_reads, early_writes, early_devices, puts_beside, puts_between;
 } n;
 
 // A line is on its way: it was asked for, or stores have written all of it.
@@ -339,8 +346,10 @@ void Inputs(const Mix& mix) {
     queue.push_back(s);
   }
 
-  // The head, when all stores of the queue are written. Most times it says a cycle
-  // ahead, or longer, where it goes, but that may be wrong.
+  // The head. Most times it says a cycle ahead, or longer, where it goes, but that may be
+  // wrong. It may ask while the queue has stores, but none of the same 8 bytes, and then
+  // it must not get a device: it says so for one cycle longer than it is true.
+  const bool was_early = early;
   if (!head.on && soon.on) {
     head = soon;
     head.since = cycle;
@@ -349,7 +358,8 @@ void Inputs(const Mix& mix) {
     if (stream < 0 && head.addr >= kCached && Percent(30)) then_at = AnyWord();
     if (head.op != CLEAN && head.addr < kCached) devices.push_back(head);
   }
-  if (!soon.on && queue.empty() && !(head.on && paced) && cycle > over_at + pause &&
+  if (!soon.on && (queue.empty() || (stream < 0 && !head.on)) && !(head.on && (paced || head.amo || head.second)) &&
+      cycle > over_at + pause &&
       (stream >= 0 || Percent(mix.head))) {
     soon.on = true;
     soon.op = Percent(4) ? CLEAN : int(Rnd(2));
@@ -363,22 +373,36 @@ void Inputs(const Mix& mix) {
       soon.bytes = hop != 4 ? 0xFF : then_at & 4 ? 0xF0 : 0x0F;
     }
     soon.data = rng();
+    soon.amo = stream < 0 && soon.op == LOAD && Percent(50);
+    for (const Store& s : queue)
+      if (soon.op == CLEAN || ((s.addr ^ soon.addr) & 0xFF8) == 0) soon.on = false;
   }
-  dut->head_pre_i = soon.on && (stream >= 0 || Percent(70));
+  dut->head_pre_i = (soon.on && (stream >= 0 || Percent(70))) || (head.on && head.amo && asked_before);
   const u64 near_it = head.addr + (stream >= 0 ? 0 : 8 * Rnd(3) - 8);
-  dut->head_pre_addr_i = (soon.on && (stream >= 0 || Percent(95)) ? soon.addr : near_it) >> 3 & 0x1FF;
-  // Two cycles ahead, right or wrong. No store of the queue may come behind that.
-  dut->head_then_i = queue.empty() && (stream >= 0 || Percent(head.on ? 90 : 30));
+  dut->head_pre_addr_i = (soon.on && (stream >= 0 || Percent(95)) ? soon.addr
+                          : head.on && head.amo ? head.addr : near_it) >> 3 & 0x1FF;
+  // Two cycles ahead, right or wrong. That costs the stores of the queue a cycle, and a
+  // vector load never comes before them, so not often while there are some.
+  // A vector load has no older store left, so not while Fill measures how fast stores go.
+  dut->head_then_i = stream >= 0 || (!steady && Percent(!queue.empty() ? 5 : head.on ? 90 : 30));
   dut->head_then_addr_i = (stream >= 0 || Percent(90) ? then_at : rng()) >> 3 & 0x1FF;
   // Said in every cycle: the line may be gone again before it is used.
   if (head.on && head.op != CLEAN && head.addr >= kCached) asked.insert(LineOf(head.addr));
   // An answer to the walker changes the TLB. So the MMU has no translation for the head
   // in the next cycle (FPGA_TIMING), and its request goes away. In a program with
   // many pages it was gone for up to 19 cycles. CLEAN has no address.
-  if (head.on && stream < 0 && !paced && Percent(3)) back_at = cycle + 1 + Rnd(20);
-  dut->head_req_i = head.on && (head.op == CLEAN || (!answered && (cycle >= back_at || dut->head_works_o)));
-  n.paused += head.on && !dut->head_req_i;
-  n.gone += head.on && !dut->head_req_i && !answered;
+  // Between the two halves of an AMO it stays.
+  if (head.on && stream < 0 && !paced && !head.second && Percent(3)) back_at = cycle + 1 + Rnd(20);
+  asks = head.on && (head.op == CLEAN || head.second ||
+                     (!answered && (cycle >= back_at || dut->head_works_o)));
+  n.paused += head.on && !asks;
+  n.gone += head.on && !asks && !answered;
+  // It notices one cycle later than the cache that it goes to a device.
+  if (was_early && head.addr < kCached && head.asked) n.early_devices += asks, asks = false;
+  head.asked |= asks;
+  dut->head_req_i = asks;
+  dut->head_early_i = early;
+  early = !queue.empty();
   dut->head_addr_i = head.on ? head.addr : rng();
   dut->head_op_i = head.op;
   dut->head_bytes_i = head.bytes;
@@ -495,7 +519,11 @@ void CheckAnswers() {
   took = dut->put_ready_o;
   if (took) {
     Check("a store that is taken is counted", 0, dut->store_o, 1);
-    Check("a store is taken that is there", 0, put_valid && !head.on && !walk.lock, 1);
+    Check("a store is taken that is there", 0, put_valid && !walk.lock, 1);
+    Check("no store goes while the head is at work, or between the halves of an AMO", 0,
+          (head.on && (asked_before || head.second)) || said, 0);
+    n.puts_beside += head.on && asks;
+    n.puts_between += head.on && !asks;
     last_put = queue.front();
     const u64 line = LineOf(last_put.addr), word = last_put.addr % kLine / 8;
     if (dut->joins_o) {
@@ -542,6 +570,8 @@ void CheckAnswers() {
   }
   if (dut->head_rsp_o) {
     Check("an answer that the head waits for", 0, dut->head_req_i, 1);
+    Check("a device only behind the stores of the queue", 0, head.addr < kCached && head.op != CLEAN && !queue.empty(), 0);
+    if (!queue.empty()) (head.op == LOAD ? n.early_reads : n.early_writes)++;
     if (head.op == LOAD) {
       Check("data for the head", 0, dut->side_data_o,
             head.addr < kCached ? DeviceWord(head.addr) : now.Read(head.addr));
@@ -551,13 +581,22 @@ void CheckAnswers() {
     } else if (head.op == STORE) {
       Check("the store of the head is done", 0, head.wrote, 1);
       n.head_writes++;
-      n.quick_writes += head.since == cycle;
+      n.quick_writes += head.since + head.second == cycle;
     } else {
       for (const auto& [a, v] : now.words) Check("memory after CLEAN", 0, mem.Read(a), v);
       n.cleans++;
     }
-    head.on = false;
+    head.on = head.amo;
     over_at = cycle;
+    if (head.amo) {                        // now it writes, at once
+      head.amo = false;
+      head.second = true;
+      head.op = STORE;
+      head.data = rng();
+      head.since = cycle;
+      if (head.addr < kCached) devices.push_back(head);
+      n.amos++;
+    }
   }
   answered = dut->walk_grant_o;
   if (dut->walk_grant_o && !dropping) {
@@ -603,6 +642,8 @@ void Cycle(const Mix& mix) {
   put_valid = same || (!queue.empty() && (steady || Percent(90)));
   dut->next_i = put_valid ? queue.front().addr >> 3 & 0x1FF : Rnd(512);
   dut->eval();
+  asked_before = asks;
+  said = dut->head_pre_i || dut->head_then_i;
   const auto req = MbusSample(dut.get());
   words += dut->bus_rsp_valid_i;
   if (dut->bus_rsp_valid_i && dut->bus_rsp_last_i) {
@@ -645,6 +686,7 @@ void Reset(const MbusConfig& config) {
   n.fetches++;                             // an unfinished one does not count
   nobody_at = cycle;
   put_valid = took = dropping = answered = filling = writing = reading = arrives = pulse = false;
+  early = asks = asked_before = said = false;
   last = {};
   lost_until = 0;
   misses = 0;
@@ -855,6 +897,12 @@ int main(int argc, char** argv) {
   Happened("in the one after it", n.quick_reads);
   Happened("stores of the head", n.head_writes);
   Happened("of them answered in the cycle of the request", n.quick_writes);
+  Happened("AMOs that have read", n.amos);
+  Happened("loads of the head before older stores", n.early_reads);
+  Happened("stores of the head before older stores", n.early_writes);
+  Happened("cycles in which a device waits for older stores", n.early_devices);
+  Happened("stores of the queue in the first cycle of a request of the head", n.puts_beside);
+  Happened("while the head waits for its page or for them", n.puts_between);
   Happened("CLEANs", n.cleans);
   Happened("loads of the walker", n.walk_reads);
   Happened("stores of the walker", n.walk_writes);
