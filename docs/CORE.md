@@ -893,7 +893,8 @@ and 22 count all misses. In simulation `tlb2_hit`, `walk` and `walk_read` are co
 
 Tests: `make -C sim tlb2` (the unit against page tables that change at random),
 `mmu-random` (both levels and the walker against page tables in memory, with traps, late
-answers and refused reads in between), `mmu`; `tlb2_directed.S`; a
+answers and refused reads in between, and pages that get another size without SFENCE.VMA),
+`mmu`; `tlb2_directed.S`; a
 [proof](VERIFICATION.md#formal-proofs) that a hit is always what the last walk of this page
 found, with no SFENCE.VMA for it since.
 

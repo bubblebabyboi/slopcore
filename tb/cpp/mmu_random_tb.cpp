@@ -20,12 +20,17 @@
 // kind asks for the same page and may walk: a load after the look of a store sets no D bit.
 // So nothing old can stay after SFENCE.VMA, in no order of events, and no D
 // bit can be used that is not in memory.
+//
+// In some regions the pages also change their size: 4 KiB, 64 KiB, 2 MiB or 1 GiB, with no
+// SFENCE.VMA at that time. Until one comes, each access may use a page that is there or
+// one that was, but all of its answer has to come from the same one.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "Vslop_mmu.h"
@@ -44,15 +49,19 @@ std::mt19937_64 rng(0x1770);
 int Rnd(int n) { return int(rng() % uint64_t(n)); }
 bool Percent(int p) { return Rnd(100) < p; }
 
-// One page: its PTE (16 equal ones for 64 KiB), and what it was.
+// One page: its PTE (16 equal ones for 64 KiB), and what it was. Pages with the same
+// region are at the same addresses, and only those of one size are mapped at a time.
 struct Page {
-  uint64_t va = 0;
+  uint64_t va = 0;               // the first address that is used
   int shift = 12;
+  int span = 12;                 // 2^span bytes are used
   int level = 0;
   bool global = false;
+  int region = 0;
+  bool mapped = true;
   std::vector<uint64_t> ptes;    // addresses
-  std::vector<uint64_t> values;  // since the last SFENCE.VMA
-  mutable long fetched = -1000;  // the last cycle in which fetch asked for it
+  std::vector<std::pair<uint64_t, uint64_t>> path;  // the pointers to its table, and where they are
+  std::vector<uint64_t> values;  // since the last SFENCE.VMA. None: it was not mapped
 };
 
 struct Access {
@@ -64,13 +73,14 @@ struct Access {
 
 struct Counts {
   long ok[2], needs[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
-      satp, traps, old, calm, looks, none, allowed, other_kind;
+      satp, traps, old, calm, looks, none, allowed, other_kind, resized, old_size;
 };
 
 struct Bench {
   Vslop_mmu* d;
   std::unordered_map<uint64_t, uint64_t> mem;
   std::vector<Page> pages[kSpaces];  // the global ones are in the first list
+  std::vector<long> fetched;         // for each region the last cycle in which fetch asked for it
   uint64_t root[kSpaces];
   uint64_t next_table = 0x100000;
   int space = 0;
@@ -119,16 +129,55 @@ void SetPage(Bench* b, Page* p, uint64_t value) {
   p->values.push_back(value);
 }
 
-void AddPage(Bench* b, int space, uint64_t table, uint64_t va, int shift, bool global) {
+Page& AddPage(Bench* b, int space, uint64_t table, uint64_t va, int shift, bool global) {
   Page p;
   p.va = va;
-  p.shift = shift;
+  p.shift = p.span = shift;
   p.level = shift == 30 ? 2 : shift == 21 ? 1 : 0;
   p.global = global;
-  const int first = int(va >> (12 + 9 * p.level)) & 511;
+  p.region = int(b->fetched.size());
+  b->fetched.push_back(-1000);
+  const int first = int(va >> (12 + 9 * p.level)) & (shift == 16 ? 0x1f0 : 511);
   for (int i = 0; i < (shift == 16 ? 16 : 1); i++) p.ptes.push_back(table + 8 * uint64_t(first + i));
   SetPage(b, &p, NewLeaf(p));
   b->pages[space].push_back(p);
+  return b->pages[space].back();
+}
+
+// From now on its region has pages of this size.
+void Map(Bench* b, Page* page) {
+  SetPage(b, page, NewLeaf(*page));
+  for (const auto& [at, pointer] : page->path) b->mem[at] = pointer;
+  for (auto& list : b->pages)
+    for (Page& p : list) {
+      if (p.region != page->region) continue;
+      p.mapped = p.shift == page->shift;
+      if (p.mapped)
+        for (uint64_t pte : p.ptes) p.values.push_back(b->mem[pte]);
+    }
+}
+
+// 16 KiB in four pages, or in one that is larger. The tables for 4 KiB and 64 KiB are two
+// different ones, so a new size is one new PTE above them, or two.
+void AddRegion(Bench* b, int space, uint64_t va, bool global) {
+  const uint64_t l1 = NewTable(b), slot = l1 + 8 * (va >> 21 & 511), l0[2] = {NewTable(b), NewTable(b)};
+  const int region = int(b->fetched.size());
+  std::vector<uint64_t> tops;
+  for (int s = 0; s < kSpaces; s++)
+    if (global || s == space) tops.push_back(b->root[s] + 8 * (va >> 30 & 511));
+  for (int i = 0; i < 7; i++) {
+    const int shift = i < 4 ? 12 : i == 4 ? 16 : i == 5 ? 21 : 30;
+    const uint64_t table = shift < 21 ? l0[shift == 16] : shift == 21 ? l1 : b->root[space];
+    Page& p = AddPage(b, space, table, va + (i < 4 ? uint64_t(i) << 12 : 0), shift, global);
+    p.region = region;
+    p.span = std::min(shift, 14);
+    if (shift == 30) p.ptes = tops;
+    if (shift < 21) p.path.push_back({slot, Pointer(table)});
+    if (shift < 30)
+      for (uint64_t top : tops) p.path.push_back({top, Pointer(l1)});
+    p.values.clear();
+  }
+  Map(b, &b->pages[space].back() - 6);
 }
 
 // A gigabyte with pages of every size. Many have the same low bits in their
@@ -151,17 +200,18 @@ void BuildTables(Bench* b) {
     AddGigabyte(b, s, 0, false);
     AddPage(b, s, b->root[s], UINT64_C(1) << 30, 30, false);
     AddPage(b, s, b->root[s], UINT64_C(2) << 30, 30, false);
+    AddRegion(b, s, UINT64_C(0xc0b34000), false);
   }
   AddGigabyte(b, 0, kGlobalHalf, true);
   const uint64_t slot = 8 * (kGlobalHalf >> 30 & 511);
   for (int s = 1; s < kSpaces; s++) b->mem[b->root[s] + slot] = b->mem[b->root[0] + slot];
+  AddRegion(b, 0, kGlobalHalf + UINT64_C(0x40b34000), true);
 }
 
 // ---- What a leaf PTE gives ----
 
 enum Result { kOk, kPageFault, kNotYet };  // kNotYet: A or D is missing
-Result Translate(const Bench& b, const Access& a, uint64_t pte, uint64_t* pa) {
-  const Page& p = *a.page;
+Result Translate(const Bench& b, const Access& a, const Page& p, uint64_t pte, uint64_t* pa) {
   const uint64_t ppn = pte >> 10 & ((UINT64_C(1) << 44) - 1), in = (UINT64_C(1) << (p.shift - 12)) - 1;
   if (!(pte & kV) || (!(pte & kR) && (pte & kW))) return kPageFault;
   if ((ppn & in) != (p.shift == 16 ? 8 : 0)) return kPageFault;
@@ -174,6 +224,11 @@ Result Translate(const Bench& b, const Access& a, uint64_t pte, uint64_t* pa) {
   return kOk;
 }
 
+// Can this access use this page? In a region there is one of each size.
+bool Covers(const Page& p, const Access& a) {
+  return p.region == a.page->region && !((p.va ^ a.va) >> p.shift);
+}
+
 // needs: SUM (1) and MXR (2), as the MMU says it of a load or store.
 void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_fault, int needs = 0) {
   const int port = a.fetch;
@@ -182,15 +237,19 @@ void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_faul
     b->n.refused[port]++;
     return;
   }
-  bool found = false;
-  for (size_t i = a.page->values.size(); i-- > 0 && !found;) {
-    uint64_t want = 0;
-    const Result r = Translate(*b, a, a.page->values[i], &want);
-    const uint64_t pte = a.page->values[i];
-    const int right = a.fetch ? 0 : (a.priv == 1 && (pte & kU) ? 1 : 0) | (pte & kR ? 0 : 2);
-    found = ok ? r == kOk && want == pa && needs == right : r == kPageFault;
-    if (found && ok && i + 1 < a.page->values.size()) b->n.old++;
-  }
+  const Page* found = nullptr;
+  for (const auto& list : b->pages)
+    for (const Page& p : list) {
+      if (found || !Covers(p, a)) continue;
+      for (size_t i = p.values.size(); i-- > 0 && !found;) {
+        uint64_t want = 0;
+        const uint64_t pte = p.values[i];
+        const Result r = Translate(*b, a, p, pte, &want);
+        const int right = a.fetch ? 0 : (a.priv == 1 && (pte & kU) ? 1 : 0) | (pte & kR ? 0 : 2);
+        if (ok ? r == kOk && want == pa && needs == right : r == kPageFault) found = &p;
+        if (found && ok && i + 1 < p.values.size()) b->n.old++;
+      }
+    }
   Check(b, found, ok ? a.fetch ? "wrong or old translation of a fetch"
                               : a.write ? "wrong or old translation of a store"
                                         : "wrong or old translation of a load"
@@ -202,7 +261,9 @@ void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_faul
   b->n.ok[port]++;
   b->n.needs[0] += needs & 1;
   b->n.needs[1] += needs >> 1;
-  b->n.sizes[a.page->shift == 12 ? 0 : a.page->shift == 16 ? 1 : a.page->shift == 21 ? 2 : 3]++;
+  if (!found) return;
+  b->n.old_size += !found->mapped;
+  b->n.sizes[found->shift == 12 ? 0 : found->shift == 16 ? 1 : found->shift == 21 ? 2 : 3]++;
   b->n.global += a.page->global;
   b->n.stores += a.write;
 }
@@ -219,7 +280,7 @@ Access NewAccess(Bench* b, bool fetch) {
   if (&list != &b->pages[b->space] && !page->global) page = &b->pages[b->space][0];
   Access a;
   a.page = page;
-  a.va = page->va + (rng() & ((UINT64_C(1) << page->shift) - 1));
+  a.va = page->va + (rng() & ((UINT64_C(1) << page->span) - 1));
   a.priv = Percent(70);
   a.fetch = fetch;
   a.write = !fetch && Percent(40);
@@ -279,7 +340,7 @@ void Cycle(Bench* b) {
     const auto& list = b->pages[b->space];
     named = Percent(50) ? b->data.page : Percent(50) ? b->fetch.page : nullptr;
     if (!named) named = &list[size_t(Rnd(int(list.size())))];
-    d->flush_va_i = named->va + (rng() & ((UINT64_C(1) << named->shift) - 1));
+    d->flush_va_i = named->va + (rng() & ((UINT64_C(1) << named->span) - 1));
   } else {
     d->flush_one_i = Rnd(2);
     d->flush_va_i = rng();
@@ -312,13 +373,14 @@ void Cycle(Bench* b) {
   b->was_walking = d->walk_req_o;
 
   // Who may have caused this walk? A fetch may have moved on meanwhile.
-  b->fetch.page->fetched = b->now;
+  b->fetched[size_t(b->fetch.page->region)] = b->now;
   if (d->walk_req_o && d->walk_grant_i && b->now % 4096)       // in that cycle all is new
     for (const auto& list : b->pages)
       for (const Page& p : list) {
         if (std::find(p.ptes.begin(), p.ptes.end(), at) == p.ptes.end()) continue;
-        const bool by_data = b->data_state == 2 && !b->data.look && d->d_walk_i && b->data.page == &p;
-        Check(b, by_data || b->now - p.fetched < 300, "a walk for an access that may only look");
+        const bool by_data = b->data_state == 2 && !b->data.look && d->d_walk_i && Covers(p, b->data);
+        Check(b, by_data || b->now - b->fetched[size_t(p.region)] < 300,
+              "a walk for an access that may only look");
         if (update && (value & ~b->mem[at] & kD)) Check(b, by_data && b->data.write, "a D bit without a store");
       }
 
@@ -393,7 +455,8 @@ void Cycle(Bench* b) {
       for (Page& p : list) {
         if (d->flush_one_i && (p.va ^ d->flush_va_i) >> p.shift) continue;
         p.values.clear();
-        for (uint64_t pte : p.ptes) p.values.push_back(b->mem[pte]);
+        if (p.mapped)
+          for (uint64_t pte : p.ptes) p.values.push_back(b->mem[pte]);
       }
   }
   d->flush_i = d->abort_i = 0;
@@ -414,7 +477,8 @@ void Cycle(Bench* b) {
     auto& list = b->pages[b->space];
     Page* p = &list[size_t(Rnd(std::min(b->places, int(list.size()))))];
     const uint64_t old = b->mem[p->ptes[0]];
-    SetPage(b, p, Percent(30) ? old & ~(Percent(50) ? kD : kA | kD) : NewLeaf(*p));
+    if (!p->mapped) Map(b, p), b->n.resized++;
+    else SetPage(b, p, Percent(30) ? old & ~(Percent(50) ? kD : kA | kD) : NewLeaf(*p));
   }
   b->now++;
 }
@@ -458,6 +522,7 @@ int main(int argc, char** argv) {
   Happened(&b, "... only because of SUM", b.n.needs[0]);
   Happened(&b, "... only because of MXR", b.n.needs[1]);
   Happened(&b, "... from a PTE that has changed since", b.n.old);
+  Happened(&b, "... from a page of a size that is not there any more", b.n.old_size);
   if (TLB2_SETS) Happened(&b, "... after a wait, but without the page tables", b.n.quiet);
   Happened(&b, "page faults of loads and stores", b.n.fault[0]);
   Happened(&b, "page faults of fetches", b.n.fault[1]);
@@ -470,6 +535,7 @@ int main(int argc, char** argv) {
   Happened(&b, "PTEs read", b.n.reads);
   Happened(&b, "A and D bits set", b.n.updates);
   Happened(&b, "PTEs changed", b.n.changes);
+  Happened(&b, "... that give pages another size", b.n.resized);
   Happened(&b, "SFENCE.VMA for all", b.n.all);
   Happened(&b, "SFENCE.VMA for one address", b.n.one);
   Happened(&b, "changes of satp, SUM and MXR", b.n.satp);
