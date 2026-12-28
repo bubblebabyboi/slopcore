@@ -9,6 +9,11 @@
 //  4: the same for vse8.   5: the same for vle8ff: vl is trimmed.
 //  6: vle8 from a device: one read per element.
 //  7: a store directly behind the load of 5 writes only the shorter vl.
+//  8: a masked vle8 into the word the PMP splits: the first active element
+//     behind the split faults, not the first one of the word. If only
+//     elements in front of it are active, nothing faults.
+//  9: the same for a page fault. Both also as vle8ff: vl is trimmed.
+// 10: indexed segments against one indexed access for each field.
 // Exit value: 0 = pass, else the number of the failing test.
     .option arch, +v
     .option norvc
@@ -299,6 +304,95 @@ pmp_cases:
     li t2, DEV_READS
     bne s5, t2, fail
 
+    li s0, 8
+    li t1, (0x1f << 8) | 0x10
+    csrw pmpcfg0, t1
+    li s4, 5
+    mv a0, s2                      // elements 12..15 are denied
+    li t1, 0xe003
+    li s5, 13
+    call masked_fault
+    addi a0, s2, 3                 // elements 9..12
+    li t1, 0xf400
+    li s5, 10
+    call masked_fault
+    li t0, 16
+    vsetvli zero, t0, e8, m1, tu, mu
+    vmv.v.i v8, 7
+    li t1, 0x0f00
+    call set_mask
+    li a6, 0
+    csrs mstatus, s11
+    vle8.v v8, (s2), v0.t
+    csrc mstatus, s11
+    bnez a6, fail
+    li t0, 2
+    vsetvli zero, t0, e64, m1, ta, ma
+    vmv.x.s t1, v8
+    vslidedown.vi v9, v8, 1
+    vmv.x.s t2, v9
+    li t3, 0x0707070707070707
+    bne t1, t3, fail
+    li t3, 0x0707070705050505
+    bne t2, t3, fail
+
+    // Sv39 with an empty table: every address is a page fault for U.
+    li s0, 9
+    li t1, 0x1f << 8
+    csrw pmpcfg0, t1
+    la t1, root
+    srli t1, t1, 12
+    li t2, 1
+    slli t2, t2, 63
+    or t1, t1, t2
+    csrw satp, t1
+    sfence.vma
+    li s4, 13
+    li a0, 0x40000008
+    li t1, 0x00f8
+    li s5, 3
+    call masked_fault
+    li a0, 0x40000005              // the first word has elements 0..2
+    li t1, 0x00f6
+    li s5, 1
+    call masked_fault
+    csrw satp, zero
+    sfence.vma
+    csrw pmpcfg0, zero
+
+    li s0, 10
+    la s2, res
+    li t1, 0x6db7
+    call set_mask                  // vl = 16
+    vsetvli zero, t0, e8, mf2, ta, ma
+    vle8.v v8, (s1)
+    li t1, 0x7e
+    vand.vx v8, v8, t1
+    vid.v v9
+    li t1, 6
+    vmul.vx v9, v9, t1
+    vsetvli zero, t0, e16, m1, tu, mu
+    vmv.v.i v4, 0
+    vmv.v.i v5, 0
+    vmv.v.i v6, 0
+    vmv.v.i v12, 0
+    vmv.v.i v13, 0
+    vmv.v.i v14, 0
+    vluxseg3ei8.v v4, (s1), v8, v0.t
+    addi t1, s1, 2
+    addi t2, s1, 4
+    vluxei8.v v12, (s1), v8, v0.t
+    vluxei8.v v13, (t1), v8, v0.t
+    vluxei8.v v14, (t2), v8, v0.t
+    call same_fields
+    vsuxseg3ei8.v v4, (s2), v9
+    addi t1, s2, 2
+    addi t2, s2, 4
+    vluxei8.v v12, (s2), v9
+    vluxei8.v v13, (t1), v9
+    vluxei8.v v14, (t2), v9
+    call same_fields
+
     li t1, EXIT
     sd zero, 0(t1)
 1:  j 1b
@@ -316,6 +410,46 @@ check_fault:
     bne a3, t2, fail
     li t2, 12
     bne a4, t2, fail
+    ret
+// v0 = t1, then vl = 16 with e8.
+set_mask:
+    li t0, 2
+    vsetvli zero, t0, e64, m1, ta, ma
+    vmv.s.x v0, t1
+    li t0, 16
+    vsetvli zero, t0, e8, m1, tu, mu
+    ret
+// 16 bytes at a0 with mask t1, as U: cause s4 at element s5.
+masked_fault:
+    mv s6, ra
+    call set_mask
+    mv ra, s6
+    li a6, 0
+    csrs mstatus, s11
+    vle8.v v8, (a0), v0.t
+    csrc mstatus, s11
+    li t2, 1
+    bne a6, t2, fail
+    bne a2, s4, fail
+    add t1, a0, s5
+    bne a3, t1, fail
+    bne a4, s5, fail
+    csrs mstatus, s11
+    vle8ff.v v8, (a0), v0.t
+    csrc mstatus, s11
+    bne a6, t2, fail
+    csrr t1, vl
+    bne t1, s5, fail
+    ret
+// v4, v5, v6 = v12, v13, v14
+same_fields:
+    vmsne.vv v16, v4, v12
+    vmsne.vv v17, v5, v13
+    vmsne.vv v18, v6, v14
+    vmor.mm v16, v16, v17
+    vmor.mm v16, v16, v18
+    vfirst.m t3, v16
+    bgez t3, fail
     ret
 // 12 bytes of t5, then 20 of t6, at s3.
 check_split:
@@ -360,3 +494,5 @@ next_vl:
     .byte 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13
     .byte 0, 0, 17, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 40
     .zero 16
+    .balign 4096
+root:  .zero 4096
