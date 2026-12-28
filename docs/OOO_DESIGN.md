@@ -225,7 +225,7 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-In the RTL 20 iterations of CoreMark take **3,652,360** cycles, that is 5.48 CoreMark/MHz.
+In the RTL 20 iterations of CoreMark take **3,652,351** cycles, that is 5.48 CoreMark/MHz.
 Measured in #336, before the early wakeup, with today's fetch and with this one:
 
 | CoreMark, 20 iterations | Cycles | Instructions per cycle |
@@ -661,7 +661,7 @@ tool maps it in another way each time, so one level more or less says little.
 
 ## Build order
 
-Every step is one or more merged pull requests, and today's core stays the default until
+Every step is one or more merged pull requests, and today's core was the default until
 step 13. The new core gets its own list of tests in CI, and that list only grows.
 
 | Step | Content | Tickets | Files | Tested with | Needs | Beside |
