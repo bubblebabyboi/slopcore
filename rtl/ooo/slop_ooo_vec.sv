@@ -27,7 +27,8 @@ module slop_ooo_vec
     input  wire ctrl_t   ctrl_i,
     input  wire [31:0]   insn_i,
     input  wire [63:0]   imm_i,
-    input  wire [63:0]   scalar_i,       // rs1, or f register rs1: with start_i
+    input  wire [63:0]   scalar_i,       // rs1, or f register rs1: with start_i,
+    input  wire          held_i,         // but with held_i it is opnd_i[0]
     input  wire [1:0][63:0] opnd_i,      // rs1, rs2: with vset_i, and as long as access_i
     output logic         illegal_o,
     // The one behind it. With next_i none is left that changes vtype before that starts;
@@ -184,6 +185,7 @@ module slop_ooo_vec
 
   // ---- Arithmetic ----
   logic [63:0] vlmax, scalar;
+  logic        single;                   // the scalar is an f register with a single
   logic [2:0]  copies;                   // log2 of the registers of vmv<n>r
   always_comb begin
     logic [63:0] group;
@@ -199,12 +201,15 @@ module slop_ooo_vec
     vlmax = group >> (sew + 3'd3);
     copies = (insn_i[19:15] == 5'd1) ? 3'd1 : (insn_i[19:15] == 5'd3) ? 3'd2
            : (insn_i[19:15] == 5'd7) ? 3'd3 : 3'd0;
-    // An f register that holds no single counts as the canonical NaN, also in
-    // the moves, merges and slides that do not calculate.
-    scalar = scalar_i;
-    if (ctrl_i.fp_rs1 && (sew == 3'd2) && (scalar_i[63:32] != 32'hFFFF_FFFF))
-      scalar = 64'hFFFF_FFFF_7FC0_0000;
   end
+  // An f register that holds no single counts as the canonical NaN, also in
+  // the moves, merges and slides that do not calculate. Both places are looked at before
+  // one is chosen: that comes late.
+  function automatic logic [63:0] unboxed(input logic [63:0] v, input logic is_single);
+    return (is_single && (v[63:32] != 32'hFFFF_FFFF)) ? 64'hFFFF_FFFF_7FC0_0000 : v;
+  endfunction
+  assign single = ctrl_i.fp_rs1 && (sew == 3'd2);
+  assign scalar = held_i ? unboxed(opnd_i[0], single) : unboxed(scalar_i, single);
   slop_vec u_vec (
       .clk_i, .rst_ni, .kill_i(1'b0), .start_i, .ack_i(!wait_i),
       .op_i(ctrl_i.bext_op), .form_i(ctrl_i.fpu_aux), .sew_i(sew), .vl_i, .vstart_i, .vlmax_i(vlmax),
