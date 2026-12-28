@@ -622,13 +622,13 @@ Bytes per cycle for whole calls, plain C and the library. More is better; at
 | | C, 64 B | library | C, 1 KiB | library | C, 8 KiB | library | faster (8 KiB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | SHA-256 | 0.021 | 0.026 | 0.048 | 0.063 | 0.052 | 0.069 | 1.3x |
-| SHA-512 | 0.030 | 0.038 | 0.070 | 0.093 | 0.081 | 0.110 | 1.4x |
+| SHA-512 | 0.030 | 0.038 | 0.070 | 0.094 | 0.081 | 0.109 | 1.3x |
 | HMAC-SHA-256 | 0.008 | 0.010 | 0.039 | 0.051 | 0.050 | 0.067 | 1.3x |
-| AES-128-CTR | 0.034 | 0.182 | 0.037 | 0.374 | 0.038 | 0.402 | 10.7x |
-| AES-256-CTR | 0.025 | 0.154 | 0.027 | 0.291 | 0.027 | 0.306 | 11.4x |
-| AES-128-GCM | 0.014 | 0.076 | 0.019 | 0.179 | 0.019 | 0.194 | 10.0x |
-| AES-256-GCM | 0.012 | 0.071 | 0.016 | 0.158 | 0.016 | 0.169 | 10.7x |
-| CRC-32 | 0.283 | 0.460 | 0.329 | 0.767 | 0.333 | 0.794 | 2.4x |
+| AES-128-CTR | 0.034 | 0.183 | 0.037 | 0.374 | 0.038 | 0.402 | 10.7x |
+| AES-256-CTR | 0.025 | 0.155 | 0.027 | 0.291 | 0.027 | 0.306 | 11.4x |
+| AES-128-GCM | 0.014 | 0.089 | 0.019 | 0.248 | 0.019 | 0.276 | 14.3x |
+| AES-256-GCM | 0.012 | 0.083 | 0.016 | 0.208 | 0.016 | 0.227 | 14.4x |
+| CRC-32 | 0.286 | 0.688 | 0.329 | 1.482 | 0.333 | 1.580 | 4.7x |
 
 Measured with `make -C sim perf BENCHES=crypto_lib MEM=soc` on the default core
 (caches on, memory latency of 1 cycle, GCC 16.2, `-O2`).
@@ -751,8 +751,7 @@ and `mulhu`.
 
 The CPU can start one of these instructions every cycle. An instruction that uses
 the result starts 4 cycles after it (behind `slop_brev8` 1), and others go on
-meanwhile. A carry-less multiply is slower: the next one starts 5 cycles after it,
-and an instruction that uses its result 7. Interleaving two or more AES blocks fills
+meanwhile. Interleaving two or more AES blocks fills
 their wait: on an earlier core (commit `21be4975`, December 2026) 2 KB of AES-128-CTR
 took 8,383 cycles one block at a time and 6,087 cycles two at a time. GCC does not
 know about the wait and undoes the interleaving, so compile such code with

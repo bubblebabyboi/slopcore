@@ -541,8 +541,10 @@ commit d79cc4d, before the pipelined crypto unit (#225). Since #225 an instructi
 that needs the result of a carry-less multiply, a bit count, SHA or AES waits
 one or two cycles, and CoreMark takes 5,219,307 cycles. The model does not
 know this yet: those instructions still take one cycle in it, on the reference
-core and on the out-of-order ones. Only `design` has the real times of the carry-less
-multiply. Adjusting the rest and recording again is still to do.
+core and on the out-of-order ones. Only `design` has times for the carry-less multiply:
+a user starts after 5 cycles and the next one after 4. In the core that is 4 and 1 since
+#240 (`clmul=4 clmulbusy=1`), which gives CoreMark 1.590 instructions per cycle instead of
+1.579. Adjusting the rest and recording again is still to do.
 
 Since then the preset `today` has got the new direction predictor (#180), the
 jump predictor and the return stack of 8 (#182), and the data cache that asks for
@@ -568,7 +570,7 @@ path was only added after Linux came out 3 to 5% too fast.
 compared with the RTL (#330). The model said 1.32 instructions per cycle for what
 was built then, the RTL did 1.185. Most of the difference is fetch: the model takes a
 whole doubleword of code per cycle, the RTL two instructions. With a fetch like that
-and the carry-less multiply as it is built the model says 1.21, 2% too fast. With the
+and the carry-less multiply of that time the model says 1.21, 2% too fast. With the
 early wakeup of loads it says 1.36, and the RTL does 1.296: 5% too fast. What
 speaks for it otherwise:
 

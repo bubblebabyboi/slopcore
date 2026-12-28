@@ -44,7 +44,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,535 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,496 | | | |
-| Slow units, the queue with its units | queue of 3 | **10** / 6,929 | | | |
+| Slow units, the queue with its units | queue of 3 | **9** / 7,911 | | | |
 | Memory queue and load pipe | 8 places, 64 pages | 7 / 2,630 | | | |
 | Decode | two groups of two decoded instructions wait | 8 / 2,699 | | | |
 | Head | 4 places | 7 / 4,458 | | | |
@@ -271,32 +271,28 @@ cycle the oldest instruction starts that has its operands and a free unit.
 
 | Cycles from its start until | a user starts | the next one of its kind starts |
 |---|---:|---:|
-| Multiply, AES, SHA, XPERM, bit counts | 4 | 1 |
-| Carry-less multiply | 7 | 5 |
+| Multiply, carry-less multiply, AES, SHA, XPERM, bit counts | 4 | 1 |
 | Divide with n steps, two bits each | 7 + n | 6 + n |
 | Divide by zero or with an overflow | 6 | 5 |
 
 - **One slot per cycle.** A result takes the slot of a load, booked four cycles
-  before. A multiply needs its slot at a fixed time, so it does not start when a
-  carry-less one has that slot. A divide books when it is done, and waits if the
-  slot is taken.
+  before. All but a divide book theirs one cycle after they start, so no two want the
+  same one. A divide books when it is done, and waits if the slot is taken.
 - **A flush empties everything,** also a divide that runs. A slot is booked only
   for an instruction that is still there, so nobody hears of a removed one.
 - **The vector unit** owns the multiplier while it is busy. Then no other
   multiply starts, but the rest of the queue goes on.
 
 The queue alone has 4 levels and about 1,250 LUTs (estimate: measured with
-registers in place of the units). The 10 levels were inside the divider:
-it counted the leading zeros and shifted by them in one cycle. Now it counts them while
-the operands come in, and that is not measured here yet. With registers in its place
-there are 8 at most. A divide could take two cycles per step if the clock asks for it.
+registers in place of the units). With its units it has 9 levels. There were 10 while
+the divider counted the leading zeros and shifted by them in one cycle; now it counts
+them while the operands come in. A divide could take two cycles per step if the clock
+asks for it.
 
-The units are not changed here, and that costs twice, compared with the
-[model](CORE_MODEL.md) of the design. A carry-less multiply takes 7 cycles instead
-of 5: 1.4% of CoreMark. One of the two is the register in which the unit takes its
-operands. A divide books three cycles later than it could, because the divider
-does not say in advance when it is done: 1.0% of Dhrystone, in an experiment with
-the model that is not in git.
+The divider is not changed here, and that costs time, compared with the
+[model](CORE_MODEL.md) of the design. A divide books three cycles later than it
+could, because the divider does not say in advance when it is done: 1.0% of
+Dhrystone, in an experiment with the model that is not in git.
 
 ## Memory queue and load pipe
 
