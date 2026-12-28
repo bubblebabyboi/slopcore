@@ -104,6 +104,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   logic [2:0]  vls_f_q, vls_f;
   logic [63:0] vls_ea_q, vls_ea;
   logic [63:0] vls_cur, vls_index, vls_step, vls_addr;
+  logic [63:0] vls_field, vls_from;      // where the field is in its segment; base_i + that
+  logic [2:0]  vls_idx_off;              // where the index is in its VRF word
   logic        vls_in_range, vls_act, vls_last_field;
   logic [63:0] vls_seg_q [8];
   // Between two instructions phase, element and field are at their first values.
@@ -156,7 +158,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign re_c_o = valid_i && (vls_ph == VLS_RD) && vls_act &&
                   !ctl_i.load;
   assign raddr_c_o = vls_el_addr(vls_freg, vls_i, ctl_i.eew);
-  assign vls_index = (rdata_a_i >> {vls_el_off(vls_i, ctl_i.idx_eew), 3'b000}) &
+  assign vls_index = (rdata_a_i >> {vls_idx_off, 3'b000}) &
                      vls_ones(ctl_i.idx_eew);
 
   // ---- Element group of the current access ----
@@ -220,8 +222,20 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       vls_pack_q <= vls_pack;
     end
   end
-  assign vls_addr = (ctl_i.indexed ? (base_i + vls_index) : vls_ea) +
-                    ({61'd0, vls_f} << ctl_i.eew);
+  // Base, index and field: only one of the two sums is left for the cycle in which the index
+  // is there. With ADDR_REG nobody needs the address of an indexed element before ACC, and
+  // base, field and the place of the index in its word have been the same since RD.
+  assign vls_field = {61'd0, vls_f} << ctl_i.eew;
+  if (ADDR_REG) begin : g_from
+    always_ff @(posedge clk_i) begin
+      vls_from <= base_i + vls_field;
+      vls_idx_off <= vls_el_off(vls_i, ctl_i.idx_eew);
+    end
+  end else begin : g_from_off
+    assign vls_from = base_i + vls_field;
+    assign vls_idx_off = vls_el_off(vls_i, ctl_i.idx_eew);
+  end
+  assign vls_addr = (ctl_i.indexed ? vls_from : vls_ea) + (ctl_i.indexed ? vls_index : vls_field);
   function automatic logic vls_uneven(input logic [2:0] at, input logic [2:0] w);
     vls_uneven = ((w == 3'd1) && at[0]) || ((w == 3'd2) && |at[1:0]) || ((w == 3'd3) && |at);
   endfunction
