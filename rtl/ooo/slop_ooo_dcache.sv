@@ -505,12 +505,14 @@ module slop_ooo_dcache
 
   addr_t look;
   ways_t look_match, look_same;
+  ways_t head_match;                              // for the quick answers: where the head goes, without a choice
   logic  look_hit, put_hits, side_looks, side_hits;
   // The tags of the next word are compared with those of the last one: only the same page.
   assign look = ((side_q == LOOK) || guess1_q) ? side_addr_q[55:3] : ahead_q ? head_addr_i[55:3] : put_i.addr;
   always_comb
     for (int k = 0; k < int'(WAYS); k++) begin
       look_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ look.tag));
+      head_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ head_addr_i[55-:TAG_W]));
       look_same[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag[PART-1:0] ^ look.tag[PART-1:0]));
     end
   assign look_hit = |look_match;
@@ -528,12 +530,12 @@ module slop_ooo_dcache
   // Only lines have tags, so what hits is no device. A load must not have read the RAMs
   // before the last store was in them.
   assign stale = (w_q && (w_at_q == ahead_at_q)) || (wrote_q && (wrote_at_q == ahead_at_q));
-  assign quick = (side_q == FREE) && head_asks && tries && !tags_move && look_hit &&
+  assign quick = (side_q == FREE) && head_asks && tries && !tags_move && (|head_match) &&
                  (head_addr_i[3+:AT_W] == ahead_at_q) &&
                  ((head_op_i == DOP_STORE) || at_once || ((head_op_i == DOP_LOAD) && read_q && !stale));
   // The way that was found one cycle ago has to be the right one now. No line has gone in
   // since the word was read, and no store.
-  assign at_once = (head_op_i == DOP_LOAD) && guess2_q && ((look_match & w_way_q) != '0);
+  assign at_once = (head_op_i == DOP_LOAD) && guess2_q && ((head_match & w_way_q) != '0);
 
   logic device_goes, clean_done;                  // the bus takes the access to a device; nothing is left to clean
   always_ff @(posedge clk_i or negedge rst_ni)
