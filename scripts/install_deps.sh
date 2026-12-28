@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Install the host tools Slopcore needs (see scripts/setup.sh for the
 # list and `make test` / `make lint` / `make core-test` for users).
-#   ./scripts/install_deps.sh              # packages + Verilator + SoftFloat
-#                                          # + riscv-tests sources
+#   ./scripts/install_deps.sh              # packages, SoftFloat, riscv-tests
 #   ./scripts/install_deps.sh --gcc15      # also the pinned GCC 15+ RISC-V
 #                                          # toolchain ACT4 needs (Linux x86_64)
-# Project-local tools are built into deps/ (git-ignored); load them with
+# The toolchain goes into deps/ (git-ignored); load it with
 #   source deps/env.sh
 # Supports Ubuntu/Debian (apt) and macOS (Homebrew). Docker is not
 # installed here; install it from https://docs.docker.com/engine/install/
@@ -15,13 +14,10 @@ SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 case "$ROOT" in
-  *[[:space:]]*) echo "repo path contains whitespace; the Verilator build cannot handle it: $ROOT" >&2; exit 1 ;;
+  *[[:space:]]*) echo "repo path contains whitespace; make cannot handle it: $ROOT" >&2; exit 1 ;;
 esac
 DEPS=$ROOT/deps
 
-# Newer than Ubuntu's 5.020, which CI uses and which rejects some code
-# that this release accepts (AGENTS.md).
-VERILATOR_TAG="v5.048"
 # Same pin as .github/workflows/compliance.yml.
 RISCV_TOOLCHAIN_TAG="2026.08.27"
 # Same pins as .github/workflows/core-regression.yml.
@@ -32,12 +28,11 @@ want_gcc15=0
 case "${1:-}" in
   --gcc15) want_gcc15=1 ;;
   "") ;;
-  -h|--help) sed -n '2,11p' "$SELF"; exit 0 ;;
+  -h|--help) sed -n '2,10p' "$SELF"; exit 0 ;;
   *) echo "unknown option: $1 (use --gcc15)" >&2; exit 2 ;;
 esac
 
 sudo_cmd() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
-ncpu() { getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu; }
 
 os=$(uname -s)
 case "$os" in
@@ -48,10 +43,14 @@ case "$os" in
     fi
     echo "== Installing apt packages =="
     sudo_cmd apt-get update
-    # Second line: Verilator build dependencies.
-    sudo_cmd apt-get install -y yosys gcc-riscv64-unknown-elf \
-      curl git make python3 libssl-dev xz-utils \
-      autoconf g++ flex bison help2man perl libfl-dev zlib1g-dev
+    sudo_cmd apt-get install -y verilator yosys gcc-riscv64-unknown-elf \
+      curl git make g++ libssl-dev zlib1g-dev xz-utils
+    # What CI has. Older ones do not know all that the RTL and the tests use.
+    version=$(verilator --version | awk '{ print $2 }')
+    if [ "$(printf '5.020\n%s\n' "$version" | sort -V | head -1)" != 5.020 ]; then
+      echo "Verilator $version is too old: 5.020 or newer is needed (Ubuntu 24.04, Debian 13)" >&2
+      exit 1
+    fi
     ;;
   Darwin)
     if ! command -v brew >/dev/null; then
@@ -59,7 +58,6 @@ case "$os" in
       exit 1
     fi
     echo "== Installing Homebrew packages =="
-    # Homebrew's Verilator is current, so it is not built from source.
     brew install verilator yosys riscv64-elf-gcc openssl@3
     ;;
   *)
@@ -68,28 +66,7 @@ case "$os" in
     ;;
 esac
 
-mkdir -p "$DEPS/src"
-
-if [ "$os" = Linux ]; then
-  if [ -x "$DEPS/bin/verilator" ] &&
-     "$DEPS/bin/verilator" --version | grep -q "^Verilator ${VERILATOR_TAG#v} "; then
-    echo "== Verilator $VERILATOR_TAG already in deps/ =="
-  else
-    echo "== Building Verilator $VERILATOR_TAG into deps/ =="
-    src=$DEPS/src/verilator
-    [ -d "$src/.git" ] || git clone https://github.com/verilator/verilator.git "$src"
-    git -C "$src" fetch --tags -q
-    git -C "$src" -c advice.detachedHead=false checkout -q "$VERILATOR_TAG"
-    (
-      cd "$src"
-      unset VERILATOR_ROOT
-      autoconf
-      ./configure --prefix="$DEPS"
-      make -j"$(ncpu)"
-      make install
-    )
-  fi
-fi
+mkdir -p "$DEPS"
 
 if [ "$want_gcc15" = 1 ]; then
   if [ "$os-$(uname -m)" != "Linux-x86_64" ]; then
@@ -147,9 +124,8 @@ if [ -n "${BASH_VERSION:-}" ]; then _slop_src=${BASH_SOURCE[0]}
 elif [ -n "${ZSH_VERSION:-}" ]; then eval '_slop_src=${(%):-%x}'
 else _slop_src=$0; fi
 _slop_deps=$(cd "$(dirname "$_slop_src")" && pwd)
-for _d in "$_slop_deps/riscv-toolchain/riscv/bin" "$_slop_deps/bin" "$HOME/.local/bin"; do
-  case ":$PATH:" in *":$_d:"*) ;; *) [ -d "$_d" ] && PATH="$_d:$PATH" ;; esac
-done
+_d=$_slop_deps/riscv-toolchain/riscv/bin
+case ":$PATH:" in *":$_d:"*) ;; *) [ ! -d "$_d" ] || PATH="$_d:$PATH" ;; esac
 export PATH
 export RISCV_TESTS_DIR="$(dirname "$_slop_deps")/third_party/riscv-tests"
 unset VERILATOR_ROOT _d _slop_deps _slop_src
