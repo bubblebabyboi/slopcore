@@ -313,6 +313,7 @@ module fv_bpred_16 #(
     h_block:   assert ((dut.block_q == row_t'(block)) && (dut.replay_q == redirect_q) && (dut.wait_q != 2'd3) &&
                        !(redirect_q && (dut.wait_q[1] || given_q || (ahead == '0))) &&
                        (few_t'(dut.wait_q) <= open_q + few_t'(1)));
+    if (!dut.replay_q) h_ahead: assert (dut.ahead_q == row_t'(dut.block_q - dut.mem_q));
     if (dut.wait_q[1]) h_dirs: assert (dut.dirs_q[1] == ways[open_q][1]);
     h_old:     assert (dut.old_q == done_q);
     h_folded:  assert (&folded);

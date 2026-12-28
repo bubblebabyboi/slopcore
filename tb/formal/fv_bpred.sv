@@ -223,6 +223,7 @@ module fv_bpred #(
     h_front:   assert ((id_q != 2'd3) && (dut.replay_q == redirect_q) &&
                        (!redirect_q || ((front == 2'd0) && (dut.wait_q == 2'(mem_q)))));
     h_block:   assert ((dut.block_q == 3'(block)) && (dut.wait_q <= front + 2'(!ex_q)));
+    if (!dut.replay_q) h_ahead: assert (dut.ahead_q == 3'(dut.block_q - dut.mem_q));
     h_dirs:    assert (recent && (dut.g_in_order.ex_dir_q == dirs_q[front]) &&
                        (!mem_q || (dut.g_in_order.mem_taken_q == dirs_q[front])));
     h_old:     assert ((dut.old_q == done_dirs[64:0]) && (dut.g_in_order.old_fi_q == fold_i(done_dirs)) &&
