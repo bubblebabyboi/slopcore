@@ -25,7 +25,7 @@ if { ! command -v riscv64-linux-gnu-gcc || ! command -v dtc; } >/dev/null 2>&1 \
     bash -euo pipefail -c '
       apt-get update -qq
       DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        gcc-riscv64-linux-gnu device-tree-compiler make git ca-certificates python3 >/dev/null
+        gcc-riscv64-linux-gnu device-tree-compiler make git ca-certificates >/dev/null
       bash scripts/build_opensbi.sh'
 fi
 
@@ -48,6 +48,24 @@ rm -rf "$WORK/.git"
 for p in sw/linux/opensbi/*.patch; do
   patch -s -p1 -d "$WORK" < "$p"
 done
+
+# OpenSBI has a Python program work out its configuration. The result for this
+# version is in git, so the program is not needed (#257). It is removed from the
+# copy: should make ever want it, the build fails.
+CONFIG=sw/linux/opensbi/generic.config
+KCONFIG=build/linux/opensbi-build/platform/generic/kconfig
+if grep -vxFf "$CONFIG" "$WORK/platform/generic/configs/defconfig"; then
+  echo "error: $CONFIG lacks these lines, it is for another version of OpenSBI" >&2
+  exit 1
+fi
+rm -r "$WORK/scripts/Kconfiglib"
+mkdir -p "$KCONFIG"
+cp "$CONFIG" "$KCONFIG/.config"
+grep '^CONFIG_' "$CONFIG" > "$KCONFIG/auto.conf"
+sed -n 's/^\(CONFIG_[^=]*\)=y$/#define \1 1/p; s/^\(CONFIG_[^=]*\)=/#define \1 /p' "$CONFIG" \
+  > "$KCONFIG/autoconf.h"
+: > "$KCONFIG/auto.list"
+
 make -s -C "$WORK" O="$PWD/build/linux/opensbi-build" PLATFORM=generic \
   CROSS_COMPILE=riscv64-linux-gnu- FW_JUMP_ADDR=0x80200000 \
   FW_JUMP_FDT_ADDR=0x83000000 -j"$(nproc)"
