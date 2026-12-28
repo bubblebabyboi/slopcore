@@ -964,7 +964,9 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   assign waiting = (ask_q != want_q) && !clear;
   assign asks = wrong_guess ? look_ok : runs && !known_far && page_ok && (want_q == put_q);
   assign pa_new = wrong_guess ? {look_page, resolve_i.pc[11:2]} : {page, pc_q[11:2]};
-  assign pa = waiting ? pa_ram[ask_q[SW-1:0]] : pa_new;
+  // Not from waiting and pa_new, which know of the steer: then there is no request.
+  assign pa = wrong_guess ? {look_page, resolve_i.pc[11:2]} : (ask_q != want_q) ? pa_ram[ask_q[SW-1:0]]
+                                                                                 : {page, pc_q[11:2]};
   assign ireq_valid_o = (waiting || asks) && !block_i && !(bad_q && !clear) && !steer;
   assign ireq_addr_o = {8'd0, pa, 2'b00};
   assign sent = ireq_valid_o && ireq_ready_i;
