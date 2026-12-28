@@ -13,8 +13,8 @@ package slop_ooo_pkg;
   // Sizes
   // ------------------------------------------------------------
   localparam int unsigned NUM_LANES    = 2;   // renamed and committed per cycle; each lane has an ALU and its queue
-  localparam int unsigned WINDOW       = 32;  // instructions between rename and commit
-  localparam int unsigned NUM_REGS     = 64;  // physical registers, x and f each: 32 + WINDOW, so they cannot run out
+  localparam int unsigned WINDOW       = 32;  // instructions between rename and commit: a power of two, and so is NUM_REGS
+  localparam int unsigned NUM_REGS     = 64;  // physical registers, x and f each: at least 32 + WINDOW, so they cannot run out
   localparam int unsigned ALUQ         = 6;   // places in the queue of each ALU
   localparam int unsigned MEMQ         = 8;   // places in the memory queue, kept until a load has its data and a store its page
   localparam int unsigned SLOWQ        = 3;   // places in the slow queue: multiply, divide, crypto
@@ -33,6 +33,7 @@ package slop_ooo_pkg;
   localparam int unsigned REG_W    = $clog2(NUM_REGS);
   localparam int unsigned BANK_W   = $clog2(BANKS);
   localparam int unsigned ROB_W    = $clog2(WINDOW);
+  localparam int unsigned FILL_W   = (ROB_W > 5) ? ROB_W : 5;  // cycles after the reset (log2): a name or a free register in each
   localparam int unsigned MEMQ_W   = $clog2(MEMQ);
   localparam int unsigned STORE_W  = $clog2(NUM_STORES);
   localparam int unsigned BRANCH_W = $clog2(NUM_BRANCHES);
