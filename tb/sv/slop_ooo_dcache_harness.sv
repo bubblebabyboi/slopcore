@@ -75,7 +75,7 @@ module slop_ooo_dcache_harness
   assign page = {page_ok_i, page_fetch_i, page_i, page_other_i, page_data_i};
   assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
   assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
-  assign head_works_o = (u_dcache.side_q != '0) && !u_dcache.walker_q;
+  assign head_works_o = (|u_dcache.side_q) && !u_dcache.walker_q;
   slop_ooo_dcache #(
       .SETS(SETS), .WAYS(WAYS), .PART(PART),
       .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
