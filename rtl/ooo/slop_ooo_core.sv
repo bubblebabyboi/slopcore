@@ -333,7 +333,9 @@ module slop_ooo_core
       .clk_i, .rst_ni, .empty_i(sfence || context_changes), .mode_i({data_priv, sum, mxr}),
       .soon_i(head_soon), .access_i(head_access), .va_i(head_va), .write_i(head_write),
       .ok_o(head_pa_ok), .pa_o(head_pa), .allow_o(head_allow), .fault_o(head_fault), .fault_page_o(head_fault_page),
-      .ask_o(head_asks), .va_o(head_ask_va), .write_o(head_ask_write), .pa_ok_i(data_on && data_ok),
+      .ask_o(head_asks), .va_o(head_ask_va), .write_o(head_ask_write),
+      // While it asks, the answer is for the head, not for a page of the load pipe.
+      .pa_ok_i(data_on_head && data_ok),
       .pa_i(data_pa[63:12]), .allow_i(pmp_data), .page_allow_i(pmp_data_page), .fault_i(data_fault),
       .fault_page_i(data_fault_page));
 
