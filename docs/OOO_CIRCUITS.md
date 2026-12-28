@@ -308,9 +308,10 @@ instruction: it is done, it tries again later, or the head has to do it.
   matrix has one bit for each pair of places.
 - A page that the small TLB does not have is asked for in M2, from registers. The answer
   goes only into registers, so the way of a load to its data does not get longer. One
-  question waits in a register of its own. Whether it may walk is an equality of two
-  numbers of stores and one bit that says "certain", a cycle old. That has a wire of its
-  own to the MMU and counts only for a question in that register: it decides whether a
+  question waits in a register of its own. Whether it may walk is one bit that says
+  "certain" and, for a store, an equality of two numbers of stores and one bit that says
+  that an older load has no data yet. Both bits are a cycle old. The answer has a wire of
+  its own to the MMU and counts only for a question in that register: it decides whether a
   walk for fetch is given up, and from there the way goes on into the TLB.
 - Whether an entry counts with another SUM or MXR is two bits of the entry that switch
   off two bits of the compare.
