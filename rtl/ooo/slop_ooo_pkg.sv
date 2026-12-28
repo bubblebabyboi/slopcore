@@ -400,14 +400,29 @@ package slop_ooo_pkg;
   // Load pipe
   // ------------------------------------------------------------
   // The question for a page that the small TLB does not have, or not for
-  // writing. Only an instruction that is certain may ask, so there is never more
-  // than one question, and no flush can come before the answer.
+  // writing. There is never more than one. While its instruction can be removed, only
+  // the two levels of the TLB are asked, not the page tables.
   typedef struct packed {
-    logic        valid;           // until page_t answers
+    logic        valid;           // until page_end_t
+    logic        walk;            // it is certain, and all stores before a store are in the cache
     logic        is_store;        // the walker sets D too
-    store_t      store;           // and its place: the walk starts when all older stores are in the cache
+    logic        ahead;           // page_ahead_t was this question one cycle ago
     logic [51:0] vpage;           // address bits 63 to 12 of the program
   } page_ask_t;
+
+  // For an MMU that translates into a register: the question of the next cycle, if there
+  // is one, and if it is not another one after all.
+  typedef struct packed {
+    logic        waits;           // page_ask_t has it already
+    logic        is_store;
+    logic [51:0] vpage;
+  } page_ahead_t;
+
+  typedef struct packed {         // in the same cycle, not from a register
+    logic        done;            // page_t comes in the next cycle,
+    logic        none;            // or it is not in the TLB, or not allowed. Never with `walk`
+    logic        wrote;           // before `done`: the walk writes an A or D bit
+  } page_end_t;
 
   typedef struct packed {         // the MMU's answer, and the entry of the small TLB that it fills
     logic        valid;

@@ -21,6 +21,7 @@ module slop_ooo_load_top
     input  wire book_t   [1:0]                book_i,
     input  wire  [1:0][63:0]                  book_data_i,
     input  wire page_t                        page_i,
+    input  wire page_end_t                    page_end_i,
     input  wire                               head_req_i,
     input  wire                               head_early_i,
     input  wire         [63:0]                head_addr_i,
@@ -63,6 +64,8 @@ module slop_ooo_load_top
   book_t   [1:0]                book_q;
   logic    [1:0][63:0]          book_data_q;
   page_t                        page_q;
+  page_end_t                    page_end_q;
+  store_t                       store_left;
   wait_t   [NUM_LANES-1:0][2:0] waits;
   places_t                      places;
   wake_t                        wake;
@@ -98,6 +101,7 @@ module slop_ooo_load_top
     book_q      <= book_i;
     book_data_q <= book_data_i;
     page_q      <= page_i;
+    page_end_q  <= page_end_i;
     wait_o      <= waits;
     places_o    <= places;
     gone_o      <= gone;
@@ -117,7 +121,8 @@ module slop_ooo_load_top
       .unlock_i(unlock_q), .book_i(book_q), .no_bets_i(1'b0), .go_o(mem_go), .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]), .ask_o(ask), .search_o(search),
       .found_i(found), .book_data_i(book_data_q), .cache_page_o(cache_page), .cache_tell_i(tell),
       .leave_o(leave), .gone_o(gone), .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(report_o[2]),
-      .page_ask_o(), .page_i(page_q), .left_o());
+      .page_ask_o(), .page_ahead_o(), .page_end_i(page_end_q), .page_i(page_q),
+      .store_left_i(store_left), .left_o());
   always_comb begin
     data_came = data_go;
     data_came.valid = data_go.valid && came.data;
@@ -125,7 +130,7 @@ module slop_ooo_load_top
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit_q),
       .flush_i(flush_q), .lock_i(lock_q), .before_i(before_q), .none_o, .data_i(opnd[1]), .put_ready_i(put_ready), .found_o(found),
-      .report_o(report_o[3]), .put_o(put), .next_o(put_next), .left_o());
+      .report_o(report_o[3]), .put_o(put), .next_o(put_next), .left_o(store_left));
   slop_ooo_dcache u_dcache (
       .clk_i, .rst_ni, .cache_en_i(1'b1), .ask_i(ask), .page_i(cache_page), .tell_o(tell), .put_i(put),
       .next_i(put_next), .put_ready_o(put_ready), .head_req_i, .head_early_i, .head_addr_i, .head_op_i, .head_bytes_i,

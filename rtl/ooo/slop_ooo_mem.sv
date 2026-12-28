@@ -24,9 +24,9 @@
 // cycles before that is known ("The early wakeup" in docs/OOO_DESIGN.md). Addresses
 // and store data start on such bets, too: came_i says in G whether they were won.
 //
-// Only an instruction that nothing older can remove asks the MMU for a page. It
-// stays in the window until it has the answer, and nothing younger may ask
-// before that. So there is never more than one question, and no flush meets it.
+// Only an instruction that nothing older can remove starts a page walk. It stays in the
+// window until it has the answer, so no flush meets a walk. All others may only look
+// into the TLB of the MMU. There is one question at a time.
 `default_nettype none
 
 // The memory queue, and the order of the store data. Two lanes.
@@ -481,7 +481,10 @@ module slop_ooo_mem
     output write_t                            write_o,
     output report_t                           report_o,
     // MMU
-    output page_ask_t                         page_ask_o,
+    output page_ask_t                         page_ask_o,    // this one not from a register, either
+    output page_ahead_t                       page_ahead_o,
+    input  wire page_end_t                    page_end_i,
+    input  wire store_t                       store_left_i,  // mem_left_t.store
     input  wire page_t                        page_i,
     // Head
     output mem_left_t                         left_o         // the loads; store is 0
@@ -516,6 +519,8 @@ module slop_ooo_mem
   // The hint of the cache counts only when it becomes 1. The data of a store count only
   // when they came: with a lost bet on a load that waits, too, each would wake the other.
   logic       booked, gets_page, again_q, data_won_q, m2_certain_q;
+  logic       misses, asks, mine;          // see "The question for a page"
+  logic       page_event_q;
   logic [2:0] helps;
   assign booked = book_i[0].valid || book_i[1].valid;
   slop_ooo_memq #(.PLACES(PLACES), .STORES(STORES)) u_queue (
@@ -523,8 +528,9 @@ module slop_ooo_mem
       .wake_i(wake_o), .came_i, .data_came_i, .pause_i(pause_i.mem),
       .booked_i(booked), .hold_i,
       .event_i({(data_go_o.valid && !data_go_o.bet) || data_won_q || gets_page || unlock_i,
-                cache_tell_i.again && !again_q, page_i.valid}),
-      .helps_i(helps), .certain_i(m2_certain_q), .leave_i(leave_o), .go_o, .data_go_o, .left_o);
+                cache_tell_i.again && !again_q, page_i.valid || page_event_q}),
+      .helps_i(helps), .certain_i(m2_certain_q || asks || (misses && mine)), .leave_i(leave_o), .go_o,
+      .data_go_o, .left_o);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) {again_q, data_won_q} <= '0;
     else begin
@@ -600,19 +606,33 @@ module slop_ooo_mem
     search_o = '{valid: m1_valid_q && !m1_q.booked, is_store: m1_q.is_store, store: m1_q.store,
                  rob: m1_q.rob, offset: addr_q[11:0], bytes: bytes_q};
   end
+  // The program sees an A or D bit change with the load or store, not later: the update
+  // of the PTE is before the access in the order of memory (privileged architecture), and
+  // for D in program order. But loads behind it may have read the PTE already. So if the
+  // walk writes one, the head has to do this load or store, behind a flush, and the small
+  // TLB forgets the answer with it. Until then nobody else may walk.
+  logic wrote_q, walked_q, again;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) {wrote_q, walked_q} <= '0;
+    else begin
+      wrote_q  <= !flush_i.valid && (wrote_q || page_end_i.wrote);
+      walked_q <= page_ask_o.walk;
+    end
+  assign again = wrote_q && walked_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) tlb_valid_q <= '0;
-    else if (flush_i.valid && flush_i.steer && !flush_i.to_head)
+    else if (flush_i.valid && flush_i.steer && (!flush_i.to_head || wrote_q))
       tlb_valid_q <= forget_i ? '0 : tlb_valid_q & tlb_good_q;
     else if (page_i.valid) tlb_valid_q[page_i.vpage[IDX_W-1:0]] <= 1'b1;
   always_ff @(posedge clk_i) begin
     mode_q <= mode_i;
     if (page_i.valid) begin
-      tlb_good_q[page_i.vpage[IDX_W-1:0]] <= page_i.load_ok && !page_i.store_no;
+      tlb_good_q[page_i.vpage[IDX_W-1:0]] <= page_i.load_ok && !page_i.store_no && !again;
       tlb_q[page_i.vpage[IDX_W-1:0]] <= '{mode: mode_q, any_sum: page_i.any_sum, any_mxr: page_i.any_mxr,
                                           tag: page_i.vpage[VPN_W-1:IDX_W], page: page_i.page,
-                                          load_ok: page_i.load_ok, store_ok: page_i.store_ok,
-                                          store_no: page_i.store_no};
+                                          load_ok: page_i.load_ok && !again,
+                                          store_ok: page_i.store_ok && !again,
+                                          store_no: page_i.store_no || again};
     end
   end
 
@@ -677,20 +697,87 @@ module slop_ooo_mem
     end
 
   // ---- The question for a page ----
-  // Who asked may come by once more before he has seen the answer.
-  logic asks, came_q;
-  assign asks = m2_valid_q && !m2_q.booked && !allowed_q && !redo_q && m2_certain_q &&
-                !page_ask_o.valid && !came_q;
+  // It leaves in M2. Without an answer at once it stays in ask_q, and there is only one at
+  // a time. On a wrong path it may only look into the TLB of the MMU. If that does not
+  // have the page, it waits here until its instruction is certain, or until another one
+  // wants to ask.
+  typedef struct packed {
+    logic             valid;
+    logic             waits;
+    logic             certain;
+    rob_t             rob;
+    logic             is_store;
+    store_t           store;
+    logic [VPN_W-1:0] vpage;
+  } ask_t;
+  // The page of an instruction that was certain stays in the small TLB until this one has
+  // passed, or two pages with one place could push each other out for ever.
+  typedef struct packed {
+    logic             valid;
+    rob_t             rob;
+    logic [IDX_W-1:0] place;
+  } keep_t;
+  ask_t       ask_q;
+  keep_t      keep_q;
+  logic       walk, busy;                  // of ask_q: may walk; is asked in this cycle, if M2 does not ask
+  logic       passes, same;                // M2: has its page or goes to the head; wants the same as ask_q
+  logic       kept, lets_go;               // M2: may not use this place; is the one of keep_q
+  logic       blocks_q, soon_q;            // somebody had to wait for keep_q; asked in the last cycle
+  logic [1:0] came_q;                      // the answer came one cycle ago, or two: M1 did not see it
+  logic       ahead_m1_q, ahead_ask_q;     // whose page_ahead_o was
+  // Older stores have to be written before a walk sets a D bit.
+  function automatic logic may_walk(input logic sure, input logic is_store, input store_t store, input store_t left);
+    return sure && (!is_store || (store == left));
+  endfunction
+  function automatic logic [51:0] extend(input logic [VPN_W-1:0] vpage);
+    return {{(52-VPN_W){vpage[VPN_W-1]}}, vpage};
+  endfunction
+  always_comb begin
+    walk = may_walk(ask_q.certain, ask_q.is_store, ask_q.store, store_left_i);
+    busy = ask_q.valid && (walk || !ask_q.waits);
+    misses = m2_valid_q && !m2_q.booked && !allowed_q && !redo_q;
+    passes = m2_valid_q && !m2_q.booked && (allowed_q || redo_q);
+    mine = ask_q.valid && (ask_q.rob == m2_q.rob);
+    same = (ask_q.vpage == vpage_q) && (ask_q.is_store == m2_q.is_store);
+    lets_go = keep_q.valid && passes && (keep_q.rob == m2_q.rob);
+    kept = keep_q.valid && (keep_q.place == vpage_q[IDX_W-1:0]);
+    // The one that is certain goes first, or the others could take turns for ever.
+    asks = misses && !mine &&
+           (m2_certain_q || (!busy && !kept && !(same && (ask_q.valid || (came_q != '0)))));
+    page_ask_o = asks ? '{valid: 1'b1, walk: may_walk(m2_certain_q, m2_q.is_store, m2_q.store, store_left_i),
+                          is_store: m2_q.is_store, ahead: ahead_m1_q, vpage: extend(vpage_q)}
+                      : '{valid: busy, walk: walk, is_store: ask_q.is_store, ahead: ahead_ask_q,
+                          vpage: extend(ask_q.vpage)};
+    page_ahead_o = busy ? '{waits: 1'b1, is_store: ask_q.is_store, vpage: extend(ask_q.vpage)}
+                        : '{waits: 1'b0, is_store: m1_q.is_store, vpage: extend(addr_q[12+:VPN_W])};
+  end
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      page_ask_o <= '0;
-      came_q     <= 1'b0;
+      ask_q  <= '0;
+      keep_q <= '0;
+      came_q <= '0;
+      {page_event_q, soon_q, blocks_q, ahead_m1_q, ahead_ask_q} <= '0;
     end else begin
-      came_q <= page_i.valid;
       if (asks)
-        page_ask_o <= '{valid: 1'b1, is_store: m2_q.is_store, store: m2_q.store,
-                        vpage: {{(52-VPN_W){vpage_q[VPN_W-1]}}, vpage_q}};
-      else if (page_i.valid) page_ask_o.valid <= 1'b0;
+        ask_q <= '{valid: 1'b1, waits: 1'b0, certain: 1'b0, rob: m2_q.rob, is_store: m2_q.is_store,
+                   store: m2_q.store, vpage: vpage_q};
+      ask_q.certain <= certain(progress_i.any_open, progress_i.open, asks ? m2_q.rob : ask_q.rob);
+      if (page_end_i.none) ask_q.waits <= 1'b1;
+      if (flush_i.valid || page_end_i.done || (passes && mine)) ask_q.valid <= 1'b0;
+      if (page_end_i.done && (asks ? m2_certain_q : ask_q.certain && !(passes && mine)))
+        keep_q <= asks ? '{valid: 1'b1, rob: m2_q.rob, place: vpage_q[IDX_W-1:0]}
+                       : '{valid: 1'b1, rob: ask_q.rob, place: ask_q.vpage[IDX_W-1:0]};
+      else if (lets_go) keep_q.valid <= 1'b0;
+      if (flush_i.valid) keep_q.valid <= 1'b0;
+      // Who waits for a page tries again when one comes (page_i), when others may ask again,
+      // and three cycles after a question without an answer at once: that is just in time for
+      // a page of 4 KiB from the second level of the TLB.
+      page_event_q <= page_end_i.none || soon_q || (lets_go && blocks_q);
+      soon_q       <= asks && !page_end_i.done && !page_end_i.none;
+      blocks_q     <= (blocks_q && !lets_go) || (misses && kept);
+      came_q       <= {came_q[0] && !asks, page_end_i.done};
+      ahead_m1_q   <= !busy;
+      ahead_ask_q  <= busy && !asks;
     end
 
 `ifndef SYNTHESIS
@@ -704,15 +791,16 @@ module slop_ooo_mem
                             wake_o.sure || write_o.valid || report_o.valid || leave_o.valid ||
                             search_o.valid || ask_o.valid || cache_page_o.fetch))
         $error("slop_ooo_mem: a removed instruction goes on");
-      if (asks && !certain(progress_i.any_open, progress_i.open, m2_q.rob))
-        $error("slop_ooo_mem: a question for a page from an instruction that can be removed");
       if ((EARLY == 0) && cache_page_o.fetch &&
           !certain(progress_i.any_open, progress_i.open, m2_q.rob))
         $error("slop_ooo_mem: a line for an instruction that can be removed");
-      if (page_ask_o.valid && flush_i.valid)
-        $error("slop_ooo_mem: a flush before the answer to a question for a page");
-      if (page_i.valid && !(page_ask_o.valid && (page_i.vpage == page_ask_o.vpage)))
-        $error("slop_ooo_mem: a page that nobody asked for");
+      if (page_ask_o.valid && page_ask_o.walk && flush_i.valid)
+        $error("slop_ooo_mem: a flush before the answer to a question that may walk");
+      if ((page_end_i.done || page_end_i.none) && !page_ask_o.valid)
+        $error("slop_ooo_mem: an answer that nobody asked for");
+      if (asks && m2_certain_q && ask_q.valid && ask_q.certain)
+        $error("slop_ooo_mem: two instructions are the oldest one that can fail");
+      if (page_ask_o.valid && (mode_i != mode_q)) $error("slop_ooo_mem: a new mode during a question");
       if (page_i.valid && page_i.store_ok && page_i.store_no)
         $error("slop_ooo_mem: a page that is allowed and refused for stores");
     end

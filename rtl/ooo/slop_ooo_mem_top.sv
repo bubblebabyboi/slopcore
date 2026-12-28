@@ -39,7 +39,10 @@ module slop_ooo_mem_top
     output wire wake_t                        wake_o,
     output wire write_t                       write_o,
     output wire report_t                      report_o,
-    output wire page_ask_t                    page_ask_o,
+    output page_ask_t                         page_ask_o,
+    output page_ahead_t                       page_ahead_o,
+    input  wire page_end_t                    page_end_i,
+    input  wire store_t                       store_left_i,
     input  wire page_t                        page_i,
     output wire mem_left_t                    left_o
 );
@@ -58,6 +61,10 @@ module slop_ooo_mem_top
   logic    [1:0][63:0]          book_data_q;
   cache_tell_t                  cache_tell_q;
   page_t                        page_q;
+  page_ask_t                    page_ask;
+  page_ahead_t                  page_ahead;
+  page_end_t                    page_end_q;
+  store_t                       store_left_q;
   mem_go_t                      go;
   data_go_t                     data_go;
   cache_ask_t                   ask;
@@ -85,6 +92,10 @@ module slop_ooo_mem_top
     book_data_q  <= book_data_i;
     cache_tell_q <= cache_tell_i;
     page_q       <= page_i;
+    page_ask_o   <= page_ask;
+    page_ahead_o <= page_ahead;
+    page_end_q   <= page_end_i;
+    store_left_q <= store_left_i;
     go_o         <= go;
     data_go_o    <= data_go;
     ask_o        <= ask;
@@ -102,6 +113,7 @@ module slop_ooo_mem_top
       .no_bets_i(no_bets_q), .go_o(go), .data_go_o(data_go), .came_i(came_q), .data_came_i(data_came_q),
       .base_i(base_q), .ask_o(ask), .search_o, .found_i(found_q), .book_data_i(book_data_q),
       .cache_page_o(cache_page), .cache_tell_i(cache_tell_q), .leave_o(leave), .gone_o(gone),
-      .m2_ok_o(m2_ok), .wake_o, .write_o, .report_o, .page_ask_o, .page_i(page_q), .left_o);
+      .m2_ok_o(m2_ok), .wake_o, .write_o, .report_o, .page_ask_o(page_ask),
+      .page_ahead_o(page_ahead), .page_end_i(page_end_q), .page_i(page_q), .store_left_i(store_left_q), .left_o);
 endmodule
 `default_nettype wire

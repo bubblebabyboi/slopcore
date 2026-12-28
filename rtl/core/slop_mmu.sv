@@ -69,6 +69,11 @@ module slop_mmu #(
     // for one that can only be executed. Without them the answer is a fault.
     output logic       d_needs_sum_o,
     output logic       d_needs_mxr_o,
+    // The access may be on a wrong path, so nothing but the two levels of the TLB may
+    // be asked: no page tables, no A and D bits. d_none_o: it is not there, or the
+    // second level is busy.
+    input  wire        d_look_i,
+    output logic       d_none_o,
     // Registered data translation (FPGA_TIMING only, #53). The d_*
     // inputs above stay MEM's access (walk requests, A/D class) and
     // d_valid_i its data_access, but the d_* outputs become a
@@ -289,7 +294,7 @@ module slop_mmu #(
   typedef enum logic [1:0] {W_IDLE, W_READ, W_UPD, W_LOOK} walk_state_e;
   localparam walk_state_e W_FIRST = (TLB2_SETS != 0) ? W_LOOK : W_READ;
   walk_state_e state_q;
-  logic        req_is_data_q;
+  logic        req_is_data_q, req_look_q;        // req_look_q: d_look_i was set
   logic [63:0] req_va_q;
   logic [1:0]  req_acc_q, req_priv_q, level_q;
   logic [15:0] req_asid_q;
@@ -317,7 +322,7 @@ module slop_mmu #(
   // So a page for fetch that is found just then does not count, and fetch
   // asks again.
   logic        l2_busy, l2_done, l2_hit, l2_fill;
-  assign l2_fill = l2_hit && (req_is_data_q || !(d_valid_i && d_ok_o));
+  assign l2_fill = l2_hit && ((req_is_data_q && !req_look_q) || !(d_valid_i && !d_look_i && d_ok_o));
   assign tlb2_hit_o = l2_fill;
   logic [63:0] l2_pte;
   logic [1:0]  l2_level;
@@ -376,7 +381,16 @@ module slop_mmu #(
   // would otherwise be taken as the next walk's PTE (issue #73: the
   // preempting data walk took the fetch walk's root entry).
   // walk_abandon_o makes the core drop that response.
-  assign walk_abandon_o = (state_q == W_READ) && !req_is_data_q && miss_d;
+  assign walk_abandon_o = (state_q == W_READ) && !req_is_data_q && miss_d && !d_look_i;
+
+  // An access that may only look gets a clear answer: the second level looks for it,
+  // or it has the page, or d_none_o.
+  logic look_here, starts_d;
+  assign look_here = looking && req_is_data_q && (req_va_q[63:12] == d_va_i[63:12]) && (req_acc_q == d_acc);
+  assign starts_d = miss_d && !(d_look_i && (TLB2_SETS == 0));
+  assign d_none_o = miss_d && d_look_i &&
+                    (look_here ? l2_done && !l2_hit
+                               : !((state_q == W_IDLE) && !l2_busy && (TLB2_SETS != 0)));
 
   // A/D update atomicity. A leaf PTE that needs A/D was read in
   // the walker's last port access; MEM going before the write-back
@@ -650,14 +664,14 @@ module slop_mmu #(
     logic stop, look, put;
     assign stop = flush_i || abort_i;
     assign look = !stop && (walk_abandon_o ||
-                            ((state_q == W_IDLE) && !l2_busy && (miss_d || miss_f)));
+                            ((state_q == W_IDLE) && !l2_busy && (starts_d || miss_f)));
     assign put = !stop && walk_grant_i && walk_pmp_allow_i &&
                  ((state_q == W_UPD) ||
                   ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
                    !pte_fault && !pte_needs_upd));
     slop_tlb2 #(.SETS(TLB2_SETS)) u_tlb2 (
         .clk_i, .rst_ni,
-        .look_i(look), .look_vpn_i(miss_d ? d_va_i[38:12] : if_va_i[38:12]),
+        .look_i(look), .look_vpn_i(starts_d ? d_va_i[38:12] : if_va_i[38:12]),
         .busy_o(l2_busy), .vpn_i(req_va_q[38:12]), .asid_i(req_asid_q),
         .write_i(req_acc_q == 2'd1), .done_o(l2_done), .hit_o(l2_hit),
         .pte_o(l2_pte), .level_o(l2_level), .stop_i(stop), .put_i(put),
@@ -677,6 +691,7 @@ module slop_mmu #(
       fill_ptr_q <= 5'd0;
       wf_valid_q <= 1'b0;
       req_is_data_q <= 1'b0;
+      req_look_q <= 1'b0;
       req_va_q <= 64'd0;
       req_acc_q <= 2'd0;
       req_priv_q <= 2'd0;
@@ -706,9 +721,10 @@ module slop_mmu #(
         W_IDLE: begin
           if (l2_busy) begin
             // The second level writes a set. The miss waits.
-          end else if (miss_d) begin
+          end else if (starts_d) begin
             state_q <= W_FIRST;
             req_is_data_q <= 1'b1;
+            req_look_q <= d_look_i;
             req_va_q <= d_va_i;
             req_acc_q <= d_acc;
             req_priv_q <= d_priv_i;
@@ -733,6 +749,7 @@ module slop_mmu #(
           if (walk_abandon_o) begin
             state_q <= W_FIRST;
             req_is_data_q <= 1'b1;
+            req_look_q <= 1'b0;
             req_va_q <= d_va_i;
             req_acc_q <= d_acc;
             req_priv_q <= d_priv_i;
@@ -782,7 +799,13 @@ module slop_mmu #(
             end
           end else if (l2_done) begin
             // An older data miss goes before the walk for a fetch.
-            state_q <= (miss_d && !req_is_data_q) ? W_IDLE : W_READ;
+            // Who may only look does not walk, unless he may by now.
+            if (req_is_data_q && req_look_q) begin
+              state_q <= (miss_d && look_here && !d_look_i) ? W_READ : W_IDLE;
+              req_look_q <= 1'b0;
+            end else begin
+              state_q <= (miss_d && !d_look_i && !req_is_data_q) ? W_IDLE : W_READ;
+            end
           end
         end
       endcase

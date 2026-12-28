@@ -303,6 +303,12 @@ instruction: it is done, it tries again later, or the head has to do it.
 - The first level of the pick is an AND of five things: not on its way, not
   resting, operand there, all older stores tried, not held by the head. The age
   matrix has one bit for each pair of places.
+- A page that the small TLB does not have is asked for in M2, from registers. The answer
+  goes only into registers, so the way of a load to its data does not get longer. One
+  question waits in a register of its own. Whether it may walk is an equality of two
+  numbers of stores and one bit that says "certain", a cycle old.
+- Whether an entry counts with another SUM or MXR is two bits of the entry that switch
+  off two bits of the compare.
 - Who has to try again remembers what it waits for: a page, the cache, or a
   store. Only that wakes it, or the clock that comes by every 16 cycles, or
   that nothing older can fail any more. What happened while it was in the

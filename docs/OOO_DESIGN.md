@@ -81,7 +81,7 @@ CoreMark are named where they differ much.
 | 4 | Two ALU queues of 6 with one pick each | Costs 0.8%, CoreMark 2.1%. 2,207 LUTs and 5 levels instead of 3,802 and 7 | One queue of 12 that picks two |
 | 5 | One result port for loads and everything slow | Costs nothing, CoreMark 0.5%. Saves a write port and a wake port | Results through ALU 1: -0.9%, CoreMark -2.0% |
 | 6 | A load wakes its users before it knows that it hits: 3 cycles instead of 5. [ALU queues and memory queue take that bet](#the-early-wakeup-of-loads), slow units and head do not | Brings 8%, real programs 2%, CoreMark 12% with today's fetch, 9% in the RTL. It is the only guess inside the window | Multiplies that bet: 0.04% on CoreMark in the RTL |
-| 7 | Only an instruction that can no longer be removed asks the MMU for a page | Costs 0.1%, real programs 0.7%. No page walk for a wrong path, the D bit is exact, the MMU stays as it is | Walks for everybody that only read, and the head sets the A and D bits |
+| 7 | Only an instruction that can no longer be removed starts a page walk. The others may look into the TLB of the MMU | No page walk for a wrong path, and the D bit is exact. In the RTL loads over 128 pages of 4 KiB take 5.0 cycles each, 16.2 when the others do not look (#350) | Walks for everybody that only read, and the head sets the A and D bits |
 | 8 | A load waits in the same way before it asks memory for a line (`LINES_EARLY = 0`) | A wrong path must not fill the D$ with junk. Costs 0.7%, real programs 1.4%, see [risk 2](#risks) | Every load asks at once |
 | 9 | No load queue | Only this core writes memory: one hart, no DMA ([PROGRAMMING.md](PROGRAMMING.md)). A second hart (#60) needs one | |
 | 10 | The store queue is searched by the low 12 address bits | They are the same before and after translation, so the search runs beside it. 633 LUTs and 184 as RAM instead of 1,334, 6 levels instead of 7 | Full addresses, bytes of several stores put together |
@@ -141,7 +141,7 @@ page says which have one.
 |---|---|---|
 | 1 | Instructions enter at rename and leave at commit, both in program order | reorder buffer, P |
 | 2 | Each instruction has a bit `open`: it can still fail. Set at rename for loads, stores, branches and all that runs at the head; cleared once, never set again. What has failed stays open | reorder buffer, P |
-| 3 | An instruction is *certain* when nothing older is open. Only then may it start at the head or ask the MMU for a page | reorder buffer, P; all who wait |
+| 3 | An instruction is *certain* when nothing older is open. Only then may it start at the head or start a page walk | reorder buffer, P; all who wait |
 | 4 | Only commit and the head change what a program can see | commit, head |
 | 5 | One flush, one cycle after a failed instruction was the oldest. It clears every valid bit in queues and pipes. Whatever else is said in that cycle does not count, except the commit of the failed instruction itself | reorder buffer, P |
 | 6 | In the window nothing traps, reaches a device or changes a CSR: it has no path to uncached memory. Fetch, and a page walk for fetch, may read uncached memory only while nothing older is left in the core (#131) | load pipe, fetch, MMU |
@@ -389,14 +389,22 @@ stores. In M2 it gets one of three answers, always after the same time:
   costs time but never stops the core. A hint of the D$ that stays on counts once, else
   loads could try again in every cycle. The first try that finds the page keeps it, so
   the others cannot fault.
-- **A page** that the small TLB does not have is asked for only by a load or store that
-  is certain. So there is never more than one question, no flush comes before its
-  answer, and the walker sets A and D bits at once, as today. A missing line waits
-  in the same way, unless `LINES_EARLY` is 1.
-- **The D bit** changes in program order for a program that reads its own page table:
-  the privileged architecture asks for that. So a store asks when all older stores are
-  in the D$. If the walk then writes an entry, a younger load may have read the old one
-  already: the head does the store again, behind a flush.
+- **A page** that the small TLB does not have: the load or store asks the MMU from M2. If it
+  is certain, the walker may read the page tables and sets A and D bits at once, as today,
+  and no flush comes before the answer. If it is not certain, only the two levels of the
+  TLB are asked. They answer with the page, if it is allowed, or with "none". What a page
+  refuses counts only for one that is certain. There is one question at a time. One that
+  got "none" waits until its instruction is certain, or until another one asks.
+- **Two pages with one place** in the small TLB could push each other out for ever. So the
+  oldest one that can still fail asks at once, whoever else has a question, and its page
+  stays until it was there. A missing line waits until the load is certain, unless
+  `LINES_EARLY` is 1.
+- **A and D bits** change in program order for a program that reads its own page table. For D
+  the privileged architecture asks for that, for A it says that the update comes before
+  the access in the order of memory, so a load behind it and a FENCE R,R has to see it. A
+  walk for a store starts when all older stores are in the D$. If a walk writes an entry,
+  a younger load may have read the old one already: the head does the load or store again,
+  behind a flush.
 - **A store** leaves its offset in M1 and its page in M2. Its data follow in program
   order. It commits with both, and only then is it written to the D$, in order, in
   any cycle. The store queue names the next one a cycle ahead, so that the D$ has its
@@ -581,7 +589,7 @@ holds the wires between them and today's modules.
 | `slop_ooo_iq.sv`: ALU queues | `uop_t` x2, `wake_t`, `pause_t`, `came_t` | `alu_go_t` x2; `wait_t`, `places_t` and `won_t` for all queues |
 | `slop_ooo_exec.sv`, `_regfile`, `_alu`, `_branch`: registers, ALUs, branches | `alu_go_t` x2, `slow_go_t`, `mem_go_t`, `data_go_t`, `head_go_t`, `wake_t`, `cache_tell_t`, `write_t` and `m2_ok` of the load pipe; `uop_t` x2 for its checks | `came_t`, `write_t` x2, `report_t` x2, `resolve_t`, operands for all other units |
 | `slop_ooo_slow.sv`: multiply, divide, crypto | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `wake_t`, operands | `slow_go_t`, `pause_t`, `book_t`, results |
-| `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head, `hold_t` | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
+| `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head, `hold_t`, `page_end_t` | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `page_ahead_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
 | `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, `lock_t` x2, `before_t`, "taken" from the D$ | `found_t`, "no such older store" for the head, `report_t`, `store_put_t`, `mem_left_t` for stores |
 | `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
@@ -594,7 +602,7 @@ holds the wires between them and today's modules.
 | `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_vregfile`, `slop_crypto_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb`, `slop_vlegal`, `slop_vls` | unchanged. FPU and vector unit are never killed |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data, which it computes and drops today |
-| `slop_mmu` | answers `page_ask_t` with `page_t`, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
+| `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
 | `slop_bpred`, `slop_jpred` | 16 numbers (8 and 4 today), and 16 more marks for jumps without a number; learn at commit |
 | `slop_mul_pipe` | more registers inside (#154). `slop_vec`, which expects the product after two cycles, learns the number |
 | `slop_fetch`, `slop_dcache`, `slop_alu`, `slop_bext`, `slop_regfile`, `slop_fpregfile` | replaced |

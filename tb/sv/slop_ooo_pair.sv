@@ -39,6 +39,8 @@ module slop_ooo_pair
     output write_t                            write_o,
     output report_t                           report_o,
     output page_ask_t                         page_ask_o,
+    output page_ahead_t                       page_ahead_o,
+    input  wire page_end_t                    page_end_i,
     input  wire page_t                        page_i,
     output mem_left_t                         left_o,
     // As in slop_ooo_sq
@@ -59,7 +61,7 @@ module slop_ooo_pair
     data_came = data_go_o;
     data_came.valid = data_go_o.valid && data_came_i;
   end
-  slop_ooo_mem #(.EARLY(EARLY)) u_mem (.found_i(found_o), .*);
+  slop_ooo_mem #(.EARLY(EARLY)) u_mem (.found_i(found_o), .store_left_i(store_left_o), .*);
   slop_ooo_sq u_sq (.search_i(search_o), .leave_i(leave_o), .data_go_i(data_came),
                     .report_o(store_report_o), .left_o(store_left_o), .*);
 endmodule
