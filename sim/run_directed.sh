@@ -293,6 +293,9 @@ run fs_dirty_load fs_dirty_load_directed.bin
 run fp_flags fp_flags_directed.bin
 # Wrong-path fetches never reach an I/O device (#57).
 run spec_fetch_io spec_fetch_io_directed.bin
+# User mode does not choose where the wrong path of the kernel runs (#400). Without
+# caches or jump tables no wrong path gets there, and the test would say so.
+case $TAG in fakeram45|sky130|vendor|*nocache) ;; *) run jump_level jump_level_directed.bin ;; esac
 # Shifts and rotates in both lanes, every amount (#211).
 run shift shift_directed.bin
 # Masked vector stores that trap inside a word with inactive first elements (#149).
