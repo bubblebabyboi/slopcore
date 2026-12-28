@@ -218,7 +218,7 @@ module slop_ooo_vec
   assign done_o = busy_o && vec_done && !wait_i;
 
   // ---- Loads and stores ----
-  logic trim, acc, unpack, refused, misalign, xlate, next, late, wide, ls_over;
+  logic trim, acc, packs, unpack, refused, misalign, xlate, next, late, wide, ls_over;
   logic [7:0]  bytes;
   logic [2:0]  low;
   logic [63:0] va, data;
@@ -243,14 +243,16 @@ module slop_ooo_vec
       .hold_i(ls_hold), .re_c_o(ls_re_c), .raddr_c_o(ls_ra_c), .rdata_c_i(word[2]),
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),
       .acc_o(acc), .addr_o(va), .wide_o(wide), .mem_be_o(bytes), .mem_wdata_o(data),
-      .misalign_o(misalign), .unpack_o(unpack), .next_o(next), .late_o(late),
+      .misalign_o(misalign), .packed_o(packs), .unpack_o(unpack), .next_o(next), .late_o(late),
       .then_o(then_addr_o),
       .wait_i(xlate && !pa_ok_i && !pa_fault_i), .pa_ok_i, .pa_i, .allow_i(pa_allow_i),
       .fault_i(acc && (pa_fault_i || refused)), .mem_done_i(rsp_i), .mem_rdata_i(rsp_data_i));
   assign then_o = access_i && !next;
   // A misaligned element traps, whatever its page: it does not ask for one.
   assign xlate = acc && !misalign;
-  assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56])) && !unpack;
+  // Several elements at once are never refused: they come again one by one (unpack). That does not
+  // have to wait until it is known whether the address is cacheable.
+  assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56])) && !packs;
 
   // ---- What changes in the CSRs ----
   // With the last cycle of an instruction: it can neither fail nor be removed.

@@ -1292,7 +1292,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic [9:0]  vls_elem;
   logic [8:0]  vls_vstart;
   logic [2:0]  vls_low;
-  logic        vls_acc, vls_wide, vls_misalign, vls_unpack, vls_next;
+  logic        vls_acc, vls_wide, vls_misalign, vls_packed, vls_unpack, vls_next;
   /* verilator lint_off UNUSEDSIGNAL */ // FPGA_TIMING only
   logic        vls_late;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -1346,6 +1346,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .mem_be_o    (vls_be),
       .mem_wdata_o (vls_wdata),
       .misalign_o  (vls_misalign),
+      .packed_o    (vls_packed),
       .unpack_o    (vls_unpack),
       .next_o      (vls_next),
       .late_o      (vls_late),
@@ -1377,7 +1378,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   // PMP denial, or a physical address outside the 56-bit map.
   assign mem_pmp_fault = data_access && mmu_d_ok &&
                          (!pmp_allow_data || |mmu_d_pa[63:56]) &&
-                         !vls_unpack;
+                         !vls_packed;   // then vls_unpack
   assign mem_uses_port = data_access && mmu_d_ok && !mem_pmp_fault &&
                          !vls_misalign && !vls_unpack;
 
