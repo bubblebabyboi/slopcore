@@ -432,6 +432,20 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   for. What a load in the pipe has heard about its line is forgotten when that line is in: it may
   ask for the next one in the same try. A loop over 1,024 pages of 2 MiB, whose loads all miss and do
   not wait for each other, takes 12.3 cycles for each in place of 13.0 (memory after 1 cycle).
+- **The clock of the memory queue can come by at a bad time.** It starts a try a few cycles
+  before the hint, that finds nothing, and the next one comes 6 cycles after it. A loop of
+  loads that all miss, each at an address from the last one, meets it again and again:
+
+  | Cycles for one load, memory after | 1 cycle | 12 cycles | 38 cycles |
+  |---|---:|---:|---:|
+  | words 0 to 2 | 16.1 | 28.1 to 32.1 | 54.5 to 56.1 |
+  | words 3 to 6 | 20.1 to 21.4 | 32.1 | 56.1 to 58.8 |
+  | word 7 | 24.1 | 32.1 | 58.8 |
+  | without that clock: words 0 to 4 | 18.1 | 29.1 | 55.1 |
+  | words 5, 6 and 7 | 19.1, 20.1, 21.1 | 30.1, 31.1, 32.1 | 56.1, 57.1, 58.1 |
+
+  With memory after 1 cycle it helps words 0 to 2: it starts a try right behind the miss, and
+  their words come just in time.
 - **The old line is read while the last three words of the new one come,** so it is on
   its way to memory right behind them. When that began some cycles later, a program with
   many written lines was 1.7% slower than with today's D$ (hash table, memory after 38
