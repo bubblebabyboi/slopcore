@@ -149,10 +149,11 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   always_ff @(posedge clk_i)
     if (vls_f_step) vls_freg_q <= vls_freg + {1'b0, ctl_i.field_stride};
   // Also for a group without an active element: that is known late, and then nobody uses the word.
+  // Not behind the last one: the first hint of the in-order core comes from the index that is still there.
   logic       vls_idx;                   // the address needs an index. Later fields follow the first
   logic [2:0] vls_xo, vls_xo_q;          // the byte of its word where the index begins
   assign vls_idx = ctl_i.indexed && (vls_f == 3'd0);
-  assign re_a_o = valid_i && vls_new && ctl_i.indexed;
+  assign re_a_o = valid_i && vls_new && vls_in_range && ctl_i.indexed;
   assign raddr_a_o = vls_word(vs2_i, vls_x_q[9:3]);
   assign re_c_o = valid_i && (vls_ph == VLS_RD) && !ctl_i.load;
   assign raddr_c_o = vls_word(vls_freg, vls_new ? vls_b_q[9:3] : vls_at_q[9:3]);
