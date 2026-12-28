@@ -204,37 +204,24 @@ module slop_csr #(
 
   // vsetvl* next-state computation (combinational; committed
   // in EX like other CSR writes). VLEN=512, ELEN=64.
-  logic [63:0] vset_vlmax;
+  // VLMAX = LMUL*VLEN/SEW is a power of two, 1 to 512. So a number is at least as large if it
+  // has a one there or above: vtype may come late, and no subtraction waits for it.
   always_comb begin
-    logic [12:0] group_bits;
-    // VLMAX = LMUL*VLEN/SEW. Both factors are powers of two,
-    // so the quotient is a right shift by log2(SEW) = vsew+3
-    // (a division here synthesizes to a 64-bit divider).
-    unique case (vset_vtype_i[2:0])
-      3'd0: group_bits = 13'd512;
-      3'd1: group_bits = 13'd1024;
-      3'd2: group_bits = 13'd2048;
-      3'd3: group_bits = 13'd4096;
-      3'd5: group_bits = 13'd64;
-      3'd6: group_bits = 13'd128;
-      3'd7: group_bits = 13'd256;
-      default: group_bits = 13'd0;
-    endcase
-    vset_vlmax = {51'd0, group_bits >> ({1'b0, vset_vtype_i[5:3]} + 4'd3)};
+    logic [3:0]  vlmax_log2;
+    logic [9:0]  vlmax, above;            // its bit; the bits from there on
+    logic [63:0] want;                    // the vl that is asked for
+    logic        most;                    // VLMAX it is
+    vlmax_log2 = {vset_vtype_i[2], vset_vtype_i[2:0]} - {2'b00, vset_vtype_i[4:3]} + 4'd6;
+    for (int k = 0; k < 10; k++) begin
+      vlmax[k] = vlmax_log2 == 4'(k);
+      above[k] = vlmax_log2 <= 4'(k);
+    end
     // vill: reserved fields or SEW > ELEN. Fractional LMUL
     // with SEW/LMUL > ELEN (VLMAX < 8) is also supported.
-    vset_vill_o = (vset_vtype_i[5:3] > 3'd3) ||
-                (vset_vtype_i[2:0] == 3'd4) ||
-                (vset_vtype_i[63:8] != 56'd0) || (vset_vlmax == 64'd0);
-    if (vset_vill_o) begin
-      vset_vl_o = 64'd0;
-    end else if (vset_keep_vl_i) begin
-      vset_vl_o = (vl_o < vset_vlmax) ? vl_o : vset_vlmax;
-    end else if (vset_vlmax_i) begin
-      vset_vl_o = vset_vlmax;
-    end else begin
-      vset_vl_o = (vset_avl_i < vset_vlmax) ? vset_avl_i : vset_vlmax;
-    end
+    vset_vill_o = vset_vtype_i[5] || (vset_vtype_i[2:0] == 3'd4) || (vset_vtype_i[63:8] != 56'd0);
+    want = vset_keep_vl_i ? vl_o : vset_avl_i;
+    most = (vset_vlmax_i && !vset_keep_vl_i) || (|want[63:10]) || (|(want[9:0] & above));
+    vset_vl_o = vset_vill_o ? 64'd0 : {54'd0, most ? vlmax : want[9:0]};
   end
 
   // mip assembly: pin-driven fields plus software SSIP/SEIP.
