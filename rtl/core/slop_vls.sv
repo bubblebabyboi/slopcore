@@ -39,7 +39,10 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     parameter logic [63:0] C1_SIZE = 64'h0,
     // An access starts from registers. If its translation would come in the same
     // cycle, an indexed element takes one cycle more.
-    parameter bit          ADDR_REG = FPGA_TIMING
+    parameter bit          ADDR_REG = FPGA_TIMING,
+    // rdata_a_i comes from in front of its output register, so in VLS_RW. Then the address of an
+    // indexed element is made there. Only with VRF_OREG and ADDR_REG.
+    parameter bit          INDEX_EARLY = 1'b0
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -302,21 +305,23 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
                               ((vls_ph == VLS_ACC) && !acc_o));
   assign late_o = vls_idx && (vls_ph != VLS_ACC);
   assign then_o = vls_then[11:3];
-  // The address of VLS_RD stays for the access. That of an indexed element is known only in ACC.
-  // With ADDR_REG its first cycle in ACC is for that, and with FPGA_TIMING its translation is
-  // looked up in that cycle.
+  // The address of VLS_RD stays for the access. That of an indexed element is known only in ACC,
+  // with INDEX_EARLY from a register. With ADDR_REG its first cycle in ACC is for that, and with
+  // FPGA_TIMING its translation is looked up in that cycle.
   logic        vls_kept, acc_q, uneven, uneven_q;
   logic [2:0]  rot, rot_q;
   logic [63:0] addr_q;
-  assign vls_kept = (vls_ph != VLS_RD) && (!vls_idx || (ADDR_REG && acc_q));
+  assign vls_kept = (vls_ph != VLS_RD) &&
+                    (!vls_idx || (INDEX_EARLY ? vls_ph != VLS_RW : ADDR_REG && acc_q));
   assign uneven = vls_uneven(vls_addr[2:0], ctl_i.eew);
   assign rot = vls_addr[2:0] - (vls_new ? vls_vo : vls_at_q[2:0]);
   always_ff @(posedge clk_i) begin
     acc_q <= vls_ph == VLS_ACC;
     if (!vls_kept) {addr_q, uneven_q, rot_q} <= {vls_addr, uneven, rot};
   end
-  assign acc_o = valid_i && (vls_ph == VLS_ACC) && (!ADDR_REG || vls_kept);
-  assign addr_o = vls_kept ? addr_q : vls_addr;
+  assign acc_o = valid_i && (vls_ph == VLS_ACC) && (!ADDR_REG || !vls_idx || acc_q);
+  // With INDEX_EARLY nothing that leaves here comes from the sum. In VLS_RW nobody looks: late_o.
+  assign addr_o = INDEX_EARLY ? ((vls_ph == VLS_RD) ? vls_ea : addr_q) : vls_kept ? addr_q : vls_addr;
   assign misalign_o = acc_o && ((ADDR_REG || vls_kept) ? uneven_q : uneven);
   assign vls_rot = (ADDR_REG || vls_kept) ? rot_q : rot;
   assign vls_acc_addr = (ADDR_REG || vls_kept) ? addr_q : vls_addr;   // addr_o, as long as acc_o
@@ -482,6 +487,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       if ((vls_ph == VLS_ACC) && vls_idx &&
           (vls_index != ((rdata_a_i >> {vls_xo, 3'b000}) & ((64'd1 << (7'd8 << ctl_i.idx_eew)) - 64'd1))))
         $error("slop_vls: %h is not the index at byte %0d", vls_index, vls_xo);
+      if (INDEX_EARLY && (vls_ph == VLS_ACC) && vls_idx && (addr_q != base_i + vls_index))
+        $error("slop_vls: an address was made before its index was there");
       if ((done_o || fault_o) && ((elem_o != (vls_at_q >> ctl_i.eew)) || (fault_o &&
           (vstart_o != 9'(vls_at_q >> (ctl_i.whole ? ctl_i.idx_eew : ctl_i.eew))))))
         $error("slop_vls: byte %0d belongs to another element than %0d", vls_at_q, elem_o);

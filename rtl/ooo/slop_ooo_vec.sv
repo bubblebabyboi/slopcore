@@ -12,7 +12,7 @@
 //              port of the head
 `default_nettype none
 module slop_ooo_vec
-  import slop_pkg::*, slop_ooo_pkg::vec_access_t;
+  import slop_pkg::*, slop_ooo_pkg::vec_access_t, slop_cache_pkg::VRF_OREG;
 #(
     // Cacheable windows, as in the caches
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
@@ -149,6 +149,7 @@ module slop_ooo_vec
   logic [7:0]   vrf_wa, vrf_wbe;
   logic [63:0]  vu_wd, ls_wd, ls_wd_q, vrf_wd;
   logic [2:0][63:0] word;
+  logic [63:0]  index_word;              // word[0], with VRF_OREG one cycle earlier
   logic [511:0] v0;
   // What a load reads is written one cycle later: the answer of the cache comes late in
   // its cycle. The load is over in the cycle after its last word at the earliest, so the next
@@ -166,9 +167,17 @@ module slop_ooo_vec
   assign vrf_wa = access_i ? ls_wa_q : vu_wa;
   assign vrf_wbe = access_i ? ls_wbe_q : vu_wbe;
   assign vrf_wd = access_i ? ls_wd_q : vu_wd;
-  slop_vregfile u_vregfile (
+  // The output register of port A is here: an index goes into its sum from in front of it.
+  if (VRF_OREG) begin : g_word_a
+    logic [63:0] word_q;
+    always_ff @(posedge clk_i) if (access_i || vu_ld_a) word_q <= index_word;
+    assign word[0] = word_q;
+  end else begin : g_word_a_off
+    assign word[0] = index_word;
+  end
+  slop_vregfile #(.A_OREG(1'b0)) u_vregfile (
       .clk_i,
-      .re_a_i(access_i ? ls_re_a && !ls_hold : vu_re_a), .raddr_a_i(access_i ? ls_ra_a : vu_ra_a), .rdata_a_o(word[0]),
+      .re_a_i(access_i ? ls_re_a && !ls_hold : vu_re_a), .raddr_a_i(access_i ? ls_ra_a : vu_ra_a), .rdata_a_o(index_word),
       .re_b_i(!access_i && vu_re_b), .raddr_b_i(vu_ra_b), .rdata_b_o(word[1]),
       .re_c_i(access_i ? ls_re_c : vu_re_c), .raddr_c_i(access_i ? ls_ra_c : vu_ra_c), .rdata_c_o(word[2]),
       // A load or store never makes a word wait that is on its way.
@@ -237,11 +246,11 @@ module slop_ooo_vec
                                              begins_insn[31:29], sew, lmul, vl_o, 9'd0);
   always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= trim ? ls_ctl_trim : ls_ctl;
   slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE),
-             .ADDR_REG(1'b1)) u_vls (
+             .ADDR_REG(1'b1), .INDEX_EARLY(VRF_OREG)) u_vls (
       .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctl_i(ls_ctl_q),
       .vs2_i(insn_i[24:20]), .vd_i(insn_i[11:7]), .base_i(opnd_i[0]), .stride_i(opnd_i[1]), .v0_i(v0),
       .done_o(access_done_o), .trim_o(trim), .fault_o(access_fault_o), .elem_o(vl_o), .low_o(low), .vstart_o,
-      .re_a_o(ls_re_a), .raddr_a_o(ls_ra_a), .rdata_a_i(word[0]),
+      .re_a_o(ls_re_a), .raddr_a_o(ls_ra_a), .rdata_a_i(index_word),
       .hold_i(ls_hold), .re_c_o(ls_re_c), .raddr_c_o(ls_ra_c), .rdata_c_i(word[2]),
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),
       .acc_o(acc), .addr_o(va), .wide_o(wide), .mem_be_o(bytes), .mem_wdata_o(data),
