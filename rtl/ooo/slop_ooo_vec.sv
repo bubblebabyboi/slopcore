@@ -30,7 +30,8 @@ module slop_ooo_vec
     input  wire [63:0]   scalar_i,       // rs1, or f register rs1: with start_i
     input  wire [1:0][63:0] opnd_i,      // rs1, rs2: with vset_i, and as long as access_i
     output logic         illegal_o,
-    // The one behind it. With next_i none is left that changes vl or vtype before that starts
+    // The one behind it. With next_i none is left that changes vtype before that starts;
+    // vl can still change: a fault-only-first load does it in its last cycle (vl_o)
     input  wire          next_i,
     input  wire ctrl_t   next_ctrl_i,
     input  wire [31:0]   next_insn_i,
