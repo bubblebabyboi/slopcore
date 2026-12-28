@@ -100,7 +100,8 @@ module slop_tlb2 #(
   end
   // Two can fit only if software calls a page global in one address space
   // and not in another. Then either is right, but not a mixture.
-  assign sel = fits & (~fits + 4'd1);
+  // (Not with "+": Yosys would take a carry chain for it.)
+  assign sel = fits & ~{fits[2] || fits[1] || fits[0], fits[1] || fits[0], fits[0], 1'b0};
   always_comb begin
     found = '0;
     for (int w = 0; w < 4; w++) found |= out_q[w] & {$bits(entry_t){sel[w]}};
