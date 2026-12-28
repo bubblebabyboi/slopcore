@@ -1,27 +1,25 @@
 name: In-house core regression
 
 # Issue #28: exercise the in-house core in CI.
-#   Pull requests: unit tests; on the in-order core every directed test
-#     program (interrupt sweeps thinned to six offsets), 60 random programs
-#     compared between three builds, and a riscv-tests subset; on the
-#     out-of-order core what it passes so far (make -C sim ooo-core), the SDK
-#     examples, the crypto library and the second-level cache. Minutes.
-#   Every merge to main, weekly and by hand: the whole directed suite, with
-#     random memory timing and with the caches off, on both versions of the
-#     in-order core, and the other one with every instruction alone. The rest of
-#     the pull request's jobs do not run again: its branch was up to date with
-#     main, so it had tested the same files.
-#   Weekly and by hand: ACT I+M.
-# Full ACT, random programs against Spike (random-programs.yml, nightly) and the Linux boot
-# stay outside pull requests.
+#   Pull requests, in about ten minutes: unit tests; on the out-of-order core and
+#     its FPGA version all that it passes (make -C sim ooo-core) but the runs with
+#     every instruction alone; the directed programs on the reference core
+#     (interrupt sweeps thinned to six offsets); a riscv-tests subset. The job
+#     "Plan" adds the SDK examples, the crypto library, the second-level cache or
+#     more of the reference core if the change concerns them, and leaves out
+#     everything if only documents change.
+#   Every night on main, and by hand: all of it. A bug that a pull request did not
+#     see is on main until then: look at the night's runs before the next merge.
+#     The whole directed suites run in full-regression.yml, also every night.
+# Full ACT and the Linux boot (full-regression.yml), random programs against Spike
+# (random-programs.yml) and the large proofs (formal.yml) run every night, too.
 
 "on":
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+  # GitHub starts these six to ten hours late, so in the morning they are done.
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "47 1 * * *"
 
 permissions:
   contents: read
@@ -40,16 +38,55 @@ env:
   CCACHE_SLOPPINESS: pch_defines,time_macros
 
 concurrency:
-  # PRs: one group per branch (superseded runs cancelled). main: one group
-  # per commit, so no run is queued behind or replaced by a later push
-  # (GitHub keeps only one pending run per group).
+  # One group per branch: a push to a pull request replaces its run. On main one
+  # per commit.
   group: core-regression-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  # Cancel superseded runs only for PRs; every commit on main gets a full result.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changed.outputs.code }}
+      reference: ${{ steps.changed.outputs.reference }}
+      examples: ${{ steps.changed.outputs.examples }}
+      crypto: ${{ steps.changed.outputs.crypto }}
+      l2: ${{ steps.changed.outputs.l2 }}
+    steps:
+      - name: Check out Slopcore
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # a pull request is tested as a merge into main
+
+      # A pull request that changes one of these two workflows runs everything, as
+      # every other event does.
+      - name: What does this change concern?
+        id: changed
+        run: |
+          files=.github/workflows/core-regression.yml
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then files=$(git diff --name-only HEAD^1); fi
+          echo "$files"
+          concerns() {
+            if grep -qE "^(\.github/workflows/(core-regression|directed)\.yml|$2)" <<< "$files"; then
+              echo "$1=true"
+            else
+              echo "$1=false"
+            fi
+          }
+          {
+            if grep -qvE '^docs/|\.md$' <<< "$files"; then echo code=true; else echo code=false; fi
+            concerns reference 'rtl/core/slop_(core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
+            concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|tb/cpp/soc_'
+            concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top'
+            concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)'
+          } | tee -a "$GITHUB_OUTPUT"
+
   unit-tbs:
     name: Unit TBs
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -100,15 +137,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # At night full-regression.yml has the whole suites.
   directed:
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && github.event_name != 'schedule'
     uses: ./.github/workflows/directed.yml
     with:
-      # Pull requests: the subset. Every other run: the whole suites.
-      full: ${{ github.event_name != 'pull_request' }}
+      suites: ${{ github.event_name != 'pull_request' && 'all' || needs.plan.outputs.reference == 'true' && 'quick with FPGA version' || 'quick' }}
 
   random-programs:
     name: Random programs on three builds of the core
-    if: github.event_name != 'push'
+    needs: plan
+    if: needs.plan.outputs.reference == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -149,17 +189,18 @@ jobs:
 
   ooo-core:
     name: Out-of-order core (${{ matrix.part }})
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Make targets; PART splits the longest list. Each takes under 15 minutes
-        # on a slow machine.
+        # Make targets; PART splits the longest list.
         part: >-
-          ${{ fromJSON(github.event_name == 'push' && '["ooo-alone"]' ||
-          github.event_name == 'pull_request' && '["ooo-random", "ooo-open", "ooo-fpga PART=1/2", "ooo-fpga PART=2/2"]' ||
-          '["ooo-alone", "ooo-random", "ooo-open", "ooo-fpga PART=1/2", "ooo-fpga PART=2/2"]') }}
+          ${{ fromJSON(github.event_name == 'pull_request' &&
+          '["ooo-random", "ooo-open", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4"]' ||
+          '["ooo-random", "ooo-open", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4", "ooo-alone"]') }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -211,7 +252,8 @@ jobs:
 
   sdk-examples:
     name: SDK examples on the RTL SoC
-    if: github.event_name != 'push'
+    needs: plan
+    if: needs.plan.outputs.examples == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -274,13 +316,12 @@ jobs:
             qemu-riscv64 -cpu "$CPU" build/crypto_instr
           done
 
-  # Slower than the other jobs. A pull request runs it only if it changes
-  # something the library's tests depend on; the weekly run always does.
   # Two jobs, because eight long simulations on one runner made this the
   # slowest check of all.
   crypto-lib:
     name: Crypto library (${{ matrix.part }})
-    if: github.event_name != 'push'
+    needs: plan
+    if: needs.plan.outputs.crypto == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -296,22 +337,8 @@ jobs:
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2  # a pull request is tested as a merge into main
-
-      - name: Does this change concern the library?
-        id: changed
-        run: |
-          run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            files=$(git diff --name-only HEAD^1)
-            grep -E '^(sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile|\.github/workflows/core-regression)' \
-              <<< "$files" || run=false
-          fi
-          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
 
       - name: Install Verilator, RISC-V toolchains and QEMU
-        if: steps.changed.outputs.run == 'true'
         timeout-minutes: 10
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
@@ -319,11 +346,9 @@ jobs:
             libssl-dev zlib1g-dev
 
       - name: Replace python3 by a script that fails
-        if: steps.changed.outputs.run == 'true'
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        if: steps.changed.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
@@ -336,7 +361,6 @@ jobs:
       # answers: published ones and OpenSSL's. timing: the same time for
       # different secrets, on both cores, and AES after resets on the F2 build.
       - name: Crypto library on the RTL SoC
-        if: steps.changed.outputs.run == 'true'
         shell: bash
         run: |
           set -o pipefail
@@ -348,7 +372,7 @@ jobs:
       # Many more random cases than on the simulator, at every optimisation
       # level, and once with a trap on undefined behaviour in C.
       - name: Crypto library on Linux, against OpenSSL (run by QEMU)
-        if: steps.changed.outputs.run == 'true' && matrix.part == 'answers'
+        if: matrix.part == 'answers'
         run: |
           CPU=rv64
           eval "$(grep '^CPU+=,z[bk]' scripts/qemu_slop_boot.sh)"
@@ -368,12 +392,11 @@ jobs:
             sw/examples/aes/aes.c sw/sdk/lib/slop_crypto_lib.c -o build/aes
           qemu-riscv64 -cpu "$CPU" build/aes
 
-  # The FPGA top with the second-level cache on. No F2 image has it yet, so
-  # a pull request runs this only if it changes something near the cache;
-  # the weekly run always does.
+  # The FPGA top with the second-level cache on. No F2 image has it yet.
   l2-cache:
     name: SoC with a second-level cache (${{ matrix.size }})
-    if: github.event_name != 'push'
+    needs: plan
+    if: needs.plan.outputs.l2 == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -389,33 +412,17 @@ jobs:
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2  # a pull request is tested as a merge into main
-
-      - name: Does this change concern the cache?
-        id: changed
-        run: |
-          run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            files=$(git diff --name-only HEAD^1)
-            grep -E '^(rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile|\.github/workflows/core-regression)' \
-              <<< "$files" || run=false
-          fi
-          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
 
       - name: Install Verilator and RISC-V toolchain
-        if: steps.changed.outputs.run == 'true'
         timeout-minutes: 10
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             build-essential
 
       - name: Replace python3 by a script that fails
-        if: steps.changed.outputs.run == 'true'
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        if: steps.changed.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
@@ -423,7 +430,6 @@ jobs:
           restore-keys: ccache-${{ matrix.target }}-
 
       - name: Resets, reboots, the F2 memory map and the SDK examples
-        if: steps.changed.outputs.run == 'true'
         shell: bash
         run: |
           set -o pipefail
@@ -440,35 +446,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # The check branch protection requires on main. It keeps this name and
-  # passes only if every job above did.
+  # The check branch protection requires on main. It keeps this name and passes
+  # only if every job above passed, or was left out because the plan says so.
   core-tbs:
     name: Verilator unit + directed core TBs
     if: always()
-    needs: [unit-tbs, directed, random-programs, ooo-core, sdk-examples, crypto-lib, l2-cache]
+    needs: [plan, unit-tbs, directed, random-programs, ooo-core, sdk-examples, crypto-lib, l2-cache]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every job to have passed
-        env:
-          UNIT: ${{ needs.unit-tbs.result }}
-          DIRECTED: ${{ needs.directed.result }}
-          RANDOM_PROGRAMS: ${{ needs.random-programs.result }}
-          OOO_CORE: ${{ needs.ooo-core.result }}
-          EXAMPLES: ${{ needs.sdk-examples.result }}
-          CRYPTO: ${{ needs.crypto-lib.result }}
-          L2: ${{ needs.l2-cache.result }}
-          MERGED: ${{ github.event_name == 'push' }}
+      - name: Require every planned job to have passed
         run: |
-          echo "unit TBs: $UNIT, directed tests: $DIRECTED, random programs: $RANDOM_PROGRAMS, out-of-order core: $OOO_CORE, SDK examples: $EXAMPLES, crypto library: $CRYPTO, L2: $L2"
-          # After a merge the jobs that the pull request ran are left out.
-          for result in "$RANDOM_PROGRAMS" "$EXAMPLES" "$CRYPTO" "$L2"; do
-            [ "$result" = success ] || { [ "$MERGED" = true ] && [ "$result" = skipped ]; } || exit 1
-          done
-          [ "$UNIT" = success ] && [ "$DIRECTED" = success ] && [ "$OOO_CORE" = success ]
+          bad=0
+          check() {  # job, result, whether the plan has it
+            echo "$1: $2"
+            if [ "$3" = true ]; then want=success; else want=skipped; fi
+            [ "$2" = "$want" ] || bad=1
+          }
+          check "plan" "${{ needs.plan.result }}" true
+          check "unit TBs" "${{ needs.unit-tbs.result }}" "${{ needs.plan.outputs.code }}"
+          check "out-of-order core" "${{ needs.ooo-core.result }}" "${{ needs.plan.outputs.code }}"
+          check "directed tests" "${{ needs.directed.result }}" "${{ needs.plan.outputs.code == 'true' && github.event_name != 'schedule' }}"
+          check "random programs" "${{ needs.random-programs.result }}" "${{ needs.plan.outputs.reference }}"
+          check "SDK examples" "${{ needs.sdk-examples.result }}" "${{ needs.plan.outputs.examples }}"
+          check "crypto library" "${{ needs.crypto-lib.result }}" "${{ needs.plan.outputs.crypto }}"
+          check "second-level cache" "${{ needs.l2-cache.result }}" "${{ needs.plan.outputs.l2 }}"
+          exit "$bad"
 
   riscv-tests-smoke:
     name: riscv-tests smoke subset on the core
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -526,8 +534,8 @@ jobs:
           retention-days: 30
 
   act-smoke:
-    name: ACT I+M generation + run on the core (weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: ACT I+M generation + run on the core (nightly)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
