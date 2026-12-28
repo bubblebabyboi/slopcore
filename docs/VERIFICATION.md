@@ -776,6 +776,8 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   of the others take 64 elements, so that the next one has to wait for them, and three
   that wait are illegal: each must trap and do nothing. What decides that (`vtype`,
   `vstart`, `frm`) changes right before them, in both directions.
+- **Segment loads and stores** (#387): `vseg_legal_directed`, each number of fields with
+  each LMUL. More than 8 registers trap, and so do registers past v31.
 - **The front end** (#155) has three programs for what its tables may get wrong: a page
   that goes away (`judge_directed`) or moves to a place with other permissions
   (`verdict_directed`) in the very cycle in which fetch asks for it, both without

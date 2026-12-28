@@ -238,6 +238,7 @@ module slop_vlegal import slop_pkg::*; (
   // align to the register count and must be unmasked.
   logic [2:0] ex_eew_code;
   logic signed [3:0] ex_emul_log2, ex_idx_emul_log2;
+  logic [6:0] ex_vls_regs;  // NFIELDS * EMUL, up to 64
   logic ex_vls_bad;
   assign ex_eew_code = (ctrl_i.funct3 == 3'b000) ? 3'd0 :
                        (ctrl_i.funct3 == 3'b101) ? 3'd1 :
@@ -250,6 +251,8 @@ module slop_vlegal import slop_pkg::*; (
     ex_idx_emul_log2 = 4'(signed'({1'b0, ex_eew_code})) -
                        4'(signed'({1'b0, sew_i})) +
                        ex_lmul_log2;
+    ex_vls_regs = (7'(instr_i[31:29]) + 7'd1) <<
+                  ((ex_emul_log2 < 0) ? 3'd0 : ex_emul_log2[2:0]);
   end
   always_comb begin
     logic signed [3:0] whole_log2;
@@ -264,10 +267,9 @@ module slop_vlegal import slop_pkg::*; (
     end else begin
       ex_vls_bad = (ex_emul_log2 > 4'sd3) ||
           (ex_emul_log2 < -4'sd3) ||
-          // Segment span NFIELDS*EMUL must not exceed 8 regs.
-          ((instr_i[31:29] != 3'd0) &&
-           (({1'b0, instr_i[31:29]} + 4'd1) <<
-            ((ex_emul_log2 < 0) ? 3'd0 : ex_emul_log2[2:0])) > 5'd8) ||
+          // At most 8 registers, and none past v31.
+          (ex_vls_regs > 7'd8) ||
+          ((7'(rd_i) + ex_vls_regs) > 7'd32) ||
           align_bad(rd_i, ex_emul_log2) ||
           ((ctrl_i.bext_op == VLS_INDEXED) &&
            ((ex_idx_emul_log2 > 4'sd3) ||
