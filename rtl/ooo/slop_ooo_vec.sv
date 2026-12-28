@@ -35,7 +35,7 @@ module slop_ooo_vec
     input  wire          next_i,
     input  wire ctrl_t   next_ctrl_i,
     input  wire [31:0]   next_insn_i,
-    input  wire [7:0]    next_imm_i,
+    input  wire slop_vec_pkg::vrule_t next_rule_i, // slop_vrule of it
     input  wire          next_starts_i,  // it is the one at the head from the next cycle on
     input  wire          vset_i,
     input  wire          start_i,
@@ -112,19 +112,15 @@ module slop_ooo_vec
   assign begins = next_i ? next_ctrl_i : ctrl_i;
   assign begins_insn = next_i ? next_insn_i : insn_i;
   // Whether an instruction is legal is known when it starts, one cycle before it can do
-  // anything. In that cycle a vset* may still run: then its vtype counts. Every vector
-  // instruction leaves vstart 0.
+  // anything. In that cycle a vset* may still run: then its vtype counts. So that comes late, and
+  // next_rule_i has the answer for each. Every vector instruction leaves vstart 0.
   logic next_illegal;
-  slop_vlegal u_vlegal (
-      .ctrl_i(next_ctrl_i), .instr_i(next_insn_i), .imm_i(next_imm_i), .rd_i(next_insn_i[11:7]),
+  slop_vjudge u_vjudge (
+      .rule_i(next_rule_i),
       .vill_i(next_i ? vtype_i[63] : vset_vill_i), .sew_i(next_i ? sew : vset_vtype_o[5:3]),
       .lmul_i(next_i ? lmul : vset_vtype_o[2:0]),
       .vstart_i((next_i && !access_i && !busy_o) ? vstart_i : 64'd0), .vs_i, .fs_i, .frm_i,
-      .illegal_o(next_illegal),
-      // The head has run all older instructions, so vstart is what it is.
-      /* verilator lint_off PINCONNECTEMPTY */
-      .vstart0_o());
-      /* verilator lint_on PINCONNECTEMPTY */
+      .illegal_o(next_illegal));
 
   always_ff @(posedge clk_i) if (next_starts_i) illegal_o <= next_illegal;
 
