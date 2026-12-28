@@ -116,6 +116,7 @@ int main(int argc, char** argv) {
     }
     return 3;
   };
+  bool big = false;                    // the last one: d_big_o, a page of at least 2 MiB
   auto xlate_d = [&](uint64_t va, bool write, int priv, uint64_t* pa) {
     d->d_va_i = va;
     d->d_write_i = write ? 1 : 0;
@@ -129,7 +130,7 @@ int main(int argc, char** argv) {
     int rc = 3;
     for (int i = 0; i < 120; ++i) {
       d->eval();
-      if (d->d_ok_o) { *pa = d->d_pa_o; rc = 0; break; }
+      if (d->d_ok_o) { *pa = d->d_pa_o; big = d->d_big_o; rc = 0; break; }
       if (d->d_fault_o) {
         rc = d->d_fault_page_o ? 1 : 2;
         break;
@@ -166,7 +167,7 @@ int main(int argc, char** argv) {
   uint64_t pa = 0;
   // Bare mode and M-mode pass through untouched.
   CHECK(xlate_if(0xdead0000ull, 1, &pa) == 0 && pa == 0xdead0000ull);
-  CHECK(xlate_d(0x12345000ull, true, 0, &pa) == 0 && pa == 0x12345000ull);
+  CHECK(xlate_d(0x12345000ull, true, 0, &pa) == 0 && pa == 0x12345000ull && big);
   d->satp_i = Satp(0);
   CHECK(xlate_if(0x400000ull, 3, &pa) == 0 && pa == 0x400000ull);
 
@@ -174,7 +175,7 @@ int main(int argc, char** argv) {
   wr64(kRootPa + 0 * 8, Pte(kL1Pa, kV));
   wr64(kL1Pa + 2 * 8, Pte(kL0Pa, kV));
   wr64(kL0Pa + 0 * 8, Pte(0x20000, kV | kR | kW | kA | kD));
-  CHECK(xlate_d(0x400123ull, false, 1, &pa) == 0 && pa == 0x20123ull);
+  CHECK(xlate_d(0x400123ull, false, 1, &pa) == 0 && pa == 0x20123ull && !big);
   CHECK(xlate_d(0x400123ull, true, 1, &pa) == 0 && pa == 0x20123ull);
   CHECK(xlate_d(0x400123ull, false, 0, &pa) == 1);  // U into S page
   CHECK(xlate_if(0x400000ull, 1, &pa) == 1);        // no X
@@ -252,7 +253,7 @@ int main(int argc, char** argv) {
   // 2M superpage: L1[1] leaf -> PA 0x200000 RWX; misaligned faults.
   wr64(kL1Pa + 1 * 8, Pte(0x200000, kV | kR | kW | kX | kA | kD));
   CHECK(xlate_if(0x201234ull, 1, &pa) == 0 && pa == 0x201234ull);
-  CHECK(xlate_d(0x3ff000ull, true, 1, &pa) == 0 && pa == 0x3ff000ull);
+  CHECK(xlate_d(0x3ff000ull, true, 1, &pa) == 0 && pa == 0x3ff000ull && big);
   wr64(kL1Pa + 1 * 8, Pte(0x201000, kV | kR | kW | kX | kA | kD));
   flush_tlb();
   CHECK(xlate_if(0x201234ull, 1, &pa) == 1);

@@ -135,6 +135,7 @@ TESTS    += vreserved_directed
 TESTS    += vls_mask_fault_directed
 TESTS    += spec_walk_io_directed walk_uncached_directed
 TESTS    += jump_level_directed
+TESTS    += big_pages_directed wait_cycles_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.

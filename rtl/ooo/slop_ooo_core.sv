@@ -223,7 +223,7 @@ module slop_ooo_core
 
   // PMP ports: a is fetch, b data, c the page walker
   logic [2:0]  pmp_ready;
-  logic        pmp_fetch, pmp_fetch_page, pmp_data, pmp_data_page, pmp_walk;
+  logic        pmp_fetch, pmp_fetch_page, pmp_data, pmp_data_page, pmp_data_big, pmp_walk;
   logic [63:0] fetch_pa, data_pa, walk_addr, walk_wdata;
   logic [63:0] side_data;                      // what head or walker have read
   logic        fetch_xlate, data_xlate, walk_req, data_on, data_write;
@@ -277,7 +277,7 @@ module slop_ooo_core
       .pmp_addr_a_i(fetch_pa), .pmp_acc_a_i(2'd2), .pmp_priv_a_i(priv), .pmp_allow_a_o(pmp_fetch),
       .pmp_page_d_i(fetch_pa[55:12]), .pmp_allow_d_o(pmp_fetch_page),
       .pmp_addr_b_i(data_pa), .pmp_acc_b_i(data_write ? 2'd1 : 2'd0), .pmp_priv_b_i(data_priv),
-      .pmp_wide_b_i(head_wide || !head_asks), .pmp_allow_b_o(pmp_data), .pmp_page_b_o(pmp_data_page),
+      .pmp_wide_b_i(head_wide || !head_asks), .pmp_allow_b_o(pmp_data), .pmp_page_b_o(pmp_data_page), .pmp_big_b_o(pmp_data_big),
       .pmp_addr_c_i(walk_addr), .pmp_acc_c_i(walk_acc), .pmp_priv_c_i(2'b01), .pmp_wide_c_i(1'b1),
       .pmp_allow_c_o(pmp_walk));
 
@@ -289,7 +289,7 @@ module slop_ooo_core
   // the head goes first.
   logic [63:0] fetch_va, head_va, data_va;
   logic        fetch_mmu_fault, fetch_mmu_page, data_fault, data_fault_page, data_ok;
-  logic        needs_sum, needs_mxr, data_none;
+  logic        needs_sum, needs_mxr, data_big, data_none;
   logic        head_access, head_soon, head_write, head_wide, head_early, head_cached, asks;
   logic        head_asks, head_ask_write, head_pa_ok, head_allow, head_fault, head_fault_page;
   logic [63:0] head_ask_va, head_pa;
@@ -325,7 +325,7 @@ module slop_ooo_core
       .d_walk_i(!(head_asks && head_early)),
       .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
       .d_fault_o(data_fault), .d_fault_page_o(data_fault_page), .d_needs_sum_o(needs_sum),
-      .d_needs_mxr_o(needs_mxr),
+      .d_needs_mxr_o(needs_mxr), .d_big_o(data_big),
       .d_look_i(!head_asks && !page_ask.walk), .d_must_i(data_must), .d_none_o(data_none),
       .dl_va_i(head_asks ? head_ask_va : {page_ahead.vpage, 12'd0}),
       .dl_write_i(head_asks ? head_ask_write : page_ahead.is_store),
@@ -352,6 +352,8 @@ module slop_ooo_core
   page_t page_q;
   assign page_good = data_ok && pmp_data && pmp_data_page && !(|data_pa[63:56]) &&
                      pma_cacheable(data_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
+  // Memory that is cached begins and ends with a block of 2 MiB.
+  localparam bit BIG_CACHED = ((C0_BASE | C0_SIZE | C1_BASE | C1_SIZE) & 64'h1F_FFFF) == 64'd0;
   assign head_cached = pma_cacheable(head_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) page_valid_q <= 1'b0;
@@ -371,6 +373,7 @@ module slop_ooo_core
     page_q.store_no <= !page_good && page_ask.is_store;
     page_q.any_sum  <= data_ok && !needs_sum;
     page_q.any_mxr  <= data_ok && !needs_mxr;
+    page_q.big      <= page_good && data_big && pmp_data_big && BIG_CACHED;
   end
   always_comb begin
     page = page_q;

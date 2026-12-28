@@ -235,8 +235,10 @@ bool Covers(const Page& p, const Access& a) {
   return p.region == a.page->region && !((p.va ^ a.va) >> p.shift);
 }
 
-// needs: SUM (1) and MXR (2), as the MMU says it of a load or store.
-void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_fault, int needs = 0) {
+// What the MMU says of the page of a load or store: it needs SUM (1), MXR (2), it is one of
+// at least 2 MiB (4).
+int Says(const Vslop_mmu* d) { return d->d_needs_sum_o | d->d_needs_mxr_o << 1 | d->d_big_o << 2; }
+void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_fault, int says = 0) {
   const int port = a.fetch;
   if (!ok && !page_fault) {
     Check(b, b->now - b->refused_at < 40, "an access fault, but the port did not refuse");
@@ -251,8 +253,9 @@ void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_faul
         uint64_t want = 0;
         const uint64_t pte = p.values[i];
         const Result r = Translate(*b, a, p, pte, &want);
-        const int right = a.fetch ? 0 : (a.priv == 1 && (pte & kU) ? 1 : 0) | (pte & kR ? 0 : 2);
-        if (ok ? r == kOk && want == pa && needs == right : r == kPageFault) found = &p;
+        const int right = a.fetch ? 0 : (a.priv == 1 && (pte & kU) ? 1 : 0) | (pte & kR ? 0 : 2) |
+                                         (p.shift >= 21 ? 4 : 0);
+        if (ok ? r == kOk && want == pa && says == right : r == kPageFault) found = &p;
         if (found && ok && i + 1 < p.values.size()) b->n.old++;
       }
     }
@@ -265,8 +268,8 @@ void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_faul
     return;
   }
   b->n.ok[port]++;
-  b->n.needs[0] += needs & 1;
-  b->n.needs[1] += needs >> 1;
+  b->n.needs[0] += says & 1;
+  b->n.needs[1] += says >> 1 & 1;
   if (!found) return;
   b->n.old_size += !found->mapped;
   b->n.sizes[found->shift == 12 ? 0 : found->shift == 16 ? 1 : found->shift == 21 ? 2 : 3]++;
@@ -408,7 +411,7 @@ void Cycle(Bench* b) {
     if (d->flush_i || d->abort_i) b->waited = 0;
     Check(b, b->waited < (b->data.look ? 12 : 1000), "a load or store never gets an answer");
     if (ok || d->d_fault_o) {
-      CheckResult(b, b->data, d->d_ok_o, d->d_pa_o, d->d_fault_page_o, d->d_needs_sum_o | d->d_needs_mxr_o << 1);
+      CheckResult(b, b->data, d->d_ok_o, d->d_pa_o, d->d_fault_page_o, Says(d));
       if (d->d_ok_o && !b->walked && b->waited > 3) b->n.quiet++;
       b->n.looks += b->data.look && d->d_ok_o;
       b->data_state = goes && !d->flush_i && Percent(30) ? 3 : 0;
@@ -428,7 +431,7 @@ void Cycle(Bench* b) {
     // Its translation has to stay, or slop_core would forget the access.
     Check(b, d->d_ok_o, "a translation goes away while its access is on its way");
     if (d->d_ok_o)
-      CheckResult(b, b->data, true, d->d_pa_o, false, d->d_needs_sum_o | d->d_needs_mxr_o << 1);
+      CheckResult(b, b->data, true, d->d_pa_o, false, Says(d));
     if (d->flush_i || d->abort_i || Percent(20)) b->data_state = 0;
   } else if (b->data_state == 1) {
     b->data_state = 2;

@@ -64,6 +64,7 @@ same md_directed.bin
 same md_kill_directed.bin
 # With classes that are slow at random, equal chains take different times.
 own  crypto_pipe_directed.bin 4000000 +slop_slower=00
+own  wait_cycles_directed.bin 4000000 +slop_slower=00
 own  crypto_pipe_results_directed.bin 4000000
 own  hpm_directed.bin
 own  csr_intent_directed.bin
@@ -145,6 +146,7 @@ same vm_directed.bin
 same vm_ctx_directed.bin
 same vm_mode_directed.bin
 same page_ask_directed.bin
+same big_pages_directed.bin
 same dbit_directed.bin
 same vm_ctx_switch_directed.bin
 same vm_fetch_directed.bin

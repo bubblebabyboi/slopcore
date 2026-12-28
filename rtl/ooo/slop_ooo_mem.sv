@@ -441,6 +441,7 @@ module slop_ooo_mem
     parameter int unsigned PLACES = MEMQ,        // fewer of each in the proof
     parameter int unsigned STORES = NUM_STORES,
     parameter int unsigned PAGES  = NUM_PAGES,
+    parameter int unsigned BIG    = NUM_BIG,
     parameter int unsigned EARLY  = 32'(LINES_EARLY)
 ) (
     input  wire                               clk_i,
@@ -496,6 +497,7 @@ module slop_ooo_mem
     output mem_left_t                         left_o         // the loads; store is 0
 );
   localparam int unsigned IDX_W = $clog2(PAGES);
+  localparam int unsigned BIG_W = $clog2(BIG);
   localparam int unsigned VPN_W = 27;            // of Sv39
 
   // What a slot of the pipe carries.
@@ -590,18 +592,40 @@ module slop_ooo_mem
   } entry_t;
   (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] tlb_q [0:PAGES-1];
   logic [PAGES-1:0] tlb_valid_q, tlb_good_q;     // good: whoever asked may use it
+  // Beside it a table for blocks of 2 MiB whose pages are all good: what an answer
+  // says for all 2 MiB goes into both. Each page of a kernel, whose memory is mapped in such
+  // blocks, would need an entry of the small TLB, and ask for it first.
+  typedef struct packed {
+    logic [3:0]             mode;                // as in entry_t
+    logic                   any_sum, any_mxr;
+    logic [VPN_W-1:9+BIG_W] tag;
+    logic [43:9]            block;
+    logic                   store_ok;
+  } big_t;
+  (* ram_style = "distributed" *) logic [$bits(big_t)-1:0] big_tlb_q [0:BIG-1];
+  logic [BIG-1:0]   big_valid_q;
+  logic [BIG_W-1:0] big_at, big_to;              // where M1 looks, and where a page goes
+  big_t             big;
+  logic             big_ok;                      // it allows this load or store
   logic [3:0]       mode_q;
   logic [63:0]      addr_q;
   logic [7:0]       bytes_q;
   entry_t           entry;
   logic             whole, here, allowed, refused;
+  assign big_at = addr_q[21+:BIG_W];
+  assign big_to = page_i.vpage[9+:BIG_W];
+  function automatic logic of_mode(input logic [3:0] a, input logic any_sum, input logic any_mxr, input logic [3:0] b);
+    return (a[3:2] == b[3:2]) && (any_sum || (a[1] == b[1])) && (any_mxr || (a[0] == b[0]));
+  endfunction
   always_comb begin
     entry = tlb_q[addr_q[12+:IDX_W]];
+    big = big_tlb_q[big_at];
+    big_ok = big_valid_q[big_at] && (big.tag == addr_q[21+BIG_W+:VPN_W-9-BIG_W]) &&
+             of_mode(big.mode, big.any_sum, big.any_mxr, mode_q) && (big.store_ok || !m1_q.is_store);
     here = tlb_valid_q[addr_q[12+:IDX_W]] && (entry.tag == addr_q[12+IDX_W+:VPN_W-IDX_W]) &&
-           (entry.mode[3:2] == mode_q[3:2]) && (entry.any_sum || (entry.mode[1] == mode_q[1])) &&
-           (entry.any_mxr || (entry.mode[0] == mode_q[0]));
-    allowed = here && (m1_q.is_store ? entry.store_ok : entry.load_ok);
-    refused = here && (m1_q.is_store ? entry.store_no : !entry.load_ok);
+           of_mode(entry.mode, entry.any_sum, entry.any_mxr, mode_q);
+    allowed = big_ok || (here && (m1_q.is_store ? entry.store_ok : entry.load_ok));
+    refused = !big_ok && here && (m1_q.is_store ? entry.store_no : !entry.load_ok);
     // Aligned, and an address of Sv39. In machine mode others are right, too,
     // but there is no memory: the head may find that out.
     unique case (m1_q.funct3[1:0])
@@ -625,11 +649,21 @@ module slop_ooo_mem
     if (!rst_ni) wrote_q <= 1'b0;
     else         wrote_q <= !flush_i.valid && (wrote_q || page_end_i.wrote);
   assign again = wrote_q && sure_q;
+  // For the head it is the same if another page of its 2 MiB is asked for meanwhile. So then
+  // the table for them gets nothing.
+  logic big_comes;
+  assign big_comes = page_i.valid && page_i.big && page_i.load_ok && !wrote_q;
   always_ff @(posedge clk_i or negedge rst_ni)
-    if (!rst_ni) tlb_valid_q <= '0;
-    else if (flush_i.valid && flush_i.steer && (!flush_i.to_head || wrote_q))
+    if (!rst_ni) begin
+      tlb_valid_q <= '0;
+      big_valid_q <= '0;
+    end else if (flush_i.valid && flush_i.steer && (!flush_i.to_head || wrote_q)) begin
       tlb_valid_q <= forget_i ? '0 : tlb_valid_q & tlb_good_q;
-    else if (page_i.valid) tlb_valid_q[page_i.vpage[IDX_W-1:0]] <= 1'b1;
+      if (forget_i) big_valid_q <= '0;
+    end else begin
+      if (page_i.valid) tlb_valid_q[page_i.vpage[IDX_W-1:0]] <= 1'b1;
+      if (big_comes) big_valid_q[big_to] <= 1'b1;
+    end
   always_ff @(posedge clk_i) begin
     mode_q <= mode_i;
     if (page_i.valid) begin
@@ -639,6 +673,10 @@ module slop_ooo_mem
           tag: page_i.vpage[VPN_W-1:IDX_W], page: page_i.page, load_ok: page_i.load_ok && !again,
           store_ok: page_i.store_ok && !again, store_no: page_i.store_no || again};
     end
+    if (big_comes)
+      big_tlb_q[big_to] <= big_t'{mode: mode_q, any_sum: page_i.any_sum, any_mxr: page_i.any_mxr,
+                             tag: page_i.vpage[VPN_W-1:9+BIG_W], block: page_i.page[43:9],
+                             store_ok: page_i.store_ok};
   end
 
   // ---- M2: the answer ----
@@ -683,7 +721,7 @@ module slop_ooo_mem
     addr_q       <= sum;
     bytes_q      <= bytes;
     m2_q         <= m1_q;
-    m2_q.page    <= m1_q.known ? m1_q.page : entry.page;
+    m2_q.page    <= m1_q.known ? m1_q.page : big_ok ? {big.block, addr_q[20:12]} : entry.page;
     allowed_q    <= !m1_q.booked && (m1_q.known || (whole && allowed));
     redo_q       <= !m1_q.booked && !m1_q.known && (!whole || refused);
     vpage_q      <= addr_q[12+:VPN_W];

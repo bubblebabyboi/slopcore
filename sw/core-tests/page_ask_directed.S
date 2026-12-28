@@ -33,13 +33,13 @@
 .equ PHYS,   0x180000           // page n of the table below is here + n * 4 KiB
 .equ PAGES,  0x400000
 .equ P0,     PAGES              // these four have one place in the small TLB
-.equ P1,     PAGES + 64 * 4096
-.equ P2,     PAGES + 128 * 4096
-.equ P3,     PAGES + 192 * 4096
+.equ P1,     PAGES + 128 * 4096
+.equ P2,     PAGES + 256 * 4096
+.equ P3,     PAGES + 384 * 4096
 .equ NO_A,   PAGES + 1 * 4096   // A = 0, D = 0
 .equ NO_D,   PAGES + 2 * 4096   // A = 1, D = 0
 .equ USER,   PAGES + 3 * 4096   // U = 1
-.equ USER_X, PAGES + 67 * 4096  // not for the user, with the place of USER
+.equ USER_X, PAGES + 131 * 4096  // not for the user, with the place of USER
 .equ PLAIN,  PAGES + 4 * 4096
 .equ CODE,   PAGES + 5 * 4096   // U = 1, u_code
 .equ CUT,    PAGES + 7 * 4096   // the PMP denies the 4 bytes at 0x400
@@ -91,13 +91,13 @@ _start:
     li t1, EXIT >> 2 | 0xc7
     sd t1, 1024(t2)
     PTE 0,   PHYS,          0xc7
-    PTE 64,  PHYS + 0x1000, 0xc7
-    PTE 128, PHYS + 0x2000, 0xc7
-    PTE 192, PHYS + 0x3000, 0xc7
+    PTE 128, PHYS + 0x1000, 0xc7
+    PTE 256, PHYS + 0x2000, 0xc7
+    PTE 384, PHYS + 0x3000, 0xc7
     PTE 1,   PHYS + 0x4000, 0x07
     PTE 2,   PHYS + 0x5000, 0x47
     PTE 3,   PHYS + 0x7000, 0xd7
-    PTE 67,  PHYS + 0x8000, 0xc7
+    PTE 131, PHYS + 0x8000, 0xc7
     PTE 4,   PHYS + 0x9000, 0xc7
     PTE 7,   PHYS + 0x6000, 0xc7
     PTE 8,   PHYS + 0xa000, 0x49

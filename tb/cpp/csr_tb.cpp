@@ -917,7 +917,7 @@ int main(int argc, char** argv) {
     // A miss goes through at most 16 upper and 15 lower bounds. One of an
     // access that is gone, then one for each port.
     const int kWait = 4 * 40;
-    uint64_t checks = 0, waits = 0, held = 0;
+    uint64_t checks = 0, waits = 0, held = 0, blocks = 0;
     for (int round = 0; round < 3000; ++round) {
       if (round % 4 == 0) {  // a reset also drops the lock bits
         d->rst_ni = 0; d->eval(); tick(); d->rst_ni = 1; d->eval();
@@ -941,6 +941,7 @@ int main(int argc, char** argv) {
         if (rnd(2)) {
           uint64_t a = near();
           if (rnd(2)) a |= (1ull << rnd(rnd(4) ? 22 : 55)) - 1;  // NAPOT sizes
+          if (rnd(4) == 0) a ^= 1ull << (rnd(2) ? 9 : 17);  // of 2 MiB the last 4 KiB, or the first half
           wr(static_cast<uint16_t>(0x3B0 + i), a);
           if (!locked && !(i < 15 && (cfg[i + 1] & 0x98) == 0x88)) adr[i] = a;
         } else {
@@ -975,6 +976,20 @@ int main(int argc, char** argv) {
         CHECK((d->pmp_allow_a_o != 0) == model(pa, aa, ma, false));
         CHECK((d->pmp_allow_b_o != 0) == model(pb, ab, mb, wb));
         CHECK((d->pmp_allow_c_o != 0) == model(pc, ac, false, true));
+        // The whole page, or all 2 MiB around it: so are its ends, some words of it, and
+        // what lies on both sides of each bound in it.
+        for (const bool big : {false, true}) {
+          if (!(big ? d->pmp_big_b_o : d->pmp_page_b_o)) continue;
+          const uint64_t last = big ? 0x1fffff : 0xfff, first = pb & ~last;
+          blocks += big;
+          CHECK(!big || d->pmp_page_b_o);
+          CHECK(model(first, ab, mb, false) && model(first + last - 3, ab, mb, false));
+          for (int i = 0; i < 16; ++i) {
+            CHECK(model(first + (rnd(last + 1) & ~3ull), ab, mb, false));
+            for (const uint64_t word : {adr[i], adr[i] - 1})
+              if (((word * 4) & ~last) == first) CHECK(model(word * 4, ab, mb, false));
+          }
+        }
         d->pmp_page_d_i = pa >> 12; d->pmp_acc_a_i = 2; d->eval();
         for (n = 0; n < kWait && d->pmp_rdy_o != 7; ++n) tick();
         if (d->pmp_allow_d_o) {  // the whole page may be fetched
@@ -1013,6 +1028,8 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(checks), static_cast<unsigned long long>(waits),
                 static_cast<unsigned long long>(held));
     CHECK(held > 1000);
+    std::printf("CSR TB PMP: %llu times all 2 MiB around an address\n", static_cast<unsigned long long>(blocks));
+    CHECK(blocks > 1000);
     std::printf("CSR TB PMP: %llu misses on their own took the right time, %llu with all entries off\n",
                 static_cast<unsigned long long>(alone), static_cast<unsigned long long>(all_off));
     CHECK(all_off > 500);

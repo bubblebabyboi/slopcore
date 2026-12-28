@@ -21,7 +21,8 @@ package slop_ooo_pkg;
   localparam int unsigned HEADQ        = 4;   // places in the head queue
   localparam int unsigned NUM_STORES   = 8;   // places in the store queue, kept until the data cache has the data
   localparam int unsigned NUM_BRANCHES = 16;  // branches and JALR between fetch and commit
-  localparam int unsigned NUM_PAGES    = 64;  // entries of the small TLB in the load pipe, direct-mapped
+  localparam int unsigned NUM_PAGES    = 128; // entries of the small TLB in the load pipe, direct-mapped
+  localparam int unsigned NUM_BIG      = 32;  // and of the table beside it for blocks of 2 MiB
   localparam bit          LINES_EARLY  = 0;   // a load may ask memory for a missing line while something older can still fail
 
   // Who writes registers: the ALU of each lane, and the load pipe, which also
@@ -445,6 +446,7 @@ package slop_ooo_pkg;
     logic        store_no;        // the head has to do a store. Neither: no store has asked yet
     logic        any_sum;         // the answer is the same with the other value of SUM,
     logic        any_mxr;         // and of MXR
+    logic        big;             // with load_ok: the answer holds for all 2 MiB around the page
   } page_t;
 
   typedef struct packed {         // to the store queue, in M1
