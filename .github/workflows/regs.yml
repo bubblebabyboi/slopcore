@@ -1,0 +1,58 @@
+name: Levels of single registers
+# Temporary branch, never merged: the levels in front of each register alone
+"on":
+  push:
+    branches: [measure-regs]
+permissions:
+  contents: read
+jobs:
+  regs:
+    name: Registers (${{ matrix.ref }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, cut-div, cut-pages, cut-vls]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: list
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: core
+      - uses: actions/cache@v4
+        with:
+          path: core/deps/oss-cad-suite
+          key: oss-cad-suite-${{ hashFiles('core/scripts/install_formal.sh') }}
+      - name: Tools
+        run: |
+          core/scripts/install_formal.sh
+          mkdir -p "$RUNNER_TEMP/sv2v" && cd "$RUNNER_TEMP/sv2v"
+          curl -fsSL --retry 5 -o s.zip https://github.com/zachjs/sv2v/releases/download/v0.0.13/sv2v-Linux.zip
+          unzip -q s.zip && dirname "$(find "$PWD" -type f -name sv2v)" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/core/deps/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - name: The core up to the LUT mapping
+        shell: bash
+        working-directory: core
+        run: |
+          set -eo pipefail
+          git log --oneline -1
+          make -s build/tools/ooo_levels
+          cd sim
+          files=$(make -s --eval 'print-cpu: ; @echo $(CPU_RTL)' print-cpu)
+          sv2v -DSYNTHESIS -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG -I../rtl/core $files > /tmp/core.v
+          perl -pi -e 's/always \@\((?!posedge|negedge)[^)]*\)/always \@*/' /tmp/core.v
+          time yosys -q -p "read_verilog /tmp/core.v; synth_xilinx -family xcup -noiopad -noclkbuf -top slop_cpu -flatten -run begin:map_luts; rename -wire t:FD*; write_rtlil /tmp/core.il"
+      - name: Each register alone
+        shell: bash
+        working-directory: core
+        run: |
+          time xargs -P 4 -L 1 ../list/measure/reg.sh < ../list/measure/regs.txt | tee /tmp/all.txt
+          sort -rn /tmp/all.txt > /tmp/regs.txt; head -40 /tmp/regs.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regs-${{ matrix.ref }}
+          path: /tmp/regs.txt
