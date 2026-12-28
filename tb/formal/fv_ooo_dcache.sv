@@ -472,8 +472,9 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (((line == FILL) || ((line == SWAP) && !dut.cleans_q)) && ({dut.tag_q, dut.set_q} == {tag, set}) &&
         ((line == SWAP) || (dut.count_q > word)) && !kept)
       h_filled: assert (dut.fill_q[word ^ dut.way_q][LANE*8+:8] == mem_q);
-    if (line == SWAP) h_swap: assert (!dut.w_q && (dut.count_q == '0) && (dut.cleans_q ? old == NONE
-                                      : (old != ACK) && ((old != NONE) || !written[dut.way_q][dut.set_q])));
+    if (line == SWAP) h_swap: assert (!dut.w_q && (dut.count_q == '0) && (dut.cleans_q ? old == NONE : old != ACK));
+    // A line that stores have written is read before another one takes its place.
+    if ((line == SWAP) && !dut.cleans_q) a_old_read: assert ((old != NONE) || !written[dut.way_q][dut.set_q]);
     if (dut.joined_q) h_joined: assert ((line == ASK) && !dut.w_q && have[dut.w_at_q[0]] && (dut.w_at_q[1] == dut.set_q) &&
                                         (dut.w_bytes_q == 8'hFF));
     h_whole: assert (dut.whole_q == ((line inside {ASK, SWAP}) && (have == 2'b11)));

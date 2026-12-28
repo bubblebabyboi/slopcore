@@ -361,7 +361,7 @@ const vector<Proof> kProofs = {
        "(line_q == ASK) && whole_q && (old_state_q == NONE) && !w_q", "(line_q == ASK) && whole_q && !w_q"},
       {"it goes in while a store is written into the old one",
        "(line_q == ASK) && whole_q && (old_state_q == NONE) && !w_q",
-       "(line_q == ASK) && whole_q && (old_state_q == NONE)"},
+       "(line_q == ASK) && whole_q && (old_state_q == NONE)", true},
       {"a line that stores have written is fetched all the same", "&& !hold_q && !whole_q)", "&& !hold_q)"}}},
     {"ooo_rename",
      {"rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_rename.sv"},
