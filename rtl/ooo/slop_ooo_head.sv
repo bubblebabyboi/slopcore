@@ -705,8 +705,9 @@ module slop_ooo_head
   assign sfence_one_o = run_q.insn[19:15] != 5'd0;
   assign sfence_va_o = a_q;
   assign context_o = takes_effect && (effect_q == WRITE_CSR);
-  // slop_csr does not write if it says csr_illegal_i.
-  assign csr_we_o = context_o || ((state_q == EXEC) && csr_writes && !csr_steers);
+  // slop_csr relies on csr_illegal_i, which is a cycle old, and does not ask again. What steers has
+  // been through EXEC and did not trap there.
+  assign csr_we_o = context_o || ((state_q == EXEC) && csr_writes && !csr_steers && !csr_illegal_i);
 
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin

@@ -15,7 +15,10 @@
 module slop_csr #(
     // FPGA timing structures (#53, slop_cache_pkg::FPGA_TIMING):
     // read-only check from the write intent, parallel PMP.
-    parameter bit FPGA_TIMING = 1'b0
+    parameter bit FPGA_TIMING = 1'b0,
+    // Whoever sets wr_en_i knows from the cycle before that illegal_o is 0 for this write.
+    // So the write does not wait for it.
+    parameter bit WR_LEGAL = 1'b0
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -920,7 +923,7 @@ module slop_csr #(
           mstatus_spie_q <= 1'b1;
           mstatus_spp_q <= 1'b0;
         end
-      end else if (wr_en_i && !illegal_o) begin
+      end else if (wr_en_i && (WR_LEGAL || !illegal_o)) begin
         if (fp_csr) mstatus_fs_q <= 2'b11;
         if (vec_csr) mstatus_vs_q <= 2'b11;
         unique case (addr_i)
