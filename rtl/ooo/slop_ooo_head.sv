@@ -39,7 +39,7 @@
 // change.
 `default_nettype none
 module slop_ooo_head
-  import slop_ooo_pkg::*;
+  import slop_ooo_pkg::*, slop_vec_pkg::vrule_t;
 (
     input  wire                                 clk_i,
     input  wire                                 rst_ni,
@@ -151,7 +151,7 @@ module slop_ooo_head
     output wire                                 vec_next_o,    // only the next one can start now:
     output slop_pkg::ctrl_t                     next_ctrl_o,
     output wire               [31:0]            next_insn_o,
-    output wire                [7:0]            next_konst_o,
+    output vrule_t                              next_rule_o,   // which vtype it may have
     input  wire                                 vec_illegal_i, // the one that runs
     input  wire                                 vec_done_i,    // arithmetic
     input  wire               [63:0]            vec_scalar_i,
@@ -194,6 +194,8 @@ module slop_ooo_head
   // ---- The queue: a ring ----
   logic  [HEADQ-1:0]       valid_q;
   item_t [HEADQ-1:0]       item_q;
+  vrule_t [HEADQ-1:0]      rule_q;           // for vectors: only a choice is left when one starts
+  vrule_t [NUM_LANES-1:0]  rule;
   wait_t [HEADQ-1:0][2:0]  need_q;
   logic  [HEADQ-1:0][2:0]  bet_q;            // the load pipe has promised it for this cycle
   logic  [HEADQ-1:0][2:0]  m2_q;             // its number was in M2 in the last cycle
@@ -225,6 +227,14 @@ module slop_ooo_head
         if (uop_i[l].src[s].used) in[l].src[s] = uop_i[l].src[s].from;
     end
     put[NUM_LANES] = p;
+  end
+  for (genvar l = 0; l < int'(NUM_LANES); l++) begin : g_rule
+    slop_vrule u_rule (
+        .ctrl_i(ctrl_i[l]), .instr_i(uop_i[l].d.insn), .imm_i(uop_i[l].d.konst[7:0]), .rd_i(uop_i[l].d.insn[11:7]),
+        .rule_o(rule[l]),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .vstart0_o());
+        /* verilator lint_on PINCONNECTEMPTY */
   end
 
   // What an operand still waits for. A bet of the load pipe counts for one cycle:
@@ -340,6 +350,7 @@ module slop_ooo_head
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (enters[l] && (put[l] == at_t'(i))) begin
           item_q[i] <= in[l];
+          rule_q[i] <= in[l].c.vec ? rule[l] : '0;
           need_q[i] <= wait_i[l];
           for (int s = 0; s < 3; s++) begin
             bet_q[i][s] <= promised(in[l].src[s], wake_i);
@@ -655,7 +666,7 @@ module slop_ooo_head
   assign opnd_o = {b_q, a_q};
   // The next one is looked at before it starts. Behind a vset* that is too early for a load or store.
   assign vec_next_o = !(state_q inside {OPND, HELD, EXEC});
-  assign {next_ctrl_o, next_insn_o, next_konst_o} = {first.c, first.insn, first.konst[7:0]};
+  assign {next_ctrl_o, next_insn_o, next_rule_o} = {first.c, first.insn, rule_q[take_q]};
   assign vec_held_o = state_q == HELD;
   // The result before it has to stay until the load pipe has read it, if it is one of the
   // FPU. The vector unit may be done in its first cycle, for instance if vl is 0.

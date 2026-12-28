@@ -213,5 +213,22 @@ package slop_vec_pkg;
     d.first = (first[11:9] != 3'd0) ? 10'd512 : first[9:0];
     return d;
   endfunction
+
+  // What an instruction asks of vtype, vstart, frm and mstatus (slop_vrule). It is known long before
+  // the instruction runs, and with it only a choice is left (slop_vjudge). A bit of a table says that
+  // the instruction is illegal there. All 0 if it is no vector instruction; vset* only has vec.
+  typedef struct packed {
+    logic        vec;
+    logic        typed;                // not with vill
+    logic        fp, rounds;           // not without FS; not with a reserved frm
+    logic        vstart0;              // not if vstart is not 0
+    logic [7:0]  lmul;                 // by vlmul
+    logic [3:0]  sew;                  // by vsew
+    logic [15:0] ratio;                // by vls_ratio(): LMUL/SEW
+  } vrule_t;
+  // 0 is LMUL = 1/8 with SEW = 64, 9 is LMUL = 8 with SEW = 8.
+  function automatic logic [3:0] vls_ratio(input logic [2:0] sew, input logic [2:0] lmul);
+    vls_ratio = {lmul[2], lmul} - {1'b0, sew} + 4'd6;
+  endfunction
 endpackage
 `default_nettype wire
