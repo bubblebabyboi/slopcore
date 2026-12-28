@@ -1383,8 +1383,11 @@ per cycle in steady state:
 |---|---|
 | S0 | slot sequencer over `[vstart, vl)` (plus a seed and a final-write slot for reductions, one word per slot for `vmv<nr>r`); issues the three word reads, samples `v0[i]`; slide/gather-by-scalar source indices are computed here |
 | S1 | extracts each operand element from its word (byte shift + width mask); `vrgather.vv`/`vrgatherei16` spend a second S1 cycle turning the vs1 element into a vs2 read |
-| S2 | single-cycle integer ALU, compares/mask bits, fixed-point rounding (`vxrm`) and saturation (`vxsat`), reduction/iota/compress/cpop/first accumulators; or a multi-cycle sub-unit (below); mask-destination ops accumulate 64 bits in a word register seeded from the old vd word |
-| S3 | write-back register: places the element in its word with byte enables (or writes a whole word) |
+| S2 | single-cycle integer ALU, compares/mask bits, fixed-point rounding (`vxrm`) and whether the result fits (`vxsat`), reduction/iota/compress/cpop/first accumulators; or a multi-cycle sub-unit (below); mask-destination ops accumulate 64 bits in a word register seeded from the old vd word |
+| S3 | write-back register: puts in the largest or smallest value if the result did not fit, places the element in its word with byte enables (or writes a whole word) |
+
+What an operation does in these stages is decoded once, when it starts (`int_ctl`,
+`vec_class`, `fp_step_of`).
 
 Multi-cycle elements hold S2 and back-pressure S1/S0:
 radix-2 restoring divider (prep, SEW iterations, sign/special
@@ -1407,7 +1410,8 @@ Streaming (#112): `vfadd`, `vfsub`, `vfrsub`, `vfmul` and the
 single-width `vfmacc` family do not hold S2. All elements of an
 instruction run the same operation, so they follow each other
 through the FPU's stage registers, one per cycle (`fpu_strm_o`),
-and come out in order after the scalar latency (`fpu_sdone_i`).
+and come out in order after the scalar latency (`fpu_sdone_i`) into the register that the
+sub-steps use as well.
 A small queue (`sf_q`) keeps their write addresses, and `done`
 waits until it is empty. Integer multiplies (all widths,
 widening, MAC, `vsmul`) stream the same way through the core's

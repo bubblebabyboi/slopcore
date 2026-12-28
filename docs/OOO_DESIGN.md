@@ -57,7 +57,7 @@ That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.436
 instructions per cycle, 5.48 CoreMark/MHz.** Quicksort gets slower per cycle, because a
 wrong guess costs 9 cycles instead of 3. **The larger part must come from the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
 as many as 300 MHz allows (#149). Joined, [one path has 9](#size-and-longest-paths), and
-today's divider has 10; today's longest path has 31. **And real programs need the
+today's divider has 10; the whole core has 16. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
 
@@ -606,7 +606,7 @@ holds the wires between them and today's modules.
 
 | Today's module | In the new core |
 |---|---|
-| `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_vregfile`, `slop_crypto_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb`, `slop_vlegal`, `slop_vls` | unchanged. FPU and vector unit are never killed |
+| `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_vregfile`, `slop_crypto_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb`, `slop_vlegal`, `slop_vls` | unchanged. FPU and vector unit are never killed. For `slop_vls` the head's next vector load or store is decoded (`vls_ctl`) one cycle before it begins |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data, which it computes and drops today |
 | `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
@@ -643,25 +643,22 @@ those that only the test puts around a block.
 | Slow queue and rest of load pipe (e), and the 308 that the front end has more | about 1,500 | | |
 | Parts of today's pipeline that go away (e) | about -5,500 | | |
 
-**The core grows from 53,139 LUTs to about 64,000 (e, 60,000 to 68,000),** LUTs used as
-RAM not counted, and the two decoders only once. Vector unit, FPU, CSRs and MMU stay and
-are 34,000 of them (m).
+Vector unit, FPU, CSRs and MMU are those of the in-order core.
 
-Measured, the whole `slop_cpu` with its caches in the F2 build, before the new core had
-its vector unit, front end and data cache. In today's core the vector unit is counted:
+Measured, the whole `slop_cpu` with its caches in the F2 build (`make -C sim ooo-levels_cpu`; the
+in-order core with `-DSLOP_INORDER`):
 
 | | LUTs + as RAM | Registers | Block RAMs of 18 Kb | Levels |
 |---|---:|---:|---:|---:|
-| New core before it had the FPU | 41,481 + 3,520 | 20,863 | 58 | 21 |
-| With the FPU at the head (#334) | 46,757 + 3,600 | 22,713 | 58 | 23 |
-| [One FP instruction directly behind the other](#floating-point-and-vector) | 47,933 + 3,600 | 22,736 | 58 | 24 |
-| Today's core | 53,916 + 1,416 | 19,704 | 64 | 31 |
+| New core | 62,310 + 5,344 | 28,942 | 80 | 16 |
+| In-order core | 54,042 + 1,416 | 19,863 | 64 | 23 |
 
-The early wakeup came later. Without vector unit, FPU, slow units, decoders, CSRs, MMU and
-fetch it takes the core from 22,460 LUTs and 8,773 registers to 24,986 and 9,403.
+Without vector unit, FPU, slow units, decoders, CSRs, MMU and fetch the early wakeup takes
+the core from 22,460 LUTs and 8,773 registers to 24,986 and 9,403.
 
-In the last three the longest path is in the FPU, from its rounding to its result. The
-tool maps it in another way each time, so one level more or less says little.
+The tool makes every path of the whole core as long as the longest one may be, because that
+saves LUTs. So 16 says little about a single path. Mapped alone, none of the 45 registers with
+the longest ways in front of them needs more than 13:
 
 | Longest path | Levels | Way out if it does not fit |
 |---|---|---|
@@ -674,7 +671,10 @@ tool maps it in another way each time, so one level more or less says little.
 | Reorder buffer: who may leave | 6 | |
 | Pick, clear, ready | 5 | |
 | Divider as it is; the other slow units | 10; 8 | two cycles per step |
-| FPU, vector unit, CSRs, MMU as they are | up to 31 | registers around them, or half the clock (#158): step 12 |
+| FPU: rounding, and its result into the head or the vector unit | 13 | one more stage, so one more cycle per FP operation; or half the clock (#158): step 12 |
+| The head: may the next instruction start, is it legal, where does it go | 13 | judge it one cycle earlier, while it waits |
+| Vector unit: next element, its place in the registers, is that word being written | 13 | the place comes from a register |
+| Vector loads and stores: next address; memory queue; next translation; the divider's dividend | 12 | |
 
 ## Build order
 
