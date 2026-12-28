@@ -38,16 +38,13 @@ jobs:
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2  # a pull request is tested as a merge into main
 
-      - name: No new Python files
-        if: github.event_name == 'pull_request'
+      - name: No Python files
         run: |
-          new=$(git diff --name-only --diff-filter=A HEAD^1 -- '*.py')
-          if [ -n "$new" ]; then
-            echo "$new"
-            echo "::error::This pull request adds Python files. Python leaves this repository (issue #247): write new tools in C++ or shell."
+          files=$(git ls-files '*.py')
+          if [ -n "$files" ]; then
+            echo "$files"
+            echo "::error::There is no Python in this repository (issue #247): write tools in C++ or shell."
             exit 1
           fi
 
@@ -66,12 +63,9 @@ jobs:
           key: ccache-rtl-${{ github.sha }}
           restore-keys: ccache-rtl-
 
-      - name: Validate shell and Python sources
-        run: |
-          bash -n scripts/*.sh
-          git ls-files -z '*.py' | xargs -0 python3 -m py_compile
+      - name: Validate shell scripts
+        run: git ls-files -z "*.sh" | xargs -0 -n 1 bash -n
 
-      # From here on nothing needs Python.
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
