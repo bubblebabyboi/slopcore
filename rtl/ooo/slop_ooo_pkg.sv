@@ -336,6 +336,7 @@ package slop_ooo_pkg;
     logic        wide;            // the PMP has to allow all 8 bytes around va
     logic [7:0]  bytes;           // of the aligned doubleword
     logic [63:0] va;
+    logic [2:0]  low;             // if it traps, the lowest bits of the address are these
     logic [63:0] data;
   } vec_access_t;
 
