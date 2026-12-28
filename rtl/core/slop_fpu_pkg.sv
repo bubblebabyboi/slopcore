@@ -158,8 +158,11 @@ package slop_fpu_pkg;
     logic signed [15:0] exp;
   } fp_ds_t;
 
-  // Float -> integer, after the shift/round stage.
+  // Float -> integer, after the shift/round stage. lim is the
+  // largest magnitude, sat the result beyond it: bit 63, bits 62
+  // to 32, bit 31, and the bits below it.
   typedef struct packed {
+    logic [3:0]  lim, sat;
     logic [64:0] ip;      // rounded integer magnitude
     logic        inexact;
     logic        big;     // |x| >= 2^64 or infinite
@@ -394,7 +397,7 @@ package slop_fpu_pkg;
       r.result = fp_fastop(op, fmt_d, a, b, aux);
       r.flags = 5'd0;
     end else if (op == FPU_F2I) begin
-      r = f2i_s2(f2i_s1(ua, rm), aux);
+      r = f2i_s2(f2i_s1(ua, rm, aux), aux);
     end else if (sp.hit) begin
       r.result = sp.result;
       r.flags = sp.flags;

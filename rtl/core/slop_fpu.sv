@@ -314,7 +314,7 @@ module slop_fpu import slop_fpu_pkg::*; (
     if (state_q == S_EX1) begin
       ds_q  <= ds_init(op_q == FPU_SQRT, ua_q, ub_q);
       cnt_q <= '0;
-      f2i_q <= f2i_s1(ua_q, rm_q);
+      f2i_q <= f2i_s1(ua_q, rm_q, aux_q);
     end
     // MUL2
     pr_q <= prod_op;
