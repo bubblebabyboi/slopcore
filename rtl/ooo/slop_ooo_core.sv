@@ -41,7 +41,7 @@ module slop_ooo_core
     input  wire         irsp_valid_i,
     input  wire  [63:0] irsp_rdata_i,
     input  wire         irsp_wide_i,
-    output wire         icache_inval_o,
+    output logic        icache_inval_o,
     // The data cache is in here: its memory bus, and the stores for dbg_st_*
     output wire         dbus_req_valid_o,
     input  wire         dbus_req_ready_i,
@@ -366,7 +366,7 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Fetch, decode, rename
   // ------------------------------------------------------------
-  logic clean, fetch_stall, fetch_first, take_back;
+  logic clean, cleaned, fetch_stall, fetch_first, take_back;
   logic                 branch_commits;
   logic [NUM_LANES-1:0] calls;
   always_comb begin
@@ -485,7 +485,12 @@ module slop_ooo_core
       .next_konst_o(next_konst),
       .vec_done_i(vec_done), .vec_scalar_i(vec_scalar), .vec_vl_i(vec_vl), .vec_access_i(vec_tell),
       .vec_req_i(vec_req), .vec_over_i(vec_over), .vec_fault_i(vec_fault),
-      .clean_o(clean), .inval_o(icache_inval_o));
+      .clean_o(clean), .inval_o(cleaned));
+  // The I$ forgets its lines one cycle after the last answer of the D$. Nothing fetched
+  // until then is used: the instructions behind a FENCE.I are fetched again.
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) icache_inval_o <= 1'b0;
+    else icache_inval_o <= cleaned;
   assign fpu_done = fpu_ready && fpu_ack;
   // The head runs one instruction at a time, so the FPU is the vector unit's as
   // long as that works. It takes every result at once.
