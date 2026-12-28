@@ -1,4 +1,4 @@
-// Rename of the planned out-of-order core (#189). Every result gets a register
+// Rename of the out-of-order core (#189). Every result gets a register
 // of its own, so instructions wait only for real results. And every
 // instruction gets here all the places it will ever need: nobody has to ask
 // for room later (docs/OOO_DESIGN.md, "Renaming, and going back").

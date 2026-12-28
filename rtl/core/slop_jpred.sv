@@ -49,7 +49,7 @@ module slop_jpred #(
     // The instruction in EX, or number wrong_no_i:
     input  wire        ex_jump_i,       // it goes on somewhere else: to
     input  wire [38:1] ex_to_i,
-    // Today's core. EX: an instruction leaves it.
+    // The in-order core. EX: an instruction leaves it.
     input  wire        done_i,
     input  wire        ex_call_i,
     input  wire        ex_ret_i,
@@ -76,8 +76,8 @@ module slop_jpred #(
   localparam int unsigned PW = 16;      // path bits
   localparam int unsigned TW = 8;       // tag bits
   // Indirect jumps are counted modulo NUMS, so that the next one and those on
-  // their way have different numbers. (In today's core the one in MEM is not
-  // needed any more.) Today's core counts returns in the same way.
+  // their way have different numbers. (In the in-order core the one in MEM
+  // is not needed any more.) That core counts returns in the same way.
   localparam int unsigned NUMS = 2 ** $clog2(ANY_ORDER ? BRANCHES + 1 : BRANCHES);
   typedef logic [$clog2(NUMS)-1:0] num_t;
 

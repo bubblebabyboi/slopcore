@@ -1,4 +1,4 @@
-// The planned out-of-order core. Per cycle, in this order: retire, start
+// The out-of-order core. Per cycle, in this order: retire, start
 // ready instructions, rename, fetch. Only the right path is in the trace:
 // after a wrong guess fetch waits for the branch and then for the recovery,
 // and what a wrong path would do to the caches is not modelled.

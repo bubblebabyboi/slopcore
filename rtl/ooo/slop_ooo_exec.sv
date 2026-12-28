@@ -1,4 +1,4 @@
-// Registers, ALUs and branches of the planned out-of-order core (#189, #190;
+// Registers, ALUs and branches of the out-of-order core (#189, #190;
 // docs/OOO_DESIGN.md).
 //
 //   G   the queues say what starts. Read its registers, and choose: the

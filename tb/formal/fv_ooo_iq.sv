@@ -1,4 +1,4 @@
-// slop_ooo_iq, the ALU queues of the planned out-of-order core: every
+// slop_ooo_iq, the ALU queues of the out-of-order core: every
 // instruction that goes in leaves once, started or removed by a flush; not
 // before its operands are there; and in each queue the oldest one that has
 // them goes first. The ALUs get what has started, and nothing else. And what

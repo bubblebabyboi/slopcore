@@ -1,4 +1,4 @@
-// The two core models: today's in-order core and the planned out-of-order
+// The two core models: the in-order core and the out-of-order
 // one (docs/CORE_MODEL.md). Both replay a trace and count cycles.
 #ifndef SLOP_CORE_MODEL_MODEL_H_
 #define SLOP_CORE_MODEL_MODEL_H_

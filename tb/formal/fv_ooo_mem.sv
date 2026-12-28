@@ -1,4 +1,4 @@
-// slop_ooo_mem, the memory queue and the load pipe of the planned out-of-order
+// slop_ooo_mem, the memory queue and the load pipe of the out-of-order
 // core: every load and store that goes in leaves once, unless a flush removes
 // it; it starts only when its operand is there or announced, a load only after
 // all older stores have been tried, and not as long as an access of the head before it

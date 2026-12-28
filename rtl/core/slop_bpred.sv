@@ -52,7 +52,7 @@ module slop_bpred #(
     input  wire        trap_i,
     input  wire        taken_i,         // the branch in EX, or number wrong_no_i
     /* verilator lint_off UNUSEDSIGNAL */ // each core uses one half
-    // Today's core. EX: a branch leaves it.
+    // The in-order core. EX: a branch leaves it.
     input  wire        done_i,
     input  wire        wrong_i,         // the guess was wrong
     // MEM: its instruction moves on, so nothing before it can trap.
@@ -101,7 +101,7 @@ module slop_bpred #(
   function automatic num_t more(num_t no, logic one);
     for (int i = 0; i < $bits(num_t); i++) more[i] = no[i] ^ (one && (&(no | ~num_t'((1 << i) - 1))));
   endfunction
-  // At most BRANCHES are on their way. In today's core that is four (two in
+  // At most BRANCHES are on their way. In the in-order core that is four (two in
   // ID, EX, MEM). In the cycle in which an interrupt is taken it can be five:
   // the branch whose place it took in ID still counts. The trap throws all of
   // them away, so nothing uses a lookup for the fifth.
@@ -305,7 +305,7 @@ module slop_bpred #(
   // branches are on their way.
   num_t            ahead;
   logic [NUMS-1:0] out_i, out_t;
-  assign ahead = block_q - mem_q;       // 0 to BRANCHES; today 5 as a trap is taken
+  assign ahead = block_q - mem_q;       // 0 to BRANCHES; in order 5 as a trap is taken
   for (genvar k = 0; k < NUMS; k++) begin : g_out
     assign out_i[k] = (k <= BRANCHES) && old_q[H1 - (k % (BRANCHES + 1))];
     assign out_t[k] = (k <= BRANCHES) && old_q[H1T - (k % (BRANCHES + 1))];

@@ -1,4 +1,4 @@
-// The ALU queues of the planned out-of-order core (#185, #190), one for the
+// The ALU queues of the out-of-order core (#185, #190), one for the
 // ALU of each lane. An instruction waits here for its operands; of those that
 // have them, the oldest one in each queue starts. All of this takes one cycle:
 // whoever needs the result of an instruction that starts now can start in the

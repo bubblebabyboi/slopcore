@@ -3,12 +3,12 @@
 #
 #   same|own  program  most-cycles  options of core_tb
 #
-# same: it must also retire what today's core retires, with the same results.
+# same: it must also retire what the in-order core retires, with the same results.
 # own: it must only pass, because it reads the clock, is interrupted from outside
 #   (this core is at another place then), or shows when fetch walked the page table.
 # A name with * is all programs that match it.
 # A%..B%/N: N runs, spread over this part of the cycles that the program takes
-#   without the interrupt. (run_directed.sh has numbers that fit today's core.)
+#   without the interrupt. (run_directed.sh has numbers that fit the in-order core.)
 #
 # riscv-tests, which sim/Makefile builds
 same ../riscv-tests/rv64ui-p-* 2000000

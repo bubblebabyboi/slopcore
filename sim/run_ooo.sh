@@ -1,6 +1,6 @@
 #!/bin/bash
 # The tests of ooo_tests.txt on the out-of-order core, JOBS at a time
-# (default: one per CPU). Those marked "same" run on today's core too, and both
+# (default: one per CPU). Those marked "same" run on the in-order core too, and both
 # must retire the same instructions with the same results (+slop_trace); only
 # the cycle numbers may differ.
 #
@@ -27,7 +27,7 @@ why=
 if [ $kind = own ]; then
   "$CORE_TB" "$@" > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why="fails"
 else
-  "$REFERENCE" "$@" +slop_trace=$t.old > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why="fails on today's core"
+  "$REFERENCE" "$@" +slop_trace=$t.old > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why="fails on the in-order core"
   "$CORE_TB" "$@" +slop_trace=$t.new > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why=${why:-fails}
   trace $t.old; trace $t.new
   # They stop at another place behind the end of the program: in a loop there, of at

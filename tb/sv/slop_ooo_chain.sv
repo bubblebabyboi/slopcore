@@ -1,4 +1,4 @@
-// The ALU queues, registers and ALUs of the planned out-of-order core (#190),
+// The ALU queues, registers and ALUs of the out-of-order core (#190),
 // connected as in the core, for tb/cpp/ooo_chain_tb.cpp. All instructions are
 // additions.
 `default_nettype none

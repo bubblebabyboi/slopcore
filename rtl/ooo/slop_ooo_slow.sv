@@ -1,6 +1,6 @@
-// The slow units of the planned out-of-order core (#190, #154; docs/OOO_DESIGN.md):
+// The slow units of the out-of-order core (#190, #154; docs/OOO_DESIGN.md):
 // a small queue in front of multiplier, divider and crypto unit, which are
-// those of today's core.
+// those of the in-order core.
 //
 //   Q   uop_i     go into the queue
 //   S   pause_o   the oldest one that has its operands and whose unit is free

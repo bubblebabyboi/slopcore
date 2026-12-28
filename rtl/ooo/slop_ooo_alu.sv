@@ -1,4 +1,4 @@
-// One-cycle ALU of the planned out-of-order core (#187), built for few
+// One-cycle ALU of the out-of-order core (#187), built for few
 // levels: the control signals come decoded from registers, and the
 // shifter, the longest part, meets the other results only in its last
 // step.

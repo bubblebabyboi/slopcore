@@ -1,6 +1,6 @@
-// slop_ooo_alu, the one-cycle ALU of the planned out-of-order core: for every
+// slop_ooo_alu, the one-cycle ALU of the out-of-order core: for every
 // operation and all operands the same result as slop_alu and slop_bext of
-// today's core, and less_o is right wherever a branch uses it. No assumptions.
+// the in-order core, and less_o is right wherever a branch uses it. No assumptions.
 // The registers are there because the search for planted bugs wants a state.
 `default_nettype none
 module fv_ooo_alu import slop_ooo_pkg::*; (
@@ -17,7 +17,7 @@ module fv_ooo_alu import slop_ooo_pkg::*; (
   logic        less;
   slop_ooo_alu dut (.c_i(decode(op)), .a_i(a), .b_i(b), .result_o(result), .less_o(less));
 
-  // ---- The same operation in today's core ----
+  // ---- The same operation in the in-order core ----
   slop_pkg::alu_op_e alu_op;
   logic [5:0]        bext_op;
   logic              word, bext;

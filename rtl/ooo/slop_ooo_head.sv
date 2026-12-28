@@ -39,7 +39,7 @@ module slop_ooo_head
     input  wire flush_t                         flush_i,
     // Q
     input  wire uop_t            [NUM_LANES-1:0] uop_i,
-    input  wire slop_pkg::ctrl_t [NUM_LANES-1:0] ctrl_i,       // of today's decoder, for uop_i
+    input  wire slop_pkg::ctrl_t [NUM_LANES-1:0] ctrl_i,       // of slop_decoder, for uop_i
     input  wire wait_t           [NUM_LANES-1:0][2:0] wait_i,
     // S
     input  wire places_t                        places_i,
@@ -373,7 +373,7 @@ module slop_ooo_head
   logic            fence_i, system, bad_rm;
   logic            csr_writes, csr_steers;
   assign c = run_q.c;
-  // FENCE.I decodes as nothing: today's core looks at the bits, too.
+  // FENCE.I decodes as nothing: the in-order core looks at the bits, too.
   assign fence_i = run_q.stop && c.valid && (run_q.insn[6:0] == 7'b0001111);
   assign system = c.mret || c.sret || c.wfi || c.sfence;
   // A rounding mode from frm that does not exist. The decoder knows the others.
@@ -406,7 +406,7 @@ module slop_ooo_head
     endcase
   end
 
-  // What traps before it reaches memory, in the order of today's core.
+  // What traps before it reaches memory, in the order of the in-order core.
   logic        exec_traps, misaligned;
   logic [63:0] exec_cause, exec_tval;
   always_comb begin

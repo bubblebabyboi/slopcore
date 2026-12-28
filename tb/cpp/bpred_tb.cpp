@@ -228,7 +228,7 @@ struct Bench {
     ctx->timeInc(1);
   }
 
-  // One cycle of today's core.
+  // One cycle of the in-order core.
   void Cycle() {
     // What moves in this cycle.
     const bool trap = wb.valid && wb.kind == kTrap;

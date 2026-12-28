@@ -1,4 +1,4 @@
-// One bank of the physical registers of the planned out-of-order core
+// One bank of the physical registers of the out-of-order core
 // (#189). LUT RAM has one write port, so every writer has a bank of its own,
 // with one copy for each read port. Which bank holds a value travels with the
 // number of the register (reg_t), so nobody has to look up who wrote it last
