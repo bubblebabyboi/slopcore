@@ -310,8 +310,8 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
 );
   typedef logic [AW:0] at_t;            // with a lap bit
   typedef struct packed {
-    logic [15:0] high;                  // of a 32-bit instruction
-    logic [15:0] low;
+    logic [31:0] code;                  // one of 16 bits is expanded already,
+    logic [15:0] parcel;                // and this is how it was
     logic        wide;
     logic        fault;
     logic [AW:0] step;                  // its address is in this doubleword,
@@ -338,6 +338,17 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     both = at[1:0] & n[1:0];
     return {(AW-1)'(up(8'(at[AW:2]), n[2] || both[1] || (low[1] && both[0]))), low ^ {both[0], 1'b0}};
   endfunction
+
+  // Each parcel is expanded before it is known which ones are instructions of 16 bits.
+  logic [3:0][31:0] ends_code, begins_code;         // what ends with this parcel, what begins with it
+  for (genvar i = 0; i < 4; i++) begin : g_code
+    logic [31:0] expanded, short_code;
+    logic        illegal;
+    slop_rvc u_rvc (.in_i(parcel_i[i]), .out_o(expanded), .illegal_o(illegal));
+    assign short_code = illegal ? 32'd0 : expanded;
+    assign ends_code[i] = wide_i[i] ? {parcel_i[i], prior_i[i]} : short_code;
+    assign begins_code[i] = (parcel_i[i][1:0] == 2'b11) ? {parcel_i[(i+1)%4], parcel_i[i]} : short_code;
+  end
 
   at_t           put_q, take_q, before_q;           // before_q: put_q before the last step
   at_t           end_at;                            // what is sure to be right ends here
@@ -375,9 +386,8 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
     end
     assign wide = fault_i ? half_i : wide_i[sel];
     assign across = half_i && (sel == start);
-    assign put = '{high: parcel_i[sel], low: wide_i[sel] ? prior_i[sel] : parcel_i[sel], wide: wide,
-                   fault: fault_i, step: across ? step_before : step_q,
-                   offset: across ? low_pc_i[2:1] : sel - 2'(wide)};
+    assign put = '{code: ends_code[sel], parcel: parcel_i[sel], wide: wide, fault: fault_i,
+                   step: across ? step_before : step_q, offset: across ? low_pc_i[2:1] : sel - 2'(wide)};
     // Always four: what lies behind the last one does not matter. But all four must be free.
     always_ff @(posedge clk_i) begin
       if (here_i) ram[row(put_q, 2'(b))] <= put;
@@ -416,9 +426,10 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   logic         gives, one, two;
   entry_t [1:0] w;
   logic   [1:0] w_jumps, d_jumps, d_whole, d_wide, wide, jumps;
-  logic   [1:0][15:0] low, high;
+  logic   [1:0][31:0] d_code;
+  logic   [1:0][15:0] d_parcel;
   logic   [1:0][63:1] pc;
-  logic   [3:0][15:0] p;                // the parcels of the step, from its first one
+  logic   [2:0][15:0] p;                // the parcels of the step, from its first one
   logic         second;                 // the second one begins at p[2], not at p[1]
   logic   [1:0] length, jump_at;        // its last parcel, and that with the end of the jump, in p
   logic   [1:0][1:0] d_end;
@@ -429,7 +440,7 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   assign direct = here_i && !fault_i;
   assign length = last_i - start;
   assign jump_at = jump_i - start;
-  for (genvar i = 0; i < 4; i++) begin : g_first
+  for (genvar i = 0; i < 3; i++) begin : g_first
     assign p[i] = parcel_i[2'(start + 2'(i))];
   end
   assign second = !half_i && (p[0][1:0] == 2'b11);
@@ -440,21 +451,18 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   assign d_whole[0] = !second || (length != 2'd0);
   assign d_whole[1] = length >= d_end[1];
   for (genvar l = 0; l < 2; l++) begin : g_lane
-    logic [31:0] expanded;
-    logic        illegal;
     assign w[l] = read[2'(take_q[1:0] + 2'(l))];
     assign w_jumps[l] = read_jumps[2'(take_q[1:0] + 2'(l))];
     assign d_jumps[l] = jumps_i && (jump_at == d_end[l]);
     assign wide[l] = from_step ? d_wide[l] : w[l].wide;
     assign jumps[l] = from_step ? d_jumps[l] : w_jumps[l];
-    slop_rvc u_rvc (.in_i(low[l]), .out_o(expanded), .illegal_o(illegal));
-    assign instr_o[l] = '{pc: {pc[l], 1'b0}, instr: wide[l] ? {high[l], low[l]} : illegal ? 32'd0 : expanded,
-                          rvc: !wide[l], parcel: low[l], pred: jumps[l] && jump.taken, ptgt: {address(jump.to), 1'b0}};
+    assign instr_o[l] = '{pc: {pc[l], 1'b0}, instr: from_step ? d_code[l] : w[l].code, rvc: !wide[l],
+                          parcel: from_step ? d_parcel[l] : w[l].parcel,    // counts if it has 16 bits
+                          pred: jumps[l] && jump.taken, ptgt: {address(jump.to), 1'b0}};
   end
-  assign low[0] = !from_step ? w[0].low : half_i ? low_i : p[0];
-  assign high[0] = !from_step ? w[0].high : half_i ? p[0] : p[1];
-  assign low[1] = !from_step ? w[1].low : second ? p[2] : p[1];
-  assign high[1] = !from_step ? w[1].high : second ? p[3] : p[2];
+  assign d_code[0] = half_i ? {p[0], low_i} : begins_code[start];
+  assign d_code[1] = begins_code[2'(start + {second, !second})];
+  assign d_parcel = {second ? p[2] : p[1], p[0]};
   assign pc[0] = !from_step ? {pc_ram[w[0].step], w[0].offset} : half_i ? low_pc_i : pc_i;
   assign pc[1] = !from_step ? {pc_ram[w[1].step], w[1].offset} : {pc_i[63:3], start + {second, !second}};
   assign jump = from_step ? to_i : jump_ram[jump_take_q];
