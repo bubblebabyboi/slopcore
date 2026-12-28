@@ -159,7 +159,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign raddr_a_o = vls_word(vs2_i, vls_x_q[9:3]);
   assign re_c_o = valid_i && (vls_ph == VLS_RD) && !ctl_i.load;
   assign raddr_c_o = vls_word(vls_freg, vls_new ? vls_b_q[9:3] : vls_at_q[9:3]);
-  assign vls_xo = vls_new ? vls_x_q[2:0] : vls_xo_q;
+  // With ADDR_REG nobody looks at the address before ACC: the place comes from a register then.
+  assign vls_xo = (!ADDR_REG && vls_new) ? vls_x_q[2:0] : vls_xo_q;
   assign vls_index = (rdata_a_i >> {vls_xo, 3'b000}) & vls_ones(ctl_i.idx_eew);
 
   // ---- Element group of the current access ----
@@ -235,7 +236,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       vls_ea_q <= ctl_i.seg ? vls_then : {vls_acc_addr[63:3], low_o};
     end
   end
-  assign vls_addr = vls_idx ? base_i + vls_index : vls_ea;
+  // One sum for all, and the choice in front of it: the index comes late, straight from the registers.
+  assign vls_addr = (vls_idx ? base_i : vls_ea) + (vls_idx ? vls_index : 64'd0);
   function automatic logic vls_uneven(input logic [2:0] at, input logic [2:0] w);
     vls_uneven = ((w == 3'd1) && at[0]) || ((w == 3'd2) && |at[1:0]) || ((w == 3'd3) && |at);
   endfunction
