@@ -30,10 +30,10 @@ of each run. Figures come in three kinds:
 - **Estimate** figures are arithmetic on the measured counters, under
   an assumption stated next to them.
 
-Several candidates of §14 are built. Four steps in units that the core still has were
-measured when they were built, on 2026-12-26 and 27. **That was on an earlier core**, so the
-cycles below are not today's. Each table compares the same binaries before and after, on the
-`soc` memory.
+Several candidates of §14 are built. Four steps that the core still has, three in its units
+and the size of its caches, were measured when they were built, on 2026-12-26 and 27. **That
+was on an earlier core**, so the cycles below are not today's. Each table compares the same
+binaries before and after, on the `soc` memory.
 
 Packed vector loads and stores (#111, commit `91a2dc50`), `fpga` configuration:
 
@@ -132,9 +132,9 @@ with all other parts at the chosen size:
 
 (The [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) is the preset
 `today`, the out-of-order core as it was planned `design`, 4 lanes `ooo4`; memory answers
-after 40 cycles, as on the F2 at 62.5 MHz. The misses of the second-level cache are those that go on to memory, from runs of 300 million instructions. (e): the speed is
-simulated with 1 MiB, because the recorded windows are too short to fill more; what 4 MiB
-adds is estimated from the misses of the long runs. With 1 MiB: +47%, +40%, +40%, and
+after 40 cycles, as on the F2 at 62.5 MHz. The misses of the second-level cache are those
+that go on to memory, from runs of 300 million instructions. (e): the speed is simulated
+with 1 MiB, because the recorded windows are too short to fill more; what 4 MiB adds is estimated from the misses of the long runs. With 1 MiB: +47%, +40%, +40%, and
 2.4x, 2.3x, 2.4x for all together.)
 
 **The RTL confirms the caches and the TLB.** The simulated F2 can go on where QEMU stopped
@@ -491,7 +491,8 @@ so every run of the same image gives identical counts (§6).
   "Second-level cache"); without it there is none, as on the F2.
 
 Run both models to see how sensitive a benchmark is to memory latency.
-The effective miss penalty is `ic_miss_cyc / ic_miss` and
+With the reference core, which alone counts these cycles (§3), the
+effective miss penalty is `ic_miss_cyc / ic_miss` and
 `dc_miss_cyc / dc_miss`.
 
 **F2 hardware** is the third memory system: the CL's real DDR4 path
@@ -500,10 +501,12 @@ The effective miss penalty is `ic_miss_cyc / ic_miss` and
 - **`inorder`.** The AFI `agfi-035116450e0a0d093` of §11 has an earlier core
   (commit `4058108`), from before `VRF_OREG` existed. This configuration, called
   `default` then, is the nearest one: compare it with `inorder`/`axi`.
-- **`fpga`.** The next AFI will be built with `VRF_OREG`; `fpga`
-  predicts that one.
+- **`fpga`.** The published AFI, `agfi-001832f8948ac0d11` (commit
+  `6d9bb6b`, [100 MHz](FPGA_F2.md#flash-slopcore-on-your-own-f2)), is built
+  with `VRF_OREG` and `SLOP_FPGA_TIMING`. `fpga` has both, but the reference
+  core of today, not the earlier core of that image.
 
-On that AFI, a line refill costs about 1.5 cycles more than in
+On the AFI of §11, a line refill costs about 1.5 cycles more than in
 the 24-cycle `axi` model, and a dirty write-back about 10 cycles less
 (§11.3). The `oreg` configuration exists for experiments and is not
 part of the baseline.
@@ -620,7 +623,7 @@ benchmarks have no input. A seeded random model (for example
 
 All metrics use the simulation window (`cycles`). Per-MHz figures are
 clock-independent. To get absolute figures, multiply by the clock: for
-example, F2 runs at 62.5 MHz today (`docs/FPGA_F2.md`). `CLOCK_MHZ`
+example, the published F2 image runs at 100 MHz (`docs/FPGA_F2.md`). `CLOCK_MHZ`
 adds that projection to the report; it is arithmetic on simulation
 cycles, not a hardware measurement.
 
@@ -717,7 +720,7 @@ sudo ./host/slop_host --ignore-mem-err --bin bins/<image>.bin --timeout 60 \
      --exit "SLOP TEST PASS <bench>" --fail "SLOP TEST FAIL" --log logs/<image>.r<k>.uart
 ```
 
-`--ignore-mem-err` is the #62 workaround the current AFI needs.
+`--ignore-mem-err` is the #62 workaround that the AFI of §11 needs.
 
 A hardware run counts as a result only if `f2_validate.py` finds all
 of the following:

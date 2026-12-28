@@ -8,15 +8,16 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 
 | Flow | What it checks | Entry point |
 |---|---|---|
-| Unit and directed core tests | each RTL unit, then directed asm on the core (`sw/core-tests`) with coverage | `make core-test` |
-| riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-` on the core, random bus timing | `make riscv-tests` |
+| Unit and directed core tests | each RTL unit, then directed asm (`sw/core-tests`) on the [reference core](#the-tests-of-the-out-of-order-core), with coverage | `make core-test` |
+| **The core against the reference core** | riscv-tests, directed asm and random programs: both must retire the same instructions | `make -C sim ooo-core` ([below](#the-tests-of-the-out-of-order-core)); every pull request |
+| riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-`, on the reference core with random bus timing, and on the core | `make riscv-tests`; `make -C sim ooo-riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
 | **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
 | **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml` when one of them changes |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
-| **riscv-dv vs Spike** | random programs; every retired instruction compared with Spike | `make -C sim riscv-dv` (this page); nightly/manual CI `.github/workflows/riscv-dv.yml` |
-| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` (this page); every pull request, and nightly with Spike |
+| **riscv-dv vs Spike** | random programs on the reference core; every retired instruction compared with Spike | `make -C sim riscv-dv` (this page); nightly/manual CI `.github/workflows/riscv-dv.yml` |
+| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core (this page); every pull request, and nightly with Spike |
 
 ## Full regression
 
@@ -138,7 +139,7 @@ it commits, and no branch commits together with a trap.
 ## riscv-dv random-instruction regression vs Spike (issue #8)
 
 For each (test, seed) the regression generates a random program with
-riscv-dv, runs it on Spike and on the Verilated core, and compares the
+riscv-dv, runs it on Spike and on the Verilated reference core, and compares the
 two commit traces record by record: program counter, instruction bits,
 privilege, every integer/FP/vector register write, CSR writes, stores,
 and every trap. Both runs must also end the same way (HTIF `tohost` = 1).
@@ -723,10 +724,11 @@ Findings:
 
 The out-of-order core (#185) is what `slop_cpu` holds (#370). The tests compare it with
 **the reference core**: `rtl/core/slop_core.sv`, the simpler core that came before it. It
-runs the instructions in program order, and `+define+SLOP_INORDER` puts it into `slop_cpu`, with the same ports and the same retire trace. The F2 image build still uses it.
-It has the directed suites, interrupt sweeps, ACT, riscv-dv and random programs of its own,
-and most programs of the out-of-order core run on both and are compared (below). The
-simulators say in their names what they hold:
+runs the instructions in program order, and `+define+SLOP_INORDER` puts it into `slop_cpu`,
+with the same ports and the same retire trace. The F2 image build still uses it. It has the
+directed suites, interrupt sweeps, ACT, riscv-dv and random programs of its own, and most
+programs of the out-of-order core run on both and are compared (below). The simulators say
+in their names what they hold:
 
 | Simulator | Core |
 |---|---|
@@ -841,7 +843,9 @@ Each seed gives three programs:
 
 All builds must retire the same instructions with the same results, stores
 and traps: the reference core, the same with a single lane and its FPGA version.
-A mistake that all three share shows only against Spike, with one exception:
+`make -C sim ooo-random` compares the out-of-order core and its FPGA version with
+the reference core in the same way. A mistake that all of them share shows only
+against Spike, with one exception:
 [`reserved.cpp`](../tools/random-programs/reserved.cpp) lists what exists in
 each opcode, from the ISA manual, and no build may retire anything else.
 If a program fails, the first difference is printed and its files stay in
@@ -853,7 +857,7 @@ the same implementation-defined behaviour.
 are counted, and a run of 20 seeds or more fails if something never happened:
 
 - The core model ([CORE_MODEL.md](CORE_MODEL.md)) replays the first two as
-  the planned core with two lanes and 32 instructions in flight, and the run
+  an out-of-order core with two lanes and 32 instructions in flight, and the run
   prints how often each situation came up.
 - For the third, [`coverage.cpp`](../tools/random-programs/coverage.cpp)
   reads the trace: which instructions and CSRs, each trap from each mode to
