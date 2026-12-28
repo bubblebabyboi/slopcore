@@ -100,21 +100,21 @@ module slop_muldiv_mc #(
     // parts below it. 127 for zero, more than any other number has.
     function automatic logic [6:0] clz64(input logic [63:0] x);
       logic [15:0]      s4;
-      logic [15:0][1:0] n4;
+      logic [31:0]      n4;
       logic [3:0]       s16;
-      logic [3:0][3:0]  n16;
+      logic [15:0]      n16;
       logic [1:0]       n;
       for (int i = 0; i < 16; i++) begin
         s4[i] = |x[4*i +: 4];
-        n4[i] = first4(x[4*i+1 +: 3]);
+        n4[2*i +: 2] = first4(x[4*i+1 +: 3]);
       end
       for (int i = 0; i < 4; i++) begin
         s16[i] = |s4[4*i +: 4];
         n = first4(s4[4*i+1 +: 3]);
-        n16[i] = {n, n4[{2'(i), ~n}]};
+        n16[4*i +: 4] = {n, 2'(n4[8*i +: 8] >> {~n, 1'b0})};
       end
       n = first4(s16[3:1]);
-      return {s16 == '0, n, n16[~n]};
+      return {s16 == '0, n, 4'(n16 >> {~n, 2'd0})};
     endfunction
 
     state_e      state_q, state_d;
