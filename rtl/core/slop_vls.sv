@@ -80,6 +80,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     output wire [7:0]   mem_be_o,     // bytes of the aligned doubleword
     output wire [63:0]  mem_wdata_o,
     output wire         misalign_o,   // no access: the element traps, whatever its translation says
+    output wire         packed_o,     // several elements at once. If that is refused, it does not trap:
     output wire         unpack_o,     // no access: its elements come again one by one
     output wire         next_o,       // no access yet, but addr_o is the next one,
     output wire         late_o,       // or its index is still being read
@@ -92,7 +93,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     input  wire         pa_ok_i,      // translated, and the PMP's verdict is known
     input  wire [63:0]  pa_i,
     input  wire         allow_i,      // the PMP allows it
-    input  wire         fault_i,      // it faults: page or access fault (never with unpack_o)
+    input  wire         fault_i,      // it faults: page or access fault (the latter never with packed_o)
     input  wire         mem_done_i,   // memory has answered
     input  wire [63:0]  mem_rdata_i
 );
@@ -306,7 +307,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign mem_be_o = 8'({vls_lanes_q, vls_lanes_q} >> (4'd8 - {1'b0, vls_rot}));
   // Store data read from the VRF in RD.
   assign mem_wdata_o = vls_rotl(rdata_c_i, vls_rot);
-  assign unpack_o = acc_o && vls_pack_q && pa_ok_i &&
+  assign packed_o = acc_o && vls_pack_q;
+  assign unpack_o = packed_o && pa_ok_i &&
       (!allow_i ||
        !pma_cacheable(pa_i, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE));
   assign vls_elem_done = acc_o && !misalign_o && !unpack_o &&
@@ -423,7 +425,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     assign pmp_el_off0 = (addr_o[2:0] == 3'd0);
   end
   // A packed access is checked as the 8-byte word it reads or writes.
-  assign wide_o = (ctl_i.eew[1:0] == 2'b11) || (acc_o && vls_pack_q) ||
+  assign wide_o = (ctl_i.eew[1:0] == 2'b11) || packed_o ||
       (valid_i && ctl_i.whole && (ctl_i.idx_eew == 3'd3) &&
        (base_i[2:0] == 3'd0) && pmp_el_off0);
 
@@ -441,6 +443,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q && valid_i) begin
+      if (packed_o && pa_ok_i && (!allow_i || (|pa_i[63:56])) && !unpack_o)
+        $error("slop_vls: a packed access is refused, but not unpacked");
       if (we_o && (re_a_o || re_c_o)) $error("slop_vls: reads and writes the registers in one cycle");
       if (vls_freg != vd_i + 5'({1'b0, vls_f} * ctl_i.field_stride))
         $error("slop_vls: field %0d is not at register %0d", vls_f, vls_freg);
