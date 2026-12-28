@@ -663,6 +663,10 @@ module slop_mmu #(
                                               !pte_fault && !pte_needs_upd));
   assign new_entry = looking ? leaf_entry(l2_pte, l2_level) : leaf_entry(walk_pte, level_q);
   assign fills = walk_fills || (looking && l2_fill);
+  // With G it takes away those of other address spaces, too. This is known last: the second
+  // level compares its entries in the same cycle.
+  logic       fills_g;
+  assign fills_g = (walk_fills && walk_pte[5]) || (looking && l2_fill && l2_pte[5]);
 
   // Whatever overlaps the new page goes, or a lookup would mix the two. An old one may still
   // be here when a page got another size and no SFENCE.VMA has followed yet, or when one
@@ -676,7 +680,7 @@ module slop_mmu #(
     logic        exist;                        // where one for this VA is
   } near_t;
   near_t       near_d, near;
-  logic [31:0] here, goes;
+  logic [31:0] here, over, goes;           // over: it overlaps the new page; goes: and has to go now
   logic        any_here;
   for (genvar i = 0; i < 32; i++) begin : g_near
     assign near_d.in_1g[i]  = same_page(tlb_q[i].vpn, req_va_q[38:12], 3'b111);
@@ -686,9 +690,9 @@ module slop_mmu #(
     assign near_d.space[i]  = tlb_q[i].g || (tlb_q[i].asid == req_asid_q);
     assign here[i] = entry_match(tlb_q[i], req_va_q, req_asid_q);   // one at most
     assign near_d.place[i] = any_here ? here[i] : (fill_ptr_q == 5'(i));
-    assign goes[i] = (near.space[i] || new_entry.g) &&
-                     (new_entry.big[2] ? near.in_1g[i] : new_entry.big[1] ? near.in_2m[i] :
-                      new_entry.big[0] ? near.in_64k[i] : near.in_4k[i]);
+    assign over[i] = new_entry.big[2] ? near.in_1g[i] : new_entry.big[1] ? near.in_2m[i] :
+                     new_entry.big[0] ? near.in_64k[i] : near.in_4k[i];
+    assign goes[i] = (fills && over[i] && near.space[i]) || (fills_g && over[i]);
   end
   assign any_here = |here;
   assign near_d.exist = any_here;
@@ -870,12 +874,10 @@ module slop_mmu #(
           end
         end
       endcase
-      if (fills) begin
-        for (int i = 0; i < 32; i++)
-          if (near.place[i]) tlb_q[i] <= new_entry;
-          else if (goes[i])  tlb_q[i].valid <= 1'b0;
-        if (!near.exist) fill_ptr_q <= fill_ptr_q + 5'd1;
-      end
+      for (int i = 0; i < 32; i++)
+        if (fills && near.place[i]) tlb_q[i] <= new_entry;
+        else if (goes[i])           tlb_q[i].valid <= 1'b0;
+      if (fills && !near.exist) fill_ptr_q <= fill_ptr_q + 5'd1;
     end
   end
 endmodule
