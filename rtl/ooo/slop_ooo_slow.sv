@@ -38,6 +38,7 @@ module slop_ooo_slow
 ) (
     input  wire                               clk_i,
     input  wire                               rst_ni,
+    input  wire                               rst_soon_i,  // a reset follows: nothing for slop_crypto_pipe
     /* verilator lint_off UNUSEDSIGNAL */     // not every field is for this block
     input  wire flush_t                       flush_i,
     // Q
@@ -235,7 +236,7 @@ module slop_ooo_slow
       .clk_i, .rst_ni,
       .en_i      (!crypto_busy),
       .kill_i    (flush_i.valid),
-      .req_i     (x_crypto_q),
+      .req_i     (x_crypto_q && !rst_soon_i),
       .op_i      (x_op_q),
       .a_i       (opnd_i[0]),
       .b_i       ({opnd_i[1][63:4], opnd_i[1][3:0] | x_round_q}),

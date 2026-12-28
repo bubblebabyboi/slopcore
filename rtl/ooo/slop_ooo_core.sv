@@ -29,9 +29,7 @@ module slop_ooo_core
     // As in slop_core
     input  wire         clk_i,
     input  wire         rst_ni,
-    /* verilator lint_off UNUSEDSIGNAL */
-    input  wire         rst_soon_i,      // still to come: slop_ooo_slow reads the AES tables
-    /* verilator lint_on UNUSEDSIGNAL */
+    input  wire         rst_soon_i,      // 1 from a cycle before a reset: do not read the AES tables
     input  wire         cache_en_i,
     input  wire  [63:0] boot_pc_i,
     output logic        ireq_valid_o,
@@ -424,8 +422,8 @@ module slop_ooo_core
       .slow_opnd_o(slow_opnd), .opnd_o(opnd), .write_o(alu_write), .report_o(alu_report),
       .resolve_o(resolve));
   slop_ooo_slow #(.FPGA_TIMING(FPGA_TIMING)) u_slow (
-      .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .wait_i({waits[1][1:0], waits[0][1:0]}),
-      .places_i(places), .won_i(won), .wake_i(wake), .pause_o(slow_pause), .go_o(slow_go),
+      .clk_i, .rst_ni, .rst_soon_i, .flush_i(flush), .uop_i(uop),
+      .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .wake_i(wake), .pause_o(slow_pause), .go_o(slow_go),
       .opnd_i(slow_opnd), .book_o(slow_book), .result_o(slow_result),
       .vec_busy_i(vec_busy), .vec_req_i(vec_mul_req), .vec_sgn_i(vec_mul_sgn), .vec_a_i(vec_mul_a),
       .vec_b_i(vec_mul_b), .vec_prod_o(vec_mul_prod));
