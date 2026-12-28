@@ -126,7 +126,7 @@ TESTS    += fetch_queue_directed judge_directed verdict_directed
         core-mdcomb srammacro directed-bins \
         axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
         fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples \
-        crypto-lib crypto-lib-files crypto-lib-secrets $(addprefix crypto-lib-trace-,0 1 2 3)
+        crypto-lib crypto-lib-files crypto-lib-secrets
 all: alu muldiv muldiv_mc decoder regfile csr plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-ds1 core-single core-mdcomb core-xinit srammacro axibridge l2cache fpgatop-l2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop-f2-examples fpgaocl-quick \
      examples crypto-header crypto-lib fpgatop-example-hello fpgatop-example-timer_irq coverage
 
@@ -896,16 +896,19 @@ crypto-header:
 # slop_crypto_lib.h: published and random cases, in three parts (cases.cpp
 # needs OpenSSL's C library and zlib); and, without cases and with the
 # caches off, whether the time, the branches or the addresses depend on
-# secrets: one simulation for each set of secrets, then a comparison.
+# secrets: one simulation for each set of secrets, then a comparison. The
+# time is that of one core, so on the default one and on that of the F2 image.
 CRYPTO_LIB_CASES ?= 100
 CRYPTO_LIB_PARTS := 1 2 3
 CRYPTO_LIB_KEYS  := 0 1 2 3
+CRYPTO_LIB_TBS   := soc_rtl_tb soc_rtl_tb_fpga
+CRYPTO_LIB_RUNS  := $(foreach tb,$(CRYPTO_LIB_TBS),$(addprefix $(tb).,$(CRYPTO_LIB_KEYS)))
 CRYPTO_LIB       := $(ROOT)/sw/sdk/tests/crypto_lib
 CRYPTO_LIB_OUT   := $(EXDIR)/crypto_lib
 # On a Mac without pkg-config, OpenSSL is Homebrew's.
 LIBCRYPTO         = $(shell pkg-config --cflags --libs libcrypto 2>/dev/null || \
                       { dir=$$(brew --prefix openssl@3 2>/dev/null) && echo "-I$$dir/include -L$$dir/lib"; echo -lcrypto; })
-CRYPTO_LIB_RUN    = $(BUILD)/soc_rtl_tb 100000000 --load 0x80000000=$(CRYPTO_LIB_OUT)/crypto_lib.bin \
+CRYPTO_LIB_ARGS   = 100000000 --load 0x80000000=$(CRYPTO_LIB_OUT)/crypto_lib.bin \
                     --exit-string "SLOP TEST PASS crypto_lib" --fail-string "SLOP TEST FAIL"
 crypto-lib: $(addprefix crypto-lib-,$(CRYPTO_LIB_PARTS) secrets)
 $(CRYPTO_LIB_OUT)/cases: LIBS = $(LIBCRYPTO) -lz
@@ -917,13 +920,16 @@ crypto-lib-files: $(CRYPTO_LIB_OUT)/cases $(CRYPTO_LIB_OUT)/trace
 	$(MAKE) -s -C $(CRYPTO_LIB) OUT=$(CRYPTO_LIB_OUT) RISCV_PREFIX=$(RISCV_PREFIX)
 	$(CRYPTO_LIB_OUT)/cases $(CRYPTO_LIB_CASES) $(CRYPTO_LIB_PARTS:%=$(CRYPTO_LIB_OUT)/cases%.bin)
 $(addprefix crypto-lib-,$(CRYPTO_LIB_PARTS)): crypto-lib-%: crypto-lib-files $(BUILD)/soc_rtl_tb
-	$(CRYPTO_LIB_RUN) --load 0x84000000=$(CRYPTO_LIB_OUT)/cases$*.bin
-$(addprefix crypto-lib-trace-,$(CRYPTO_LIB_KEYS)): crypto-lib-trace-%: crypto-lib-files $(BUILD)/soc_rtl_tb
-	printf '\$*' > $(CRYPTO_LIB_OUT)/secrets$*.bin
-	$(CRYPTO_LIB_RUN) --no-cache --load 0x84000000=$(CRYPTO_LIB_OUT)/secrets$*.bin \
-	  +slop_trace=$(CRYPTO_LIB_OUT)/trace$*.txt
-crypto-lib-secrets: $(addprefix crypto-lib-trace-,$(CRYPTO_LIB_KEYS))
-	$(CRYPTO_LIB_OUT)/trace $(CRYPTO_LIB_KEYS:%=$(CRYPTO_LIB_OUT)/trace%.txt)
+	$(BUILD)/soc_rtl_tb $(CRYPTO_LIB_ARGS) --load 0x84000000=$(CRYPTO_LIB_OUT)/cases$*.bin
+# SIMULATOR.SECRETS, e.g. crypto-lib-trace-soc_rtl_tb.0
+$(addprefix crypto-lib-trace-,$(CRYPTO_LIB_RUNS)): crypto-lib-trace-%: crypto-lib-files $(CRYPTO_LIB_TBS:%=$(BUILD)/%)
+	printf '\$(subst .,,$(suffix $*))' > $(CRYPTO_LIB_OUT)/secrets-$*.bin
+	$(BUILD)/$(basename $*) $(CRYPTO_LIB_ARGS) --no-cache --load 0x84000000=$(CRYPTO_LIB_OUT)/secrets-$*.bin \
+	  +slop_trace=$(CRYPTO_LIB_OUT)/trace-$*.txt
+.PHONY: $(addprefix crypto-lib-trace-,$(CRYPTO_LIB_RUNS))
+crypto-lib-secrets: $(addprefix crypto-lib-trace-,$(CRYPTO_LIB_RUNS))
+	set -e; for tb in $(CRYPTO_LIB_TBS); do \
+	  $(CRYPTO_LIB_OUT)/trace $(foreach k,$(CRYPTO_LIB_KEYS),$(CRYPTO_LIB_OUT)/trace-$$tb.$k.txt); done
 
 ## ---- FPGA SoC top + mbus->AXI4 bridge (issue #52) ---------------------
 FPGADIR    := $(ROOT)/rtl/fpga
