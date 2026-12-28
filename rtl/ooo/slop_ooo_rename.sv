@@ -97,7 +97,9 @@ module slop_ooo_map import slop_ooo_pkg::*; #(
     input  wire                          clk_i,
     input  wire                          rst_ni,
     input  wire                          fill_i,
-    input  wire        [4:0]             fill_no_i,
+    /* verilator lint_off UNUSEDSIGNAL */          // more than 5 bits: with two RAMs one does not count
+    input  wire        [FILL_W-1:0]      fill_no_i,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire        [LANES-1:0]       wants_i,
     input  wire        [LANES-1:0]       go_i,
     input  wire        [LANES-1:0][4:0]  name_i,
@@ -206,8 +208,8 @@ module slop_ooo_map import slop_ooo_pkg::*; #(
     cmap_new = com_new;
     if (fill_i) begin
       cmap_we = LANES'(1);
-      cmap_at[0] = fill_no_i;
-      cmap_new[0] = '{bank: '0, tag: tag_t'(fill_no_i)};
+      cmap_at[0] = fill_no_i[4:0];
+      cmap_new[0] = '{bank: '0, tag: tag_t'(fill_no_i[4:0])};
     end
   end
   always_comb
@@ -354,7 +356,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   logic               stop_q;                          // closed until this stop instruction is over
   rob_t               stop_rob_q;
   logic               first_q;                         // the next instruction is done again: flush_t.to_head
-  logic [5:0]         fill_q;                          // after the reset: fills the tables
+  logic [FILL_W:0]    fill_q;                          // after the reset: fills the tables
 
   // ---- What wants to go in ----
   dec_t [LANES-1:0] d;
@@ -437,7 +439,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   assign empty = rob_give_q == rob_take_q;
   always_comb begin
     logic closed, rob_full, store_full;
-    closed = !fill_q[5] || flush_i.valid || wrong_q || stop_q;
+    closed = !fill_q[FILL_W] || flush_i.valid || wrong_q || stop_q;
     rob_full = 1'b0;
     store_full = 1'b0;
     rob = {(LANES+1){rob_give_q}};
@@ -492,14 +494,14 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
     end
   end
   slop_ooo_map #(.LANES(NUM_LANES), .READS(2 * NUM_LANES), .PLACES(PLACES)) u_x (
-      .clk_i, .rst_ni, .fill_i(!fill_q[5]), .fill_no_i(fill_q[4:0]), .wants_i(wants_x),
+      .clk_i, .rst_ni, .fill_i(!fill_q[FILL_W]), .fill_no_i(fill_q[FILL_W-1:0]), .wants_i(wants_x),
       .go_i(go), .name_i(name), .bank_i(bank), .new_o(new_x), .read_i(names_x), .from_o(from_x),
       .from_bank_o(bank_x), .com_i(com_x), .com_name_i(com_name), .flush_i(flush_i.valid));
   // Only the load pipe writes f registers. So nobody asks who, and the memory
   // for it goes away.
   /* verilator lint_off PINCONNECTEMPTY */
   slop_ooo_map #(.LANES(1), .READS(3 * NUM_LANES), .PLACES(PLACES)) u_f (
-      .clk_i, .rst_ni, .fill_i(!fill_q[5]), .fill_no_i(fill_q[4:0]), .wants_i(wants_f != '0),
+      .clk_i, .rst_ni, .fill_i(!fill_q[FILL_W]), .fill_no_i(fill_q[FILL_W-1:0]), .wants_i(wants_f != '0),
       .go_i((wants_f & go) != '0), .name_i(name_f), .bank_i(BANK_W'(BANK_L)), .new_o(new_f),
       .read_i(names), .from_o(from_f), .from_bank_o(), .com_i(com_f), .com_name_i(com_name_f),
       .flush_i(flush_i.valid));
@@ -570,7 +572,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       for (int q = 0; q < QUEUES; q++) free_q[q] <= size_of(q);
       {wrong_q, stop_q, first_q} <= '0;
     end else begin
-      if (!fill_q[5]) fill_q <= fill_q + 6'd1;
+      if (!fill_q[FILL_W]) fill_q <= fill_q + (FILL_W+1)'(1);
       valid_q <= go;
       empty_o <= empty && !dec_i[0].valid;
       rob_take_q <= rob_take;
@@ -611,7 +613,8 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
     for (int q = 0; q < QUEUES; q++)
       chk_out[q] = (q < LANES) ? free_t'($countones(places_i.gone[q%LANES])) : free_t'(gone[q]);
   initial
-    if ((PLACES != 1 << $clog2(PLACES)) || (NUM_STORES != 1 << STORE_W) || (NUM_LANES > 2))
+    if ((PLACES != 1 << $clog2(PLACES)) || (NUM_STORES != 1 << STORE_W) ||
+        (NUM_REGS != 1 << REG_W) || (NUM_LANES > 2))
       $error("slop_ooo_rename: not made for these sizes");
   always @(posedge clk_i or negedge rst_ni) begin : chk
     rob_t  at;

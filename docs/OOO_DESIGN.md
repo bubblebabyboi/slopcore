@@ -90,7 +90,8 @@ Sizes: a window of 24 costs 2.3%, one of 48 brings 0.4%. ALU queues of 4 cost 3.
 CoreMark 10%; of 8 bring 0.2%. A memory queue of 6 costs 2.5%, one of 10 brings 0.3%.
 Two slow places instead of three cost CoreMark 2.1%, 6 stores instead of 8 cost real
 programs 0.8%. A small TLB of 32 pages instead of 64 costs real programs 0.9%, one of
-128 brings them 0.6%. All sizes and the number of lanes are parameters.
+128 brings them 0.6%. All sizes and the number of lanes are parameters. In the RTL the
+window has to be a power of two: 32 is built, and 64 passes the same tests.
 
 ## Pipeline
 
