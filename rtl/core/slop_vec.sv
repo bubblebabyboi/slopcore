@@ -197,6 +197,7 @@ module slop_vec
     logic mvr;        // vmv<nr>r.v
     logic mask_dest;  // writes a mask
     logic mask_src;   // vs2 is a mask (bit i)
+    logic mask_b;     // vs1 is one
     logic red;        // reductions
     logic gvv;        // vrgather with indices from vs1
     logic mul;
@@ -217,6 +218,7 @@ module slop_vec
         (op == VOP_MLOG) || (op == VOP_MSBIT) || (op == VOP_FCMP);
     k.mask_src = (op == VOP_MLOG) || (op == VOP_MSBIT) ||
         (op == VOP_IOTA) || (op == VOP_CPOP) || (op == VOP_FIRST);
+    k.mask_b = (op == VOP_COMPRESS) || (op == VOP_MLOG);
     k.red = (op == VOP_RED) || (op == VOP_WRED) || (op == VOP_FRED) || (op == VOP_FWRED);
     k.gvv = ((op == VOP_GATHER) && (form == VFORM_VV)) || (op == VOP_GATHEREI16);
     k.mul = ((op >= VOP_MUL) && (op <= VOP_NMSUB)) || (op == VOP_SMUL) ||
@@ -431,6 +433,7 @@ module slop_vec
   logic [6:0]  op_q;
   logic [1:0]  form_q;
   logic [2:0]  sew_q, dw_q, aw_q;
+  logic [2:0]  bw_q;               // the width of the elements read from vs1
   logic        vm_q;
   logic [4:0]  vs2_q, vs1_q, vd_q;
   logic [63:0] scalar_q, imm_q;
@@ -502,11 +505,11 @@ module slop_vec
   // ------------------------------------------------------------
   // Run-time classification (decoded at the start)
   // ------------------------------------------------------------
-  logic is_mvr, is_mask_dest, is_mask_src, is_red, is_gvv, is_mul, is_div;
+  logic is_mvr, is_mask_dest, is_mask_src, is_mask_b, is_red, is_gvv, is_mul, is_div;
   logic is_fp, is_strm, unmasked_op, is_scalar_op;
   vec_class_t class_i, k_q;
   assign class_i = vec_class(op_i, form_i, imm_i[4:0]);
-  assign {is_mvr, is_mask_dest, is_mask_src, is_red, is_gvv, is_mul, is_div, is_fp, is_strm,
+  assign {is_mvr, is_mask_dest, is_mask_src, is_mask_b, is_red, is_gvv, is_mul, is_div, is_fp, is_strm,
           unmasked_op, is_scalar_op} = k_q;
 
   // ------------------------------------------------------------
@@ -533,6 +536,7 @@ module slop_vec
   logic [9:0] s1_i_q, s1_ai_q;
   logic       s1_m_q, s1_first_q, s1_last_q;
   logic       s1_skip_q;
+  logic [2:0] s1_boff_q;           // the byte at which the element of vs1 begins
 
   logic        s2_v_q;
   logic [1:0]  s2_kind_q;
@@ -1228,9 +1232,7 @@ module slop_vec
   // S1 gather resolution (second S1 cycle issues the vs2 read).
   logic [63:0] g_idx;
   logic        g_ok;
-  assign g_idx = (op_q == VOP_GATHEREI16)
-                 ? ext_el(rdata_b_i, s1_i_q, 3'd1)
-                 : ext_el(rdata_b_i, s1_i_q, sew_q);
+  assign g_idx = (rdata_b_i >> {s1_boff_q, 3'b000}) & ones_w(bw_q);
   assign g_ok = g_idx < {54'd0, vlmax10_q};
   assign s1_gwant = s1_v_q && is_gvv && (s1_kind_q == K_ELEM) && (s1_ph_q == 2'd0);
   assign s1_gissue = s1_gwant && !coll_g;
@@ -1261,8 +1263,7 @@ module slop_vec
     if (is_mask_src) {s0_row_a, c_row_a} = {2{bit_row(i0_q)}};
     if (is_mvr) {s0_row_a, c_row_a} = {2{i0_q[7:0]}};
     s0_row_b = (s0_kind == K_SEED) ? 8'd0
-             : ((op_q == VOP_COMPRESS) || (op_q == VOP_MLOG)) ? bit_row(i0_q)
-             : el_row(i0_q, (op_q == VOP_GATHEREI16) ? 3'd1 : sew_q);
+             : is_mask_b ? bit_row(i0_q) : el_row(i0_q, bw_q);
     s0_row_c = is_mask_dest ? bit_row(i0_q) : el_row(i0_q, dw_q);
   end
   assign hit_g = same_row(g_row, vs2_q, w_addr_q);
@@ -1280,6 +1281,11 @@ module slop_vec
   assign raddr_c_o = {vd_q, 3'b000} + s0_row_c;
   assign same_o = {hit_c, hit_b, s1_gwant ? hit_g : hit_a};
 `ifndef SYNTHESIS
+  // The index of a gather, from the number of its element.
+  always @(posedge clk_i)
+    if (chk_armed && s1_gwant &&
+        (g_idx != ext_el(rdata_b_i, s1_i_q, (op_q == VOP_GATHEREI16) ? 3'd1 : sew_q)))
+      $error("slop_vec: element %0d of op %0d has the index %0d", s1_i_q, op_q, g_idx);
   // The register that is compared holds the source element of this cycle, and same_o is
   // what a comparison of the addresses gives.
   always @(posedge clk_i)
@@ -1486,6 +1492,7 @@ module slop_vec
       sew_q <= sew_i;
       dw_q <= dw_i;
       aw_q <= aw_i;
+      bw_q <= (op_i == VOP_GATHEREI16) ? 3'd1 : sew_i;
       vm_q <= vm_i;
       vs2_q <= vs2_i;
       vs1_q <= vs1_i;
@@ -1561,6 +1568,7 @@ module slop_vec
           s1_skip_q <= s0_skip;
         end
         s1_ph_q <= 2'd0;
+        s1_boff_q <= el_off(VRF_OREG ? r_i_q : i0_q, bw_q);
       end else if (s1_gissue) begin
         s1_ph_q <= VRF_OREG ? 2'd1 : 2'd2;
         s1_skip_q <= !g_ok;
