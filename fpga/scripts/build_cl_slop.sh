@@ -49,6 +49,9 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+[[ "$FLOW" =~ ^(BuildAll|SynthCL|ImplCL)$ ]] || { echo "unknown flow $FLOW" >&2; exit 2; }
+[[ "$RECIPE_B" =~ ^B[0-5]$ ]] || { echo "unknown recipe $RECIPE_B" >&2; exit 2; }
+[[ "$RECIPE_HBM" =~ ^H[0-5]$ ]] || { echo "unknown recipe $RECIPE_HBM" >&2; exit 2; }
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 AWS_FPGA_REPO_DIR="${AWS_FPGA_REPO_DIR:-$HOME/src/project_data/aws-fpga}"
 export CL_DIR="$REPO/fpga/cl_slop"
@@ -65,23 +68,69 @@ set -euo pipefail
 grep -q "RELEASE_VERSION=2.3.5" "$AWS_FPGA_REPO_DIR/release_version.txt" ||
   echo "WARNING: aws-fpga is not v2.3.5 ($(cat "$AWS_FPGA_REPO_DIR/release_version.txt"))" >&2
 S="$CL_DIR/build/scripts"
-for f in aws_build_dcp_from_cl.py build_all.tcl build_level_1_cl.tcl; do
+for f in build_all.tcl build_level_1_cl.tcl; do
   ln -sf "$HDK_SHELL_DIR/build/scripts/$f" "$S/$f"
 done
 cd "$S"
-args=(-c cl_slop --mode small_shell --flow "$FLOW" --aws_clk_gen --no-encrypt
-      --clock_recipe_a A1 --clock_recipe_b "$RECIPE_B"
-      --clock_recipe_c C0 --clock_recipe_hbm "$RECIPE_HBM")
-# The HDK writes the tag into the AFI manifest "date" field, so keep the
-# HDK's own timestamp format.
+# The tag is also the "date" in the manifest of the AFI, so it keeps the HDK's
+# own timestamp format.
 [ -n "$TAG" ] || TAG=$(date +%Y_%m_%d-%H%M%S)
 [[ "$TAG" =~ ^[0-9]{4}_[0-9]{2}_[0-9]{2}-[0-9]{6}$ ]] ||
   { echo "--tag must look like YYYY_MM_DD-HHMMSS (manifest date field)" >&2; exit 2; }
-args+=(--tag "$TAG")
 REV=$(cat "$REPO/.git-rev" 2>/dev/null || git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)
 mkdir -p "$CL_DIR/build/checkpoints"
 DEFS_TXT="${SLOP_CL_DEFINES:-none}"
 echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM defines=${DEFS_TXT// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
   > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM defines=${DEFS_TXT// /,}"
-python3 ./aws_build_dcp_from_cl.py "${args[@]}"
+
+# The rest is what the HDK's aws_build_dcp_from_cl.py does (v2.3.5), without
+# Python (#257). build_all.tcl reads these variables and the arguments behind
+# -tclargs: directives for place, phys_opt and route (the HDK's defaults), then
+# the clock recipes of the groups A, B, C and HBM.
+RECIPES=(A1 "$RECIPE_B" C0 "$RECIPE_HBM")
+export CL=cl_slop SHELL_MODE=small_shell BUILD_FLOW="$FLOW" ENCRYPT=0 BUILD_TAG="$TAG"
+SECONDS=0
+status=0
+vivado -mode batch -source build_all.tcl -log "$TAG.vivado.log" \
+  -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore "${RECIPES[@]}" || status=$?
+echo "build_cl_slop: vivado ended with status $status after $((SECONDS / 60)) min"
+
+# Packs the routed design and the manifest that create-fpga-image reads.
+pack() {
+  local checkpoints="$CL_DIR/build/checkpoints" tool id0 id1
+  local dcp="$checkpoints/cl_slop.$TAG.post_route.VIOLATED.dcp"
+  if [ -f "$dcp" ]; then
+    echo "WARNING: the design misses its timing, it may not work" >&2
+  else
+    dcp="$checkpoints/cl_slop.$TAG.post_route.dcp"
+  fi
+  [ -f "$dcp" ] || { echo "no routed design: $dcp" >&2; return 1; }
+  # "32'hF054_1D0F": the ID of the device, then that of the vendor
+  id0=$(sed -n "s/^ *\`define *CL_SH_ID0 *32'h\([0-9A-F]*_[0-9A-F]*\).*/\1/p" "$CL_DIR/design/cl_id_defines.vh")
+  id1=$(sed -n "s/^ *\`define *CL_SH_ID1 *32'h\([0-9A-F]*_[0-9A-F]*\).*/\1/p" "$CL_DIR/design/cl_id_defines.vh")
+  tool=$(vivado -version | awk 'tolower($0) ~ /vivado/ && !v { v = $2 } END { print v }')
+  [ "$tool" != v2023.2.2 ] || tool=v2023.2
+  [ -n "$id0" ] && [ -n "$id1" ] && [ -n "$tool" ] || { echo "no PCIe IDs or no Vivado version" >&2; return 1; }
+  rm -rf to_aws
+  mkdir to_aws
+  cp "$dcp" "to_aws/$TAG.SH_CL_routed.dcp"
+  [ ! -f "$checkpoints/$TAG.debug_probes.ltx" ] || cp "$checkpoints/$TAG.debug_probes.ltx" to_aws/
+  printf '%s\n\n' > "to_aws/$TAG.manifest.txt" \
+    "pci_device_id=0x${id0%_*}" "pci_vendor_id=0x${id0#*_}" \
+    "pci_subsystem_id=0x${id1%_*}" "pci_subsystem_vendor_id=0x${id1#*_}" \
+    manifest_format_version=2 \
+    "dcp_hash=$(sha256sum "$dcp" | cut -d' ' -f1)" \
+    "shell_version=$(sed -n "s/^$SHELL_MODE=//p" "$HDK_SHELL_DIR/shell_version.txt")" \
+    "hdk_version=$(sed -n 's/^RELEASE_VERSION=//p' "$AWS_FPGA_REPO_DIR/release_version.txt")" \
+    "tool_version=$tool" "date=$TAG" \
+    "clock_recipe_a=${RECIPES[0]}" "clock_recipe_b=${RECIPES[1]}" \
+    "clock_recipe_c=${RECIPES[2]}" "clock_recipe_hbm=${RECIPES[3]}" \
+    "dcp_file_name=$TAG.SH_CL_routed.dcp"
+  tar -cf "$checkpoints/$TAG.Developer_CL.tar" ./to_aws
+  rm -rf to_aws
+  echo "build_cl_slop: $checkpoints/$TAG.Developer_CL.tar"
+}
+# Also when Vivado failed after it had written the design: the build takes an hour.
+[ "$FLOW" != BuildAll ] || pack
+exit "$status"

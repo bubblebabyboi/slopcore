@@ -1,5 +1,5 @@
 // PCIe IDs of the Slopcore CL (issue #54), copied into the AFI manifest
-// by aws_build_dcp_from_cl.py. Amazon vendor ID 0x1D0F requires a
+// by fpga/scripts/build_cl_slop.sh. Amazon vendor ID 0x1D0F requires a
 // device ID in 0xF000-0xF0FF (HDK cl_id_defines.vh rules).
 `ifndef CL_ID_DEFINES
 `define CL_ID_DEFINES
