@@ -40,8 +40,7 @@ jobs:
 
       - name: Install Verilator and RISC-V toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf \
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             build-essential
           verilator --version
           riscv64-unknown-elf-gcc --version

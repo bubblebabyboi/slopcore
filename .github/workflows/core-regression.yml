@@ -66,8 +66,7 @@ jobs:
       - name: Install Verilator
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache build-essential
+          scripts/ci_apt_install.sh verilator ccache build-essential
           verilator --version
 
       - name: Replace python3 by a script that fails
@@ -119,8 +118,7 @@ jobs:
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf build-essential
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf build-essential
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
@@ -177,8 +175,7 @@ jobs:
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf build-essential
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf build-essential
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
@@ -224,8 +221,7 @@ jobs:
       - name: Install Verilator, RISC-V toolchains and QEMU
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf \
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             g++-14-riscv64-linux-gnu qemu-user build-essential
 
       - name: Replace python3 by a script that fails
@@ -318,8 +314,7 @@ jobs:
         if: steps.changed.outputs.run == 'true'
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf \
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             gcc-14-riscv64-linux-gnu qemu-user build-essential \
             libssl-dev zlib1g-dev
 
@@ -412,8 +407,7 @@ jobs:
         if: steps.changed.outputs.run == 'true'
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf \
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             build-essential
 
       - name: Replace python3 by a script that fails
@@ -492,8 +486,7 @@ jobs:
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf \
+          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             build-essential
           verilator --version
 
@@ -544,8 +537,7 @@ jobs:
       - name: Install host tools
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator build-essential ccache
+          scripts/ci_apt_install.sh verilator build-essential ccache
           verilator --version
 
       - name: Install the ACT4 tools

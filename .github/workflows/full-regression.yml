@@ -74,8 +74,7 @@ jobs:
       - name: Install Verilator and the device tree compiler
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator build-essential clang device-tree-compiler
+          scripts/ci_apt_install.sh verilator build-essential clang device-tree-compiler
           verilator --version
 
       - name: Replace python3 by a script that fails
@@ -144,8 +143,7 @@ jobs:
       - name: Install host tools
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator ccache build-essential
+          scripts/ci_apt_install.sh verilator ccache build-essential
           verilator --version
 
       - name: Replace python3 by a script that fails
