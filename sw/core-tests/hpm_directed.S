@@ -7,8 +7,11 @@
 //   5:  user copies: the same value; S and U mode need the counteren bits
 //   6:  counters without hardware: read 0 in M-mode, trap below it
 //   7:  exact counts, too, when equal ones retire together: they wait behind a divide
+//   8:  each page that the TLB does not have counts once, also if an early question for it
+//       got no answer; later the second level has all that the first one does not have
 // (Every event, every cycle: the check in rtl/core/slop_perf.svh.)
 // Convention: t0 = test number, exit store 0 = pass.
+#define ROOT 0x100000
 #define EXIT_PASS li t1, 0x10000000; sd x0, 0(t1); 1: j 1b
 #define EXIT_FAIL li t1, 0x10000000; sd t0, 0(t1); 1: j 1b
 // Wait until everything older has been counted.
@@ -239,6 +242,63 @@ _start:
     expect 6, 120
     expect 7, 120
     expect 8, 120
+
+    // 8: 128 pages, twice. M-mode loads with the page table of S-mode.
+    li t0, 8
+    li t1, ROOT
+    li t2, (ROOT + 0x1000) >> 2 | 1
+    sd t2, 0(t1)
+    li t2, (ROOT + 0x2000) >> 2 | 1
+    li t1, ROOT + 0x1000 + 2 * 8
+    sd t2, 0(t1)
+    li t1, ROOT + 0x2000
+    li t2, (ROOT + 0x3000) >> 2 | 0xc7
+    li s2, 512
+1:
+    sd t2, 0(t1)            // all of them the same 4 KiB
+    addi t1, t1, 8
+    addi s2, s2, -1
+    bnez s2, 1b
+    li t1, 8 << 60 | ROOT >> 12
+    csrw satp, t1
+    sfence.vma
+    li s2, 600              // until the second level is empty: nothing goes in before
+1:
+    addi s2, s2, -1
+    bnez s2, 1b
+    li s3, 0                // the second time around: 1
+2:
+    pick 3, 22              // DTlbMiss
+    pick 4, 25              // Tlb2Hit
+    li t1, 1 << 17 | 1 << 11    // MPRV, MPP = S
+    csrs mstatus, t1
+    START
+    li a3, 2 << 21
+    li a4, 4096
+    li s2, 128
+1:
+    ld a0, 0(a3)
+    add a3, a3, a4
+    addi s2, s2, -1
+    bnez s2, 1b
+    fence
+    SETTLE
+    STOP
+    li t1, 1 << 17
+    csrc mstatus, t1
+    csrr a0, mhpmcounter3
+    csrr a1, mhpmcounter4
+    li a2, 128
+    bnez s3, 1f
+    bne a0, a2, fail
+    bnez a1, fail
+    li s3, 1
+    j 2b
+1:
+    bgtu a0, a2, fail
+    beqz a1, 1f             // there may be no second level
+    bne a0, a1, fail
+1:
 
     EXIT_PASS
 fail:

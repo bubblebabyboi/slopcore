@@ -289,7 +289,7 @@ module slop_ooo_core
   logic [63:0] head_ask_va, head_pa;
   logic [63:0] sfence_va;
   logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
-  logic        tlb2_hit;
+  logic        tlb2_hit, data_miss;
   // With FPGA_TIMING the translation comes from a register, which has what the port of the
   // MMU was asked for one cycle ago: head_ahead_q or page_ask.ahead say for whom.
   logic head_asks_q, head_ahead_q;
@@ -309,7 +309,7 @@ module slop_ooo_core
   assign data_write = head_asks ? head_ask_write : page_ask.is_store;
   assign data_ok = data_xlate && pmp_ready[1];
   slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
-      .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit),
+      .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit), .d_miss_o(data_miss),
       .flush_i(sfence), .flush_one_i(sfence_one), .flush_va_i(sfence_va), .abort_i(trap || context_changes),
       .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
       .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page),
@@ -573,7 +573,7 @@ module slop_ooo_core
   /* verilator lint_on UNUSEDSIGNAL */
   logic  [25:1]          ev_q, ev;
   logic  [25:1]          two_q, two;          // two of this kind commit in the same cycle
-  logic                  fetch_waits, data_waits, fetch_waits_q, data_waits_q;
+  logic                  fetch_waits, fetch_waits_q;
   always_ff @(posedge clk_i)
     for (int l = 0; l < int'(NUM_LANES); l++)
       if (uop[l].d.valid)
@@ -593,7 +593,6 @@ module slop_ooo_core
   assign holds = (taken_q[progress.oldest[ROB_W-1:0]] && !commit[0].valid) ?
                  kind_q[progress.oldest[ROB_W-1:0]] : '0;
   assign fetch_waits = !fetch_xlate && !fetch_mmu_fault;
-  assign data_waits = data_on && !data_xlate && !data_fault;
   /* verilator lint_off UNUSEDSIGNAL */ // a multiply or divide is no event
   function automatic logic [25:1] by_kind(input kind_t k);
     by_kind = '0;
@@ -626,7 +625,7 @@ module slop_ooo_core
     ev[18] = ev_load;
     ev[19] = store_o;
     ev[21] = fetch_waits && !fetch_waits_q;
-    ev[22] = data_waits && !data_waits_q;
+    ev[22] = data_miss;
     ev[23] = trap && !trap_cause[63];
     ev[24] = trap && trap_cause[63];
     ev[25] = tlb2_hit;
@@ -637,12 +636,10 @@ module slop_ooo_core
       ev_q          <= '0;
       two_q         <= '0;
       fetch_waits_q <= 1'b0;
-      data_waits_q  <= 1'b0;
     end else begin
       ev_q          <= ev;
       two_q         <= two;
       fetch_waits_q <= fetch_waits;
-      data_waits_q  <= data_waits;
     end
   assign events = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss) << 20);
 

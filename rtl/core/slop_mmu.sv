@@ -95,6 +95,9 @@ module slop_mmu #(
     input  wire        dl_vld_i,
     /* verilator lint_on UNUSEDSIGNAL */
     output logic       tlb2_hit_o,     // event: the second level had the page
+    // Event: a page for data that the first level did not have. The second level has it,
+    // or a walk reads its first entry. So one that is asked for again counts once.
+    output logic       d_miss_o,
     // Walker memory port (muxed onto the core data port)
     output logic       walk_req_o,     // wants the port this cycle
     output logic       walk_abandon_o, // walk ends without its PTE read
@@ -327,6 +330,8 @@ module slop_mmu #(
   logic        l2_busy, l2_done, l2_hit, l2_fill;
   assign l2_fill = l2_hit && ((req_is_data_q && !req_look_q) || !(d_must_i && d_ok_o));
   assign tlb2_hit_o = l2_fill;
+  assign d_miss_o = req_is_data_q &&
+                    (l2_fill || ((state_q == W_READ) && (level_q == 2'd2) && walk_grant_i));
   logic [63:0] l2_pte;
   logic [1:0]  l2_level;
 
