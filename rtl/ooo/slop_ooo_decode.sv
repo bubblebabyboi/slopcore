@@ -19,17 +19,35 @@
 //   empty_o    nothing waits here, whether dec_o shows it or not
 `default_nettype none
 
-// dec_t.op, from what is stored of the instruction. It takes a while, and
-// rename does not look at it.
+// dec_t.op, and dec_t.konst of a vset*, from what is stored of the instruction. That
+// takes a while, and rename does not look at it.
 module slop_ooo_decode_op import slop_ooo_pkg::*; (
     input  wire unit_e           unit_i,
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire slop_pkg::ctrl_t ctrl_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire                  copy_i,        // AUIPC and JAL: the ALU copies the constant
+    input  wire                  alu_i,         // U_HEAD: a vset* for an ALU: the smaller one of rs1 and VLMAX,
+    input  wire                  reads_i,       // or if it has no register there, the constant
     input  wire stop_e           stop_i,
-    output logic [OP_W-1:0]      op_o
+    input  wire                  vset_i,        // dec_t.safe
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire [31:15]          insn_i,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  wire [10:0]           konst_i,       // that of all others. The rest is 0 for a vset*
+    output logic [OP_W-1:0]      op_o,
+    output logic [10:0]          konst_o
 );
+  // vl of a vset* with its type in the instruction is the smaller one of VLMAX and rs1, x0
+  // there means VLMAX, or for vsetivli the number in its place.
+  logic [9:0] vlmax, vl;                         // of that type, a power of two or 0; the constant
+  always_comb begin
+    vlmax = ((insn_i[29:28] != 2'b00) || (insn_i[31:30] == 2'b01)) ? '0   // vtype[10:8] are reserved
+                                                                   : vlmax_of(insn_i[25:20]);
+    vl = insn_i[31] ? at_most({5'd0, insn_i[19:15]}, vlmax) : vlmax;
+    konst_o = (vset_i && (insn_i[31:30] != 2'b10)) ? {1'b0, vl} : konst_i;
+  end
+
   op_e alu;
   always_comb
     if (ctrl_i.bext)
@@ -85,6 +103,7 @@ module slop_ooo_decode_op import slop_ooo_pkg::*; (
       U_ALU:   op_o = copy_i ? OP_W'(OP_COPY_B) : OP_W'(alu);
       U_SLOW:  op_o = ctrl_i.bext ? {1'b1, ctrl_i.bext_op[5:0]} : {3'b000, ctrl_i.word_op, ctrl_i.funct3};
       U_STOP:  op_o = OP_W'(stop_i);
+      U_HEAD:  op_o = !alu_i ? OP_W'(ctrl_i.funct3) : reads_i ? OP_W'(OP_MINU) : OP_W'(OP_COPY_B);
       default: op_o = OP_W'(ctrl_i.funct3);
     endcase
 endmodule
@@ -126,6 +145,7 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
   logic [6:0] funct7;
   logic       fused, fp_mem, vec_mem, scalar_mem, needs_f, needs_v;
   logic       legal, orders, jumps, slow, reads1, reads2, bars, alone;
+  logic       vset;                              // vset* with its type in the instruction
   logic       csr, open_csr, new_mode;           // a CSR instruction; behind it rename stays open;
                                                  // it may change more of mstatus than SIE and MIE
   unit_e      unit;                              // if it is legal
@@ -216,6 +236,9 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     dec_o.rs2 = rs2;
     dec_o.rs3 = insn[31:27];
     dec_o.rd = rd;
+    // Its vl needs an ALU only if there is a register to read or to write.
+    vset = (opcode == OP_V) && (funct3 == 3'b111) && (insn[31:30] != 2'b10);
+    dec_o.alu = legal && ((unit inside {U_ALU, U_BRANCH}) || (vset && (dec_o.uses1 || dec_o.writes)));
 
     // ---- Constants ----
     // pc + immediate for AUIPC and a branch that was guessed not taken, else the
@@ -228,8 +251,9 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     else
       sum = in_i.rvc ? 64'd2 : 64'd4;
     sum = in_i.pc + sum;
-    dec_o.use_konst = jumps || (opcode inside {OP_IMM, OP_IMM_32, LUI, AUIPC});
-    dec_o.konst = fault_i ? in_i.ptgt : (jumps || (opcode == AUIPC)) ? sum : imm;
+    dec_o.use_konst = jumps || (opcode inside {OP_IMM, OP_IMM_32, LUI, AUIPC, OP_V});
+    dec_o.konst = fault_i ? in_i.ptgt : (jumps || (opcode == AUIPC)) ? sum
+                                       : {imm[63:11] & {53{!vset}}, imm[10:0]};   // vset*: slop_ooo_decode_op
     dec_o.offset = imm[11:0];
     dec_o.target = ((opcode == JALR) && in_i.pred) ? in_i.ptgt : sum;
     dec_o.taken = in_i.pred;
@@ -365,6 +389,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
   // window is empty. So is the one behind it.
   out_t [1:0]           oldest;
   logic [1:0][OP_W-1:0] op;
+  logic [1:0][10:0]     konst;
   logic                 behind_q;         // the last one that went has to run alone
   logic                 waits;
   for (genvar l = 0; l < 2; l++) begin : g_oldest
@@ -372,7 +397,9 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
                                         : (rows_q.at[l].lane ? row_q[0][1] : row_q[0][0]);
     slop_ooo_decode_op u_op (
         .unit_i(oldest[l].d.unit), .ctrl_i(oldest[l].c), .stop_i(oldest[l].stop),
-        .copy_i(oldest[l].d.insn[6:2] inside {5'b00101, 5'b11011}), .op_o(op[l]));
+        .copy_i(oldest[l].d.insn[6:2] inside {5'b00101, 5'b11011}), .alu_i(oldest[l].d.alu),
+        .reads_i(oldest[l].d.uses1), .vset_i(oldest[l].d.safe), .insn_i(oldest[l].d.insn[31:15]),
+        .konst_i(oldest[l].d.konst[10:0]), .op_o(op[l]), .konst_o(konst[l]));
   end
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) behind_q <= 1'b0;
@@ -382,6 +409,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
     for (int l = 0; l < 2; l++) begin
       dec_o[l] = oldest[l].d;
       dec_o[l].op = op[l];
+      dec_o[l].konst[10:0] = konst[l];
       ctrl_o[l] = oldest[l].c;
     end
     dec_o[0].valid = rows_q.there[0] && (!waits || alone_i);
@@ -405,6 +433,15 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
   endfunction
   slop_pkg::ctrl_t [1:0] chk_c;
   logic [1:0][63:0]      chk_imm;
+  // The constant for vl: VLMAX or a smaller number in the instruction, 0 if there is no such type.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [63:0] chk_vl(input logic [31:0] insn);
+    int log2;
+    log2 = 6 + int'($signed(insn[22:20])) - int'(insn[25:23]);
+    if ((insn[30:28] != {insn[31], 2'b00}) || insn[25] || (insn[22:20] == 3'b100)) return 64'd0;
+    return (insn[31] && (32'(insn[19:15]) < (1 << log2))) ? 64'(insn[19:15]) : 64'd1 << log2;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
   for (genvar l = 0; l < 2; l++) begin : g_chk
     /* verilator lint_off PINCONNECTEMPTY */
     slop_decoder u_chk (.instr_i(dec_o[l].insn), .ctrl_o(chk_c[l]), .imm_o(chk_imm[l]),
@@ -437,7 +474,8 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
           if (ctrl_o[l].valid ? (ctrl_o[l] != chk_c[l]) : (dec_o[l].unit != U_STOP))
             $error("slop_ooo_decode: ctrl_o belongs to another instruction than %h", dec_o[l].insn);
           if (ctrl_o[l].valid && (dec_o[l].unit inside {U_HEAD, U_STOP}) &&
-              (dec_o[l].konst != chk_imm[l]))
+              (dec_o[l].konst != ((chk_c[l].vset && (dec_o[l].insn[31:30] != 2'b10)) ? chk_vl(dec_o[l].insn)
+                                                                                     : chk_imm[l])))
             $error("slop_ooo_decode: the head gets a wrong constant for %h", dec_o[l].insn);
         end
         if (take_i[l]) begin

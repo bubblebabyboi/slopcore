@@ -155,7 +155,7 @@ static uint64_t Value() {
 
 // ---- What starts ----
 struct Insn {
-  bool valid = false, branch = false, jalr = false, use_konst = false, guess = false;
+  bool valid = false, branch = false, jalr = false, both = false, use_konst = false, guess = false;
   int op = 0, dst = 0, number = 0;
   uint64_t age = 0;                              // its place in program order
   uint64_t konst = 0, offset = 0, target = 0;
@@ -273,6 +273,7 @@ static void Start(Cycle* c, int l, const Mix& mix) {
     (x.wrong ? jalr_near : jalr_right)++;
   } else {
     x.op = int(Rnd(kOps));
+    x.both = Percent(10);
     x.use_konst = Percent(25);
     x.konst = Value();
     if (!x.use_konst) Read(c, 2 * l + 1, false, mix);
@@ -341,6 +342,7 @@ static void Step(const Mix& mix) {
     Put(dut->alu_rob_i, l * (kPlace + 1), kPlace + 1,
         x.valid ? (x.age / kRob % 2) << kPlace | x.age % kRob : rng());
     Put(dut->alu_branch_i, l, 1, x.valid ? x.branch || x.jalr : Rnd(2));
+    Put(dut->alu_both_i, l, 1, x.valid ? x.both : Rnd(2));
     Put(dut->alu_jalr_i, l, 1, x.branch || x.jalr ? x.jalr : Rnd(2));
     Put(dut->alu_op_i, l * kOpBits, kOpBits, x.valid ? uint64_t(x.op) : rng());
     Put(dut->alu_dst_i, l * kTag, kTag, x.valid ? uint64_t(x.dst) : rng());
@@ -476,7 +478,8 @@ static void Step(const Mix& mix) {
       Check("result of op", x.jalr ? 100 : x.op, Get(dut->res_data_o, l * 64, 64), x.result);
     }
     Check("place", l, Get(dut->rep_at_o, l * kPlace, kPlace), x.age % kRob);
-    Check("done", l, Get(dut->rep_done_o, l, 1), 1);
+    Check("done", l, Get(dut->rep_done_o, l, 1), !x.both);
+    if (x.both) Check("vl for the head", l, Get(dut->res_data_o, l * 64, 64), x.result);
     Check("cannot fail any more", l, Get(dut->rep_shut_o, l, 1), !x.wrong);
     Check("failed", l, Get(dut->rep_fail_o, l, 1), x.wrong);
   }

@@ -101,14 +101,15 @@ module slop_ooo_core
   pause_t                        slow_pause, head_pause;
   logic      [1:0][63:0]         slow_opnd;
   logic      [2:0][63:0]         opnd;
-  /* verilator lint_off UNUSEDSIGNAL */      // only the trace reads them
+  /* verilator lint_off UNUSEDSIGNAL */      // only the trace reads all of them
   write_t    [NUM_LANES-1:0]     alu_write;
   /* verilator lint_on UNUSEDSIGNAL */
   write_t                        load_write;
   book_t                         slow_book, head_book;
   logic      [63:0]              slow_result, head_result;
   report_t   [NUM_LANES-1:0]     alu_report;
-  report_t                       load_report, store_report, head_report;
+  report_t                       load_report, store_report, head_report, set_report;
+  logic      [NUM_LANES-1:0][9:0] alu_vl;
   // Memory
   cache_ask_t                    cache_ask;
   cache_page_t                   cache_page;
@@ -182,7 +183,8 @@ module slop_ooo_core
   logic [2:0]  fpu_rm, frm;
   slop_pkg::ctrl_t head_ctrl, next_ctrl;
   slop_vec_pkg::vrule_t next_rule;
-  logic        vec_next, vec_held, vec_wait;
+  logic        vec_next, vec_held, vec_wait, vec_starts, set_goes;
+  vset_t       set;
   logic [31:0] head_insn, next_insn;
   logic [63:0] head_konst;
   logic [1:0][63:0] head_opnd;
@@ -192,7 +194,7 @@ module slop_ooo_core
   vec_access_t vec_tell;
   logic [63:0] vtype, vl, vstart, new_avl, new_vtype;
   logic [1:0]  vxrm;
-  logic        new_vtype_we, new_vill, keep_vl, max_vl, vec_dirty, vstart_we, vl_we, vec_sat, vec_flags_we;
+  logic        new_vtype_we, keep_vl, max_vl, vec_dirty, vstart_we, vl_we, vec_sat, vec_flags_we;
   logic [8:0]  new_vstart;
   logic [9:0]  new_vl;
   logic [4:0]  vec_flags;
@@ -262,10 +264,9 @@ module slop_ooo_core
       .vset_keep_vl_i(keep_vl), .vset_vlmax_i(max_vl), .vec_dirty_i(vec_dirty),
       .vstart_we_i(vstart_we), .vstart_wdata_i(new_vstart), .vl_we_i(vl_we), .vl_wdata_i(new_vl),
       .vxsat_set_i(vec_sat), .vtype_o(vtype), .vl_o(vl), .vstart_o(vstart), .vset_vl_o(vec_vl),
-      .vset_vill_o(new_vill),
       .vxrm_o(vxrm),
       /* verilator lint_off PINCONNECTEMPTY */
-      .trap_priv_o(),
+      .vset_vill_o(), .trap_priv_o(),
       /* verilator lint_on PINCONNECTEMPTY */
       .pmp_vld_i({walk_req, data_on && data_xlate, fetch_xlate}), .pmp_rdy_o(pmp_ready),
       .pmp_addr_a_i(fetch_pa), .pmp_acc_a_i(2'd2), .pmp_priv_a_i(priv), .pmp_allow_a_o(pmp_fetch),
@@ -459,6 +460,7 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // Head
   // ------------------------------------------------------------
+  always_comb for (int l = 0; l < int'(NUM_LANES); l++) alu_vl[l] = alu_write[l].data[9:0];
   logic        head_pre, head_then;
   logic [11:3] head_then_addr;
   logic        head_req, head_rsp;
@@ -468,11 +470,12 @@ module slop_ooo_core
   slop_ooo_head u_head (
       .clk_i, .rst_ni, .flush_i(flush), .uop_i(uop), .ctrl_i(ctrl_q), .wait_i(waits),
       .places_i(places), .won_i(won), .wake_i(wake), .progress_i(progress), .left_i(mem_left),
-      .pause_o(head_pause), .go_o(head_go), .gone_o(head_gone), .opnd_i(opnd[1:0]), .book_o(head_book),
+      .pause_o(head_pause), .go_o(head_go), .gone_o(head_gone), .opnd_i(opnd[1:0]),
+      .alu_report_i(alu_report), .alu_vl_i(alu_vl), .book_o(head_book),
       .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .hold_o(hold), .lock_o(locks),
       .before_o(before_head), .none_before_i(none_before), .pa_cached_i(head_cached), .early_o(head_early),
-      .report_o(head_report),
+      .report_o(head_report), .set_report_o(set_report),
       .next_o(head_next),
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata), .mstatus_i(mstatus),
       .csr_illegal_i(csr_illegal), .csr_intent_o(csr_intent), .csr_we_o(csr_we),
@@ -490,11 +493,12 @@ module slop_ooo_core
       .put_i(store_put), .put_ready_i(store_put_ready),
       .fpu_req_o(fpu_req), .fpu_ack_o(fpu_ack), .ctrl_o(head_ctrl), .fpu_rm_o(fpu_rm),
       .fpu_done_i(fpu_done), .fpu_result_i(fpu_result), .frm_i(frm),
-      .insn_o(head_insn), .konst_o(head_konst), .opnd_o(head_opnd), .vec_set_o(vec_set),
+      .insn_o(head_insn), .konst_o(head_konst), .opnd_o(head_opnd), .vec_starts_o(vec_starts),
+      .set_o(set), .set_goes_o(set_goes), .vec_set_o(vec_set),
       .vec_start_o(vec_start), .vec_wait_o(vec_wait), .vec_access_o(vec_access), .vec_illegal_i(vec_illegal),
       .vec_held_o(vec_held), .vec_next_o(vec_next), .next_ctrl_o(next_ctrl), .next_insn_o(next_insn),
       .next_rule_o(next_rule),
-      .vec_done_i(vec_done), .vec_scalar_i(vec_scalar), .vec_vl_i(vec_vl), .vec_access_i(vec_tell),
+      .vec_done_i(vec_done), .vec_scalar_i(vec_scalar), .vec_vl_i(vec_vl), .vl_i(vl[9:0]), .vec_access_i(vec_tell),
       .vec_req_i(vec_req), .vec_over_i(vec_over), .vec_fault_i(vec_fault),
       .clean_o(clean), .inval_o(cleaned));
   // The I$ forgets its lines one cycle after the last answer of the D$. Nothing fetched
@@ -521,11 +525,11 @@ module slop_ooo_core
   slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
       .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
       .scalar_i(opnd[0]), .held_i(vec_held), .opnd_i(head_opnd), .next_i(vec_next),
-      .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_rule_i(next_rule), .next_starts_i(head_gone),
-      .illegal_o(vec_illegal), .vset_i(vec_set),
+      .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_rule_i(next_rule), .next_starts_i(vec_starts),
+      .illegal_o(vec_illegal), .vset_i(vec_set), .set_i(set), .set_goes_i(set_goes),
       .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
       .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
-      .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype), .vset_vill_i(new_vill),
+      .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype),
       .vset_keep_o(keep_vl), .vset_max_o(max_vl), .dirty_o(vec_dirty), .vstart_we_o(vstart_we),
       .vstart_o(new_vstart), .vl_we_o(vl_we), .vl_o(new_vl), .sat_o(vec_sat), .fflags_we_o(vec_flags_we),
       .fflags_o(vec_flags),
@@ -566,7 +570,9 @@ module slop_ooo_core
       .bus_rsp_rdata_i(dbus_rsp_rdata_i), .bus_rsp_last_i(dbus_rsp_last_i));
   slop_ooo_rob u_rob (
       .clk_i, .rst_ni, .uop_i(uop),
-      .report_i({head_report, store_report, load_report, alu_report}), .head_runs_i(head_runs),
+      // The head has one report in a cycle: that a vset* is done comes when it says nothing else.
+      .report_i({head_report.valid ? head_report : set_report, store_report, load_report, alu_report}),
+      .head_runs_i(head_runs),
       .head_next_i(head_next), .commit_o(commit), .flush_o(flush), .progress_o(progress));
 
   // ------------------------------------------------------------

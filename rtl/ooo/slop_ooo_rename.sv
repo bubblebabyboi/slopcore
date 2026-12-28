@@ -372,23 +372,21 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       for (int l = 1; l < LANES; l++) d[l].valid = 1'b0;
       d[0].unit = U_STOP;
       d[0].op = OP_W'(STOP_IRQ);
-      {d[0].bars, d[0].safe, d[0].uses1, d[0].uses2, d[0].uses3, d[0].writes} = '0;
+      {d[0].bars, d[0].safe, d[0].alu, d[0].uses1, d[0].uses2, d[0].uses3, d[0].writes} = '0;
     end
   end
 
   // ---- Which queue ----
   // Of the ALU queues the emptier one, of equal ones the last. Each of them
   // takes one instruction per cycle, and only the first one takes branches.
-  logic  [LANES-1:0][QUEUES-1:0] to;                   // one-hot. 0: it needs none, or no ALU queue is left
-  logic  [LANES-1:0]             for_alu;
+  logic  [LANES-1:0][QUEUES-1:0] to;                   // one, or none. A vset*: an ALU queue and that of the head
   bank_t [LANES-1:0]             alu;                  // that queue
   always_comb begin
     to = '0;
     for (int l = 0; l < LANES; l++) begin
       logic [LANES-1:0] can;
-      for_alu[l] = d[l].unit inside {U_ALU, U_BRANCH};
       for (int a = 0; a < LANES; a++) begin
-        can[a] = for_alu[l] && ((a == 0) || (d[l].unit == U_ALU));
+        can[a] = d[l].alu && ((a == 0) || (d[l].unit != U_BRANCH));
         for (int m = 0; m < l; m++) if (to[m][a]) can[a] = 1'b0;
       end
       alu[l] = '0;
@@ -452,13 +450,14 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
         store_full |= store[l] == {!left_i.store[STORE_W], left_i.store[STORE_W-1:0]};
         store[l+1] = store_t'(plus1(rob_t'(store[l])));
       end
-      go[l] = d[l].valid && !closed && !rob_full && !store_full && !(for_alu[l] && (to[l] == '0));
+      go[l] = d[l].valid && !closed && !rob_full && !store_full;
       for (int q = 0; q < QUEUES; q++) begin
         free_t left;
         left = free_q[q];
         for (int m = 0; m < l; m++) if (to[m][q]) left = minus1(left);
         if (to[l][q] && (left == '0)) go[l] = 1'b0;
       end
+      for (int m = 0; m < l; m++) if ((d[l].unit == U_BRANCH) && to[m][0]) go[l] = 1'b0;   // for all others one is left
       for (int m = 0; m < l; m++)
         if (!go[m] || (d[m].unit == U_STOP) ||
             (d[m].writes && d[m].fpd && d[l].writes && d[l].fpd))  // one f register per cycle
@@ -487,7 +486,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       wants_f[l] = d[l].writes && d[l].fpd;
       name[l] = d[l].rd;
       if (wants_f[l]) name_f = d[l].rd;                // the first one: a second one does not go
-      bank[l] = for_alu[l] ? alu[l] : BANK_W'(BANK_L);
+      bank[l] = d[l].alu ? alu[l] : BANK_W'(BANK_L);
       fp[l] = {1'b1, d[l].fp2, d[l].fp1};
       names[l] = {d[l].rs3, d[l].rs2, d[l].rs1};
       names_x[l] = names[l][1:0];
@@ -637,7 +636,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
         end
         if ((l > 0) && dec_i[l].valid && !dec_i[l-1].valid)
           $error("slop_ooo_rename: a group with a gap");
-        if (go[l] && d[l].writes && (d[l].fpd ? for_alu[l] : (d[l].rd == '0)))
+        if (go[l] && d[l].writes && (d[l].fpd ? d[l].alu : (d[l].rd == '0)))
           $error("slop_ooo_rename: an ALU writes no f register, and nobody writes x0");
       end
       if (flush_i.valid) chk_taken <= '0;

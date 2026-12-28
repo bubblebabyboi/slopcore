@@ -263,7 +263,8 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     for (int l = 0; l < LANES; l++) begin
       dec[l] = dec_i[l];
       if (l > 0) dec[l].valid = dec_i[l].valid && dec[l-1].valid;
-      if (dec_i[l].fpd ? (dec_i[l].unit == U_ALU) || (dec_i[l].unit == U_BRANCH) : dec_i[l].rd == '0)
+      if (dec_i[l].unit != U_HEAD) dec[l].alu = (dec_i[l].unit == U_ALU) || (dec_i[l].unit == U_BRANCH);
+      if (dec_i[l].fpd ? dec[l].alu : dec_i[l].rd == '0)
         dec[l].writes = 1'b0;
     end
     // What the design says of the marker, and of an instruction that is done again.
@@ -273,6 +274,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
       d[0].op = OP_W'(STOP_IRQ);
       d[0].bars = 1'b0;
       d[0].safe = 1'b0;
+      d[0].alu = 1'b0;
       d[0].uses1 = 1'b0;
       d[0].uses2 = 1'b0;
       d[0].uses3 = 1'b0;
@@ -369,6 +371,10 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         U_HEAD, U_STOP: to[l][LANES+2] = go[l];
         default: ;
       endcase
+      if (d[l].alu) begin
+        for (int a = 0; a < LANES; a++) to[l][a] = go[l] && (dut.alu[l] == bank_t'(a));
+        bank[l] = dut.alu[l];
+      end
       at[l+1] = at[l] + place_t'(go[l]);
       s_at[l+1] = s_at[l] + store_t'(go[l] && (d[l].unit == U_STORE));
     end
@@ -484,7 +490,8 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
           if (!go[m] || (d[m].unit == U_STOP) || ((to[m] & to[l] & {{(QUEUES-LANES){1'b0}}, {LANES{1'b1}}}) != '0) ||
               (in_f[m] && in_f[l]) || marker) group_ok = 1'b0;
         if ((d[l].unit == U_BRANCH) && !to[l][0]) group_ok = 1'b0;
-        if (((d[l].unit == U_ALU) || (d[l].unit == U_BRANCH)) && (int'(dut.alu[l]) >= LANES)) group_ok = 1'b0;
+        if (d[l].alu && (int'(dut.alu[l]) >= LANES))
+          group_ok = 1'b0;
       end
     for (int q = 0; q < QUEUES; q++) begin
       n = in_q[q] + left_q[q];
@@ -496,8 +503,9 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   // one f register is given out.
   always_comb begin
     for (int l = 0; l < LANES; l++) begin
-      logic room;                                // in its queue
+      logic room, head_room;                     // in its queue, and in that of the head for a vset*
       room = 1'b1;
+      head_room = 1'b1;
       for (int q = 0; q < QUEUES; q++) begin
         logic   full;
         count_t n;
@@ -508,7 +516,8 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
           n += count_t'(to[m][q]);
         end
         full |= n >= size_of(q);
-        case (d[l].unit)
+        if (d[l].alu && (d[l].unit == U_HEAD) && (q == LANES + 2) && full) head_room = 1'b0;
+        case ((d[l].alu && (d[l].unit == U_HEAD)) ? U_ALU : d[l].unit)
           U_ALU: if (q == 0) room = !full; else if (q < LANES) room |= !full;
           U_BRANCH: if ((q == 0) && full) room = 1'b0;
           U_LOAD, U_STORE: if ((q == LANES) && full) room = 1'b0;
@@ -517,7 +526,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
           default: ;
         endcase
       end
-      can_go[l] = dec[l].valid && dut.fill_q[5] && room && !flush_i && !wrong_q &&
+      can_go[l] = dec[l].valid && dut.fill_q[5] && room && head_room && !flush_i && !wrong_q &&
                   !stop_q && (place_t'(count + place_t'(l)) < place_t'(PLACES)) &&
                   !((d[l].unit == U_STORE) && (store_t'(s_at[l] - s_left_q) == store_t'(NUM_STORES)));
       for (int m = 0; m < l; m++)
@@ -558,7 +567,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
       out_ok &= uop[l].d.valid == go_q[l];
       if (go_q[l]) begin
         out_ok &= (uop[l].d == w) && (uop[l].rob == want_q[l].rob) && (uop[l].store == want_q[l].store);
-        if ((w.unit == U_ALU) || (w.unit == U_BRANCH)) out_ok &= uop[l].lane == want_q[l].lane;
+        if (w.alu) out_ok &= uop[l].lane == want_q[l].lane;
         if (w.writes) out_ok &= uop[l].dst == {w.fpd, want_q[l].dst.bank, tag_q[l]};
       end
       for (int s = 0; s < 3; s++) begin
@@ -594,6 +603,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     c_marker: cover (marker && go[0] && (count != '0));
     c_redo:   cover (first_q && go[0] && (dec[0].unit == U_LOAD) && dec[1].valid && (dec[1].unit == U_LOAD));
     c_queue:  cover ((in_q[0] == count_t'(ALUQ)) && (in_q[1] == count_t'(ALUQ)) && dec[0].valid);
+    c_vsets:  cover (go[0] && go[1] && d[0].alu && d[1].alu && (d[0].unit == U_HEAD) && (d[1].unit == U_HEAD));
     c_stop:   cover (stop_over_q && (count != '0) && (go == '1));
     c_other:  cover (stop_q && over && (over_at != stop_at_q));
   end

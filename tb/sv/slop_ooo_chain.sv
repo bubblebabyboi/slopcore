@@ -30,6 +30,7 @@ module slop_ooo_chain
       uop[l]             = '0;
       uop[l].d.valid     = valid_i[l];
       uop[l].d.unit      = U_ALU;
+      uop[l].d.alu       = 1'b1;
       uop[l].d.op        = OP_W'(OP_ADD);
       uop[l].d.writes    = 1'b1;
       uop[l].d.use_konst = !src_i[l][1].used;

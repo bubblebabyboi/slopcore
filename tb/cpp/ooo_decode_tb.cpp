@@ -35,9 +35,9 @@ constexpr int kWord = 8, kBop = 64;
 // slower_t, the last field first. Its first one, bet, is not for decode.
 enum Slower { sHead = 1, sSlow = 2, sBranch = 4, sAlu = 8, sFp = 16, sStore = 32, sLoad = 64 };
 // The fields of dec_t, the first one in the highest bits.
-enum Dec { dValid, dUnit, dOp, dBars, dSafe, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
+enum Dec { dValid, dUnit, dOp, dBars, dSafe, dAlu, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
            dRs3, dRd, dUseKonst, dKonst, dOffset, dTarget, dTaken, dBranch, dPc, dHalf, dInsn, kDecFields };
-constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
+constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
 constexpr int DecLsb(int field) {
   int lsb = 0;
   for (int f = field + 1; f < kDecFields; f++) lsb += kDecBits[f];
@@ -642,8 +642,20 @@ struct Want {
   const Insn* is = nullptr;       // null: a fault, or no such instruction
   Unit unit = kStop;
   int op = 0;
-  bool bars = false, safe = false, writes = false, alone = false;
+  bool bars = false, safe = false, both = false, writes = false, alone = false;
 };
+// vset* with its type in the instruction. An ALU makes the smaller one of rs1 and VLMAX, and if there is
+// no rs1, this constant is the new vl. 0: no such type.
+static bool HasType(uint32_t insn) { return (insn & 0x707F) == 0x7057 && insn >> 30 != 2; }
+static uint64_t ConstantVl(uint32_t insn) {
+  const bool immediate = insn >> 31;
+  const uint32_t vtype = immediate ? Field(insn, 29, 20) : Field(insn, 30, 20);
+  static const int kEighths[8] = {8, 16, 32, 64, 0, 1, 2, 4};           // of a register: LMUL
+  const int group = 512 * kEighths[vtype & 7] / 8, sew = 8 << (vtype >> 3 & 7);
+  if (vtype >> 8 || sew > 64 || group == 0) return 0;
+  const uint64_t vlmax = uint64_t(group / sew), wants = Field(insn, 19, 15);
+  return immediate && wants < vlmax ? wants : vlmax;
+}
 static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   Want w;
   w.from = x;
@@ -660,6 +672,7 @@ static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   w.writes = w.is->Has("D") || (w.is->Has("d") && Field(insn, 11, 7) != 0);
   w.bars = w.unit == kHead && w.is->Has("m") && (insn & 0xF800007F) != 0x1000002F;  // LR
   w.safe = w.unit == kHead && (insn & 0x707F) == 0x7057;  // vset*
+  w.both = w.safe && HasType(insn) && (w.writes || (insn >> 31 == 0 && Field(insn, 19, 15) != 0));
   if ((w.unit == kAlu || w.unit == kSlow) && !w.writes) w.unit = kNone;
   if ((insn & 0x7f) == 0x73 && (insn & 0x3000)) {           // CSR instructions
     // Behind these rename stays open: sstatus, sie, stvec, sscratch, sepc, scause, stval, sip,
@@ -700,6 +713,7 @@ static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
 }
 
 static Vslop_ooo_decode_top* dut;
+static long vsets[2][2];          // vsetvli, vsetivli; with a type that there is, and that there is not
 
 static void Compare(int l, const Want& w) {
   const auto got = [l](int field) {
@@ -710,6 +724,7 @@ static void Compare(int l, const Want& w) {
   Check("unit", l, got(dUnit), uint64_t(w.unit));
   Check("bars", l, got(dBars), w.bars);
   Check("safe", l, got(dSafe), w.safe);
+  Check("alu", l, got(dAlu), w.both || w.unit == kAlu || w.unit == kBranch);
   Check("writes", l, got(dWrites), w.writes);
   Check("pc", l, got(dPc), x.pc);
   Check("ctrl_o.valid", l, Get(dut->ctrl_o, l * kCtrl + kCtrlValid, 1), w.is != nullptr);
@@ -745,6 +760,12 @@ static void Compare(int l, const Want& w) {
     if (w.unit == kAlu || w.unit == kSlow || w.unit == kBranch) Check("use_konst", l, got(dUseKonst), is.Has("iupn"));
     if (is.Has("iupn"))
       Check("konst", l, got(dKonst), is.Has("i") ? imm_i : is.Has("u") ? imm_u : is.Has("p") ? x.pc + imm_u : x.behind());
+    if (w.safe && HasType(insn)) {
+      Check("vl or VLMAX", l, got(dKonst), ConstantVl(insn));
+      if (w.both) Check("op for vl", l, got(dOp), insn >> 31 || rs1 == 0 ? COPY_B : MINU);
+      if (w.both) Check("use_konst for vl", l, got(dUseKonst), 1);
+      vsets[insn >> 31][ConstantVl(insn) == 0]++;
+    }
     if (is.Has("osz")) Check("offset", l, got(dOffset), (is.Has("o") ? imm_i : is.Has("s") ? imm_s : 0) & 0xfff);
     if (w.unit == kBranch) {
       const uint64_t imm_b = Sext(Field(insn, 31, 31) << 12 | Field(insn, 7, 7) << 11 | Field(insn, 30, 25) << 5 |
@@ -1062,6 +1083,10 @@ int main(int argc, char** argv) {
   const char* const units[] = {"for an ALU", "branches and JALR", "for the slow units", "loads", "stores",
                                "for the head", "stops", "with nothing to do"};
   for (int u = 0; u < 8; u++) Happened(units[u], by_unit[u]);
+  Happened("vsetvli with a type that there is", vsets[0][0]);
+  Happened("vsetvli with one that there is not", vsets[0][1]);
+  Happened("vsetivli with a type that there is", vsets[1][0]);
+  Happened("vsetivli with one that there is not", vsets[1][1]);
   Happened("illegal ones", illegal);
   Happened("access faults", faults[0]);
   Happened("page faults", faults[1]);

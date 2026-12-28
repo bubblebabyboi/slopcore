@@ -12,6 +12,7 @@ module slop_ooo_iq_top
     input  wire                                     rst_ni,
     input  wire  [NUM_LANES-1:0]                    in_valid_i,
     input  wire unit_e [NUM_LANES-1:0]              in_unit_i,
+    input  wire  [NUM_LANES-1:0]                    in_alu_i, 
     input  wire  [NUM_LANES-1:0]                    in_jalr_i,
     input  wire bank_t [NUM_LANES-1:0]              in_lane_i,
     input  wire rob_t [NUM_LANES-1:0]               in_rob_i,
@@ -29,6 +30,7 @@ module slop_ooo_iq_top
     output logic [NUM_LANES-1:0]                    go_valid_o,
     output logic [NUM_LANES-1:0]                    go_branch_o,
     output logic [NUM_LANES-1:0]                    go_jalr_o,
+    output logic [NUM_LANES-1:0]                    go_both_o,
     output rob_t [NUM_LANES-1:0]                    go_rob_o,
     output reg_t [NUM_LANES-1:0][1:0]               go_src_o,
     output logic [NUM_LANES-1:0][1:0]               go_bet_o,
@@ -49,6 +51,7 @@ module slop_ooo_iq_top
       uop[l] = '0;
       uop[l].d.valid = in_valid_i[l];
       uop[l].d.unit = in_unit_i[l];
+      uop[l].d.alu = in_alu_i[l];
       uop[l].d.insn[2] = in_jalr_i[l];
       uop[l].d.writes = in_writes_i[l];
       {uop[l].d.op, uop[l].d.use_konst, uop[l].d.konst, uop[l].d.offset, uop[l].d.target,
@@ -60,6 +63,7 @@ module slop_ooo_iq_top
       go_valid_o[l] = go[l].valid;
       go_branch_o[l] = go[l].is_branch;
       go_jalr_o[l] = go[l].is_jalr;
+      go_both_o[l] = go[l].both;
       go_rob_o[l] = go[l].rob;
       go_src_o[l] = go[l].src;
       go_bet_o[l] = go[l].bet;

@@ -44,7 +44,7 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
     output logic [1:0][63:0]            slow_opnd_o,
     output logic [2:0][63:0]            opnd_o,        // address, store data; or for the head
     // The cycle after X
-    output write_t      [NUM_LANES-1:0] write_o,       // what went into the bank
+    output write_t      [NUM_LANES-1:0] write_o,       // what went into the bank. Its data also for report_o
     output report_t     [NUM_LANES-1:0] report_o,
     output resolve_t                    resolve_o
 );
@@ -59,6 +59,7 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
   typedef struct packed {
     logic valid;
     rob_t rob;
+    logic both;                                        // as in alu_go_t
     tag_t dst;                                         // 0: none
   } lane_t;
   lane_t [NUM_LANES-1:0]       x_q;
@@ -180,6 +181,7 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
       for (int l = 0; l < NUM_LANES; l++) begin
         x_q[l].valid <= alu_go_i[l].valid && came_o.alu[l] && !flush_i.valid;
         x_q[l].rob   <= alu_go_i[l].rob;
+        x_q[l].both  <= alu_go_i[l].both;
         x_q[l].dst   <= (alu_go_i[l].valid && came_o.alu[l] && !flush_i.valid) ? alu_go_i[l].dst : '0;
       end
   end
@@ -239,7 +241,7 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
         write_o[l]  <= '{valid: (x_q[l].dst != '0) && !flush_i.valid, fp: 1'b0,
                          tag: x_q[l].dst, data: result[l]};
         report_o[l] <= '{valid: x_q[l].valid && !flush_i.valid, at: x_q[l].rob[ROB_W-1:0],
-                         done: 1'b1, shut: !(fails && (l == 0)), fail: fails && (l == 0)};
+                         done: !x_q[l].both, shut: !(fails && (l == 0)), fail: fails && (l == 0)};
       end
       resolve_o <= '{valid: resolves, branch: branch_q, taken: taken, pc: pc, redirect: redirect};
     end

@@ -146,6 +146,9 @@ package slop_ooo_pkg;
                                   // vector loads; and a FENCE that orders. Rename sets it for a redo, too.
                                   // And a CSR instruction that may change SUM, MXR, MPRV or MPP: bars_stores
     logic            safe;        // U_HEAD: it cannot fail. vset*: what may stop it is known here
+    logic            alu;         // an ALU queue gets it: U_ALU, U_BRANCH, and a vset* with its type in the instruction.
+                                  // That is U_HEAD, too: the ALU makes vl, for rd and for the head, which changes the
+                                  // CSRs and says done
     logic            uses1;       // reads rs1, and that is not x0
     logic            uses2;       // the same for rs2
     logic            uses3;       // the same for rs3, always an f register
@@ -175,6 +178,25 @@ package slop_ooo_pkg;
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
+  // VLMAX, from vsew and vlmul: a power of two, or 0 if there is no such type.
+  function automatic logic [9:0] vlmax_of(input logic [5:0] t);
+    vlmax_of = '0;
+    for (int i = 0; i < 32; i++)
+      if ((t == 6'(i)) && (i % 8 != 4))
+        vlmax_of |= 10'd1 << (6 + ((i % 8 > 4) ? i % 8 - 8 : i % 8) - i / 8);
+  endfunction
+  // The smaller one of n and VLMAX.
+  function automatic logic [9:0] at_most(input logic [9:0] n, input logic [9:0] vlmax);
+    logic from, more;             // VLMAX has its bit here or below; n is not smaller
+    from = 1'b0;
+    more = vlmax == '0;
+    for (int b = 0; b < 10; b++) begin
+      from |= vlmax[b];
+      more |= from && n[b];
+    end
+    return more ? vlmax : n;
+  endfunction
+
   // Slow is always right: each of these may be 1 in any cycle, also for single
   // instructions at random. For tests, and to find the class that makes a program
   // fail (#193).
@@ -200,7 +222,7 @@ package slop_ooo_pkg;
 
   typedef struct packed {
     dec_t          d;             // as decoded; valid: d.valid
-    bank_t         lane;          // U_ALU, U_BRANCH: the queue that rename chose
+    bank_t         lane;          // d.alu: the queue that rename chose
     rob_t          rob;           // its place
     store_t        store;         // a store: its place. Others: the next free one, so all older stores are before it
     source_t [2:0] src;           // [2] only for a fused multiply-add
@@ -264,6 +286,7 @@ package slop_ooo_pkg;
     reg_t [1:0]      src;         // operands; [1] unless use_konst
     logic [1:0]      bet;         // which of them it has only if a bet is won: it must be made in this cycle
     tag_t            dst;         // 0: none. Its bank is the lane
+    logic            both;        // a vset*: the head says when it is done
     logic            use_konst;   // from here on as in dec_t
     logic [63:0]     konst;
     logic [11:0]     offset;
@@ -325,6 +348,15 @@ package slop_ooo_pkg;
     reg_t dst;                    // and announces it (wake_t)
   } book_t;
 
+  // A vset* that has left the queue of the head, but may still wait for the instruction in
+  // front of it (slop_ooo_head to slop_ooo_vec). From registers.
+  typedef struct packed {
+    logic       valid;
+    logic       vill;             // its vtype: not supported,
+    logic [7:0] vtype;            // or this
+    logic [9:0] vl;               // the smaller one of what it asks for and VLMAX
+  } vset_t;
+
   // What a vector load or store asks for (slop_ooo_vec to the head). Not from
   // registers. Nothing in it depends on the answer of memory, and only wide on the
   // translation: on the place of a byte in its doubleword.
@@ -355,7 +387,7 @@ package slop_ooo_pkg;
   typedef struct packed {
     logic             valid;
     logic [ROB_W-1:0] at;         // place, without the lap
-    logic             done;       // the result is there
+    logic             done;       // the result is there. A lane, 0: this is the vl of a vset*, for the head
     logic             shut;       // cannot fail any more: once for each that could. FP and vector arithmetic at the head:
                                   // as soon as it has started. For U_ALU, U_SLOW and U_NONE it says nothing, 0 or 1
     logic             fail;       // with done: all that is younger is wrong. Without: it has to be done again or it traps.

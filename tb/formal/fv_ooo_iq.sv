@@ -62,10 +62,10 @@ module fv_ooo_iq
   assign trying = dut.try_q;
 
   // ---- What comes in ----
-  logic [NUM_LANES-1:0] alu;                             // for one of these queues
+  logic [NUM_LANES-1:0] alu;                             // for one of these queues: perhaps for the head, too
   always_comb
     for (int l = 0; l < NUM_LANES; l++)
-      alu[l] = uop_i[l].d.valid && (uop_i[l].d.unit inside {U_ALU, U_BRANCH});
+      alu[l] = uop_i[l].d.valid && uop_i[l].d.alu;
   function automatic name_t name(input reg_t r);
     return {r.fp, r.tag};
   endfunction
@@ -288,7 +288,7 @@ module fv_ooo_iq
           for (int s = 0; s < 2; s++) a_used_q[s] <= uop_i[l].src[s].used;
           a_go_q <= '{
               valid: 1'b1, rob: uop_i[l].rob, bet: '0, is_branch: uop_i[l].d.unit == U_BRANCH,
-              is_jalr: uop_i[l].d.insn[2], op: uop_i[l].d.op,
+              is_jalr: uop_i[l].d.insn[2], op: uop_i[l].d.op, both: uop_i[l].d.unit == U_HEAD,
               src: {uop_i[l].src[1].used ? uop_i[l].src[1].from : reg_t'{1'b0, uop_i[l].src[1].from.bank, tag_t'(0)},
                     uop_i[l].src[0].used ? uop_i[l].src[0].from : reg_t'{1'b0, uop_i[l].src[0].from.bank, tag_t'(0)}},
               dst: uop_i[l].d.writes ? uop_i[l].dst.tag : tag_t'(0), use_konst: uop_i[l].d.use_konst,
@@ -343,7 +343,7 @@ module fv_ooo_iq
       one &= $onehot0(begins[q]);
       only &= go[q].valid == out_q[q];
       if (a_out_q && a_queue_q[q]) begin
-        same &= go[q].valid && (go[q].rob == a_go_q.rob) && (go[q].op == a_go_q.op) &&
+        same &= go[q].valid && (go[q].rob == a_go_q.rob) && (go[q].op == a_go_q.op) && (go[q].both == a_go_q.both) &&
                 (go[q].src == a_go_q.src) && (go[q].bet == a_bet_q) && (go[q].dst == a_go_q.dst) &&
                 (go[q].use_konst == a_go_q.use_konst) && (go[q].konst == a_go_q.konst);
         if (q == 0) branch &= go[q] == want;

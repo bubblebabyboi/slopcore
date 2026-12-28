@@ -4,7 +4,9 @@
 // runs one vector instruction at a time, when nothing older can fail. So
 // nothing here is ever undone, and only the head knows about the window.
 //
-//   vset_i     vset*: vl and vtype change in this cycle
+//   vset_i     vsetvl with its type in rs2: vl and vtype change in this cycle
+//   set_i      any other vset* that is in front of the next instruction. For that one its vl
+//              and vtype count, not the CSRs. With set_goes_i they become the CSRs
 //   start_i    arithmetic: the unit takes the operands. done_o, some cycles
 //              later, comes together with what changes beside the registers
 //   access_i   a load or store. It stays until access_done_o or access_fault_o; its
@@ -12,7 +14,7 @@
 //              port of the head
 `default_nettype none
 module slop_ooo_vec
-  import slop_pkg::*, slop_ooo_pkg::vec_access_t, slop_cache_pkg::VRF_OREG;
+  import slop_pkg::*, slop_ooo_pkg::vec_access_t, slop_ooo_pkg::vset_t, slop_cache_pkg::VRF_OREG;
 #(
     // Cacheable windows, as in the caches
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
@@ -31,7 +33,7 @@ module slop_ooo_vec
     input  wire          held_i,         // but with held_i it is opnd_i[0]
     input  wire [1:0][63:0] opnd_i,      // rs1, rs2: with vset_i, and as long as access_i
     output logic         illegal_o,
-    // The one behind it. With next_i none is left that changes vtype before that starts;
+    // The one behind it. With next_i none is left that changes vtype before that starts, but set_i;
     // vl can still change: a fault-only-first load does it in its last cycle (vl_o)
     input  wire          next_i,
     input  wire ctrl_t   next_ctrl_i,
@@ -39,6 +41,8 @@ module slop_ooo_vec
     input  wire slop_vec_pkg::vrule_t next_rule_i, // slop_vrule of it
     input  wire          next_starts_i,  // it is the one at the head from the next cycle on
     input  wire          vset_i,
+    input  wire vset_t   set_i,
+    input  wire          set_goes_i,
     input  wire          start_i,
     input  wire          access_i,
     // Arithmetic
@@ -59,7 +63,6 @@ module slop_ooo_vec
     output wire          vset_o,
     output wire [63:0]   vset_avl_o,
     output wire [63:0]   vset_vtype_o,
-    input  wire          vset_vill_i,    // that vtype is not supported
     output wire          vset_keep_o,    // vl stays, as far as it fits
     output wire          vset_max_o,     // vl becomes VLMAX
     output wire          dirty_o,        // VS
@@ -112,28 +115,33 @@ module slop_ooo_vec
   /* verilator lint_on UNUSEDSIGNAL */
   assign begins = next_i ? next_ctrl_i : ctrl_i;
   assign begins_insn = next_i ? next_insn_i : insn_i;
+  // The state that this one, or the next one, runs with
+  logic       behind_set;                // a vset* is in front of it
+  logic [2:0] begins_sew, begins_lmul;
+  logic [9:0] begins_vl;
+  logic [8:0] begins_vstart;             // every vector instruction leaves it 0
+  assign behind_set = next_i && set_i.valid;
+  assign begins_sew = behind_set ? set_i.vtype[5:3] : sew;
+  assign begins_lmul = behind_set ? set_i.vtype[2:0] : lmul;
+  assign begins_vl = behind_set ? set_i.vl : vl_i[9:0];
+  assign begins_vstart = (behind_set || access_i || busy_o) ? 9'd0 : vstart_i[8:0];
   // Whether an instruction is legal is known when it starts, one cycle before it can do
-  // anything. In that cycle a vset* may still run: then its vtype counts. So that comes late, and
-  // next_rule_i has the answer for each. Every vector instruction leaves vstart 0.
+  // anything. next_rule_i has the answer for each vtype.
   logic next_illegal;
   slop_vjudge u_vjudge (
-      .rule_i(next_rule_i),
-      .vill_i(next_i ? vtype_i[63] : vset_vill_i), .sew_i(next_i ? sew : vset_vtype_o[5:3]),
-      .lmul_i(next_i ? lmul : vset_vtype_o[2:0]),
-      .vstart_i((next_i && !access_i && !busy_o) ? vstart_i : 64'd0), .vs_i, .fs_i, .frm_i,
-      .illegal_o(next_illegal));
+      .rule_i(next_rule_i), .vill_i(behind_set ? set_i.vill : vtype_i[63]), .sew_i(begins_sew), .lmul_i(begins_lmul),
+      .vstart_i({55'd0, begins_vstart}), .vs_i, .fs_i, .frm_i, .illegal_o(next_illegal));
 
   always_ff @(posedge clk_i) if (next_starts_i) illegal_o <= next_illegal;
 
   // ---- vset* ----
-  logic has_x0;                          // the forms with x0 as rs1
-  assign vset_o = vset_i;
-  assign has_x0 = (ctrl_i.fpu_aux != 2'd1) && (insn_i[19:15] == 5'd0);
+  logic has_x0;                          // vsetvl with x0 as rs1
+  assign vset_o = vset_i || set_goes_i;
+  assign has_x0 = vset_i && (insn_i[19:15] == 5'd0);
   assign vset_keep_o = has_x0 && (insn_i[11:7] == 5'd0);
   assign vset_max_o = has_x0 && (insn_i[11:7] != 5'd0);
-  assign vset_avl_o = (ctrl_i.fpu_aux == 2'd1) ? {59'd0, insn_i[19:15]} : opnd_i[0];
-  assign vset_vtype_o = (ctrl_i.fpu_aux == 2'd0) ? {53'd0, insn_i[30:20]}
-                      : (ctrl_i.fpu_aux == 2'd1) ? {54'd0, insn_i[29:20]} : opnd_i[1];
+  assign vset_avl_o = vset_i ? opnd_i[0] : {54'd0, set_i.vl};
+  assign vset_vtype_o = vset_i ? opnd_i[1] : {set_i.vill, 55'd0, set_i.vtype};
 
   // ---- Vector registers ----
   // They belong to the load or store at the head, else to the vector unit.
@@ -241,11 +249,10 @@ module slop_ooo_vec
   // shorter vl. That is known late, so both are decoded.
   slop_vec_pkg::vls_ctl_t ls_ctl, ls_ctl_trim, ls_ctl_q;
   assign ls_ctl = slop_vec_pkg::vls_ctl(begins.mem_read, begins.bext_op, begins.funct3, begins_insn[25],
-                                        begins_insn[31:29], sew, lmul, vl_i[9:0],
-                                        (access_i || busy_o) ? 9'd0 : vstart_i[8:0]);
+                                        begins_insn[31:29], begins_sew, begins_lmul, begins_vl, begins_vstart);
   assign ls_ctl_trim = slop_vec_pkg::vls_ctl(begins.mem_read, begins.bext_op, begins.funct3, begins_insn[25],
                                              begins_insn[31:29], sew, lmul, vl_o, 9'd0);
-  always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= trim ? ls_ctl_trim : ls_ctl;
+  always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= (trim && !behind_set) ? ls_ctl_trim : ls_ctl;
   slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE),
              .ADDR_REG(1'b1), .INDEX_EARLY(VRF_OREG)) u_vls (
       .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctl_i(ls_ctl_q),
@@ -308,7 +315,8 @@ module slop_ooo_vec
     else if (chk_live_q) begin
       if (access_i && vrf_we && ((ls_re_a && !ls_hold && (ls_ra_a == vrf_wa)) || (ls_re_c && (ls_ra_c == vrf_wa))))
         $error("slop_ooo_vec: a load or store reads word %0d while it is written", vrf_wa);
-      if ((vset_i && (start_i || busy_o || access_i)) || (start_i && (busy_o || access_i)) || (busy_o && access_i))
+      if ((vset_i && (start_i || busy_o || access_i)) || (start_i && (busy_o || access_i)) || (busy_o && access_i) ||
+          (set_goes_i && (vset_i || start_i || (busy_o && !done_o) || (access_i && !access_done_o))))
         $error("slop_ooo_vec: two vector instructions at a time");
       if ((vset_i || start_i || access_i) && chk_illegal)
         $error("slop_ooo_vec: an illegal instruction runs");

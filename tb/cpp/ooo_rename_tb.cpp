@@ -25,9 +25,9 @@ constexpr int kSize[kQueues] = {kAluPlaces, kAluPlaces, 8, 3, 4};
 constexpr int kStopIrq = 3;
 
 // The fields of dec_t, the first one in the highest bits.
-enum Dec { dValid, dUnit, dOp, dBars, dSafe, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
+enum Dec { dValid, dUnit, dOp, dBars, dSafe, dAlu, dUses1, dUses2, dUses3, dFp1, dFp2, dWrites, dFpd, dRs1, dRs2,
            dRs3, dRd, dUseKonst, dKonst, dOffset, dTarget, dTaken, dBranch, dPc, dHalf, dInsn, kDecFields };
-constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
+constexpr int kDecBits[kDecFields] = {1, 3, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 1, 64, 12, 64, 1, 4, 64, 1, 32};
 constexpr int kReg = 1 + 2 + 6, kSource = 2 + kReg;       // reg_t, source_t
 constexpr int kBehindDec = 2 + 6 + 4 + 3 * kSource + kReg;  // uop_t: lane, rob, store, src, dst
 constexpr int kCommit = 11, kFlush = 67, kResolve = 71;
@@ -51,6 +51,7 @@ struct InFlight {
   Insn d;
   Reg dst;
   int rob = 0, queue = -1;
+  int also = -1;                      // a vset*: `queue` is that of an ALU, and it is in that of the head, too
   bool over = false;                  // its access or CSR, for a stop and for those that keep loads waiting
   uint64_t since = 0;
 };
@@ -79,12 +80,12 @@ static struct {
        with_commit = 0, right_away = 0, wrong = 0, wrong_twice = 0, stops = 0, stop_left = 0, bars = 0,
        behind_bar = 0, other_over = 0, window_full = 0, no_store = 0, queue_full[kQueues] = {}, two_leave = 0, second_alu = 0,
        both_f = 0, same_name = 0, in_group = 0, com_same = 0, all_x = 0, all_f = 0, empties = 0,
-       noise = 0, no_redo = 0;
+       noise = 0, no_redo = 0, both = 0, both_full = 0;
 } seen;
 
 static int Places(int q) {            // free ones: a place is filled again two cycles after it was left
   int n = kSize[q];
-  for (const InFlight& x : window) n -= x.queue == q;
+  for (const InFlight& x : window) n -= x.queue == q || x.also == q;
   for (uint64_t t : freed[q]) n -= t + 2 > cycle;
   return n;
 }
@@ -115,7 +116,7 @@ static Expect Rename(const Inputs& in) {
     if (marker) {
       x.d.f[dUnit] = kStop;
       x.d.f[dOp] = kStopIrq;
-      for (int f : {dBars, dSafe, dUses1, dUses2, dUses3, dWrites}) x.d.f[f] = 0;
+      for (int f : {dBars, dSafe, dAlu, dUses1, dUses2, dUses3, dWrites}) x.d.f[f] = 0;
     } else if (l == 0 && first && (x.d.unit() == kLoad || x.d.unit() == kStore)) {
       x.d.f[dUnit] = kHead;
       x.d.f[dBars] = 1;
@@ -133,7 +134,8 @@ static Expect Rename(const Inputs& in) {
       seen.no_store++;
       break;
     }
-    switch (x.d.unit()) {
+    if (x.d.f[dAlu] && x.d.unit() == kHead) x.also = kHeadQ;
+    switch (x.also >= 0 ? int(kAlu) : x.d.unit()) {
       case kAlu:
         // The emptier one, but each only once per cycle.
         x.queue = alu_taken[1] || (!alu_taken[0] && places[0] > places[1]) ? kAlu0 : kAlu1;
@@ -154,6 +156,11 @@ static Expect Rename(const Inputs& in) {
       seen.queue_full[x.queue]++;
       break;
     }
+    if (x.also >= 0 && places[x.also]-- == 0) {
+      seen.both_full++;
+      break;
+    }
+    seen.both += x.also >= 0;
     f_taken |= f;
     seen.markers += marker;
     seen.redone += x.d.unit() == kHead && program[size_t(l)].unit() != kHead;
@@ -305,8 +312,8 @@ static void Cycle(const Inputs& in) {
     seen.two_leave += in.leaves[q] == 2 && !in.flush;
     for (int k = 0; k < in.leaves[q]; k++) {
       auto it = window.begin();       // which one does not matter to rename
-      while (it != window.end() && it->queue != q) ++it;
-      if (it != window.end()) it->queue = -1;
+      while (it != window.end() && it->queue != q && it->also != q) ++it;
+      if (it != window.end()) (it->queue == q ? it->queue : it->also) = -1;
       freed[q].push_back(cycle - 1);
     }
   }
@@ -371,7 +378,8 @@ static Insn NewInsn(const Mix& mix) {
   for (int f : {dRs1, dRs2, dRs3, dRd}) x.f[f] = Rnd(mix.names);
   x.f[dBars] = unit == kHead && Percent(40);
   x.f[dSafe] = unit == kHead && !x.f[dBars] && Percent(50);
-  const bool only_x = unit != kLoad && unit != kHead;
+  x.f[dAlu] = unit <= kBranch || (x.f[dSafe] && Percent(70));
+  const bool only_x = (unit != kLoad && unit != kHead) || x.f[dAlu];
   x.f[dFpd] = !only_x && Percent(mix.f);
   if (unit == kStore || unit == kNone) x.f[dWrites] = 0;
   else if (Percent(mix.writes)) x.f[dWrites] = 1;
@@ -393,7 +401,7 @@ static Inputs NextInputs(const Mix& mix) {
   while (in.commits < kLanes && in.commits < int(window.size()) && Percent(mix.commit)) {
     const InFlight& x = window[size_t(in.commits)];
     fs += x.d.writes(1);
-    if (x.queue >= 0 || fs == 2 || (x.d.has_over() && !x.over)) break;
+    if (x.queue >= 0 || x.also >= 0 || fs == 2 || (x.d.has_over() && !x.over)) break;
     in.commits++;
   }
   if (in.flush) {                     // the failed one commits alone, or not at all
@@ -406,7 +414,7 @@ static Inputs NextInputs(const Mix& mix) {
   if (window.empty() && !in.flush) in.redirect = false;
   for (int q = 0; q < kQueues; q++) {
     int has = 0;
-    for (const InFlight& x : window) has += x.queue == q;
+    for (const InFlight& x : window) has += x.queue == q || x.also == q;
     in.leaves[q] = (has || in.flush) && Percent(mix.leave);
     if (q < kMemQ && in.leaves[q] && (has > 1 || in.flush)) in.leaves[q] += Percent(30);
     seen.noise += in.flush && in.leaves[q] && !has;
@@ -512,6 +520,8 @@ int main(int argc, char** argv) {
   Happened("such accesses over at once", seen.right_away);
   Happened("loads that went in behind one that is not over", seen.behind_bar);
   Happened("accesses over while a stop instruction waits behind them", seen.other_over);
+  Happened("instructions for an ALU queue and the head queue", seen.both);
+  Happened("such ones that find an ALU queue, but not the head queue", seen.both_full);
   Happened("waits for the window", seen.window_full);
   Happened("waits for the store queue", seen.no_store);
   Happened("waits for the other ALU queue", seen.second_alu);

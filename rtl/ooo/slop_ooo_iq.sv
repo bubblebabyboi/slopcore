@@ -89,7 +89,7 @@ module slop_ooo_iq
   always_comb
     for (int q = 0; q < NUM_LANES; q++) begin
       for (int l = 0; l < NUM_LANES; l++)
-        enters[q][l] = uop_i[l].d.valid && (uop_i[l].d.unit inside {U_ALU, U_BRANCH}) &&
+        enters[q][l] = uop_i[l].d.valid && uop_i[l].d.alu &&
                        (uop_i[l].lane == BANK_W'(q));
       for (int i = 0; i < ALUQ; i++) begin
         room[q][i] = !valid_q[q][i];
@@ -140,7 +140,7 @@ module slop_ooo_iq
           op: in[q].d.op,
           src: {reg_t'{1'b0, in[q].src[1].from.bank, in_src[q][1]},
                 reg_t'{1'b0, in[q].src[0].from.bank, in_src[q][0]}},
-          bet: '0, dst: in[q].d.writes ? in[q].dst.tag : '0, use_konst: in[q].d.use_konst,
+          bet: '0, dst: in[q].d.writes ? in[q].dst.tag : '0, both: in[q].d.unit == U_HEAD, use_konst: in[q].d.use_konst,
           konst: in[q].d.konst, offset: in[q].d.offset, target: in[q].d.target,
           taken: in[q].d.taken, branch: in[q].d.branch};
     end
@@ -319,7 +319,7 @@ module slop_ooo_iq
       end
       for (int l = 0; l < NUM_LANES; l++)
         if (uop_i[l].d.valid) begin
-          if (uop_i[l].d.unit inside {U_ALU, U_BRANCH}) chk_waits_q[uop_i[l].rob[ROB_W-1:0]] <= 1'b1;
+          if (uop_i[l].d.alu) chk_waits_q[uop_i[l].rob[ROB_W-1:0]] <= 1'b1;
           if (uop_i[l].d.writes) chk_there_q[{uop_i[l].dst.fp, uop_i[l].dst.tag}] <= 1'b0;
         end
 
@@ -332,7 +332,7 @@ module slop_ooo_iq
           if ((uop_i[l].d.unit == U_BRANCH) && (uop_i[l].lane != '0))
             $error("slop_ooo_iq: a branch in the wrong lane");
           if (uop_i[l].d.writes &&
-              ({uop_i[l].dst.fp, uop_i[l].dst.bank} != ((uop_i[l].d.unit inside {U_ALU, U_BRANCH})
+              ({uop_i[l].dst.fp, uop_i[l].dst.bank} != (uop_i[l].d.alu
                   ? {1'b0, uop_i[l].lane} : {uop_i[l].dst.fp, BANK_W'(BANK_L)})))
             $error("slop_ooo_iq: a result for the wrong bank");
         end

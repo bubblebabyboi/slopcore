@@ -37,6 +37,8 @@ struct Source {
 };
 struct Insn {
   bool valid = false, jalr = false, writes = false;
+  bool both = false;                           // for the head, but in an ALU queue, too
+  bool alu() const { return unit <= kBranch || both; }
   int unit = kAlu, queue = 0, rob = 0, arch = 0;
   Source src[3];
   Reg dst, old;                                // old: what the name stood for before
@@ -89,7 +91,7 @@ struct Queues {
 struct Seen {                                  // how often something happened
   long started = 0, both = 0, flush = 0, full = 0, paused = 0, older_waits = 0, on_bet = 0, firm = 0,
        won = 0, lost = 0, second = 0, hopeless = 0, just_started = 0, just_announced = 0, pair_alu = 0, pair_pipe = 0, fp = 0,
-       waits_sure = 0, waits_bet = 0;
+       waits_sure = 0, waits_bet = 0, both_go = 0;
 } seen;
 
 static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
@@ -150,7 +152,7 @@ static Moves Step(Queues* q, const Inputs& in, uint64_t now) {
   if (in.bet.valid) q->bets[in.bet.reg.fp][in.bet.reg.tag] = {now + 1, now + 1, in.wins, in.firm};
   for (const Insn& x : in.ins) {
     if (!x.valid) continue;
-    if (x.unit <= kBranch) q->waiting[x.queue].push_back(x);
+    if (x.alu()) q->waiting[x.queue].push_back(x);
     if (x.writes) {
       q->there[x.dst.fp][x.dst.tag] = kNever;
       q->bets[x.dst.fp][x.dst.tag] = {};
@@ -198,9 +200,10 @@ static Reg RandomReg() { return {int(Rnd(2)), int(Rnd(kLanes + 1)), int(Rnd(kReg
 static Insn NewInsn(Core* c, const Mix& mix, const Insn& first, const Queues& q, bool entered[kLanes]) {
   Insn x;
   x.unit = Percent(mix.other) ? (Percent(mix.loads) ? int(kLoad) : int(kSlow + Rnd(6))) : Percent(mix.branch) ? kBranch : kAlu;
-  if (x.unit <= kBranch) {
+  x.both = x.unit == kHead && Percent(40);
+  if (x.alu()) {
     x.queue = x.unit == kBranch ? 0 : int(Rnd(kLanes));
-    if (entered[x.queue] && x.unit == kAlu) x.queue = 1 - x.queue;
+    if (entered[x.queue] && x.unit != kBranch) x.queue = 1 - x.queue;
     if (entered[x.queue] || q.waiting[x.queue].size() == size_t(kPlaces)) return x;
     entered[x.queue] = true;
   }
@@ -210,24 +213,24 @@ static Insn NewInsn(Core* c, const Mix& mix, const Insn& first, const Queues& q,
   c->rob = (c->rob + 1) % (2 * kWindow);
   x.jalr = Rnd(2);
   for (uint64_t& d : x.data) d = rng();
-  const int sources = x.unit == kNone ? 0 : x.unit == kHead ? 3 : 2;
+  const int sources = x.unit == kNone ? 0 : x.unit == kHead && !x.both ? 3 : 2;
   for (int s = 0; s < sources; s++) {
-    const int fp = s == 2 || (x.unit == kHead && Rnd(2)) || (x.unit == kStore && s == 1 && Rnd(2));
+    const int fp = s == 2 || (x.unit == kHead && !x.both && Rnd(2)) || (x.unit == kStore && s == 1 && Rnd(2));
     int name = int(Rnd(32)) + 32 * fp;
     if (Percent(mix.chain))
       for (size_t back = 1; back <= c->recent.size() && back <= 1 + Rnd(3); back++)
         if (c->recent[c->recent.size() - back] / 32 == fp) name = c->recent[c->recent.size() - back];
     if (name == 0 || Percent(15)) continue;
     x.src[s] = {true, first.valid && first.writes && first.arch == name, c->map[name]};
-    if (x.src[s].pair) (first.unit <= kBranch ? seen.pair_alu : seen.pair_pipe)++;
+    if (x.src[s].pair) (first.alu() ? seen.pair_alu : seen.pair_pipe)++;
     seen.fp += fp;
   }
-  x.arch = int(Rnd(32)) + 32 * ((x.unit == kLoad || x.unit == kHead) && Percent(40));
+  x.arch = int(Rnd(32)) + 32 * ((x.unit == kLoad || (x.unit == kHead && !x.both)) && Percent(40));
   if (x.unit != kStore && x.unit != kNone && x.arch != 0 && (x.unit != kBranch || x.jalr)) {
     const int fp = x.arch / 32;
     x.writes = true;
     x.old = c->map[x.arch];
-    x.dst = {fp, x.unit <= kBranch ? x.queue : kPipe, c->spare[fp].front()};
+    x.dst = {fp, x.alu() ? x.queue : kPipe, c->spare[fp].front()};
     c->spare[fp].pop_front();
     c->map[x.arch] = x.dst;
     c->recent.push_back(x.arch);
@@ -321,7 +324,7 @@ static void Others(Core* c, const Mix& mix, const Inputs& in, const Queues& q, c
     }
   }
   for (const Insn& x : in.ins)
-    if (x.valid && x.unit > kBranch) c->others.push_back(x);
+    if (x.valid && !x.alu()) c->others.push_back(x);
 }
 
 static void Drive(Vslop_ooo_iq_top* dut, const Inputs& in) {
@@ -341,8 +344,9 @@ static void Drive(Vslop_ooo_iq_top* dut, const Inputs& in) {
     }
     Put(dut->in_valid_i, l, 1, x.valid);
     Put(dut->in_unit_i, l * 3, 3, uint64_t(x.unit));
+    Put(dut->in_alu_i, l, 1, x.alu());
     Put(dut->in_jalr_i, l, 1, x.jalr);
-    Put(dut->in_lane_i, l * kBankW, kBankW, x.unit <= kBranch ? uint64_t(x.queue) : Rnd(kLanes));
+    Put(dut->in_lane_i, l * kBankW, kBankW, x.alu() ? uint64_t(x.queue) : Rnd(kLanes));
     Put(dut->in_rob_i, l * kRobW, kRobW, uint64_t(x.rob));
     for (int s = 0; s < 3; s++) {
       const Source& r = x.src[s];
@@ -383,6 +387,8 @@ static void Compare(Vslop_ooo_iq_top* dut, const Moves& m) {
       Check("a bet", s, Get(dut->go_bet_o, 2 * l + s, 1), x.bet[s]);
     }
     Check("branch", l, Get(dut->go_branch_o, l, 1), x.unit == kBranch);
+    Check("both", l, Get(dut->go_both_o, l, 1), x.both);
+    seen.both_go += x.both;
     if (x.unit == kBranch) Check("jalr", l, Get(dut->go_jalr_o, l, 1), x.jalr);
     for (int b = l ? kBranchData : 0; b < kDataW; b++)
       Check("data", l, Get(dut->go_data_o, l * kDataW + b, 1), x.data[b / 64] >> (b % 64) & 1);
@@ -558,6 +564,7 @@ int main(int argc, char** argv) {
   Happened("operands announced in that cycle", seen.just_announced);
   Happened("operands from the same group, made by an ALU", seen.pair_alu);
   Happened("the same, out of the load pipe", seen.pair_pipe);
+  Happened("vset* started for the head", seen.both_go);
   Happened("operands from f registers", seen.fp);
   return Finish(dut, "ALU queues");
 }

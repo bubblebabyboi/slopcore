@@ -18,6 +18,7 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
     input  wire  [NUM_LANES-1:0][ROB_W:0]    alu_rob_i,
     input  wire  [NUM_LANES-1:0]             alu_branch_i,
     input  wire  [NUM_LANES-1:0]             alu_jalr_i,
+    input  wire  [NUM_LANES-1:0]             alu_both_i,
     input  wire  [NUM_LANES-1:0][OP_W-1:0]   alu_op_i,
     input  wire  [NUM_LANES-1:0][REG_W-1:0]  alu_dst_i,
     input  wire  [NUM_LANES-1:0]             alu_use_konst_i,
@@ -97,6 +98,7 @@ module slop_ooo_exec_top import slop_ooo_pkg::*; (
       alu_go_q[l].rob       <= alu_rob_i[l];
       alu_go_q[l].is_branch <= alu_branch_i[l];
       alu_go_q[l].is_jalr   <= alu_jalr_i[l];
+      alu_go_q[l].both      <= alu_both_i[l];
       alu_go_q[l].op        <= alu_op_i[l];
       alu_go_q[l].src       <= src[2*l+:2];
       alu_go_q[l].bet       <= src_bet_i[2*l+:2];
