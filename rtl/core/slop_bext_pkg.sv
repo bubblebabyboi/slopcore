@@ -72,7 +72,8 @@ package slop_bext_pkg;
            ((op >= BOP_XPERM4) && (op <= BOP_SHA512SUM1));
   endfunction
   function automatic logic bop_wb(input logic [5:0] op);
-    return (op >= BOP_AES_ES) && (op <= BOP_AES_KS2);
+    return ((op >= BOP_AES_ES) && (op <= BOP_AES_KS2)) ||
+           ((op >= BOP_CLMUL) && (op <= BOP_CLMULR));
   endfunction
 
   // ---- helpers ------------------------------------------------

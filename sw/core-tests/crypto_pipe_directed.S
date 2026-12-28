@@ -13,8 +13,8 @@
 //      mret; exactly once around a trap, whose handler reads the result
 //      and uses the unit itself
 //   5: a dependent chain takes the same time for any operands
-//   6: a carry-less multiply (several cycles, #209) that a trap removes
-//      does not hold up the handler
+//   6: a carry-less multiply that a trap removes does not hold up the
+//      handler
 // With ONLY_RESULTS without 5 and 6, which measure time
 // (crypto_pipe_results_directed).
 // Code is run twice, the second time from a warm cache.

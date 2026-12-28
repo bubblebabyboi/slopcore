@@ -26,12 +26,9 @@ constexpr long kNever = -1000;       // so long ago that it does not matter
 constexpr long kNotYet = 1L << 60;
 
 // ---- The operations, as in dec_t.op ----
-enum Kind { kMul, kDiv, kClmul, kShort, kKinds };
+enum Kind { kMul, kDiv, kCrypto, kKinds };
 constexpr int kAes64ks1i = 64 + 49;
-static Kind KindOf(int op) {
-  if (op < 64) return op & 4 ? kDiv : kMul;
-  return op >= 64 + 29 && op <= 64 + 31 ? kClmul : kShort;
-}
+static Kind KindOf(int op) { return op >= 64 ? kCrypto : op & 4 ? kDiv : kMul; }
 // Encoded like an ADDI, so decode gives them a constant: bit counts, AES64IM,
 // AES64KS1I and SHA. Only AES64KS1I uses it.
 static bool HasKonst(int op) {
@@ -91,10 +88,10 @@ struct Vec {
   uint64_t a = 0, b = 0;
 };
 
-static long started[kKinds], ops[128], early_users, late_users, alu_users, won_users, lost_bets, empty_m2, passed, no_room, both, no_slot,
-    div_waits, flushes, flushed_div, flushed_clmul, flushed_queue, twice_flushed, vector_waits, products,
+static long started[kKinds], ops[128], early_users, late_users, alu_users, won_users, lost_bets, empty_m2, passed, no_room, both,
+    div_waits, flushes, flushed_div, flushed_queue, twice_flushed, vector_waits, products,
     busy_unit;
-static long shortest[kKinds] = {kNotYet, kNotYet, kNotYet, kNotYet};
+static long shortest[kKinds] = {kNotYet, kNotYet, kNotYet};
 
 struct World {
   Vslop_ooo_slow_top* dut;
@@ -104,7 +101,7 @@ struct World {
   std::deque<Inst> window;           // oldest first
   Reg regs[64];
   int next_x = 1, next_rob = 0;
-  long clmul_start = kNever, div_free = kNever;
+  long div_free = kNever;
   // What the circuit sees in this cycle, and what it did in the last one.
   bool flush = false, flushed = false;
   Vec vec, vec_1, vec_2;             // now, one and two cycles ago
@@ -200,9 +197,7 @@ struct World {
 
   // ---- The rules ----
   bool Free(Kind k) const {
-    if (k == kMul) return !vec.busy && clmul_start != now - 3;
-    if (k == kDiv) return div_free <= now;
-    return clmul_start < now - 4;
+    return k == kMul ? !vec.busy : k == kDiv ? div_free <= now : true;
   }
   void Start() {
     bool older = false, blocked = false;
@@ -226,7 +221,6 @@ struct World {
             if (r.kind < kKinds) shortest[r.kind] = std::min(shortest[r.kind], now - r.start);
           }
           if (i.dst) regs[i.dst].start = now;
-          if (k == kClmul) clmul_start = now;
           if (k == kDiv) {
             div_free = kNotYet;
             i.done = now + 2 + DivCycles(i.op, regs[i.src[0]].value, regs[i.src[1]].value);
@@ -234,7 +228,6 @@ struct World {
           return;
         }
         blocked = true;
-        no_slot += k == kMul && clmul_start == now - 3;
         vector_waits += k == kMul && vec.busy;
       }
       older = true;
@@ -252,8 +245,7 @@ struct World {
     for (Inst& i : window) {
       if (i.unit != 2 || i.book != kNotYet) continue;
       const Kind k = KindOf(i.op);
-      if ((k == kMul || k == kShort) && i.start == now - 1) fixed = &i;
-      if (k == kClmul && i.start == now - 4) fixed = &i;
+      if (k != kDiv && i.start == now - 1) fixed = &i;
       if (k == kDiv && i.done <= now) late = &i;
     }
     if (fixed && late) div_waits++;
@@ -327,7 +319,6 @@ struct World {
     for (const Inst& i : window) {
       const bool runs = i.unit == 2 && i.start < now && i.book == kNotYet;
       flushed_div += runs && KindOf(i.op) == kDiv;
-      flushed_clmul += runs && KindOf(i.op) == kClmul;
       flushed_queue += i.unit == 2 && i.start >= now;
       if (i.dst) {
         regs[i.dst] = Reg{};
@@ -341,7 +332,7 @@ struct World {
     }
     window.clear();
     starts = nullptr;
-    clmul_start = div_free = kNever;
+    div_free = kNever;
   }
 
   // ---- The inputs of the next cycle ----
@@ -470,16 +461,16 @@ int main(int argc, char** argv) {
   Vslop_ooo_slow_top* dut = new Vslop_ooo_slow_top{&context};
   if (gold::check_tables()) return 1;
   const Mix mixes[] = {
-      // busy slow   mul div clmul short  waits delay load flush vector
-      {90, 60, {4, 1, 1, 4}, 30, 4, 40, 10, 5},      // everything
-      {100, 100, {1, 0, 0, 0}, 0, 1, 0, 0, 0},       // a multiply every cycle
-      {100, 100, {1, 0, 0, 1}, 90, 1, 0, 2, 0},      // chains
-      {100, 90, {1, 0, 1, 1}, 40, 2, 20, 5, 0},      // the carry-less multiply takes slots
-      {100, 95, {6, 2, 1, 2}, 10, 2, 20, 5, 0},      // a divide waits for a slot
-      {100, 80, {1, 3, 1, 1}, 30, 3, 30, 60, 0},     // removed while it runs
-      {100, 60, {1, 1, 1, 1}, 40, 2, 30, 250, 10},   // a flush every few cycles
-      {90, 60, {5, 1, 1, 1}, 30, 8, 40, 5, 40},      // the vector unit multiplies often
-      {50, 40, {1, 1, 1, 1}, 60, 12, 60, 10, 5},     // operands come late
+      // busy slow   mul div crypto  waits delay load flush vector
+      {90, 60, {4, 1, 5}, 30, 4, 40, 10, 5},      // everything
+      {100, 100, {1, 0, 0}, 0, 1, 0, 0, 0},       // a multiply every cycle
+      {100, 100, {0, 0, 1}, 0, 1, 0, 0, 0},       // the same for the crypto unit
+      {100, 100, {1, 0, 1}, 90, 1, 0, 2, 0},      // chains
+      {100, 95, {6, 2, 3}, 10, 2, 20, 5, 0},      // a divide waits for a slot
+      {100, 80, {1, 3, 2}, 30, 3, 30, 60, 0},     // removed while it runs
+      {100, 60, {1, 1, 2}, 40, 2, 30, 250, 10},   // a flush every few cycles
+      {90, 60, {5, 1, 2}, 30, 8, 40, 5, 40},      // the vector unit multiplies often
+      {50, 40, {1, 1, 2}, 60, 12, 60, 10, 5},     // operands come late
   };
   for (const Mix& mix : mixes) {
     World world(dut, mix);
@@ -492,14 +483,12 @@ int main(int argc, char** argv) {
   }
   Happened("multiplies", started[kMul]);
   Happened("divides", started[kDiv]);
-  Happened("carry-less multiplies", started[kClmul]);
-  Happened("others of the crypto unit", started[kShort]);
+  Happened("operations of the crypto unit", started[kCrypto]);
   int kinds = 0;
   for (long n : ops) kinds += n > 0;
   Check("different operations", 0, uint64_t(kinds), 9 + 8 - 3 - 1 + 26);
   Check("cycles until a user of a multiply starts", 0, uint64_t(shortest[kMul]), 4);
-  Check("the same for AES, SHA, ...", 0, uint64_t(shortest[kShort]), 4);
-  Check("the same for a carry-less multiply", 0, uint64_t(shortest[kClmul]), 7);
+  Check("the same for AES, SHA, carry-less multiplies, ...", 0, uint64_t(shortest[kCrypto]), 4);
   Check("the same for the fastest divide", 0, uint64_t(shortest[kDiv]), 6);
   Happened("operands from the bypass, one cycle after the bet", early_users);
   Happened("bets of loads that were lost", lost_bets);
@@ -509,7 +498,6 @@ int main(int argc, char** argv) {
   Happened("operands in the cycle in which an ALU had won its bet", won_users);
   Happened("times a younger one passed an older one", passed);
   Happened("times because the unit of the older one was busy", busy_unit);
-  Happened("times a multiply waited, because a carry-less one takes its slot", no_slot);
   Happened("times a divide waited for a free slot", div_waits);
   Happened("times two came at once", both);
   Happened("times the queue was full", no_room);
@@ -517,7 +505,6 @@ int main(int argc, char** argv) {
   Happened("times two flushes in a row", twice_flushed);
   Happened("instructions removed from the queue", flushed_queue);
   Happened("divides removed while they ran", flushed_div);
-  Happened("carry-less multiplies removed while they ran", flushed_clmul);
   Happened("times a multiply waited for the vector unit", vector_waits);
   Happened("products for the vector unit", products);
   return Finish(dut, "slow units");
