@@ -461,10 +461,9 @@ int main(void) {
 come from memory) at the start of HBM, at its last 256 KiB and in DDR4
 at +32 GiB, checks the first buffer again (no aliasing) and prints the
 cycles per 64-byte line of each pass. It passes on `fpga_top_tb_f2`
-(`make -C sim fpgatop-f2-examples`; 5.37M cycles with simulated AXI
-timing, which says nothing about F2 latency; built with GCC 16.1 and
-with Ubuntu's GCC 13.2, which `slop-run` uses;
-`evidence/linux-user-docs-73-2026-10-22/`). It needs the F2 map, so
+(`make -C sim fpgatop-f2-examples`; 1.63M cycles with simulated AXI
+timing, which says nothing about F2 latency; built with GCC 16.2, and in
+CI with Ubuntu's GCC 13.2, which `slop-run` uses). It needs the F2 map, so
 it does not run on `soc_rtl_tb` or `fpga_top_tb` (128 MiB). On the F2:
 `~/bin/slop-run ~/slopcore/sw/examples/hbm_touch/hbm_touch.c`; it passed
 there on 2026-12-26, like the seven other SDK examples of that release
@@ -1032,7 +1031,7 @@ which PASS was printed, including startup and UART output.
 | [`aes`](../sw/examples/aes/aes.c) | the crypto library's AES-256-GCM and AES-128-CTR against published answers; a changed message is refused | 1 KiB with AES-128: CTR 2,755 cycles, GCM 5,770 | 54k |
 | [`crypto_instr`](../sw/examples/crypto_instr/crypto_instr.c) | every function of `slop_crypto.h`: AES-128 and AES-256 both ways (FIPS 197), SHA-256 and SHA-512 (FIPS 180-4), carry-less products and an S-box from the literature, and all 21 functions against plain C on 2,064 pairs of values | — | 3.25M |
 | [`vector_dot`](../sw/examples/vector_dot/vector_dot.c) | RVV intrinsics: VLEN = 512, int32 dot product == scalar for lengths 0..100 and 1000, vector byte copy at unaligned offsets with guard bytes intact | see [section 11](#11-vector-code) | 201k |
-| [`hbm_touch`](../sw/examples/hbm_touch/hbm_touch.c) | **F2 memory map only** ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)): a bump allocator over HBM, 256 KiB written and read back at the start and end of HBM and in DDR4 at +32 GiB, no aliasing | `fpga_top_tb_f2` with the in-order core: ~190 cycles per line written, 180 read (simulated AXI timing, not F2 latency) | 5.37M (`fpga_top_tb_f2`, GCC 16.1; 6.15M with Ubuntu's GCC 13.2) |
+| [`hbm_touch`](../sw/examples/hbm_touch/hbm_touch.c) | **F2 memory map only** ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)): a bump allocator over HBM, 256 KiB written and read back at the start and end of HBM and in DDR4 at +32 GiB, no aliasing | `fpga_top_tb_f2`: 36 cycles per line written, 68 read (simulated AXI timing, not F2 latency) | 1.63M (`fpga_top_tb_f2`) |
 | [`fp_math`](../sw/examples/fp_math/fp_math.c) | correctly rounded `fsqrt.d`/`fsqrt.s`, Newton sqrt(2) within 1 ulp in ≤ 6 steps (takes 5), e from its series within 2 ulp, exact dot product, `fmadd` rounds once, `frm` round-up and the NX flag, conversions | 100-element dot: 836 cycles | 38k |
 
 The starting point for your own code is `sw/sdk/template/`. For lower-level

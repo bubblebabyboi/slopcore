@@ -483,13 +483,13 @@ The programs do the same as in QEMU until the first interrupt, which comes at an
 time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
 equal, one by one. `replay_rtl.sh` checks that.
 
-**Where the model was too fast.** It describes the default build of the core. The F2 build
-(`SLOP_FPGA_TIMING`) needs extra cycles for its clock, and they are not in the model.
+**Where the model was too fast.** It describes the in-order core without `SLOP_FPGA_TIMING`.
+The F2 build has that and needs extra cycles for its clock, which are not in the model.
 Python, which lost most, with 32 KiB and 1 MiB, before #177 and #327:
 
 | Build | Instructions per cycle | The model is too fast by |
 |---|---:|---:|
-| Default | 0.654 | 1.2% |
+| Without `SLOP_FPGA_TIMING` | 0.654 | 1.2% |
 | F2, but PMP verdicts worked out in the cycle | 0.632 | 4.7% |
 | F2 | 0.563 | 14.7% |
 
@@ -553,8 +553,8 @@ The caches of 32 KiB (#176) are not in the presets:
 `today icache=32 iways=8 dcache=32 dways=8 used=1`.
 
 On real programs the model is 3 to 15% too fast against the F2 build, because it
-describes the default build. There it is 1.2% too fast on Python, the only one tried
-([Real programs in the RTL](#real-programs-in-the-rtl)).
+describes the in-order core without `SLOP_FPGA_TIMING`. There it is 1.2% too fast on
+Python, the only one tried ([Real programs in the RTL](#real-programs-in-the-rtl)).
 
 The kernel that is 2.35% off (region 20, `vadd_i64`) is short, and the vector
 version of another kernel ran just before it. The model does not follow

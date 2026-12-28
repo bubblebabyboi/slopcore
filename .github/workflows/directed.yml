@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The subset, on the default core and on the FPGA version. Full: every
+        # The subset, on the in-order core and on its FPGA version. Full: every
         # run, on both, with L1 caches on and random memory timing and with
         # caches off, and with random values in every register at the start.
         suite: ${{ fromJSON(inputs.full && '["core-par-rand", "core-par-nocache", "core-par-fpga", "core-par-fpga-nocache", "core-xinit"]' || '["core-quick", "core-quick-fpga"]') }}

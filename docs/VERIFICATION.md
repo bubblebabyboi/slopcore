@@ -725,8 +725,9 @@ Findings:
 The out-of-order core (#185) is what `slop_cpu` holds by default (#370). With
 `+define+SLOP_INORDER` it holds the in-order core, with the same ports and the same retire
 trace. That one stays the reference: it has the directed suites, interrupt sweeps, ACT,
-riscv-dv and the random programs of its own, and every program below runs on both. The
-simulators say in their names what they hold:
+riscv-dv and the random programs of its own, and most programs of the
+out-of-order core run on both and are compared (below). The simulators say in their names
+what they hold:
 
 | Simulator | Core |
 |---|---|
