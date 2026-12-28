@@ -1,0 +1,50 @@
+name: Levels of the clock cuts
+# Temporary branch, never merged: LUT levels of the whole core for main and
+# the drafts, each on the same tools (docs/OOO_CIRCUITS.md).
+"on":
+  push:
+    branches: [measure-levels]
+permissions:
+  contents: read
+jobs:
+  levels:
+    name: Levels (${{ matrix.ref }}${{ matrix.how }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, cut-div, cut-pages, cut-vls]
+        how: ["", " --depth"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/cache@v4
+        with:
+          path: deps/oss-cad-suite
+          key: oss-cad-suite-${{ hashFiles('scripts/install_formal.sh') }}
+      - run: scripts/install_formal.sh
+      - name: sv2v
+        run: |
+          mkdir -p "$RUNNER_TEMP/sv2v" && cd "$RUNNER_TEMP/sv2v"
+          curl -fsSL --retry 5 -o s.zip https://github.com/zachjs/sv2v/releases/download/v0.0.13/sv2v-Linux.zip
+          unzip -q s.zip && dirname "$(find "$PWD" -type f -name sv2v)" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/deps/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - name: Map the whole core and count
+        shell: bash
+        run: |
+          set -o pipefail
+          git log --oneline -1
+          make -s build/tools/ooo_levels
+          cd sim
+          files=$(make -s -pn 2>/dev/null | grep "^CPU_RTL :=" | cut -d= -f2-)
+          time ../build/tools/ooo_levels slop_cpu -I../rtl/core -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG \
+            --path --list=11 --keep=/tmp/core.blif${{ matrix.how }} $files > /tmp/levels.txt || { tail -30 /tmp/levels.txt; exit 1; }
+          grep -m1 "levels" /tmp/levels.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          wc -l /tmp/levels.txt; head -60 /tmp/levels.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: levels-${{ matrix.ref }}${{ matrix.how }}
+          path: /tmp/levels.txt
