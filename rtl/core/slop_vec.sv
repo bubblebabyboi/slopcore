@@ -1022,6 +1022,9 @@ module slop_vec
   always_ff @(posedge clk_i)
     if (chk_armed && start_i && !run_q && (any_i != (beg_i < end_i)))
       $error("slop_vec: op %0d has elements %0d to %0d, and any_i is %0d", op_i, beg_i, end_i, any_i);
+  always_ff @(posedge clk_i)
+    if (chk_armed && start_i && !run_q && (sew_i[2] || dw_i[2] || aw_i[2]))
+      $error("slop_vec: op %0d has elements of width %0d, %0d and %0d", op_i, sew_i, dw_i, aw_i);
   // What was decoded belongs to the instruction that runs.
   always_ff @(posedge clk_i)
     if (chk_armed && run_q && ((c_q != ctl_of(op_q, k_q, imm_q[2:0])) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
@@ -1535,10 +1538,12 @@ module slop_vec
       fp_end_q <= (op_i == VOP_FMACCW) ? 2'd2 : (op_i == VOP_FBINW) ? (imm_i[7] ? 2'd1 : 2'd2)
                 : (op_i == VOP_FWRED) ? 2'd1 : 2'd0;
       form_q <= form_i;
-      sew_q <= sew_i;
-      dw_q <= dw_i;
-      aw_q <= aw_i;
-      bw_q <= (op_i == VOP_GATHEREI16) ? 3'd1 : sew_i;
+      // A width is at most 3 (64 bits): vtype with a larger one is not supported. If its
+      // highest bit is 0 for sure, a choice by width is one of four, not a comparison.
+      sew_q <= {1'b0, sew_i[1:0]};
+      dw_q <= {1'b0, dw_i[1:0]};
+      aw_q <= {1'b0, aw_i[1:0]};
+      bw_q <= {1'b0, (op_i == VOP_GATHEREI16) ? 2'd1 : sew_i[1:0]};
       vm_q <= vm_i;
       vs2_q <= vs2_i;
       vs1_q <= vs1_i;
