@@ -1,0 +1,79 @@
+name: Linux boot of the clock cuts
+# Temporary branch, never merged: how many cycles Linux needs to boot.
+# main 0cded0b6 (run 52373725160): 74,257,191, with the F2 structures 74,457,155
+"on":
+  push:
+    branches: [measure-linux]
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: Linux boot (${{ matrix.core }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: default
+            tb: soc_rtl_tb
+            threads: 2
+          - core: ooo-fpga
+            tb: soc_rtl_tb_ooo_fpga
+            threads: 1
+    steps:
+      - name: Check out Slopcore
+        uses: actions/checkout@v4
+        with:
+          ref: clock-cuts-9
+
+      - name: Check that the boot script can fail
+        run: bash sim/test_run_linux_boot.sh
+
+      - name: Install Verilator and the device tree compiler
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator build-essential clang device-tree-compiler
+          verilator --version
+
+      - name: Build this branch's device tree
+        run: bash scripts/build_dtbs.sh
+
+      - name: Download the kernel and OpenSBI
+        working-directory: build/linux
+        env:
+          RELEASE: https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-2026-12-26
+        run: |
+          curl -fsSL --retry 5 --remote-name-all "$RELEASE"/{fw_jump.bin,Image-initramfs}
+          sha256sum -c --strict <<'EOF'
+          d98908b4ce2187b3a7e26b27f78747b03eb9bd2ee457e4e974d05a49649cacbf  fw_jump.bin
+          2e55185b25b8abb67318d24f86f455ad2ae259a22528f478303072e148d03aac  Image-initramfs
+          EOF
+
+      # Built like this, the FPGA version boots about a quarter faster than
+      # with the GCC build of the other jobs.
+      # UNOPTTHREADS: two threads may not get equal shares. That is only slower.
+      # The FPGA version gets one: with the PMP tables (#333) two threads took
+      # 2,531 and 2,714 s, before that 926 and 1,199 s.
+      - name: Build the SoC
+        run: |
+          make -C sim BJOBS=4 ../build/sim/${{ matrix.tb }} \
+            VERILATOR="verilator --threads ${{ matrix.threads }} -Wno-UNOPTTHREADS --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++"
+
+      - name: Boot
+        shell: bash
+        run: |
+          set -o pipefail
+          bash sim/run_linux_boot.sh build/sim/${{ matrix.tb }} build/linux linux-boot-uart.log | tee boot.log
+          tail -1 boot.log >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the console log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-boot-${{ matrix.core }}-${{ github.sha }}
+          path: linux-boot-uart.log
+          if-no-files-found: warn
+          retention-days: 30
+
