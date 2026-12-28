@@ -414,6 +414,11 @@ stores. In M2 it gets one of three answers, always after the same time:
   head has read the address of that: from then on the store queue knows the offset
   (`lock_t`) and sends back the loads of the same 8 bytes, as for a store whose
   data are missing. All others go on. Nobody waits for an LR or a vector load.
+- **Where they go** is in a table of their own (`slop_ooo_pages.sv`), 16 pages for loads and
+  16 for stores that the PMP allows as a whole. It is read in the cycle before the access,
+  so that this starts from registers and not behind MMU and PMP. A page that is not there
+  costs two cycles more, and so does every access to a page that the PMP splits. Each entry
+  says for which mode it is, like those of the small TLB, and the same events empty it.
 - **Page walks.** The walker serves one at a time. A question for data stops a walk for
   fetch, as today, and so do a trap, SFENCE.VMA and a write to `satp` or the PMP. A walk
   for fetch that finds its table in uncached memory waits until nothing older is left in
@@ -510,8 +515,8 @@ cycles behind it. What the head does now:
 **`fflags` need no way back,** because the FPU starts only when nothing older can fail.
 
 **Vector** instructions keep their registers and units and run at the head, one at a
-time, when nothing older can fail. `slop_ooo_vec.sv` holds today's four modules
-unchanged: registers, arithmetic, loads and stores, and what is legal. It shares the FPU
+time, when nothing older can fail. `slop_ooo_vec.sv` holds today's four modules:
+registers, arithmetic, loads and stores, and what is legal. It shares the FPU
 and the multiplier with the rest of the core. So that one follows directly behind the
 other, as today:
 
@@ -524,6 +529,8 @@ other, as today:
 - **`vset*` cannot fail** (`safe` in `dec_t`): decode knows all that could stop it. So
   what is behind it does not wait for it.
 - **Arithmetic cannot fail** once it has started, and says so then.
+- **What a load reads** goes through a register into the vector registers, one cycle later.
+  Only an indexed load whose next index lies in the word that is just written waits for it.
 - **A result stays** until the load pipe has read it, four cycles after its booking. An
   instruction that has the next one ready sooner waits for that: the vector unit in its
   last cycle, a `vset*` before it starts.
@@ -564,6 +571,7 @@ holds the wires between them and today's modules.
 | `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
 | `slop_ooo_vec.sv`: vectors | the instruction at the head and the one behind it, operands, CSRs, answers of MMU, PMP and D$ | `vec_access_t`, result, changes of the CSRs, requests to FPU and multiplier |
+| `slop_ooo_pages.sv`: pages of the head's accesses | the next access and its address, mode; answers of MMU and PMP | address, allowed or not, fault; requests to MMU and PMP |
 | `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`, `hold_t`, `lock_t` x2; requests to CSRs, FPU, vector unit, MMU and D$ |
 
 | Today's module | In the new core |
