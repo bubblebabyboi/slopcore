@@ -831,7 +831,7 @@ module slop_ooo_head
     if (traps || (vec_access_o && vec_fault_i)) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
       if (vec_access_o && vec_access_i.misalign) cause_q <= {61'd0, 1'b1, c.mem_write, 1'b0};  // 4, 6
-      tval_q   <= va_o;
+      tval_q   <= {va_o[63:3], vec_access_o ? vec_access_i.low : va_o[2:0]};
       effect_q <= TAKE_TRAP;
     end
     if (state_q == TRAP) next_o <= '{to_head: 1'b0, pc: trap_target_i};

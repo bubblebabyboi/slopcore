@@ -11,7 +11,7 @@
 // the fields of one element and write them out after the last field, so a
 // fault never leaves a partial segment. Element addresses advance by
 // accumulation (no address multiplier); the loop always starts at element 0
-// and skips elements below vstart (and masked-off elements) at one cycle
+// and passes elements below vstart (and masked-off elements) at one cycle
 // each, without an access. On a fault the elements before it are committed
 // and vstart is set to the faulting index (resumable traps);
 // fault-only-first loads instead trim vl and do not trap unless element 0
@@ -21,11 +21,15 @@
 //
 // Packing (#111). A consecutive access (unit-stride, whole-register, mask,
 // fault-only-first; no segments) moves every element that lies in the same
-// 64-bit memory word and the same VRF word at once. The first of them is
-// active, so a page fault is that element's. A packed access needs a
-// cacheable word that the PMP allows as a whole; if not (unpack_o), nothing
-// is accessed and the rest of the instruction goes element by element, with
-// exact device accesses and exact PMP faults.
+// 64-bit memory word and the same VRF word at once, if one of them is active.
+// All lie in one page, so a page fault is that of the first active one. A
+// packed access needs a cacheable word that the PMP allows as a whole; if not
+// (unpack_o), nothing is accessed and the rest of the instruction goes element
+// by element, with exact device accesses and exact PMP faults.
+//
+// Where the next group lies follows from this one alone, whether it is accessed
+// or not. So VLS_RD puts that into registers, and the answer of memory, which
+// comes late in its cycle, only moves the phase and the field.
 `default_nettype none
 module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; #(
     // Cacheable windows, as in the caches
@@ -55,6 +59,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     output wire         trim_o,       // and vl becomes elem_o (fault-only-first)
     output wire         fault_o,      // element elem_o traps
     output wire [9:0]   elem_o,
+    output wire [2:0]   low_o,        // lowest bits of its address: the others are those of addr_o
     output wire [8:0]   vstart_o,     // vstart after it
     // VRF, as in slop_vec. A: indices, C: store data
     output wire         re_a_o,
@@ -70,7 +75,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     output logic [63:0] wdata_o,
     // The access
     output wire         acc_o,        // now, at
-    output wire [63:0]  addr_o,       // this virtual address
+    output wire [63:0]  addr_o,       // this virtual address, where the group begins
     output wire         wide_o,       // the PMP has to allow all 8 bytes around it
     output wire [7:0]   mem_be_o,     // bytes of the aligned doubleword
     output wire [63:0]  mem_wdata_o,
@@ -100,18 +105,22 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   logic        vls_elem_done;
   logic        vls_started_q;
   logic [1:0]  vls_ph_q, vls_ph;
-  // Places in the groups of registers, in bytes: of the element, and of its index
-  logic [9:0]  vls_b_q, vls_x_q;
   logic [2:0]  vls_f_q, vls_f;
-  logic [63:0] vls_ea_q, vls_ea;
-  logic [63:0] vls_index, vls_step, vls_addr;
-  logic        vls_in_range, vls_act, vls_last_field;
+  // The next group. In VLS_RD that is the one that is looked at.
+  logic [9:0]  vls_b_q, vls_x_q;         // its place in the registers and that of its index, in bytes
+  logic [63:0] vls_el_q;                 // its address
+  logic [63:0] vls_ea_q, vls_ea;         // address of the next access: the next group or the next field
+  // The access
+  logic [9:0]  vls_at_q;                 // place of its first active element
+  logic [63:0] vls_index, vls_addr;
+  logic        vls_in_range, vls_new, vls_some, vls_again, vls_last_field;
   logic [63:0] vls_seg_q [8];
   // Between two instructions phase, element and field are at their first values.
   assign vls_ph = vls_ph_q;
   assign vls_f = vls_f_q;
   assign vls_ea = vls_started_q ? vls_ea_q : base_i;
   assign vls_in_range = vls_b_q < ctl_i.len;
+  assign vls_new = (vls_ph == VLS_RD) && (vls_f == 3'd0);
   // Segments (nf>0, non-whole classes) iterate fields inside
   // each element; field f of element i lives in memory right
   // after field f-1 and in the register file at register
@@ -136,20 +145,25 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   endfunction
   logic [4:0] vls_freg;
   assign vls_freg = vd_i + 5'({1'b0, vls_f} * ctl_i.field_stride);
-  assign re_a_o = valid_i && (vls_ph == VLS_RD) && vls_act && ctl_i.indexed;
+  // Also for a group without an active element: that is known late, and then nobody uses the word.
+  logic       vls_idx;                   // the address needs an index. Later fields follow the first
+  logic [2:0] vls_xo, vls_xo_q;          // the byte of its word where the index begins
+  logic       vls_blind, vls_blind_q;
+  assign vls_idx = ctl_i.indexed && (vls_f == 3'd0);
+  assign re_a_o = valid_i && vls_new && ctl_i.indexed;
   assign raddr_a_o = vls_word(vs2_i, vls_x_q[9:3]);
-  assign re_c_o = valid_i && (vls_ph == VLS_RD) && vls_act &&
-                  !ctl_i.load;
-  assign raddr_c_o = vls_word(vls_freg, vls_b_q[9:3]);
-  assign vls_index = (rdata_a_i >> {vls_x_q[2:0], 3'b000}) & vls_ones(ctl_i.idx_eew);
+  assign re_c_o = valid_i && (vls_ph == VLS_RD) && !ctl_i.load;
+  assign raddr_c_o = vls_word(vls_freg, vls_new ? vls_b_q[9:3] : vls_at_q[9:3]);
+  assign vls_xo = vls_new ? vls_x_q[2:0] : vls_xo_q;
+  assign vls_index = (rdata_a_i >> {vls_xo, 3'b000}) & vls_ones(ctl_i.idx_eew);
 
   // ---- Element group of the current access ----
   // vls_lanes: VRF byte lanes of the active elements in the group that
-  // starts at vls_b_q; vls_n: bytes it steps over. One element unless
+  // starts at vls_b_q; vls_n: its bytes. One element unless
   // the access is packed. Computed in RD, used from ACC on.
   logic        vls_pack, vls_slow_q, vls_pack_q;
   logic [2:0]  vls_vo, vls_mo, vls_rot;
-  logic [3:0]  vls_room, vls_n, vls_n_q, vls_adv;
+  logic [3:0]  vls_room, vls_n;
   logic [7:0]  vls_mask, vls_lanes, vls_lanes_q;
   assign vls_vo = vls_b_q[2:0];
   assign vls_mo = base_i[2:0] + vls_vo;  // if it is packed
@@ -160,9 +174,9 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign vls_room = 4'd8 - {1'b0, (vls_mo > vls_vo) ? vls_mo : vls_vo};
   assign vls_n = vls_pack ? vls_room : 4'd1 << ctl_i.eew;
   // The elements of a VRF word have their mask bits in one byte of v0.
-  logic [9:0]  vls_elem;
-  assign vls_elem = vls_b_q >> ctl_i.eew;
-  assign vls_mask = v0_i[{vls_elem[8:3], 3'b000} +: 8];
+  logic [5:0]  vls_v0b;
+  assign vls_v0b = 6'(vls_b_q >> ctl_i.eew >> 3);
+  assign vls_mask = v0_i[{vls_v0b, 3'b000} +: 8];
   always_comb begin
     logic       before_end, at_end, behind_first, at_first, group;
     logic [2:0] no;
@@ -184,65 +198,57 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
                      (behind_first || (at_first && (3'(k) >= ctl_i.first[2:0])));
     end
   end
-  assign vls_act = vls_lanes[vls_vo];    // the first one of the group
-  // Bytes passed when this group is done: all of them after an
-  // access or if none is active, else one element (up to the first active one).
-  // Whether one is active is known late, so the addresses behind the group and behind one
-  // element are both there by then. Strided and segment elements are groups of one, so
-  // those that are passed in RD have none that is active.
-  logic        vls_one;
-  logic [63:0] vls_ea_n, vls_ea_one, vls_next_ea;
-  assign vls_one = (vls_ph == VLS_RD) && (vls_lanes != 8'd0);
-  assign vls_adv = vls_one ? 4'd1 << ctl_i.eew : (vls_ph != VLS_RD) ? vls_n_q : vls_n;
-  assign vls_step = ctl_i.strided ? stride_i
-                  : ctl_i.seg ? {57'd0, ctl_i.step}
-                              : {60'd0, (vls_ph != VLS_RD) ? vls_n_q : vls_n};
-  assign vls_ea_n = vls_ea + vls_step;
-  assign vls_ea_one = vls_ea + (64'd1 << ctl_i.eew);
-  assign vls_next_ea = vls_one ? vls_ea_one : vls_ea_n;
+  assign vls_some = vls_lanes != 8'd0;
+  assign vls_again = vls_some && ctl_i.indexed && hold_i;   // the same in the next cycle
+  function automatic logic [2:0] vls_lowest(input logic [7:0] lanes);
+    vls_lowest = 3'd0;
+    for (int k = 7; k >= 0; k--) if (lanes[k]) vls_lowest = 3'(k);
+  endfunction
+  // Where the next group begins, and what comes behind this access: the next field or that group.
+  logic [63:0] vls_el_n, vls_then, vls_acc_addr;
+  assign vls_el_n = vls_ea + (ctl_i.strided ? stride_i : {57'd0, vls_pack ? {3'd0, vls_room} : ctl_i.step});
+  assign vls_then = vls_last_field ? vls_el_q : vls_acc_addr + (64'd1 << ctl_i.eew);
   always_ff @(posedge clk_i) begin
-    if (vls_ph == VLS_RD) begin
+    if (vls_new) begin
+      vls_at_q <= {vls_b_q[9:3], vls_lowest(vls_lanes)};
       vls_lanes_q <= vls_lanes;
-      vls_n_q <= vls_n;
       vls_pack_q <= vls_pack;
+      vls_xo_q <= vls_x_q[2:0];
+      vls_blind_q <= vls_blind;
+      vls_el_q <= vls_el_n;
+      vls_ea_q <= vls_el_n;
+    end else if (ctl_i.seg ? acc_o : unpack_o) begin
+      vls_ea_q <= ctl_i.seg ? vls_then : {vls_acc_addr[63:3], low_o};
     end
   end
-  assign vls_addr = (ctl_i.indexed ? (base_i + vls_index) : vls_ea) +
-                    ({61'd0, vls_f} << ctl_i.eew);
+  assign vls_addr = vls_idx ? base_i + vls_index : vls_ea;
   function automatic logic vls_uneven(input logic [2:0] at, input logic [2:0] w);
     vls_uneven = ((w == 3'd1) && at[0]) || ((w == 3'd2) && |at[1:0]) || ((w == 3'd3) && |at);
   endfunction
-  assign next_o = valid_i && (((vls_ph == VLS_RD) && vls_in_range) || (vls_ph == VLS_RW) ||
+  assign next_o = valid_i && (((vls_ph == VLS_RD) && (vls_in_range || !vls_new)) || (vls_ph == VLS_RW) ||
                               ((vls_ph == VLS_ACC) && !acc_o));
-  assign late_o = ctl_i.indexed && (vls_ph != VLS_ACC);
-  assign blind_o = (ctl_i.idx_eew == 3'd3) || ((vls_x_q != 10'd0) && (vls_x_q[2:0] == 3'd0));
-  // From an access until the next one is announced: all is in registers by then.
-  logic [11:0] vls_hop;
-  assign vls_hop = (ctl_i.strided && vls_last_field) ? stride_i[11:0]
-                                                   : ({9'd0, vls_f} << ctl_i.eew) + {8'd0, vls_n_q};
-  assign then_o = 9'((vls_ea_q[11:0] + vls_hop) >> 3);
-  if (ADDR_REG) begin : g_addr
-    // An indexed element, whose index is there only in ACC, has its first cycle in
-    // ACC for that. With FPGA_TIMING its translation is looked up in that cycle.
-    logic [63:0] addr_q;
-    logic [2:0]  rot_q;
-    logic        uneven_q, acc_q;
-    always_ff @(posedge clk_i) begin
-      addr_q <= vls_addr;
-      uneven_q <= vls_uneven(vls_addr[2:0], ctl_i.eew);
-      rot_q <= vls_addr[2:0] - vls_vo;
-      acc_q <= vls_ph == VLS_ACC;
-    end
-    assign acc_o = valid_i && (vls_ph == VLS_ACC) && (acc_q || !ctl_i.indexed);
-    assign addr_o = acc_o ? addr_q : vls_addr;
-    assign misalign_o = acc_o && uneven_q;
-    assign vls_rot = rot_q;
-  end else begin : g_addr_off
-    assign acc_o = valid_i && (vls_ph == VLS_ACC);
-    assign addr_o = vls_addr;
-    assign misalign_o = acc_o && vls_uneven(addr_o[2:0], ctl_i.eew);
-    assign vls_rot = addr_o[2:0] - vls_vo;
+  assign late_o = vls_idx && (vls_ph != VLS_ACC);
+  assign vls_blind = (ctl_i.idx_eew == 3'd3) || ((vls_x_q != 10'd0) && (vls_x_q[2:0] == 3'd0));
+  assign blind_o = vls_new ? vls_blind : vls_blind_q;
+  assign then_o = vls_then[11:3];
+  // The address of VLS_RD stays for the access. That of an indexed element is known only in ACC.
+  // With ADDR_REG its first cycle in ACC is for that, and with FPGA_TIMING its translation is
+  // looked up in that cycle.
+  logic        vls_kept, acc_q, uneven, uneven_q;
+  logic [2:0]  rot, rot_q;
+  logic [63:0] addr_q;
+  assign vls_kept = (vls_ph != VLS_RD) && (!vls_idx || (ADDR_REG && acc_q));
+  assign uneven = vls_uneven(vls_addr[2:0], ctl_i.eew);
+  assign rot = vls_addr[2:0] - (vls_new ? vls_vo : vls_at_q[2:0]);
+  always_ff @(posedge clk_i) begin
+    acc_q <= vls_ph == VLS_ACC;
+    if (!vls_kept) {addr_q, uneven_q, rot_q} <= {vls_addr, uneven, rot};
   end
+  assign acc_o = valid_i && (vls_ph == VLS_ACC) && (!ADDR_REG || vls_kept);
+  assign addr_o = vls_kept ? addr_q : vls_addr;
+  assign misalign_o = acc_o && ((ADDR_REG || vls_kept) ? uneven_q : uneven);
+  assign vls_rot = (ADDR_REG || vls_kept) ? rot_q : rot;
+  assign vls_acc_addr = (ADDR_REG || vls_kept) ? addr_q : vls_addr;   // addr_o, as long as acc_o
   // VRF lane 0 of the element group is memory lane vls_rot.
   assign mem_be_o = 8'({vls_lanes_q, vls_lanes_q} >> (4'd8 - {1'b0, vls_rot}));
   // Store data read from the VRF in RD.
@@ -260,12 +266,13 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   // RVV 1.0 7.7: only a fault on element 0 traps; a fault on
   // any later element (even if element 0 was masked off or
   // below vstart) trims vl to that index.
-  assign trim_o = ctl_i.ff && vls_fault_raw && (vls_b_q != 10'd0);
+  assign trim_o = ctl_i.ff && vls_fault_raw && (vls_at_q != 10'd0);
   assign done_o = valid_i &&
-                  (trim_o || ((vls_ph == VLS_RD) && !vls_in_range));
+                  (trim_o || (vls_new && !vls_in_range));
   assign fault_o = vls_fault_raw && !trim_o;
-  assign elem_o = vls_elem;
-  assign vstart_o = !fault_o ? 9'd0 : 9'(vls_b_q >> (ctl_i.whole ? ctl_i.idx_eew : ctl_i.eew));
+  assign elem_o = vls_at_q >> ctl_i.eew;
+  assign low_o = vls_at_q[2:0] + vls_rot;
+  assign vstart_o = !fault_o ? 9'd0 : 9'(vls_at_q >> (ctl_i.whole ? ctl_i.idx_eew : ctl_i.eew));
   // Load data write-back: one element group per completed access,
   // or the buffered fields of a segment in the write-out
   // phase. Never while an older instruction traps.
@@ -282,7 +289,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
         we_o = 1'b1;
       end
     end
-    waddr_o = vls_word(vls_freg, vls_b_q[9:3]);
+    waddr_o = vls_word(vls_freg, vls_at_q[9:3]);
     wbe_o = vls_lanes_q;
   end
 
@@ -303,68 +310,38 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       vls_started_q <= 1'b0;
+      vls_slow_q <= 1'b0;
       vls_ph_q <= VLS_RD;
       vls_f_q <= 3'd0;
       vls_b_q <= 10'd0;
       vls_x_q <= 10'd0;
-      vls_ea_q <= 64'd0;
-      vls_slow_q <= 1'b0;
     end else if (vls_clear) begin
       vls_started_q <= 1'b0;
       vls_slow_q <= 1'b0;
       vls_ph_q <= VLS_RD;
+      vls_f_q <= 3'd0;
       vls_b_q <= 10'd0;
       vls_x_q <= 10'd0;
-      vls_f_q <= 3'd0;
     end else begin
       vls_started_q <= 1'b1;
-      vls_ph_q <= vls_ph;
-      vls_f_q <= vls_f;
-      vls_ea_q <= vls_ea;
+      if (vls_new && !vls_again) begin
+        vls_b_q <= vls_b_q + 10'(vls_n);
+        vls_x_q <= vls_x_q + (10'd1 << ctl_i.idx_eew);
+      end
+      if (unpack_o) begin
+        vls_slow_q <= 1'b1;
+        vls_b_q <= vls_at_q;             // back to the first active element
+      end
+      if (vls_elem_done || (vls_ph == VLS_WO)) vls_f_q <= vls_last_field ? 3'd0 : vls_f + 3'd1;
       unique case (vls_ph)
-        VLS_RD: begin
-          if (vls_act && re_a_o && hold_i) begin
-            // again in the next cycle
-          end else if (vls_act) begin
-            vls_ph_q <= (VRF_OREG && (re_a_o || re_c_o)) ? VLS_RW : VLS_ACC;
-          end else begin
-            vls_b_q <= vls_b_q + 10'(vls_adv);  // skip
-            vls_x_q <= vls_x_q + (10'd1 << ctl_i.idx_eew);
-            vls_ea_q <= vls_next_ea;
-          end
-        end
-        VLS_ACC: begin
-          if (vls_elem_done) begin
-            if (!vls_last_field) begin
-              vls_f_q <= vls_f + 3'd1;
-              vls_ph_q <= VLS_RD;
-            end else if (ctl_i.seg && ctl_i.load) begin
-              vls_f_q <= 3'd0;
-              vls_ph_q <= VLS_WO;
-            end else begin
-              vls_f_q <= 3'd0;
-              vls_ph_q <= VLS_RD;
-              vls_b_q <= vls_b_q + 10'(vls_adv);
-              vls_x_q <= vls_x_q + (10'd1 << ctl_i.idx_eew);
-              vls_ea_q <= vls_next_ea;
-            end
-          end else if (unpack_o) begin
-            vls_slow_q <= 1'b1;
-            vls_ph_q <= VLS_RD;
-          end
-        end
+        VLS_RD: if (!vls_new || (vls_some && !vls_again))
+          vls_ph_q <= (VRF_OREG && (vls_idx || !ctl_i.load)) ? VLS_RW : VLS_ACC;
         VLS_RW: vls_ph_q <= VLS_ACC;
-        default: begin  // VLS_WO
-          if (!vls_last_field) begin
-            vls_f_q <= vls_f + 3'd1;
-          end else begin
-            vls_f_q <= 3'd0;
-            vls_ph_q <= VLS_RD;
-            vls_b_q <= vls_b_q + 10'(vls_adv);
-            vls_x_q <= vls_x_q + (10'd1 << ctl_i.idx_eew);
-            vls_ea_q <= vls_next_ea;
-          end
+        VLS_ACC: begin
+          if (vls_elem_done && vls_last_field && ctl_i.seg && ctl_i.load) vls_ph_q <= VLS_WO;
+          else if (vls_elem_done || unpack_o) vls_ph_q <= VLS_RD;
         end
+        default: if (vls_last_field) vls_ph_q <= VLS_RD;  // VLS_WO
       endcase
     end
   end
@@ -396,5 +373,22 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign wide_o = (ctl_i.eew[1:0] == 2'b11) || (acc_o && vls_pack_q) ||
       (valid_i && ctl_i.whole && (ctl_i.idx_eew == 3'd3) &&
        (base_i[2:0] == 3'd0) && pmp_el_off0);
+
+`ifndef SYNTHESIS
+  // What is counted from group to group is what the number of the element says.
+  logic       chk_live_q;
+  logic [9:0] chk_elem;
+  assign chk_elem = vls_b_q >> ctl_i.eew;
+  initial chk_live_q = 1'b0;
+  always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) chk_live_q <= 1'b1;
+    else if (chk_live_q && valid_i && vls_new && vls_in_range) begin
+      if (!ctl_i.indexed && (vls_ea !=
+          base_i + 64'(chk_elem) * (ctl_i.strided ? stride_i : 64'(ctl_i.step))))
+        $error("slop_vls: element %0d is not at %h", chk_elem, vls_ea);
+      if (ctl_i.indexed && (vls_x_q != (chk_elem << ctl_i.idx_eew)))
+        $error("slop_vls: the index of element %0d is not at byte %0d", chk_elem, vls_x_q);
+    end
+`endif
 endmodule
 `default_nettype wire
