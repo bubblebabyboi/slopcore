@@ -1987,6 +1987,9 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .if_ok_o          (mmu_if_xl),
       .if_fault_o       (mmu_if_fault),
       .if_fault_page_o  (mmu_if_fault_page),
+      // This core does not ask: a walk on a wrong path reads any table (docs/CORE.md).
+      .if_first_i       (1'b1),
+      .walk_later_i     (1'b0),
       .d_va_i           (mem_va),
       .d_write_i        (exmem_ctrl_q.mem_write),
       .d_priv_i         (eff_priv_data),
@@ -2004,6 +2007,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .d_needs_mxr_o    (),
       .d_none_o         (),
       .d_miss_o         (),
+      .walk_guess_o     (),
       /* verilator lint_on PINCONNECTEMPTY */
       .dl_va_i          (dl_va),
       .dl_write_i       (dl_write),

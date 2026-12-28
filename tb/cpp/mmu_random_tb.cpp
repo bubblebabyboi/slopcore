@@ -18,6 +18,10 @@
 // get an answer from the TLB, or soon "none". For them the walker reads and writes no
 // PTE. Meanwhile they may go away, or be allowed to walk after all. Or one of the other
 // kind asks for the same page and may walk: a load after the look of a store sets no D bit.
+// A quarter of the page tables is not cached. The port reads them for no walk that says it
+// may be for a wrong guess (walk_guess_o): it has to come again. A walk is certain only if a
+// load or store needs it, or the fetch that asks now, and that one is certain itself. From
+// then on a fetch stays until its answer.
 // So nothing old can stay after SFENCE.VMA, in no order of events, and no D
 // bit can be used that is not in memory.
 //
@@ -73,7 +77,7 @@ struct Access {
 
 struct Counts {
   long ok[2], needs[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
-      satp, traps, old, calm, looks, none, allowed, other_kind, resized, old_size;
+      satp, traps, old, calm, looks, none, allowed, other_kind, resized, old_size, later, far;
 };
 
 struct Bench {
@@ -88,6 +92,8 @@ struct Bench {
   Access fetch, data;
   int data_state = 0;     // 0 none, 1 comes next, 2 waits, 3 its access is on its way
   bool walk_out = false;  // a read or write of the walker is on its way
+  bool walk_later = false;  // it has to come again
+  bool first = false;     // the fetch is certain
   int waited = 0;         // cycles
   bool walked = false;    // the port was used while it waited
   int early = 0;          // cycles in which it may not begin a walk yet
@@ -307,6 +313,7 @@ void Cycle(Bench* b) {
     // (Nothing may point into the lists while they are shuffled.)
     NewRates(b);
     b->fetch = NewAccess(b, true);
+    b->first = false;
     b->data_state = 0;
     d->abort_i = 1;
   }
@@ -317,6 +324,7 @@ void Cycle(Bench* b) {
   // The data lookup of the registered form reads its address one cycle ahead.
   d->if_va_i = b->fetch.va;
   d->if_priv_i = uint8_t(b->fetch.priv);
+  d->if_first_i = b->first;
   d->d_va_i = d->dl_va_i = b->data.va;
   d->d_write_i = d->dl_write_i = b->data.write;
   d->d_priv_i = uint8_t(b->data.priv);
@@ -356,7 +364,11 @@ void Cycle(Bench* b) {
   d->eval();
   const bool goes = b->data_state == 2 && !b->data.look && d->d_ok_o && !b->walk_out && !d->walk_lock_o;
   const bool walk_goes = d->walk_req_o && !goes && b->data_state != 3;
-  d->walk_grant_i = d->walk_req_o ? (b->walk_out || walk_goes) && Percent(b->grant) : Rnd(2);
+  const bool far = (d->walk_addr_o >> 12 & 3) == 1;
+  if (walk_goes && !b->walk_out) b->walk_later = far && d->walk_guess_o;
+  const bool answer = d->walk_req_o ? (b->walk_out || walk_goes) && Percent(b->grant) : Rnd(2);
+  d->walk_later_i = d->walk_req_o && answer && b->walk_later && d->walk_pmp_allow_i;
+  d->walk_grant_i = answer && !d->walk_later_i;
   d->eval();
   const bool allowed = d->walk_grant_i && d->walk_pmp_allow_i;
   d->walk_rdata_i = allowed ? b->mem[d->walk_addr_o & ~UINT64_C(7)] : rng() | kV | kR | kX | kA | kD;
@@ -381,6 +393,8 @@ void Cycle(Bench* b) {
         const bool by_data = b->data_state == 2 && !b->data.look && d->d_walk_i && Covers(p, b->data);
         Check(b, by_data || b->now - b->fetched[size_t(p.region)] < 300,
               "a walk for an access that may only look");
+        Check(b, d->walk_guess_o || by_data || (b->first && Covers(p, b->fetch)),
+              "a walk counts as certain, but nobody needs it for sure");
         if (update && (value & ~b->mem[at] & kD)) Check(b, by_data && b->data.write, "a D bit without a store");
       }
 
@@ -423,18 +437,21 @@ void Cycle(Bench* b) {
     b->walked = false;
   }
   d->d_done_i = b->data_state == 0;
-  bool new_fetch = Percent(b->move);
+  b->n.later += d->walk_later_i;
+  b->n.far += allowed && far && d->walk_req_o;
+  Check(b, !(d->walk_later_i && d->walk_we_o) || d->abort_i, "what a walk has read, it may write");
+  bool new_fetch = !b->first && Percent(b->move);
   if (d->if_ok_o || d->if_fault_o) {
     CheckResult(b, b->fetch, d->if_ok_o, d->if_pa_o, d->if_fault_page_o);
     if (d->if_fault_o && Percent(50)) d->abort_i = 1;
     new_fetch |= Percent(50);
     b->fetch_waited = 0;
-  } else if (d->flush_i || d->abort_i || b->data_state >= 2) {
+  } else if (d->flush_i || d->abort_i || b->data_state >= 2 || (d->walk_later_i && !b->first)) {
     b->fetch_waited = 0;
   }
   Check(b, b->fetch_waited++ < 1000, "a fetch never gets an answer");
   if (d->abort_i) b->data_state = 0;
-  b->walk_out = (b->walk_out || walk_goes) && !d->walk_grant_i && !d->flush_i && !d->abort_i &&
+  b->walk_out = (b->walk_out || walk_goes) && !d->walk_grant_i && !d->walk_later_i && !d->flush_i && !d->abort_i &&
                 !d->walk_abandon_o;
   d->eval();
 
@@ -460,6 +477,7 @@ void Cycle(Bench* b) {
       }
   }
   d->flush_i = d->abort_i = 0;
+  b->first |= Percent(3);
   if (new_context) {
     b->n.satp++;
     b->space = Rnd(kSpaces);
@@ -468,7 +486,7 @@ void Cycle(Bench* b) {
     b->data_state = 0;
     new_fetch = true;
   }
-  if (new_fetch) b->fetch = NewAccess(b, true);
+  if (new_fetch) b->fetch = NewAccess(b, true), b->first = false;
   // A store of the program to a leaf PTE. The walker keeps the port between
   // its read and its write of a PTE.
   d->eval();
@@ -503,7 +521,7 @@ int main(int argc, char** argv) {
   b.data = NewAccess(&b, false);
   dut.clk_i = 0;
   dut.flush_i = dut.abort_i = dut.d_valid_i = dut.d_must_i = dut.d_walk_i = dut.walk_grant_i = 0;
-  dut.if_va_i = dut.d_va_i = dut.dl_va_i = dut.satp_i = 0;
+  dut.if_va_i = dut.d_va_i = dut.dl_va_i = dut.satp_i = dut.if_first_i = dut.walk_later_i = 0;
   dut.if_priv_i = dut.d_priv_i = 3;
   dut.rst_ni = 0;
   for (int i = 0; i < 4; i++) {
@@ -533,6 +551,8 @@ int main(int argc, char** argv) {
   Happened(&b, "... that may walk after all", b.n.allowed);
   Happened(&b, "... that make room for the other kind of access to the same page", b.n.other_kind);
   Happened(&b, "PTEs read", b.n.reads);
+  Happened(&b, "... that are not cached", b.n.far);
+  Happened(&b, "walks for a guess that have to come again", b.n.later);
   Happened(&b, "A and D bits set", b.n.updates);
   Happened(&b, "PTEs changed", b.n.changes);
   Happened(&b, "... that give pages another size", b.n.resized);

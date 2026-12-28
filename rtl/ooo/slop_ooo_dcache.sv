@@ -44,7 +44,9 @@
 // read the RAMs when no load is in X, or after three cycles in its place. No store of
 // the queue is taken meanwhile: none may come between the walker's look at a page table
 // entry and its write, or between the two halves of an AMO. An atomic may come while the
-// queue still has stores of other bytes (head_early_i). Then it gets no device.
+// queue still has stores of other bytes (head_early_i). Then it gets no device. Nor does
+// a walk for fetch that may be for a wrong guess (walk_guess_i): a table in uncached memory is
+// not read for it. walk_later_o says so, and the walker gives this walk up.
 //
 // The head says one cycle ahead where it goes (head_pre_i). Tags and RAMs are read
 // then, if they are free. So with its request comes LOOK at once (quick): a store that
@@ -134,10 +136,12 @@ module slop_ooo_dcache
     input  wire                walk_allow_i,      // and this is it
     input  wire                walk_lock_i,       // it writes what it has just read
     input  wire                walk_drop_i,       // nobody wants the answer any more
+    input  wire                walk_guess_i,      // it may be for a wrong guess: no device
     input  wire         [63:0] walk_addr_i,
     input  wire                walk_we_i,
     input  wire         [63:0] walk_data_i,
     output wire                walk_grant_o,      // the answer, or the PMP says no
+    output wire                walk_later_o,      // no answer: walk_guess_i, and it is not cached
     output wire         [63:0] side_data_o,       // what head or walker have read, with the answer
     // Events
     output wire                load_o,            // a load, the head or the walker has read,
@@ -444,7 +448,7 @@ module slop_ooo_dcache
   logic            head_asks, tries, quick, at_once, stale;
   logic            asked_q;                       // the head has asked in the last cycle,
   logic            then_q;                        // or said where it may go
-  logic            early_q;                       // head_early_i of the access in side_q
+  logic            early_q;                       // head_early_i or walk_guess_i of the access in side_q
   assign head_asks = head_req_i && !walk_lock_i;
   assign tries = ready_q && !tried_q;
   logic [63:0] side_addr;
@@ -579,7 +583,7 @@ module slop_ooo_dcache
     if ((side_q == FREE) && (head_req_i || walk_goes)) side_addr_q <= side_addr;
     if (side_q == FREE) begin
       walker_q     <= walk_goes;
-      early_q      <= !walk_goes && head_early_i;
+      early_q      <= walk_goes ? walk_guess_i : head_early_i;
       side_op_q    <= side_op;
       side_bytes_q <= walk_goes ? 8'hFF : head_bytes_i;
       side_wdata_q <= walk_goes ? walk_data_i : head_data_i;
@@ -606,6 +610,7 @@ module slop_ooo_dcache
   assign walk_grant_o = ((side_q == DONE) && walker_q && !dropped_q) ||
                         ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i &&
                          (walk_lock_i || !head_req_i));
+  assign walk_later_o = (side_q == LOOK) && walker_q && !dropped_q && early_q && !cached_q;
   assign side_data_o = (side_q == DONE) ? side_rdata_q : side_word;
 
   // For the counters. Two loads in one cycle, one of them of head or walker, are one.
@@ -890,6 +895,8 @@ module slop_ooo_dcache
         $error("slop_ooo_dcache: the head asks for a word before the older stores of it are written");
       if (bus_takes && (side_q == DEVICE) && (line_q == IDLE) && !walker_q && head_early_i)
         $error("slop_ooo_dcache: the head reaches a device before the older stores are written");
+      if (bus_takes && (side_q == DEVICE) && (line_q == IDLE) && walker_q && !dropped_q && walk_guess_i)
+        $error("slop_ooo_dcache: a walk that may be for a wrong guess reaches a device");
       if ((side_q != FREE) && !walker_q && !head_req_i && !((side_q == LOOK) && early_q && !cached_q))
         $error("slop_ooo_dcache: the head has given up its request");
       if ((side_q != FREE) && walker_q && !dropped_q &&

@@ -54,6 +54,7 @@ module slop_mmu #(
     output logic       if_ok_o,        // PA usable this cycle
     output logic       if_fault_o,     // definitive fault this cycle
     output logic       if_fault_page_o, // 1 page, 0 access
+    input  wire        if_first_i,     // nothing older is left that could send fetch elsewhere
     // Data lookup
     input  wire [63:0] d_va_i,
     input  wire        d_write_i,
@@ -102,6 +103,11 @@ module slop_mmu #(
     output logic       walk_req_o,     // wants the port this cycle
     output logic       walk_abandon_o, // walk ends without its PTE read
     output logic       walk_lock_o,    // A/D read-modify-write: keep the port
+    // A walk for fetch that may be for a wrong guess may read only what is cached (#345):
+    // reading a device would count. Else the port says walk_later_i in place of a grant, and
+    // the walk is given up. Fetch asks again, if it still wants to go there.
+    output logic       walk_guess_o,
+    input  wire        walk_later_i,
     output logic [63:0] walk_addr_o,
     output logic       walk_we_o,      // A/D writeback (8-byte store)
     output logic [63:0] walk_wdata_o,
@@ -310,8 +316,12 @@ module slop_mmu #(
   // fetch, the same privilege and ASID, because an xRET can go to the
   // very address IF was already fetching (#231).
   logic        wf_valid_q, wf_page_q, wf_if;
-  assign wf_if = wf_valid_q && !req_is_data_q && (req_va_q == if_va_i) &&
-                 (req_priv_q == if_priv_i) && (req_asid_q == satp_asid);
+  logic        for_if;             // the request is the one that fetch has now
+  assign for_if = !req_is_data_q && (req_va_q == if_va_i) &&
+                  (req_priv_q == if_priv_i) && (req_asid_q == satp_asid);
+  assign wf_if = wf_valid_q && for_if;
+  // Nor is a walk certain that is still on its way for a guess that was wrong.
+  assign walk_guess_o = !req_is_data_q && !(for_if && if_first_i);
 
   logic looking;
   assign looking = (TLB2_SETS != 0) && (state_q == W_LOOK);
@@ -720,6 +730,9 @@ module slop_mmu #(
                       same_page(tlb_q[i].vpn, new_entry.vpn, tlb_q[i].big | new_entry.big)))
         $error("slop_mmu: what overlaps a new page differs from the compare ahead");
   end
+  always @(posedge clk_i)
+    if (chk_live_q && walk_later_i && (state_q != W_READ) && !flush_i && !abort_i)
+      $error("slop_mmu: only a walk that reads can be told to come again");
 `endif
 
   /* verilator lint_off UNUSEDSIGNAL */  // only the VPN slice is read
@@ -830,6 +843,8 @@ module slop_mmu #(
             req_asid_q <= satp_asid;
             level_q <= 2'd2;
             pte_addr_q <= pte_addr(satp_i[43:0], d_va_i, 2'd2);
+          end else if (walk_later_i) begin
+            state_q <= W_IDLE;
           end else if (walk_grant_i) begin
             if (!walk_pmp_allow_i || pte_fault) begin
               // Implicit-access PMP denial, or a page fault.
