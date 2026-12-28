@@ -185,9 +185,185 @@ module slop_vec
     f_narrow = ((op >= VOP_NSRL) && (op <= VOP_NCLIPU)) ||
                ((op == VOP_FCVT) && (imm[4:0] >= 5'd16));
   endfunction
-  function automatic logic f_red(input logic [6:0] op);
-    f_red = (op == VOP_RED) || (op == VOP_WRED) ||
-            (op == VOP_FRED) || (op == VOP_FWRED);
+  // Classes of operations.
+  typedef struct packed {
+    logic mvr;        // vmv<nr>r.v
+    logic mask_dest;  // writes a mask
+    logic mask_src;   // vs2 is a mask (bit i)
+    logic red;        // reductions
+    logic gvv;        // vrgather with indices from vs1
+    logic mul;
+    logic div;
+    logic fp;
+    logic strm;       // FP ops streamed through the FPU's stages (#112): element-wise,
+                      // one step per element, on add, sub, mul or the FMA family
+    logic unmasked;   // v0 is an operand, not a mask
+    logic scalar;     // writes no vector register
+  } vec_class_t;
+
+  function automatic vec_class_t vec_class(input logic [6:0] op, input logic [1:0] form,
+                                           input logic [4:0] fpu_op);
+    vec_class_t k;
+    k.mvr = op == VOP_MVR;
+    k.mask_dest = (op == VOP_MADC) || (op == VOP_MSBC) ||
+        ((op >= VOP_CMPEQ) && (op <= VOP_CMPGT)) ||
+        (op == VOP_MLOG) || (op == VOP_MSBIT) || (op == VOP_FCMP);
+    k.mask_src = (op == VOP_MLOG) || (op == VOP_MSBIT) ||
+        (op == VOP_IOTA) || (op == VOP_CPOP) || (op == VOP_FIRST);
+    k.red = (op == VOP_RED) || (op == VOP_WRED) || (op == VOP_FRED) || (op == VOP_FWRED);
+    k.gvv = ((op == VOP_GATHER) && (form == VFORM_VV)) || (op == VOP_GATHEREI16);
+    k.mul = ((op >= VOP_MUL) && (op <= VOP_NMSUB)) || (op == VOP_SMUL) ||
+            ((op >= VOP_WMUL) && (op <= VOP_WMACCUS));
+    k.div = (op >= VOP_DIV) && (op <= VOP_REMU);
+    k.fp = (op >= VOP_FBIN) && (op <= VOP_FWRED);
+    k.strm = (op == VOP_FMACC) ||
+        ((op == VOP_FBIN) && ((fpu_op == FPU_ADD) || (fpu_op == FPU_SUB) ||
+                              (fpu_op == FPU_MUL)));
+    k.unmasked = (op == VOP_ADC) || (op == VOP_SBC) || (op == VOP_MERGE);
+    k.scalar = (op == VOP_MVXS) || (op == VOP_FMVFS) || (op == VOP_CPOP) || (op == VOP_FIRST);
+    return k;
+  endfunction
+
+  // One step of an element on the FPU: the operation, and where its operands come from.
+  typedef enum logic [2:0] {A_VS2, A_VS1, A_OLD, A_FA, A_ACC} fp_a_t;
+  typedef enum logic [1:0] {B_VS1, B_VS2, B_FA, B_FB} fp_b_t;
+  typedef enum logic [1:0] {C_OLD, C_VS2, C_FA} fp_c_t;
+  typedef struct packed {
+    logic [4:0] op;
+    logic       dbl;
+    logic [2:0] rm;
+    logic [1:0] aux;
+    logic       est, rsqrt;                // vfrec7 and vfrsqrt7, not on the FPU
+    fp_a_t      a;
+    fp_b_t      b;
+    fp_c_t      c;
+    logic       a_box, b_box, c_box;       // a single, so the upper half is ones
+    logic       a_ext;                     // a signed integer of 16 bits
+  } fp_step_t;
+
+  function automatic fp_step_t fp_step_of(input logic [6:0] op, input logic [1:0] form,
+                                          input logic [7:0] imm, input logic [2:0] sew,
+                                          input logic [2:0] aw, input logic [2:0] dw,
+                                          input logic [2:0] frm, input logic [1:0] step);
+    fp_step_t k;
+    logic     single, single1, swap;
+    single = sew == 3'd2;
+    single1 = single && (form == VFORM_VV);  // a scalar is boxed already
+    swap = 1'b0;
+    k = '{op: FPU_F2F, dbl: 1'b1, rm: frm, aux: 2'd0, est: 1'b0, rsqrt: 1'b0,
+          a: A_VS2, b: B_VS1, c: C_OLD, a_box: single, b_box: single1, c_box: single, a_ext: 1'b0};
+    unique case (op)
+      VOP_FBIN: begin
+        k.op = imm[4:0];
+        k.dbl = sew == 3'd3;
+        swap = imm[7];                     // vfrsub, vfrdiv
+        k.aux = imm[6:5];
+      end
+      VOP_FBINW: begin
+        // Singles are first widened to double (exactly, except the signaling of an
+        // sNaN). The .w forms (imm[7]) read vs2 as doubles and begin with vs1.
+        if ((step == 2'd0) && !imm[7]) k.a_box = 1'b1;
+        else if (step == (imm[7] ? 2'd0 : 2'd1)) begin
+          k.a = A_VS1;
+          k.a_box = form == VFORM_VV;
+        end else begin
+          k.op = imm[4:0];
+          k.a = imm[7] ? A_VS2 : A_FA;
+          k.b = B_FB;
+          {k.a_box, k.b_box} = 2'b00;
+          k.aux = imm[6:5];
+        end
+      end
+      VOP_FMACC, VOP_FMACCW: begin
+        // macc: vd = vs2*vs1 + vd; madd (imm[7]): vd = vs1*vd + vs2.
+        // Vector funct6[1:0] (imm[6:5]): 00 macc (+p+c), 01 nmacc
+        // (-p-c), 10 msac (+p-c), 11 nmsac (-p+c).
+        if ((op == VOP_FMACCW) && (step == 2'd1)) begin
+          k.a = A_VS1;
+          k.a_box = single1;
+        end else if ((op != VOP_FMACCW) || (step != 2'd0)) begin
+          k.op = (imm[6] ^ imm[5]) ? (imm[5] ? FPU_FNMA : FPU_FMS)
+                                   : (imm[5] ? FPU_FNMS : FPU_FMA);
+          k.dbl = (op == VOP_FMACCW) || (sew == 3'd3);
+          k.aux = imm[6:5];
+          if (op == VOP_FMACCW) begin
+            k.a = A_FA;
+            k.b = B_FB;
+            {k.a_box, k.b_box, k.c_box} = 3'b000;
+          end
+          if (imm[7]) begin
+            k.a = A_OLD;
+            k.c = (op == VOP_FMACCW) ? C_FA : C_VS2;
+          end
+        end
+      end
+      VOP_FCMP: begin
+        // imm[2:0]: 0 eq, 1 ne, 2 lt, 3 le, 4 gt, 5 ge. gt/ge
+        // swap operands; ne inverts eq. Scalar CMP aux: 0 le,
+        // 1 lt, 2 eq (quiet for eq, signaling otherwise).
+        k.op = FPU_CMP;
+        k.dbl = sew == 3'd3;
+        swap = imm[2:0] >= 3'd4;
+        k.aux = ((imm[2:0] == 3'd3) || (imm[2:0] == 3'd5)) ? 2'd0 :
+                ((imm[2:0] == 3'd2) || (imm[2:0] == 3'd4)) ? 2'd1 : 2'd2;
+      end
+      VOP_FUNARY: begin
+        // imm[1:0]: 0 sqrt, 1 class, 2 rsqrt7, 3 rec7.
+        k.op = (imm[1:0] == 2'd0) ? FPU_SQRT : FPU_CLASS;
+        k.dbl = sew == 3'd3;
+        k.est = imm[1:0] >= 2'd2;
+        k.rsqrt = imm[1:0] == 2'd2;
+      end
+      VOP_FCVT: begin
+        // Sub-op imm[4:0] (the vs1 field): 0..7 plain, 8..15
+        // widening, 16..23 narrowing; low bits 0 xu.f, 1 x.f,
+        // 2 f.xu, 3 f.x, 4 f.f, 5 rod, 6/7 rtz x(u).f.
+        k.a_box = aw == 3'd2;
+        unique case (imm[2:0])
+          3'd0, 3'd1, 3'd6, 3'd7: begin  // float -> int
+            k.op = FPU_F2I;
+            k.dbl = aw == 3'd3;
+            if (imm[2:0] >= 3'd6) k.rm = 3'b001;
+            k.aux = {dw == 3'd3, (imm[2:0] == 3'd0) || (imm[2:0] == 3'd6)};
+          end
+          3'd2, 3'd3: begin  // int -> float
+            k.op = FPU_I2F;
+            k.dbl = dw == 3'd3;
+            // vfwcvt.f.x.v at SEW=16: the FPU's W form reads a
+            // 32-bit integer, so the int16 element is sign-extended.
+            k.a_box = 1'b0;
+            k.a_ext = (aw == 3'd1) && imm[0];
+            k.aux = {aw == 3'd3, imm[2:0] == 3'd2};
+          end
+          default: begin  // float -> float (narrow/widen)
+            k.dbl = dw == 3'd3;
+            if (imm[2:0] == 3'd5) k.rm = 3'b101;
+          end
+        endcase
+      end
+      VOP_FRED, VOP_FWRED: begin
+        // Fold into acc (seeded by vs1[0]); imm[1:0]: 0 usum,
+        // 1 osum, 2 min, 3 max. Both sums fold sequentially.
+        if ((op == VOP_FWRED) && (step == 2'd0)) k.a_box = 1'b1;
+        else begin
+          k.op = (imm[1:0] < 2'd2) ? FPU_ADD : FPU_MINMAX;
+          k.dbl = (op == VOP_FWRED) || (sew == 3'd3);
+          k.a = A_ACC;
+          k.a_box = 1'b0;
+          k.b = (op == VOP_FWRED) ? B_FA : B_VS2;
+          k.b_box = (op != VOP_FWRED) && single;
+          k.aux = {1'b0, imm[0]};
+        end
+      end
+      default: ;
+    endcase
+    if (swap) begin
+      k.a = A_VS1;
+      k.b = B_VS2;
+      k.a_box = single1;
+      k.b_box = single;
+    end
+    return k;
   endfunction
 
   // ------------------------------------------------------------
@@ -256,35 +432,14 @@ module slop_vec
   assign gidx64_i = off64_i;
 
   // ------------------------------------------------------------
-  // Run-time classification (from latched op)
+  // Run-time classification (decoded at the start)
   // ------------------------------------------------------------
   logic is_mvr, is_mask_dest, is_mask_src, is_red, is_gvv, is_mul, is_div;
-  logic is_fp, unmasked_op, is_scalar_op;
-  assign is_mvr = (op_q == VOP_MVR);
-  assign is_mask_dest = (op_q == VOP_MADC) || (op_q == VOP_MSBC) ||
-      ((op_q >= VOP_CMPEQ) && (op_q <= VOP_CMPGT)) ||
-      (op_q == VOP_MLOG) || (op_q == VOP_MSBIT) || (op_q == VOP_FCMP);
-  // Ops whose vs2 operand is a mask register (bit i).
-  assign is_mask_src = (op_q == VOP_MLOG) || (op_q == VOP_MSBIT) ||
-      (op_q == VOP_IOTA) || (op_q == VOP_CPOP) || (op_q == VOP_FIRST);
-  assign is_red = f_red(op_q);
-  assign is_gvv = ((op_q == VOP_GATHER) && (form_q == VFORM_VV)) ||
-                  (op_q == VOP_GATHEREI16);
-  assign is_mul = ((op_q >= VOP_MUL) && (op_q <= VOP_NMSUB)) ||
-                  (op_q == VOP_SMUL) ||
-                  ((op_q >= VOP_WMUL) && (op_q <= VOP_WMACCUS));
-  assign is_div = (op_q >= VOP_DIV) && (op_q <= VOP_REMU);
-  assign is_fp = (op_q >= VOP_FBIN) && (op_q <= VOP_FWRED);
-  // FP ops streamed through the FPU's stages (#112): element-wise,
-  // one step per element, on add, sub, mul or the FMA family.
-  logic is_strm;
-  assign is_strm = (op_q == VOP_FMACC) ||
-      ((op_q == VOP_FBIN) && ((imm_q[4:0] == FPU_ADD) || (imm_q[4:0] == FPU_SUB) ||
-                              (imm_q[4:0] == FPU_MUL)));
-  assign unmasked_op = (op_q == VOP_ADC) || (op_q == VOP_SBC) ||
-                       (op_q == VOP_MERGE);
-  assign is_scalar_op = (op_q == VOP_MVXS) || (op_q == VOP_FMVFS) ||
-                        (op_q == VOP_CPOP) || (op_q == VOP_FIRST);
+  logic is_fp, is_strm, unmasked_op, is_scalar_op;
+  vec_class_t class_i, k_q;
+  assign class_i = vec_class(op_i, form_i, imm_i[4:0]);
+  assign {is_mvr, is_mask_dest, is_mask_src, is_red, is_gvv, is_mul, is_div, is_fp, is_strm,
+          unmasked_op, is_scalar_op} = k_q;
 
   // ------------------------------------------------------------
   // Pipeline registers
@@ -415,124 +570,92 @@ module slop_vec
                    6'((7'd1 << (shamt_bits + 1)) - 7'd1);
 
   // ---- Single-cycle integer / fixed-point element result ----
-  logic [63:0] r_int;
-  logic        sat_int;
-  /* verilator lint_off UNUSEDSIGNAL */
+  // One adder for all that adds, subtracts or compares, one right shifter that
+  // rounds, and one saturation. What they do is decoded once, at the start.
+  int_ctl_t    c_q;
+  logic [64:0] op_a, op_b, op_x, op_y, sum;   // bit 64: the sign, or 0
+  logic        cin, less;
+  assign op_a = c_q.sgn ? {a_s[63], a_s} : {1'b0, c_q.a_all ? a : (a & ones_v)};
   always_comb begin
-    logic signed [127:0] w128;
-    logic [127:0] wv;
-    r_int = a;
-    sat_int = 1'b0;
-    w128 = '0;
-    wv = '0;
+    unique case (c_q.b_is)
+      B_ALL:   op_b = {1'b0, b};
+      B_SEW:   op_b = {1'b0, b & ones_s};
+      default: op_b = {1'b0, b & ones_v};
+    endcase
+    if (c_q.sgn) op_b = {b_s[63], b_s};
+  end
+  assign op_x = c_q.swap ? op_b : op_a;
+  assign op_y = c_q.swap ? op_a : op_b;
+  assign cin = c_q.carry && s2_m_q && !(c_q.to_mask && vm_q);
+  assign sum = op_x + (op_y ^ {65{c_q.sub}}) + {64'd0, cin ^ c_q.sub};
+  assign less = sum[64];                 // after a subtraction: op_x < op_y
+
+  // Shifts to the right, averages and saturating additions. low: the bits that
+  // fall out of a shift.
+  logic [63:0] r_shift, r_avg, r_clip, low;
+  logic [64:0] shift_q, shift_v;
+  logic [5:0]  shift_n;
+  logic        guard, rest, odd, shift_over, sum_over;
+  assign shift_n = c_q.narrow ? shamt_w : shamt;
+  assign odd = c_q.rnd && (vxrm_q == 2'b11);
+  always_comb begin
+    shift_q = 65'(signed'(op_a) >>> shift_n);
+    low = 64'({op_a[63:0], 64'd0} >> shift_n);
+    guard = low[63];
+    rest = |low[62:0];
+    shift_q[0] = shift_q[0] | (odd && (guard || rest));
+    shift_v = shift_q + {64'd0, c_q.rnd && rnd_up(vxrm_q, shift_q[0], guard, rest)};
+    shift_over = c_q.sat && too_big(shift_v, c_q.sgn, ones_s);
+    r_shift = shift_over ? clip(shift_v[64], c_q.sgn, ones_s) : shift_v[63:0];
+    r_avg = {sum[64:2], sum[1] | (odd && sum[0])} +
+            {63'd0, rnd_up(vxrm_q, sum[1], sum[0], 1'b0)};
+    // An unsigned difference below 0 becomes 0.
+    sum_over = (c_q.sub && !c_q.sgn) ? sum[64] : too_big(sum, c_q.sgn, ones_s);
+    r_clip = !sum_over ? sum[63:0]
+           : (c_q.sub && !c_q.sgn) ? 64'd0 : clip(sum[64], c_q.sgn, ones_s);
+  end
+
+  logic [63:0] r_int, r_other;
+  logic        sat_int;
+  assign sat_int = (c_q.res == R_CLIP) ? sum_over : (c_q.res == R_SHIFT) && shift_over;
+  always_comb begin
+    r_other = a;       // vslideup, vcompress; permutations: S0 has selected a
     unique case (op_q)
-      VOP_ADD: r_int = a + b;
-      VOP_SUB: r_int = a - b;
-      VOP_RSUB: r_int = b - a;
-      VOP_AND: r_int = a & b;
-      VOP_OR: r_int = a | b;
-      VOP_XOR: r_int = a ^ b;
-      VOP_SLL: r_int = a << shamt;
-      VOP_SRL: r_int = (a & ones_v) >> shamt;
-      VOP_SRA: r_int = 64'(signed'(a_s) >>> shamt);
-      VOP_MV: r_int = b;
-      VOP_MVSX: r_int = scalar_q;
-      VOP_MIN: r_int = (signed'(a_s) < signed'(b_s)) ? a : b;
-      VOP_MINU: r_int = ((a & ones_v) < (b & ones_v)) ? a : b;
-      VOP_MAX: r_int = (signed'(a_s) > signed'(b_s)) ? a : b;
-      VOP_MAXU: r_int = ((a & ones_v) > (b & ones_v)) ? a : b;
-      VOP_ADC: r_int = a + b + {63'd0, s2_m_q};
-      VOP_SBC: r_int = a - b - {63'd0, s2_m_q};
-      VOP_MERGE: r_int = s2_m_q ? b : a;
-      VOP_SADD: r_int = sat_s(signed'({{64{a_s[63]}}, a_s}) +
-                              signed'({{64{b_s[63]}}, b_s}), sew_q, sat_int);
-      VOP_SADDU: r_int = sat_u({64'd0, a & ones_v} + {64'd0, b & ones_v},
-                               sew_q, sat_int);
-      VOP_SSUB: r_int = sat_s(signed'({{64{a_s[63]}}, a_s}) -
-                              signed'({{64{b_s[63]}}, b_s}), sew_q, sat_int);
-      VOP_SSUBU: begin
-        wv = {64'd0, a & ones_v} - {64'd0, b & ones_v};
-        sat_int = wv[127];
-        r_int = sat_int ? 64'd0 : wv[63:0];
-      end
-      VOP_AADD: begin
-        w128 = signed'({{64{a_s[63]}}, a_s}) + signed'({{64{b_s[63]}}, b_s});
-        wv = rnd_shift(128'(w128), 1, 1'b1, vxrm_q);
-        r_int = wv[63:0];
-      end
-      VOP_AADDU: begin
-        wv = rnd_shift({64'd0, a & ones_v} + {64'd0, b & ones_v}, 1, 1'b0,
-                       vxrm_q);
-        r_int = wv[63:0];
-      end
-      VOP_ASUB: begin
-        w128 = signed'({{64{a_s[63]}}, a_s}) - signed'({{64{b_s[63]}}, b_s});
-        wv = rnd_shift(128'(w128), 1, 1'b1, vxrm_q);
-        r_int = wv[63:0];
-      end
-      VOP_ASUBU: begin
-        wv = rnd_shift({64'd0, a & ones_v} - {64'd0, b & ones_v}, 1, 1'b0,
-                       vxrm_q);
-        r_int = wv[63:0];
-      end
-      VOP_SSRL: begin
-        wv = rnd_shift({64'd0, a & ones_v}, int'(shamt), 1'b0, vxrm_q);
-        r_int = wv[63:0];
-      end
-      VOP_SSRA: begin
-        wv = rnd_shift(128'(signed'(a_s)), int'(shamt), 1'b1, vxrm_q);
-        r_int = wv[63:0];
-      end
-      VOP_WADD, VOP_WADDW: r_int = a_s + b_s;
-      VOP_WSUB, VOP_WSUBW: r_int = a_s - b_s;
-      // Widening unsigned forms zero-extend both sources.
-      VOP_WADDU, VOP_WADDUW: r_int = a + (b & ones_s);
-      VOP_WSUBU, VOP_WSUBUW: r_int = a - (b & ones_s);
-      VOP_NSRL: r_int = a >> shamt_w;
-      VOP_NSRA: r_int = 64'(signed'(a_s) >>> shamt_w);
-      VOP_NCLIP: r_int = sat_s(signed'(rnd_shift(128'(signed'(a_s)),
-                                                 int'(shamt_w), 1'b1, vxrm_q)),
-                               sew_q, sat_int);
-      VOP_NCLIPU: r_int = sat_u(rnd_shift({64'd0, a}, int'(shamt_w), 1'b0,
-                                          vxrm_q), sew_q, sat_int);
-      VOP_EXT: r_int = imm_q[0] ? a_s : a;
-      VOP_ID: r_int = 64'(s2_i_q);
-      VOP_IOTA: r_int = 64'(cnt_q);
-      // Permutations: a is the source element S0 selected.
-      VOP_GATHER, VOP_GATHEREI16, VOP_SLIDEDOWN:
-        r_int = s2_skip_q ? 64'd0 : a;
-      VOP_SLIDE1UP, VOP_SLIDE1DOWN: r_int = s2_skip_q ? scalar_q : a;
-      default: r_int = a;  // vslideup, vcompress
+      VOP_AND: r_other = a & b;
+      VOP_OR: r_other = a | b;
+      VOP_XOR: r_other = a ^ b;
+      VOP_MV: r_other = b;
+      VOP_MVSX: r_other = scalar_q;
+      VOP_MERGE: r_other = s2_m_q ? b : a;
+      VOP_EXT: r_other = imm_q[0] ? a_s : a;
+      VOP_ID: r_other = 64'(s2_i_q);
+      VOP_IOTA: r_other = 64'(cnt_q);
+      VOP_GATHER, VOP_GATHEREI16, VOP_SLIDEDOWN: r_other = s2_skip_q ? 64'd0 : a;
+      VOP_SLIDE1UP, VOP_SLIDE1DOWN: r_other = s2_skip_q ? scalar_q : a;
+      default: ;
+    endcase
+    unique case (c_q.res)
+      R_SUM:   r_int = sum[63:0];
+      R_SHIFT: r_int = r_shift;
+      R_AVG:   r_int = r_avg;
+      R_CLIP:  r_int = r_clip;
+      R_LEFT:  r_int = a << shamt;
+      R_LESS:  r_int = less ? a : b;     // min, max
+      default: r_int = r_other;
     endcase
   end
-  /* verilator lint_on UNUSEDSIGNAL */
 
   // ---- Mask-destination bit ----
   logic mbit;
   logic src_act;     // in range (by construction) and mask-enabled
-  logic [64:0] carry_w;
   assign src_act = vm_q || s2_m_q;
   always_comb begin
-    carry_w = '0;
     unique case (op_q)
-      VOP_CMPEQ: mbit = (a & ones_v) == (b & ones_v);
-      VOP_CMPNE: mbit = (a & ones_v) != (b & ones_v);
-      VOP_CMPLTU: mbit = (a & ones_v) < (b & ones_v);
-      VOP_CMPLT: mbit = signed'(a_s) < signed'(b_s);
-      VOP_CMPLEU: mbit = (a & ones_v) <= (b & ones_v);
-      VOP_CMPLE: mbit = signed'(a_s) <= signed'(b_s);
-      VOP_CMPGTU: mbit = (a & ones_v) > (b & ones_v);
-      VOP_CMPGT: mbit = signed'(a_s) > signed'(b_s);
-      VOP_MADC: begin
-        carry_w = {1'b0, a & ones_v} + {1'b0, b & ones_v} +
-                  {64'd0, (vm_q ? 1'b0 : s2_m_q)};
-        mbit = carry_w[7'd8 << sew_q];
-      end
-      VOP_MSBC: begin
-        carry_w = {1'b0, a & ones_v} - {1'b0, b & ones_v} -
-                  {64'd0, (vm_q ? 1'b0 : s2_m_q)};
-        mbit = carry_w[64];
-      end
+      VOP_CMPEQ: mbit = op_a == op_b;
+      VOP_CMPNE: mbit = op_a != op_b;
+      VOP_CMPLTU, VOP_CMPLT, VOP_CMPGTU, VOP_CMPGT, VOP_MSBC: mbit = less;
+      VOP_CMPLEU, VOP_CMPLE: mbit = !less;
+      VOP_MADC: mbit = sum[7'd8 << sew_q];
       VOP_MLOG: begin
         unique case (imm_q[2:0])
           3'd0: mbit = s2_abit_q & ~s2_bbit_q;     // vmandn
@@ -602,7 +725,18 @@ module slop_vec
   logic        sat_mul;
   always_comb begin
     logic signed [127:0] p;
+    logic signed [127:0] p_rnd;
+    logic guard_m, rest_m;
     p = signed'(mprod_q);
+    // Rounded to SEW-1 bits less (vsmul).
+    unique case (sew_q)
+      3'd0: begin p_rnd = p >>> 7; {guard_m, rest_m} = {p[6], |p[5:0]}; end
+      3'd1: begin p_rnd = p >>> 15; {guard_m, rest_m} = {p[14], |p[13:0]}; end
+      3'd2: begin p_rnd = p >>> 31; {guard_m, rest_m} = {p[30], |p[29:0]}; end
+      default: begin p_rnd = p >>> 63; {guard_m, rest_m} = {p[62], |p[61:0]}; end
+    endcase
+    if (vxrm_q == 2'b11) p_rnd[0] = p_rnd[0] | guard_m | rest_m;
+    p_rnd = p_rnd + {127'd0, rnd_up(vxrm_q, p_rnd[0], guard_m, rest_m)};
     sat_mul = 1'b0;
     unique case (op_q)
       VOP_MULH, VOP_MULHU, VOP_MULHSU: r_mul = 64'(p >>> (7'd8 << sew_q));
@@ -611,9 +745,7 @@ module slop_vec
       VOP_NMSAC: r_mul = mul_add - p[63:0];
       VOP_MADD: r_mul = p[63:0] + mul_add;
       VOP_NMSUB: r_mul = mul_add - p[63:0];
-      VOP_SMUL: r_mul = sat_s(signed'(rnd_shift(128'(p), (8 << sew_q) - 1,
-                                                1'b1, vxrm_q)),
-                              sew_q, sat_mul);
+      VOP_SMUL: r_mul = sat_s(p_rnd, sew_q, sat_mul);
       default: r_mul = p[63:0];  // vmul, vwmul*
     endcase
   end
@@ -652,146 +784,46 @@ module slop_vec
   // (the scalar convention).
   logic [6:0]  fp_nst;       // sub-steps for this element
   logic        fp_last;
-  logic [4:0]  fp_op;
-  logic        fp_dbl, fp_est, fp_rsqrt;
-  logic [2:0]  fp_rm;
   logic [63:0] fp_a, fp_b, fp_c;
-  logic [1:0]  fp_aux;
   fp_eval_result_t fp_res;   // registered sub-step result (fr_q)
-  logic [63:0] nb_a, nb_b, nb_old;
-  assign nb_a = (sew_q == 3'd2) ? {32'hffff_ffff, a[31:0]} : a;
-  assign nb_b = ((form_q == VFORM_VV) && (sew_q == 3'd2))
-                ? {32'hffff_ffff, b[31:0]} : b;
-  assign nb_old = (sew_q == 3'd2) ? {32'hffff_ffff, old_el[31:0]} : old_el;
   always_comb begin
     fp_nst = 7'd1;
     if (op_q == VOP_FMACCW) fp_nst = 7'd3;
     else if (op_q == VOP_FBINW) fp_nst = imm_q[7] ? 7'd2 : 7'd3;
     else if (op_q == VOP_FWRED) fp_nst = 7'd2;
   end
-  // FBINW with imm[7] (.w forms) skips the vs2 conversion: its
-  // steps are numbered from 1.
-  logic [6:0] fp_step;
-  assign fp_step = ((op_q == VOP_FBINW) && imm_q[7]) ? (s2_step_q + 7'd1)
-                                                     : s2_step_q;
   assign fp_last = (s2_step_q == (fp_nst - 7'd1));
+  // The at most three steps are decoded in the first cycle of the instruction. An
+  // element comes here two cycles later at the earliest.
+  fp_step_t [2:0] steps_q;
+  fp_step_t       fp;
+  always_ff @(posedge clk_i)
+    for (int i = 0; i < 3; i++)
+      steps_q[i] <= fp_step_of(op_q, form_q, imm_q[7:0], sew_q, aw_q, dw_q, frm_q, 2'(i));
+  assign fp = s2_step_q[1] ? steps_q[2] : steps_q[s2_step_q[0]];
   always_comb begin
-    logic [63:0] x;
-    x = 64'd0;
-    fp_op = FPU_F2F;
-    fp_dbl = 1'b1;
-    fp_rm = frm_q;
-    fp_a = 64'd0;
-    fp_b = 64'd0;
-    fp_c = 64'd0;
-    fp_aux = 2'd0;
-    fp_est = 1'b0;
-    fp_rsqrt = 1'b0;
-    unique case (op_q)
-      VOP_FBIN: begin
-        fp_op = imm_q[4:0];
-        fp_dbl = (sew_q == 3'd3);
-        fp_a = imm_q[7] ? nb_b : nb_a;   // vfrsub / vfrdiv swap
-        fp_b = imm_q[7] ? nb_a : nb_b;
-        fp_aux = imm_q[6:5];
-      end
-      VOP_FBINW: begin
-        // SEW=32 sources widen to double (exactly, except
-        // sNaN signaling); .w forms read vs2 as doubles.
-        if (fp_step == 7'd0) begin
-          fp_a = {32'hffff_ffff, a[31:0]};
-        end else if (fp_step == 7'd1) begin
-          fp_a = (form_q == VFORM_VV) ? {32'hffff_ffff, b[31:0]} : b;
-        end else begin
-          fp_op = imm_q[4:0];
-          fp_a = imm_q[7] ? a : fa_q;
-          fp_b = fb_q;
-          fp_aux = imm_q[6:5];
-        end
-      end
-      VOP_FMACC, VOP_FMACCW: begin
-        // macc: vd = vs2*vs1 + vd; madd (imm[7]): vd = vs1*vd + vs2.
-        // Vector funct6[1:0] (imm[6:5]): 00 macc (+p+c), 01 nmacc
-        // (-p-c), 10 msac (+p-c), 11 nmsac (-p+c).
-        if ((op_q == VOP_FMACCW) && (s2_step_q == 7'd0)) begin
-          fp_a = nb_a;
-        end else if ((op_q == VOP_FMACCW) && (s2_step_q == 7'd1)) begin
-          fp_a = nb_b;
-        end else begin
-          fp_op = (imm_q[6] ^ imm_q[5]) ? (imm_q[5] ? FPU_FNMA : FPU_FMS)
-                                        : (imm_q[5] ? FPU_FNMS : FPU_FMA);
-          fp_dbl = (op_q == VOP_FMACCW) || (sew_q == 3'd3);
-          fp_aux = imm_q[6:5];
-          x = (op_q == VOP_FMACCW) ? fa_q : nb_a;
-          fp_b = (op_q == VOP_FMACCW) ? fb_q : nb_b;
-          fp_c = (op_q == VOP_FMACCW) ? old_el : nb_old;
-          fp_a = imm_q[7] ? fp_c : x;
-          if (imm_q[7]) fp_c = x;
-        end
-      end
-      VOP_FCMP: begin
-        // imm[2:0]: 0 eq, 1 ne, 2 lt, 3 le, 4 gt, 5 ge. gt/ge
-        // swap operands; ne inverts eq. Scalar CMP aux: 0 le,
-        // 1 lt, 2 eq (quiet for eq, signaling otherwise).
-        fp_op = FPU_CMP;
-        fp_dbl = (sew_q == 3'd3);
-        fp_a = (imm_q[2:0] >= 3'd4) ? nb_b : nb_a;
-        fp_b = (imm_q[2:0] >= 3'd4) ? nb_a : nb_b;
-        fp_aux = ((imm_q[2:0] == 3'd3) || (imm_q[2:0] == 3'd5)) ? 2'd0 :
-                 ((imm_q[2:0] == 3'd2) || (imm_q[2:0] == 3'd4)) ? 2'd1 : 2'd2;
-      end
-      VOP_FUNARY: begin
-        // imm[1:0]: 0 sqrt, 1 class, 2 rsqrt7, 3 rec7.
-        fp_op = (imm_q[1:0] == 2'd0) ? FPU_SQRT : FPU_CLASS;
-        fp_dbl = (sew_q == 3'd3);
-        fp_a = nb_a;
-        fp_est = imm_q[1:0] >= 2'd2;
-        fp_rsqrt = imm_q[1:0] == 2'd2;
-      end
-      VOP_FCVT: begin
-        // Sub-op imm[4:0] (the vs1 field): 0..7 plain, 8..15
-        // widening, 16..23 narrowing; low bits 0 xu.f, 1 x.f,
-        // 2 f.xu, 3 f.x, 4 f.f, 5 rod, 6/7 rtz x(u).f.
-        unique case (imm_q[2:0])
-          3'd0, 3'd1, 3'd6, 3'd7: begin  // float -> int
-            fp_op = FPU_F2I;
-            fp_dbl = (aw_q == 3'd3);
-            fp_rm = (imm_q[2:0] >= 3'd6) ? 3'b001 : frm_q;
-            fp_a = (aw_q == 3'd2) ? {32'hffff_ffff, a[31:0]} : a;
-            fp_aux = {(dw_q == 3'd3),
-                      (imm_q[2:0] == 3'd0) || (imm_q[2:0] == 3'd6)};
-          end
-          3'd2, 3'd3: begin  // int -> float
-            fp_op = FPU_I2F;
-            fp_dbl = (dw_q == 3'd3);
-            // vfwcvt.f.x.v at SEW=16: the FPU's W form reads a
-            // 32-bit integer, so the int16 element is sign-extended.
-            fp_a = ((aw_q == 3'd1) && imm_q[0]) ? a_s : a;
-            fp_aux = {(aw_q == 3'd3), (imm_q[2:0] == 3'd2)};
-          end
-          default: begin  // float -> float (narrow/widen)
-            fp_op = FPU_F2F;
-            fp_dbl = (dw_q == 3'd3);
-            fp_rm = (imm_q[2:0] == 3'd5) ? 3'b101 : frm_q;
-            fp_a = (aw_q == 3'd2) ? {32'hffff_ffff, a[31:0]} : a;
-          end
-        endcase
-      end
-      VOP_FRED, VOP_FWRED: begin
-        // Fold into acc (seeded by vs1[0]); imm[1:0]: 0 usum,
-        // 1 osum, 2 min, 3 max. Both sums fold sequentially.
-        if ((op_q == VOP_FWRED) && (s2_step_q == 7'd0)) begin
-          fp_a = {32'hffff_ffff, a[31:0]};
-        end else begin
-          fp_op = (imm_q[1:0] < 2'd2) ? FPU_ADD : FPU_MINMAX;
-          fp_dbl = (op_q == VOP_FWRED) || (sew_q == 3'd3);
-          fp_a = acc_q;
-          fp_b = (op_q == VOP_FWRED) ? fa_q : nb_a;
-          fp_aux = {1'b0, imm_q[0]};
-        end
-      end
-      default: ;
+    unique case (fp.a)
+      A_VS1:   fp_a = b;
+      A_OLD:   fp_a = old_el;
+      A_FA:    fp_a = fa_q;
+      A_ACC:   fp_a = acc_q;
+      default: fp_a = a;
     endcase
+    unique case (fp.b)
+      B_VS2:   fp_b = a;
+      B_FA:    fp_b = fa_q;
+      B_FB:    fp_b = fb_q;
+      default: fp_b = b;
+    endcase
+    unique case (fp.c)
+      C_VS2:   fp_c = a;
+      C_FA:    fp_c = fa_q;
+      default: fp_c = old_el;
+    endcase
+    if (fp.a_box) fp_a[63:32] = '1;
+    if (fp.b_box) fp_b[63:32] = '1;
+    if (fp.c_box) fp_c[63:32] = '1;
+    if (fp.a_ext) fp_a[63:16] = {48{a[15]}};
   end
   // Sub-step sequencing. An active FP element (fp_need) waits
   // (fp_wait) until its sub-step result is registered in fr_q
@@ -859,14 +891,14 @@ module slop_vec
       fp_res.flags = 5'b10000;
     end
   end
-  assign fpu_req_o = fp_wait && !fp_est;
-  assign fpu_op_o = fp_op;
-  assign fpu_fmt_d_o = fp_dbl;
-  assign fpu_rm_o = fp_rm;
+  assign fpu_req_o = fp_wait && !fp.est;
+  assign fpu_op_o = fp.op;
+  assign fpu_fmt_d_o = fp.dbl;
+  assign fpu_rm_o = fp.rm;
   assign fpu_a_o = fp_a;
   assign fpu_b_o = fp_b;
   assign fpu_c_o = fp_c;
-  assign fpu_aux_o = fp_aux;
+  assign fpu_aux_o = fp.aux;
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       fr_v_q <= 1'b0;
@@ -877,7 +909,7 @@ module slop_vec
     end else begin
       // A registered result is always consumed the next cycle.
       fr_v_q <= (fpu_req_o && fpu_done_i) || est_v_q;
-      est_v_q <= fp_wait && fp_est && !est_v_q;
+      est_v_q <= fp_wait && fp.est && !est_v_q;
     end
   end
   always_ff @(posedge clk_i) begin
@@ -885,9 +917,9 @@ module slop_vec
       fr_q.result <= fpu_result_i;
       fr_q.flags <= fpu_flags_i;
     end else if (est_v_q) begin
-      fr_q <= fp_est_fin(fp_rsqrt, fp_dbl, fp_rm, eu_q);
+      fr_q <= fp_est_fin(fp.rsqrt, fp.dbl, fp.rm, eu_q);
     end
-    if (fp_wait && fp_est && !est_v_q) eu_q <= unpack(fp_a, fp_dbl);
+    if (fp_wait && fp.est && !est_v_q) eu_q <= unpack(fp_a, fp.dbl);
   end
 `ifndef SYNTHESIS
   // Simulation cross-check: every FP sub-step result equals the
@@ -898,20 +930,29 @@ module slop_vec
   logic chk_armed;
   initial chk_armed = 1'b0;
   always @(posedge clk_i or negedge rst_ni) if (!rst_ni) chk_armed <= 1'b1;
+  // What was decoded belongs to the instruction that runs.
+  always_ff @(posedge clk_i)
+    if (chk_armed && run_q && ((c_q != int_ctl(op_q)) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
+      $error("slop_vec: decoded for another instruction than op %0d", op_q);
+  for (genvar i = 0; i < 3; i++) begin : g_chk_step
+    always_ff @(posedge clk_i)
+      if (chk_armed && s2_v_q && is_fp && (steps_q[i] != fp_step_of(op_q, form_q, imm_q[7:0], sew_q, aw_q, dw_q, frm_q, 2'(i))))
+        $error("slop_vec: step %0d is one of another instruction than op %0d", i, op_q);
+  end
   always_ff @(posedge clk_i) begin
     fp_eval_result_t chk;
     if (chk_armed && !kill_i && fpu_req_o && fpu_done_i) begin
-      chk = fp_eval(fp_op, fp_dbl, fp_rm, fp_a, fp_b, fp_c, fp_aux);
+      chk = fp_eval(fp.op, fp.dbl, fp.rm, fp_a, fp_b, fp_c, fp.aux);
       if ((chk.result != fpu_result_i) || (chk.flags != fpu_flags_i))
         $error("slop_vec: FPU op %0d d=%0d rm=%0d a=%h b=%h c=%h aux=%0d: got %h/%h, fp_eval %h/%h",
-               fp_op, fp_dbl, fp_rm, fp_a, fp_b, fp_c, fp_aux,
+               fp.op, fp.dbl, fp.rm, fp_a, fp_b, fp_c, fp.aux,
                fpu_result_i, fpu_flags_i, chk.result, chk.flags);
     end
     if (chk_armed && !kill_i && est_v_q) begin
-      chk = fp_estimate(fp_rsqrt, fp_dbl, fp_rm, fp_a);
-      if (chk != fp_est_fin(fp_rsqrt, fp_dbl, fp_rm, eu_q))
+      chk = fp_estimate(fp.rsqrt, fp.dbl, fp.rm, fp_a);
+      if (chk != fp_est_fin(fp.rsqrt, fp.dbl, fp.rm, eu_q))
         $error("slop_vec: estimate rsqrt=%0d d=%0d a=%h mismatch",
-               fp_rsqrt, fp_dbl, fp_a);
+               fp.rsqrt, fp.dbl, fp_a);
     end
   end
 `endif
@@ -1068,53 +1109,53 @@ module slop_vec
   assign g_ok = g_idx < {54'd0, vlmax10_q};
   logic s1_gissue, s1_gwant;
   assign s1_gwant = s1_v_q && is_gvv && (s1_kind_q == K_ELEM) && (s1_ph_q == 2'd0);
-  assign s1_gissue = s1_gwant && !vrf_coll;
+  assign s1_gissue = s1_gwant && !coll_g;
 
   // Candidate reads (what S1 gather / S0 would read this cycle); they
   // are driven to the VRF only when issued, i.e. without a collision.
-  logic       c_re_a, c_re_b, c_re_c;
-  logic [7:0] c_ra_a, c_ra_b, c_ra_c;
+  // Each of the two is compared with the write by itself: whether S0 wants to
+  // read at all is known late.
+  logic       s0_re_a, s0_re_b, s0_re_c, w_part, coll_g, coll_s0;
+  logic [7:0] s0_ra_a, s0_ra_b, s0_ra_c, g_ra;
+  assign g_ra = el_addr(vs2_q, g_idx[9:0], sew_q);
   always_comb begin
-    c_re_a = 1'b0;
-    c_re_b = 1'b0;
-    c_re_c = 1'b0;
-    c_ra_a = 8'd0;
-    c_ra_b = 8'd0;
-    c_ra_c = 8'd0;
-    if (s1_gwant) begin
-      c_re_a = 1'b1;
-      c_ra_a = el_addr(vs2_q, g_idx[9:0], sew_q);
-    end else if (s0_want) begin
-      if (s0_kind == K_SEED) begin
-        c_re_b = 1'b1;
-        c_ra_b = {vs1_q, 3'b000};
-      end else if (s0_kind == K_ELEM) begin
-        c_re_a = !is_gvv;
-        c_re_b = 1'b1;
-        c_re_c = 1'b1;
-        if (is_mvr) c_ra_a = {vs2_q, 3'b000} + 8'(i0_q);
-        else if (is_mask_src) c_ra_a = bit_addr(vs2_q, i0_q);
-        else c_ra_a = el_addr(vs2_q, s0_ai, aw_q);
-        if ((op_q == VOP_COMPRESS) || (op_q == VOP_MLOG))
-          c_ra_b = bit_addr(vs1_q, i0_q);
-        else if (op_q == VOP_GATHEREI16)
-          c_ra_b = el_addr(vs1_q, i0_q, 3'd1);
-        else
-          c_ra_b = el_addr(vs1_q, i0_q, sew_q);
-        c_ra_c = is_mask_dest ? bit_addr(vd_q, i0_q)
-                                 : el_addr(vd_q, i0_q, dw_q);
-      end
+    s0_re_a = 1'b0;
+    s0_re_b = 1'b0;
+    s0_re_c = 1'b0;
+    s0_ra_a = 8'd0;
+    s0_ra_b = 8'd0;
+    s0_ra_c = 8'd0;
+    if (s0_kind == K_SEED) begin
+      s0_re_b = 1'b1;
+      s0_ra_b = {vs1_q, 3'b000};
+    end else if (s0_kind == K_ELEM) begin
+      s0_re_a = !is_gvv;
+      s0_re_b = 1'b1;
+      s0_re_c = 1'b1;
+      if (is_mvr) s0_ra_a = {vs2_q, 3'b000} + 8'(i0_q);
+      else if (is_mask_src) s0_ra_a = bit_addr(vs2_q, i0_q);
+      else s0_ra_a = el_addr(vs2_q, s0_ai, aw_q);
+      if ((op_q == VOP_COMPRESS) || (op_q == VOP_MLOG))
+        s0_ra_b = bit_addr(vs1_q, i0_q);
+      else if (op_q == VOP_GATHEREI16)
+        s0_ra_b = el_addr(vs1_q, i0_q, 3'd1);
+      else
+        s0_ra_b = el_addr(vs1_q, i0_q, sew_q);
+      s0_ra_c = is_mask_dest ? bit_addr(vd_q, i0_q)
+                               : el_addr(vd_q, i0_q, dw_q);
     end
   end
-  assign vrf_coll = w_v_q && (wbe_o != 8'hff) &&
-      ((c_re_a && (c_ra_a == w_addr_q)) || (c_re_b && (c_ra_b == w_addr_q)) ||
-       (c_re_c && (c_ra_c == w_addr_q)));
-  assign re_a_o = c_re_a && !vrf_coll;
-  assign re_b_o = c_re_b && !vrf_coll;
-  assign re_c_o = c_re_c && !vrf_coll;
-  assign raddr_a_o = c_ra_a;
-  assign raddr_b_o = c_ra_b;
-  assign raddr_c_o = c_ra_c;
+  assign w_part = w_v_q && (wbe_o != 8'hff);
+  assign coll_g = w_part && (g_ra == w_addr_q);
+  assign coll_s0 = w_part && ((s0_re_a && (s0_ra_a == w_addr_q)) || (s0_re_b && (s0_ra_b == w_addr_q)) ||
+                              (s0_re_c && (s0_ra_c == w_addr_q)));
+  assign vrf_coll = s1_gwant ? coll_g : coll_s0;
+  assign re_a_o = (s1_gwant || (s0_want && s0_re_a)) && !vrf_coll;
+  assign re_b_o = !s1_gwant && s0_want && s0_re_b && !vrf_coll;
+  assign re_c_o = !s1_gwant && s0_want && s0_re_c && !vrf_coll;
+  assign raddr_a_o = s1_gwant ? g_ra : s0_ra_a;
+  assign raddr_b_o = s0_ra_b;
+  assign raddr_c_o = s0_ra_c;
 
   // S1 operand extraction.
   logic [63:0] x_a, x_b, x_old, x_seed;
@@ -1188,14 +1229,14 @@ module slop_vec
   assign s2_crow_hit = w_v_q && (w_addr_q == s2_crow_q);
   always_ff @(posedge clk_i) begin
     if (s0_issue) begin
-      r_crow_q <= c_ra_c;
-      r_cok_q <= c_re_c;
+      r_crow_q <= s0_ra_c;
+      r_cok_q <= s0_re_c && !s1_gwant;
     end else if (r_crow_hit) begin
       r_cok_q <= 1'b0;
     end
     if (s1_load) begin
-      s1_crow_q <= VRF_OREG ? r_crow_q : c_ra_c;
-      s1_cok_q <= VRF_OREG ? (r_cok_q && !r_crow_hit) : c_re_c;
+      s1_crow_q <= VRF_OREG ? r_crow_q : s0_ra_c;
+      s1_cok_q <= VRF_OREG ? (r_cok_q && !r_crow_hit) : (s0_re_c && !s1_gwant);
     end else if (s1_crow_hit) begin
       s1_cok_q <= 1'b0;
     end
@@ -1269,7 +1310,7 @@ module slop_vec
     end else if (!run_q) begin
       if (start_i) begin
         run_q <= 1'b1;
-        if (f_red(op_i)) s0_ph_q <= PH_SEED;
+        if (class_i.red) s0_ph_q <= PH_SEED;
         else s0_ph_q <= (beg_i < end_i) ? PH_ELEM : PH_END;
       end
     end else begin
@@ -1295,6 +1336,8 @@ module slop_vec
   always_ff @(posedge clk_i) begin
     if (start_i && !run_q) begin
       op_q <= op_i;
+      c_q <= int_ctl(op_i);
+      k_q <= class_i;
       form_q <= form_i;
       sew_q <= sew_i;
       dw_q <= dw_i;
@@ -1409,10 +1452,8 @@ module slop_vec
           end
         end
         if (is_fp && fr_v_q && !fp_last) begin
-          // Intermediate conversion results.
-          if (((op_q == VOP_FBINW) && (fp_step == 7'd0)) ||
-              ((op_q == VOP_FMACCW) && (s2_step_q == 7'd0)) ||
-              (op_q == VOP_FWRED)) begin
+          // Intermediate conversion results: of vs2 or of vs1.
+          if (fp.a == A_VS2) begin
             fa_q <= fp_res.result;
           end else begin
             fb_q <= fp_res.result;
