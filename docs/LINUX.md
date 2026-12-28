@@ -579,17 +579,16 @@ returned; `~/slop-disk.ext4` is on the EBS volume and survives a stop.
 
 ### 5.8 It is slow
 
-Slopcore Linux on the F2 is a complete Debian, but on a slow machine. The
-core runs at **100 MHz** and needs about **5 cycles per
-instruction** running Debian (an estimate from the 62.5 MHz runs: F2
-times divided by QEMU instruction counts, §7): it is in order, its L1 caches block on a
-miss, it has one memory request in flight, and a cold refill from DDR4
-takes about 540 ns. Booting to the login prompt takes
-3 min 58 s, `gcc hello.c && ./a.out` 15.5 s and `python3 -c` 6.8 s
-(measured on the F2, §7). Use it to run and measure code on Slopcore, not
-to build big projects: compile small programs, keep `make` incremental,
-and run long jobs under `nohup`. The microarchitecture work (#61) is
-the planned fix.
+Slopcore Linux on the F2 is a complete Debian, but on a slow machine. The core
+runs at **100 MHz** and needs about **5 cycles per instruction** running Debian
+(an estimate from the 62.5 MHz runs: F2 times divided by QEMU instruction
+counts, §7): the image contains an [earlier core](FPGA_F2.md), whose L1 caches
+block on a miss. It has one memory request in flight, and a cold refill from
+DDR4 takes about 540 ns. Booting to the login prompt takes 3 min 58 s, `gcc
+hello.c && ./a.out` 15.5 s and `python3 -c` 6.8 s (measured on the F2, §7). Use
+it to run and measure code on Slopcore, not to build big projects: compile small
+programs, keep `make` incremental, and run long jobs under `nohup`. The
+microarchitecture work (#61) is the planned fix.
 
 ## 6. The disk: pmem, saving it back, adding packages
 
@@ -651,7 +650,7 @@ state.
 QEMU's own speed says nothing about the FPGA. `qemu_slop_check --icount`
 (§3) runs QEMU so that guest time advances 16 ns per instruction —
 a 62.5 MHz hart executing one instruction per cycle, a lower bound. The
-F2 hart (in order, blocking L1 caches, one memory request in flight)
+F2 hart (an earlier core, blocking L1 caches, one memory request in flight)
 is estimated to average about 5 cycles per instruction on this
 workload (the icount column × 5; an earlier calibration on the 6.6 boot suggested 13). Most
 of the boot is systemd's userspace start-up (`systemd-analyze blame` on

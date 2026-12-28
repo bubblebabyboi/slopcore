@@ -4,7 +4,7 @@
 stored report. Anything else is marked **not yet claimed**.
 Last updated: 2026-10-22 (#20 close-out: in-house FPU TestFloat level-2 mulAdd and the ACT Zalrsc-sc case-level probe; in-house core stages 1–8 since 2026-10-14: RV64 IMABC FD SU + Sv39/PMP, B/Zicond/scalar crypto, Linux boot and integer V).
 
-Rows with a stage or a date in October are about an earlier core. The reference core is the
+The rows named "Earlier core" are records of October 2026. The reference core is the
 one that the tests compare with ([`VERIFICATION.md`](VERIFICATION.md#the-tests-of-the-out-of-order-core)).
 
 | Block | Suite | Status |

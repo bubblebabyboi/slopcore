@@ -1,6 +1,6 @@
 # AWS EC2 F2 FPGA bring-up plan
 
-Goal: run real code on the in-house `slop_core` on an
+Goal: run real code on the in-house core on an
 AWS EC2 F2 FPGA at a core clock of **100 MHz or higher**,
 with evidence captured from the host runtime (not just a
 synthesis timing report). End state: baremetal tests, then
@@ -85,8 +85,8 @@ implementation of the whole `slop_soc_top` for `xcvu47p-fsvh2892-2-e`
   The FPGA build should define it. Next limit: the MEM-stage translate /
   PMP / trap-cause path (68 levels) into `exmem_result_q`.
 
-**The core of the image is the in-order one** (`slop_core`), also since the
-out-of-order core is the default in simulation (#370): that one does not reach the clock
+**The image is built with an earlier core,** `slop_core`, and all results on this page are of
+that one. The out-of-order core, the default in simulation (#370), does not reach the clock
 yet (#149, #194). `SLOP_SOC_DEFINES` in `rtl/slop_soc_files.mk` says so, in one place for
 all scripts that build, time or simulate the image.
 

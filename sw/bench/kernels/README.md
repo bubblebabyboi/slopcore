@@ -75,9 +75,9 @@ product and the FIR. `memcpy`/`memset` C call the SDK routines, which
 are scalar in both variants.
 
 **Code placement.** Every measured kernel starts on a 64-byte boundary
-(`KERNEL_FN` in `kernels.h`). On this core a 32-bit instruction that
-straddles a 4-byte fetch word costs a second fetch, so shifting a scalar
-loop by 2 bytes changes its cycles by up to about 25% either way
+(`KERNEL_FN` in `kernels.h`). On an earlier core (October 2026) a 32-bit instruction
+that straddled a 4-byte fetch word cost a second fetch, so shifting a scalar
+loop by 2 bytes changed its cycles by up to about 25% either way
 ([evidence](../../../docs/evidence/perf-kernels-56-2026-10-22/README.md)).
 With the alignment, a kernel's numbers depend only on its own code, not
 on the size of `main.c` or the SDK. `make KERNELS_C_EXTRA=-fpatchable-function-entry=1`

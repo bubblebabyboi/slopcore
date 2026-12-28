@@ -26,7 +26,8 @@
 >
 > Evidence: `evidence/w7-sram-oreg-2026-10-20.log`.
 
-The crypto engine in these tables was removed on 2026-12-26; the
+The layouts and numbers on this page are of an earlier core, `slop_core`, from October
+2026. The crypto engine in these tables was removed on 2026-12-26; the
 numbers were measured with it.
 
 This is ORFS synthesis of the whole `slop_soc_top`: the core with

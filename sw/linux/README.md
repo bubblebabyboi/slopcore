@@ -62,12 +62,11 @@ the drivers for hardware Slopcore does not have: on the all-RTL SoC model
 `SLOP_LINUX_BOOT_OK` at **261,247,447 cycles** with the #74 fix
 (`docs/evidence/linux-oops-fix-73-2026-10-22/linux_boot.log`; 261,246,160
 before it, `docs/evidence/linux-debian-73-2026-10-22/soc-rtl-linux-6.12-boot.log`).
-On 2026-12-26 the faster core took 113,212,299 cycles, and its FPGA
+On 2026-12-26 an earlier core took 113,212,299 cycles, and its FPGA
 version 116,552,296, with the kernel of release `slop-linux-f2-2026-12-26`
 ([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52010507922)).
-On 2026-12-28 the out-of-order core, the default, took 74,248,030 cycles with
-the same kernel, and the in-order one 81,987,140; their FPGA versions took
-74,620,640 and 83,515,240
+On 2026-12-28 the core took 74,248,030 cycles with the same kernel, and its FPGA
+version 74,620,640
 ([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796) of `e2c1c6d`):
 
 ```bash
@@ -76,8 +75,9 @@ bash sim/run_linux_boot.sh build/sim/soc_rtl_tb build/linux build/linux/linux-bo
 ```
 
 The script also fails if the log shows a kernel oops, a warning or a failed
-driver. The `full-regression.yml` workflow runs it on both cores and
-their FPGA versions with the released kernel ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
+driver. The `full-regression.yml` workflow runs it on the core, on the reference
+core of the tests and on their FPGA versions with the released kernel
+([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
 
 Since the L1-cache stage `soc_tb` simulates `slop_cpu` (core + L1
 I$/D$) behind a memory-bus model: only DRAM is cacheable, the boot
