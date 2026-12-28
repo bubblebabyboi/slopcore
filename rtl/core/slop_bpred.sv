@@ -303,9 +303,13 @@ module slop_bpred #(
   assign h0 = {h0_q, dir};
   // The oldest ones have retired; how long ago depends on how many
   // branches are on their way.
-  num_t            ahead;
+  num_t            ahead_q;             // block_q - mem_q, whenever a block is looked up:
+                                        // 0 to BRANCHES; in order 5 as a trap is taken
   logic [NUMS-1:0] out_i, out_t;
-  assign ahead = block_q - mem_q;       // 0 to BRANCHES; in order 5 as a trap is taken
+  // A redirect changes both numbers late. But the cycle after it looks up nothing.
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) ahead_q <= num_t'(!ANY_ORDER);
+    else ahead_q <= (replay_q ? block_q - mem_q : more(ahead_q, look)) - num_t'(retire);
   for (genvar k = 0; k < NUMS; k++) begin : g_out
     assign out_i[k] = (k <= BRANCHES) && old_q[H1 - (k % (BRANCHES + 1))];
     assign out_t[k] = (k <= BRANCHES) && old_q[H1T - (k % (BRANCHES + 1))];
@@ -320,8 +324,8 @@ module slop_bpred #(
     step_t[0] ^= in;
     step_t[H1T % TW] ^= out;
   endfunction
-  assign fi = step_i(fi_q, dir, out_i[ahead]);
-  assign ft = step_t(ft_q, dir, out_t[ahead]);
+  assign fi = step_i(fi_q, dir, out_i[ahead_q]);
+  assign ft = step_t(ft_q, dir, out_t[ahead_q]);
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       start_q <= 15'd0;
@@ -503,7 +507,9 @@ module slop_bpred #(
       end else if (give_i || give2_i) begin
         chk_q <= {chk_q[126:0], give_i ? taken_o : give2_taken_i};
       end
-      if (look && (ahead != chk_most + num_t'(1)) && ({h0, fi, ft} != {chk_hist[H0-1:0], chk_fi, chk_ft}))
+      if (look && (ahead_q != num_t'(block_q - mem_q)))
+        $error("slop_bpred: wrong number of branches on their way");
+      if (look && (ahead_q != chk_most + num_t'(1)) && ({h0, fi, ft} != {chk_hist[H0-1:0], chk_fi, chk_ft}))
         $error("slop_bpred: wrong history");
       if (retire && (old_taken != chk_q[7'(num_t'(next_q - mem_q - num_t'(1)))]))
         $error("slop_bpred: a branch retired with another direction");
