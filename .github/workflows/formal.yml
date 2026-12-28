@@ -55,6 +55,9 @@ jobs:
       - name: Install the tools
         run: scripts/install_formal.sh
 
+      - name: Replace python3 by a script that fails
+        uses: ./.github/actions/no-python
+
       # On main also the sizes that take many minutes.
       - name: Prove
         run: make -C sim formal JOBS=4 LARGE=${{ github.event_name != 'pull_request' && '1' || '' }}
