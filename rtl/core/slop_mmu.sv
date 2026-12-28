@@ -117,9 +117,8 @@ module slop_mmu #(
     logic        valid;
     logic [15:0] asid;    // satp ASID
     logic [26:0] vpn;     // VA[38:12]
-    logic [43:0] ppn;     // PA[55:12]
-    logic [1:0]  level;   // leaf level: 0 = 4K, 1 = 2M, 2 = 1G
-    logic        napot;   // 64K contiguous (level 0 only)
+    logic [43:0] ppn;     // PA[55:12], 0 where big takes the VA
+    logic [2:0]  big;     // the page has at least 1G, 2M, 64K
     logic        r, w, x, u, g, a, d;
   } tlb_entry_t;
 
@@ -139,18 +138,14 @@ module slop_mmu #(
     logic [26:0] vpn;
     vpn = va[38:12];
     entry_match = e.valid && (e.g || (e.asid == asid)) &&
-        ((e.level == 2'd2) ? (vpn[26:18] == e.vpn[26:18]) :
-         (e.level == 2'd1) ? (vpn[26:9] == e.vpn[26:9]) :
-         e.napot           ? (vpn[26:4] == e.vpn[26:4]) :
-                             (vpn == e.vpn));
+        (vpn[26:18] == e.vpn[26:18]) && (e.big[2] || (vpn[17:9] == e.vpn[17:9])) &&
+        (e.big[1] || (vpn[8:4] == e.vpn[8:4])) && (e.big[0] || (vpn[3:0] == e.vpn[3:0]));
   endfunction
 
   function automatic logic [63:0] entry_pa(
       input tlb_entry_t e, input logic [63:0] va);
-    entry_pa = (e.level == 2'd2) ? {8'd0, e.ppn[43:18], va[29:0]} :
-               (e.level == 2'd1) ? {8'd0, e.ppn[43:9], va[20:0]} :
-               e.napot           ? {8'd0, e.ppn[43:4], va[15:0]} :
-                                   {8'd0, e.ppn, va[11:0]};
+    entry_pa = {8'd0, e.ppn[43:18], e.ppn[17:9] | ({9{e.big[2]}} & va[29:21]),
+                e.ppn[8:4] | ({5{e.big[1]}} & va[20:16]), e.ppn[3:0] | ({4{e.big[0]}} & va[15:12]), va[11:0]};
   endfunction
 
   // Permission of an access against one leaf/TLB entry.
@@ -264,7 +259,8 @@ module slop_mmu #(
       input logic [63:0] va, input logic valid, input logic wf,
       input logic trans, input lookup_t lk);
     dres_t r;
-    r.pa = va;
+    // The address does not wait for the verdict: it only counts with ok.
+    r.pa = trans ? entry_pa(lk.e, va) : va;
     r.ok = 1'b0;
     r.fault = 1'b0;
     r.page = 1'b1;
@@ -278,7 +274,6 @@ module slop_mmu #(
       r.fault = valid;
       r.page = wf_page_q;
     end else if (lk.hit) begin
-      r.pa = entry_pa(lk.e, va);
       if (!lk.perm) begin
         r.fault = valid;
       end else if (lk.ad_ok) begin
@@ -337,12 +332,14 @@ module slop_mmu #(
 
   // The TLB entry of the request for this leaf PTE. A is 1: the walker
   // sets it before a page comes in.
-  // (PTE RSW bits [9:8] are software's; the walker ignores them.)
+  // (PTE RSW bits [9:8] are software's; the walker ignores them.) The PPN of a 64K
+  // page ends in 1000; that of a larger one ends in zeros, or it is a fault.
   /* verilator lint_off UNUSEDSIGNAL */
   function automatic tlb_entry_t leaf_entry(input logic [63:0] pte,
                                             input logic [1:0] level);
     leaf_entry = '{valid: 1'b1, asid: req_asid_q, vpn: req_va_q[38:12],
-                   ppn: pte[53:10], level: level, napot: pte[63],
+                   ppn: {pte[53:14], pte[13] && !pte[63], pte[12:10]},
+                   big: {level == 2'd2, level != 2'd0, (level != 2'd0) || pte[63]},
                    r: pte[1], w: pte[2], x: pte[3], u: pte[4], g: pte[5],
                    a: 1'b1, d: pte[7]};
   endfunction
