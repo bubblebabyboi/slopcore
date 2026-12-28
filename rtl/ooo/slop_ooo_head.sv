@@ -163,6 +163,8 @@ module slop_ooo_head
     output slop_pkg::ctrl_t                     next_ctrl_o,
     output wire               [31:0]            next_insn_o,
     output vrule_t                              next_rule_o,   // which vtype it may have
+    output wire                                 next_loads_o,  // it is a load without an index and may start,
+    output wire               [11:3]            next_addr_o,   // where it begins
     input  wire                                 vec_illegal_i, // the one that runs
     input  wire                                 vec_done_i,    // arithmetic
     input  wire               [63:0]            vec_scalar_i,
@@ -755,6 +757,10 @@ module slop_ooo_head
   // The next one is looked at before it starts.
   assign vec_next_o = !(state_q inside {OPND, HELD, EXEC});
   assign vec_starts_o = start;
+  // The cache hears of its first word before it starts. No store of the window can go there now, so none
+  // waits for that.
+  assign next_loads_o = (ahead_q == KEPT) && first.c.vec && first.c.mem_read && !first.insn[26] && drained;
+  assign next_addr_o = ahead_opnd_q[0][11:3];
   assign {next_ctrl_o, next_insn_o, next_rule_o} = {first.c, first.insn, rule_q[take_q]};
   assign vec_held_o = state_q == HELD;
   // The result before it has to stay until the load pipe has read it, if it is one of the

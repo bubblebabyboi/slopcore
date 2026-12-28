@@ -40,6 +40,8 @@ module slop_ooo_vec
     input  wire [31:0]   next_insn_i,
     input  wire slop_vec_pkg::vrule_t next_rule_i, // slop_vrule of it
     input  wire          next_starts_i,  // it is the one at the head from the next cycle on
+    input  wire          next_loads_i,   // it is a load that may start now,
+    input  wire [11:3]   next_addr_i,    // and this is its first doubleword
     input  wire          vset_i,
     input  wire vset_t   set_i,
     input  wire          set_goes_i,
@@ -237,6 +239,7 @@ module slop_ooo_vec
 
   // ---- Loads and stores ----
   logic trim, acc, packs, unpack, refused, misalign, xlate, next, late, wide, ls_over;
+  logic [11:3] then_addr;
   logic [7:0]  bytes;
   logic [2:0]  low;
   logic [63:0] va, data;
@@ -263,10 +266,13 @@ module slop_ooo_vec
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),
       .acc_o(acc), .addr_o(va), .wide_o(wide), .mem_be_o(bytes), .mem_wdata_o(data),
       .misalign_o(misalign), .packed_o(packs), .unpack_o(unpack), .next_o(next), .late_o(late),
-      .then_o(then_addr_o),
+      .then_o(then_addr),
       .wait_i(xlate && !pa_ok_i && !pa_fault_i), .pa_ok_i, .pa_i, .allow_i(pa_allow_i),
       .fault_i(acc && (pa_fault_i || refused)), .mem_done_i(rsp_i), .mem_rdata_i(rsp_data_i));
-  assign then_o = access_i && !next;
+  // In the last cycle of a load or store, and between two, that is the first word of the next one. (That
+  // a fault-only-first load ends is known late.)
+  assign then_o = access_i ? !next : next_loads_i;
+  assign then_addr_o = (access_i && !(access_done_o && !ls_ctl_q.ff)) ? then_addr : next_addr_i;
   // A misaligned element traps, whatever its page: it does not ask for one.
   assign xlate = acc && !misalign;
   // Several elements at once are never refused: they come again one by one (unpack). That does not

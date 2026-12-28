@@ -183,7 +183,8 @@ module slop_ooo_core
   logic [2:0]  fpu_rm, frm;
   slop_pkg::ctrl_t head_ctrl, next_ctrl;
   slop_vec_pkg::vrule_t next_rule;
-  logic        vec_next, vec_held, vec_wait, vec_starts, set_goes;
+  logic        vec_next, vec_held, vec_wait, vec_starts, set_goes, next_loads;
+  logic [11:3] next_addr;
   vset_t       set;
   logic [31:0] head_insn, next_insn;
   logic [63:0] head_konst;
@@ -497,7 +498,7 @@ module slop_ooo_core
       .set_o(set), .set_goes_o(set_goes), .vec_set_o(vec_set),
       .vec_start_o(vec_start), .vec_wait_o(vec_wait), .vec_access_o(vec_access), .vec_illegal_i(vec_illegal),
       .vec_held_o(vec_held), .vec_next_o(vec_next), .next_ctrl_o(next_ctrl), .next_insn_o(next_insn),
-      .next_rule_o(next_rule),
+      .next_rule_o(next_rule), .next_loads_o(next_loads), .next_addr_o(next_addr),
       .vec_done_i(vec_done), .vec_scalar_i(vec_scalar), .vec_vl_i(vec_vl), .vl_i(vl[9:0]), .vec_access_i(vec_tell),
       .vec_req_i(vec_req), .vec_over_i(vec_over), .vec_fault_i(vec_fault),
       .clean_o(clean), .inval_o(cleaned));
@@ -526,6 +527,7 @@ module slop_ooo_core
       .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
       .scalar_i(opnd[0]), .held_i(vec_held), .opnd_i(head_opnd), .next_i(vec_next),
       .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_rule_i(next_rule), .next_starts_i(vec_starts),
+      .next_loads_i(next_loads), .next_addr_i(next_addr),
       .illegal_o(vec_illegal), .vset_i(vec_set), .set_i(set), .set_goes_i(set_goes),
       .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
       .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
