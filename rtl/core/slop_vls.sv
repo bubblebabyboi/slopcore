@@ -133,14 +133,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
                                            input logic [2:0] n);
     vls_rotl = 64'({d, d} >> (7'd64 - {1'b0, n, 3'b000}));
   endfunction
-  function automatic logic [63:0] vls_ones(input logic [2:0] w);
-    unique case (w)
-      3'd0: vls_ones = 64'h0000_0000_0000_00ff;
-      3'd1: vls_ones = 64'h0000_0000_0000_ffff;
-      3'd2: vls_ones = 64'h0000_0000_ffff_ffff;
-      default: vls_ones = 64'hffff_ffff_ffff_ffff;
-    endcase
-  endfunction
   // The number of the element at this byte. Choices and not shifters, here and for the sizes below:
   // two shifters that never work in the same cycle become one, and then what says whose turn it
   // is stands in front of both. That made the next instruction wait for the last group of this one.
@@ -176,7 +168,17 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign raddr_c_o = vls_word(vls_freg, vls_new ? vls_b_q[9:3] : vls_at_q[9:3]);
   // With ADDR_REG nobody looks at the address before ACC: the place comes from a register then.
   assign vls_xo = (!ADDR_REG && vls_new) ? vls_x_q[2:0] : vls_xo_q;
-  assign vls_index = (rdata_a_i >> {vls_xo, 3'b000}) & vls_ones(ctl_i.idx_eew);
+  // An index lies at a multiple of its size, so its higher bytes have fewer places. Chosen bit by
+  // bit: also a choice of 8 bits would be shared, as a shifter.
+  always_comb begin
+    vls_index = 64'd0;
+    for (int k = 0; k < 8; k++) begin
+      vls_index[k] = rdata_a_i[{vls_xo, 3'(k)}];
+      vls_index[8 + k] = (ctl_i.idx_eew != 3'd0) && rdata_a_i[{vls_xo[2:1], 1'b1, 3'(k)}];
+    end
+    for (int k = 0; k < 16; k++) vls_index[16 + k] = ctl_i.idx_eew[1] && rdata_a_i[{vls_xo[2], 1'b1, 4'(k)}];
+    if (ctl_i.idx_eew[1:0] == 2'd3) vls_index[63:32] = rdata_a_i[63:32];
+  end
 
   // ---- Element group of the current access ----
   // vls_lanes: VRF byte lanes of the active elements in the group that
@@ -215,14 +217,15 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   // The elements of a VRF word have their mask bits in one byte of v0. The next byte is
   // fetched when the group ends the last word of this one: with 1 << eew words to a byte.
   // A masked instruction does not write v0.
-  logic [5:0]  vls_v0b;
+  logic [5:0]  vls_v0b;                  // the next byte
   /* verilator lint_off UNUSEDSIGNAL */
   logic [9:0]  vls_no;                   // number of the element at vls_b_q
   /* verilator lint_on UNUSEDSIGNAL */
-  logic [7:0]  vls_mask_q, vls_mask_at_q;
+  logic [7:0]  vls_mask_q, vls_mask_at_q, vls_mask_n;
   logic        vls_mask_ends;
   assign vls_no = vls_number(vls_b_q, ctl_i.eew);
-  assign vls_v0b = vls_no[8:3];
+  assign vls_v0b = vls_no[8:3] + 6'd1;
+  always_comb for (int k = 0; k < 8; k++) vls_mask_n[k] = v0_i[{vls_v0b, 3'(k)}];
   assign vls_mask = vls_started_q ? vls_mask_q : v0_i[7:0];
   assign vls_mask_ends = vls_group[7] &&
                          (&(vls_b_q[5:3] | (3'b111 << ctl_i.eew)));
@@ -259,7 +262,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign vls_then = vls_last_field ? vls_el_q : vls_acc_addr + {60'd0, vls_size};
   always_ff @(posedge clk_i) begin
     vls_mask_q <= unpack_o ? vls_mask_at_q
-                : (vls_new && !vls_again && vls_mask_ends) ? v0_i[{vls_v0b + 6'd1, 3'b000} +: 8] : vls_mask;
+                : (vls_new && !vls_again && vls_mask_ends) ? vls_mask_n : vls_mask;
     if (vls_new) begin
       vls_mask_at_q <= vls_mask;
       vls_at_q <= {vls_b_q[9:3], vls_lowest(vls_lanes)};
@@ -273,7 +276,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     end
   end
   // One sum for all, and the choice in front of it: the index comes late, straight from the registers.
-  assign vls_addr = (vls_idx ? base_i : vls_ea) + (vls_idx ? vls_index : 64'd0);
+  assign vls_addr = ((vls_idx || !vls_started_q) ? base_i : vls_ea_q) + (vls_idx ? vls_index : 64'd0);
   function automatic logic vls_uneven(input logic [2:0] at, input logic [2:0] w);
     vls_uneven = ((w == 3'd1) && at[0]) || ((w == 3'd2) && |at[1:0]) || ((w == 3'd3) && |at);
   endfunction
@@ -451,6 +454,9 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
         $error("slop_vls: the index of element %0d is not at byte %0d", chk_elem, vls_x_q);
       if (vls_new && vls_in_range && !ctl_i.unmasked && (vls_mask != v0_i[{chk_elem[8:3], 3'b000} +: 8]))
         $error("slop_vls: element %0d has the wrong byte of the mask", chk_elem);
+      if ((vls_ph == VLS_ACC) && vls_idx &&
+          (vls_index != ((rdata_a_i >> {vls_xo, 3'b000}) & ((64'd1 << (7'd8 << ctl_i.idx_eew)) - 64'd1))))
+        $error("slop_vls: %h is not the index at byte %0d", vls_index, vls_xo);
       if ((done_o || fault_o) && ((elem_o != (vls_at_q >> ctl_i.eew)) || (fault_o &&
           (vstart_o != 9'(vls_at_q >> (ctl_i.whole ? ctl_i.idx_eew : ctl_i.eew))))))
         $error("slop_vls: byte %0d belongs to another element than %0d", vls_at_q, elem_o);
