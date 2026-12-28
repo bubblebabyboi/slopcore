@@ -758,6 +758,9 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   addresses and values that come late, wrong paths, page walks and D bits; SUM, MXR, MPRV
   and MPP between accesses that they allow or not, FS and VS, interrupts that the program
   makes for itself, and traps.
+- **A failing SC right behind the FPU**: `sc_fp_directed`, 256 cases with multiplies and
+  empty cycles between them. The SC ends in one cycle and must not touch a result that
+  still has to be read.
 - **Interrupts after a number of cycles** hit the in-order core and this one at different
   places. So the list says in which part of a program they have to come, in per cent of
   the cycles that it takes without one.

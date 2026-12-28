@@ -259,7 +259,7 @@ module slop_ooo_head
   logic   fpu_last, vec_last;         // it is over in this cycle: the next one starts already,
   logic   vset_last;                  // if it is a vector instruction
   logic   book_last;                  // ... of any kind
-  logic   fpu_left_q;                 // the load pipe still reads a result of the FPU: a CSR instruction would be too fast
+  logic   fpu_left_q;                 // the load pipe still reads a result of the FPU: a CSR instruction or a failing SC would be too fast
   logic   direct;                     // a CSR instruction that reads no register: from S into EXEC
   logic   mild, run_mild_q;           // one that sets or clears none of SUM, MXR, MPRV and MPP: nobody has to wait
                                       // for it. A kernel gives SIE back like that
@@ -291,7 +291,7 @@ module slop_ooo_head
                                (!(is_mem || (first.stores && !mild)) ||
                                 !(left_i.load && rob_before(left_i.load_rob, first.rob))) &&
                                (!(first.status && gets_dirty) || alone)) &&
-                 !(first.c.csr && fpu_left_q);
+                 !((first.c.csr || first.c.sc) && fpu_left_q);
   // It reads as soon as it can: that does not hurt if it is removed later. When
   // a vset* starts that has read, the one behind it reads in the same cycle.
   assign reads_ahead = !start && (ahead_q == NOT_YET) && valid_q[take_q] &&
