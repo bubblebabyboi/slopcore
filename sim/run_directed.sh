@@ -131,6 +131,7 @@ run store_buffer store_buffer_directed.bin
 run load_chain load_chain_directed.bin 3000000
 run store_starved store_starved_directed.bin
 run write_back_buffer write_back_buffer_directed.bin
+run write_lines write_lines_directed.bin 20000000
 run ptw_drop ptw_drop_directed.bin
 # Data-miss preemption of a fetch walk (issue #73): the fetch walk's
 # PTE read in flight (uncached / evicted tables) or issued in the

@@ -64,6 +64,7 @@ own  hpm_directed.bin
 own  csr_intent_directed.bin
 same mmio_bypass_directed.bin
 same write_back_buffer_directed.bin
+same write_lines_directed.bin 20000000
 # Vectors
 same vec_directed.bin 4000000
 same fpvec_directed.bin 4000000

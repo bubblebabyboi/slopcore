@@ -1,6 +1,6 @@
 // slop_ooo_dcache, the way of every store of the out-of-order core: a load, the
 // head or the walker gets the bytes that the last store before it wrote, also while
-// a line comes and an old one goes; FENCE.I leaves memory up to date; no store comes
+// a line comes and an old one goes, and if stores write a line before it is there; FENCE.I leaves memory up to date; no store comes
 // between the two halves of a walk that writes; an access to a device reaches the bus
 // exactly once, and behind the write-back of every line that has left the cache; and
 // only a line that somebody is allowed to ask for is fetched. The events for the counters
@@ -8,7 +8,8 @@
 //
 // One byte of the address space, any one, is watched, as in fv_dcache: watch_word is
 // chosen freely during the first reset, LANE is its place in the 8 bytes. arch_q is
-// what the program must see there, mem_q what memory holds. Every load is compared with
+// what the program must see there, mem_q what memory holds, below_q what it has to hold while a
+// store waits in fill_q for the line to come. Every load is compared with
 // arch_q in the cycle in which it was in X: later stores are still in the store queue.
 //
 // The cache is small (2 sets, 2 ways of 2 words, 2 bits pick the way), and the
@@ -97,7 +98,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   cache_ask_t  ask;
   cache_page_t page;
   cache_tell_t tell;
-  logic [7:0]  arch_q, mem_q;
+  logic [7:0]  arch_q, mem_q, below_q, below;
   function automatic logic [7:0] bytes_of(input load_t l);
     unique case (l.funct3[1:0])
       2'd0: return 8'h01 << l.addr[2:0];
@@ -219,6 +220,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
 
   // ---- What the byte should hold ----
   logic bus_beat, one, stores, asked_q;
+  logic kept;                              // a store has written it, and its line is not there yet
   assign bus_beat = bus_valid && bus_ready;
   assign one = bus_len == '0;              // an access to a device or an uncached table
   assign does = (bus_beat && one) || (store && !put_ready);
@@ -233,6 +235,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       asked_q <= 1'b0;
     end else begin
       if (stores) arch_q <= store_data[LANE*8+:8];
+      if (!kept) below_q <= arch_q;
       // Somebody who may have it asks for the watched line.
       asked_q <= (page.fetch && (m2_q.addr[8:4] == watch[8:4])) ||
                  (put_q.valid && (put_q.addr[8:4] == watch[8:4])) ||
@@ -250,7 +253,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   assign gets = (page.ok && !page.other && tell.hit) ||
                 (head_rsp && (head_q.op == DOP_LOAD) && cache_en && head_q.addr[8]) ||
                 (bus_rsp && bus_rsp_read && !(cache_en && bus_rsp_addr[8]));
-  assign takes_line = bus_beat && !bus_write && !one;
+  assign takes_line = (bus_beat && !bus_write && !one) || dut.enters;
   always_ff @(posedge clk_i) begin
     load_q <= rst_ni && load;
     for_walk_q <= rst_ni && load && !gets;
@@ -305,7 +308,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     end
     if (bus_valid && !one) begin
       a_line: assert (cache_en && bus_addr[8] && (bus_addr[63:9] == '0) && (bus_be == 8'hFF));
-      if (bus_write && (bus_addr[8:3] == watch)) a_write_back: assert (bus_wdata[LANE*8+:8] == arch_q);
+      if (bus_write && (bus_addr[8:3] == watch)) a_write_back: assert (bus_wdata[LANE*8+:8] == below);
       if (!bus_write && (bus_addr[8:4] == watch[8:4])) a_asked: assert (asked_q);
     end
     if (gets) a_count: assert (load);
@@ -333,6 +336,12 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   logic [50:0]            tag;             // of the watched byte
   logic                   set, word;
   assign {tag, set, word} = {47'd0, watch};
+  logic [1:0]             have;            // words of the line that comes that stores have written
+  logic                   there;           // a store that was taken in the last cycle is one of them
+  assign have = (line inside {ASK, FILL, SWAP}) && !dut.cleans_q ? dut.have_q : 2'b00;
+  assign kept = have[word] && ({dut.tag_q, dut.set_q} == {tag, set});
+  assign below = kept ? below_q : arch_q;
+  assign there = dut.joined_q && (dut.w_at_q == {set, word}) && dut.w_bytes_q[LANE];
   logic [1:0][1:0]        valid, load_valid, written;   // [way][set]
   logic [1:0][1:0][50:0]  tags, load_tags;
   logic [1:0][3:0][7:0]   ram;             // [RAM][{set, word}], the watched lane
@@ -411,7 +420,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
         if (dut.cleans_q && (1'(i) < dut.set_q)) cleaned &= !written[k][i];
       end
     end
-    value = (!leaving || (on_its_way == arch_q)) && ((holds != '0) || leaving || (mem_q == arch_q));
+    value = (!leaving || (on_its_way == below)) && ((holds != '0) || leaving || (mem_q == below));
+    if (kept) value &= (there ? dut.w_data_q[LANE*8+:8] : dut.fill_q[word ^ dut.way_q][LANE*8+:8]) == arch_q;
     for (int k = 0; k < 2; k++) begin
       same[k] = valid[k][dut.set_q] && (tags[k][dut.set_q][1:0] == dut.tag_q[1:0]);
       if (holds[k]) begin
@@ -460,10 +470,14 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       h_same: assert ((line == PICK) ? dut.same_q == same : !same[!dut.way_q]);
     end
     if (((line == FILL) || ((line == SWAP) && !dut.cleans_q)) && ({dut.tag_q, dut.set_q} == {tag, set}) &&
-        ((line == SWAP) || (dut.count_q > word)))
+        ((line == SWAP) || (dut.count_q > word)) && !kept)
       h_filled: assert (dut.fill_q[word ^ dut.way_q][LANE*8+:8] == mem_q);
     if (line == SWAP) h_swap: assert (!dut.w_q && (dut.count_q == '0) && (dut.cleans_q ? old == NONE
                                       : (old != ACK) && ((old != NONE) || !written[dut.way_q][dut.set_q])));
+    if (dut.joined_q) h_joined: assert ((line == ASK) && !dut.w_q && have[dut.w_at_q[0]] && (dut.w_at_q[1] == dut.set_q) &&
+                                        (dut.w_bytes_q == 8'hFF));
+    h_whole: assert (dut.whole_q == ((line inside {ASK, SWAP}) && (have == 2'b11)));
+    if (line == FILL) h_part: assert (have != 2'b11);
     if (line == FILL) h_fill: assert ((old != ACK) && (side != ANSWER) &&
                                       (!dut.w_q || ((old == NONE) && (dut.count_q == '0))));
     h_count: assert ((dut.count_q == '0) || (line == FILL) || (old == SEND));
@@ -577,6 +591,10 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     c_put_ask:    cover (put_ready && (line == ASK));
     c_out_early:  cover (bus_beat && bus_write && !one && (line == SWAP));
     c_put_back:   cover (put_ready && (old == SEND));
+    c_join:       cover (dut.joins && (old == NONE));
+    c_whole:      cover (dut.enters && kept);
+    c_partly:     cover ((line == SWAP) && kept && !dut.whole_q);
+    c_join_back:  cover (leaving && kept && (below != arch_q) && bus_beat);
     c_new:        cover (hits && dut.pick_new);
     c_back:       cover (hits && back_q);
     c_same:       cover ((line == PICK) && (dut.same_q != '0));

@@ -107,6 +107,15 @@ bool reading = false;                     // or one word that is read
 u64 coming = 0, came_at = 0;              // the line, and when its last word came
 bool arrives = false;                     // it has come, but the tags do not say so yet
 int words = 0;                            // of it, so far
+u64 gathers = 0;                          // the line that stores have written before it is there: these
+unsigned gathered = 0;                    // words of it, where this was before:
+u64 before[WAYS];
+u64 whole_at = 0;                         // when the last line came without memory
+struct {
+  int words = 0;
+  u64 addr = 0;
+} run;                                    // stores to one word after the other, most times whole lines
+bool steady = false;                      // the store queue always has the next one
 u64 leaves = 0;                           // the line that is written back before that
 u64 patience = 100000;                    // so many cycles may the head or the walker wait
 long read_for = 0, back_for = 0;          // the last fetch for which a load lost its turn; which wrote a line back
@@ -126,11 +135,27 @@ u64 lost_until = 0;                       // a word may be read until then for a
 int misses = 0;                           // counted since the last line was fetched
 std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
-  long hits, no_page, two_loads, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
+  long joined, whole, partly, back_joined, hits, no_page, two_loads, hits_filling, hits_writing, no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
       quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, gone, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached;
 } n;
+
+// A line is on its way: it was asked for, or stores have written all of it.
+void Comes(u64 line) {
+  Check("a line that somebody wants", 0, asked.count(line), 1);
+  Check("a line that is not there", 0, there[line] == IN, 0);
+  Check("a load loses its turn only for a line that is written back", 0, read_for != n.fetches || back_for == read_for, 1);
+  Check("each line that comes is counted once", 0, misses, 1);
+  if (gathered) Check("the next line is the one that has taken stores", 0, line, gathers);
+  misses = 0;
+  n.fetches++;
+  coming = line;
+}
+// What memory gets for a word of a line that goes: not the stores that are for its next stay.
+u64 Leaving(u64 a) {
+  return LineOf(a) == gathers && (gathered >> a % kLine / 8 & 1) ? before[a % kLine / 8] : now.Read(a);
+}
 
 // ---- What goes over the bus ----
 u64 BusRead(u64 addr, uint8_t bytes, bool, bool burst) {
@@ -153,14 +178,10 @@ u64 BusRead(u64 addr, uint8_t bytes, bool, bool burst) {
   }
   Check("whole lines, if they are cached", 0, burst, cached);
   if (cached && addr % kLine == 0) {
-    Check("a line that somebody wants", 0, asked.count(addr), 1);
-    Check("a line that is not there", 0, there[addr] == IN, 0);
-    Check("a load loses its turn only for a line that is written back", 0, read_for != n.fetches || back_for == read_for, 1);
-    Check("each line that is fetched is counted once", 0, misses, 1);
-    misses = 0;
-    n.fetches++;
+    Comes(addr);
+    Check("a line that stores have not written", 0, gathered == (1u << WAYS) - 1, 0);
+    n.partly += gathered != 0;
     filling = true;
-    coming = addr;
     words = 0;
   }
   return mem.Read(addr);
@@ -180,7 +201,8 @@ void BusWrite(u64 addr, uint8_t bytes, u64 data) {
   }
   if (cached && addr >= kCached) {
     Check("whole words go back", 0, bytes, 0xFF);
-    Check("they are what was written", 0, data, now.Read(addr));
+    Check("they are what was written", 0, data, Leaving(addr));
+    n.back_joined += data != now.Read(addr);
     if (addr % kLine == 0) {
       n.written_back++;
       writing = true;
@@ -224,6 +246,7 @@ void Arrive() {
   there[coming] = IN;
   asked.erase(coming);
   arrives = false;
+  gathered = 0;
 }
 
 // ---- What comes in ----
@@ -306,6 +329,13 @@ void Inputs(const Mix& mix) {
     Store s{AnyWord(), rng(), 0};
     AnyBytes(&s.addr, &s.bytes);
     s.addr &= ~u64(7);
+    if (!run.words && Percent(5)) run = {int(1 + Rnd(3 * WAYS)), s.addr & (Percent(80) ? ~(kLine - 1) : ~u64(0))};
+    if (run.words) {
+      s = {run.addr, s.data, uint8_t(steady || Percent(97) ? 0xFF : s.bytes)};
+      run.words--;
+      run.addr += 8;
+      if (run.addr % kLine == 0) run.addr = steady ? run.addr : LineOf(AnyWord());
+    }
     queue.push_back(s);
   }
 
@@ -414,6 +444,7 @@ void CheckLoad() {
     n.hits_writing += writing;
     return;
   }
+  if (m2.x == whole_at) m2.near = n.fetches;    // the old line is read in this cycle
   if (!m2.may_miss && is == IN) {          // of four cycles in a row the others get one
     const bool lent = m2.lent && (!lent_at || lent_at + m2.gap <= m2.x);
     const bool read = m2.near && read_for != m2.near;
@@ -466,8 +497,21 @@ void CheckAnswers() {
     Check("a store that is taken is counted", 0, dut->store_o, 1);
     Check("a store is taken that is there", 0, put_valid && !head.on && !walk.lock, 1);
     last_put = queue.front();
-    Check("it goes into a line that is there", 0, there[LineOf(last_put.addr)] != OUT, 1);
-    there[LineOf(last_put.addr)] = IN;
+    const u64 line = LineOf(last_put.addr), word = last_put.addr % kLine / 8;
+    if (dut->joins_o) {
+      Check("a store for a line that is not there writes a whole word", 0, last_put.bytes, 0xFF);
+      Check("it is not there", 0, there[line] == IN, 0);
+      if (gathered) Check("stores for one such line only", 0, line, gathers);
+      Check("and not when it is on its way", 0, filling || arrives, 0);
+      there[line] = OUT;
+      gathers = line;
+      if (!(gathered >> word & 1)) before[word] = now.Read(last_put.addr);
+      gathered |= 1u << word;
+      n.joined++;
+    } else {
+      Check("it goes into a line that is there", 0, there[line] != OUT, 1);
+      there[line] = IN;
+    }
     now.Write(last_put.addr, last_put.bytes, last_put.data);
     queue.pop_front();
     news.push_back(cycle);
@@ -556,7 +600,7 @@ void Cycle(const Mix& mix) {
   CheckAnswers();
   // Now it is known which store comes next.
   const bool same = put_valid && !took;
-  put_valid = same || (!queue.empty() && Percent(90));
+  put_valid = same || (!queue.empty() && (steady || Percent(90)));
   dut->next_i = put_valid ? queue.front().addr >> 3 & 0x1FF : Rnd(512);
   dut->eval();
   const auto req = MbusSample(dut.get());
@@ -568,6 +612,14 @@ void Cycle(const Mix& mix) {
       news.push_back(cycle);
     }
     filling = writing = reading = false;
+  }
+  if (dut->whole_o) {
+    Comes(gathers);
+    Check("a line comes without memory if stores have written all of it", 0, gathered, (1u << WAYS) - 1);
+    n.whole++;
+    whole_at = came_at = cycle;
+    arrives = true;
+    news.push_back(cycle);
   }
   Clock(dut.get());
   bus->Edge(req);
@@ -585,7 +637,10 @@ void Reset(const MbusConfig& config) {
   news.clear();
   x = m1 = m2 = Load();
   head = walk = left = soon = Access();
-  lent_at = leaves = 0;
+  lent_at = leaves = gathers = 0;
+  gathered = 0;
+  whole_at = 0;
+  run = {};
   read_for = back_for = 0;
   n.fetches++;                             // an unfinished one does not count
   nobody_at = cycle;
@@ -618,7 +673,7 @@ void AnyPool() {
 
 void Drain() {
   for (int i = 0; i < 20000 && (!resting.empty() || x.valid || m1.valid || m2.valid || !queue.empty() ||
-                                head.on || soon.on || walk.on || filling || writing || arrives); i++)
+                                head.on || soon.on || walk.on || filling || writing || arrives || gathered); i++)
     Cycle({0, 0, 0, 0});
   Check("nothing is left to do", 0, resting.empty() && queue.empty() && !head.on && !walk.on, 1);
   for (int i = 0; i < 5; i++) Cycle({0, 0, 0, 0});
@@ -661,6 +716,32 @@ void Stream(const MbusConfig& config) {
   paced = false;
   hop = 8;
   pause = 0;
+}
+
+// The store queue alone, one word after the other, twice over more lines than the cache has. Only the
+// first line has to come from memory: the cache has seen then that all of a line is written.
+void Fill(const MbusConfig& config, int most) {
+  pool = {kCached};
+  Reset(config);
+  Drain();
+  steady = true;
+  const int lines = 2 * SETS * WAYS;
+  const long before = n.fetches - n.whole;
+  for (int turn = 0; turn < 2; turn++) {
+    const u64 since = cycle;
+    run = {lines * WAYS, kCached};
+    while (run.words) Cycle({0, 100, 0, 0});
+    Drain();
+    Check("cycles to write many lines", 0, cycle - since <= u64(lines * most + SETS + 40), 1);
+  }
+  Check("lines that are fetched only to be written", 0, n.fetches - n.whole - before, 1);
+  // Behind a line that was written, one store: it does not wait for more of them for long.
+  queue.push_back({kCached + kLine * (lines + 1), rng(), 0xFF});
+  const u64 since = cycle;
+  Drain();
+  Check("a store that is alone", 0, cycle - since <= u64(3 * (config.lat_max + WAYS) + 16), 1);
+  Check("its line is fetched", 0, n.fetches - n.whole - before, 2);
+  steady = false;
 }
 
 // One word after the other. The model has the lines of each set by way.
@@ -740,6 +821,8 @@ int main(int argc, char** argv) {
   cached = true;
   Crowd(buses[0]);
   Stream(buses[0]);
+  Fill(buses[0], WAYS + 4);
+  Fill(buses[3], WAYS + 80);
   AnyPool();
   for (int i = 0; i < 4; i++) {
     Reset(buses[0]);
@@ -763,6 +846,10 @@ int main(int argc, char** argv) {
   if (WAYS > 2) Happened("of them while a line was on its way", n.puts_filling);
   Happened("while a line was written back", n.puts_writing);
   Happened("one cycle after another one", n.puts_in_a_row);
+  Happened("for a line that was not there", n.joined);
+  Happened("lines that stores had written, not fetched", n.whole);
+  Happened("lines of which they had written a part", n.partly);
+  Happened("words written back when a store for the next stay of the line had come", n.back_joined);
   Happened("loads of the head", n.head_reads);
   Happened("of them answered in the cycle of the request", n.reads_at_once);
   Happened("in the one after it", n.quick_reads);

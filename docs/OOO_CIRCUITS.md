@@ -48,7 +48,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
 | Head | 4 places | 8 / 4,625 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 5,078 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 5,242 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -411,6 +411,14 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   cycles). Now it is 0.7% faster.
 - **A store is written one cycle after it was taken.** A load that reads in this cycle
   gets the bytes of the store, as if from a ninth way. Without that CoreMark lost 0.7%.
+- **A line that stores write as a whole is not fetched.** Until memory is asked for a
+  missing line, stores of whole words for it are taken all the same. They wait in the
+  register that the line comes into, and the words of memory do not overwrite them. If they
+  write all eight, the line goes in without memory. Most of the time the bus is busy with
+  the last old line for as long as that takes. If the bus is free, it waits only when the
+  line before was written like that, too, one word after the other: when it always waited, a
+  loop that copies was 1.5% slower. It ends that at the first other store and after four
+  cycles without one.
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place.
 - **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
@@ -447,6 +455,20 @@ loses is the hash table, 516 of 50,256 cycles with memory after 1 cycle. Probabl
 the first store to each line: it waits for the whole line, and today's D$ keeps it in a
 buffer. The core model expects 1.6% for small programs and 3.2% for real ones. Real ones
 need Linux and are not measured yet.
+
+Stores that write whole lines, measured in #350 (memory after 1 cycle):
+
+| Cycles | Today's core | This one, every line fetched | This one |
+|---|---:|---:|---:|
+| Linux boot to user space, in millions | 82.0 | 84.3 | 80.4 |
+| One store of a loop that writes 64 KiB, lines not in the cache | 2.63 | 2.88 | 1.50 |
+| One pair of load and store of a loop that copies 64 KiB | 5.00 | 5.13 | 5.13 |
+
+The kernel's `memset` writes about 350,000 lines in this boot, half of all that miss.
+Each of them was fetched to be overwritten, and with the old line that has to leave
+that keeps the bus busy for 18 cycles. The loops are `fill_64K_miss` and
+`copy_64K_miss` of [`micro_kernel`](../sw/bench/micro_kernel). CoreMark takes 3,652,351
+cycles for 20 iterations, with and without this.
 
 Vector loads and stores run at the head. The 15 vector loops of
 [`sw/bench/kernels`](../sw/bench/kernels/README.md), 4 calls each, memory after 1 cycle:
