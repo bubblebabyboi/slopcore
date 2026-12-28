@@ -83,8 +83,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     output wire         unpack_o,     // no access: its elements come again one by one
     output wire         next_o,       // no access yet, but addr_o is the next one,
     output wire         late_o,       // or its index is still being read
-    output wire         blind_o,      // with late_o: the VRF still gives another word than that of the
-                                      // index, so addr_o is wrong. Else it is mostly right
     output wire [11:3]  then_o,       // not with next_o: where the one after it goes. Not if it has an
                                       // index, or if elements are skipped
     // What became of it
@@ -153,7 +151,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   // Also for a group without an active element: that is known late, and then nobody uses the word.
   logic       vls_idx;                   // the address needs an index. Later fields follow the first
   logic [2:0] vls_xo, vls_xo_q;          // the byte of its word where the index begins
-  logic       vls_blind, vls_blind_q;
   assign vls_idx = ctl_i.indexed && (vls_f == 3'd0);
   assign re_a_o = valid_i && vls_new && ctl_i.indexed;
   assign raddr_a_o = vls_word(vs2_i, vls_x_q[9:3]);
@@ -229,7 +226,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       vls_lanes_q <= vls_lanes;
       vls_pack_q <= vls_pack;
       vls_xo_q <= vls_x_q[2:0];
-      vls_blind_q <= vls_blind;
       vls_el_q <= vls_el_n;
       vls_ea_q <= vls_el_n;
     end else if (ctl_i.seg ? acc_o : unpack_o) begin
@@ -244,8 +240,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign next_o = valid_i && (((vls_ph == VLS_RD) && (vls_in_range || !vls_new)) || (vls_ph == VLS_RW) ||
                               ((vls_ph == VLS_ACC) && !acc_o));
   assign late_o = vls_idx && (vls_ph != VLS_ACC);
-  assign vls_blind = (ctl_i.idx_eew == 3'd3) || ((vls_x_q != 10'd0) && (vls_x_q[2:0] == 3'd0));
-  assign blind_o = vls_new ? vls_blind : vls_blind_q;
   assign then_o = vls_then[11:3];
   // The address of VLS_RD stays for the access. That of an indexed element is known only in ACC.
   // With ADDR_REG its first cycle in ACC is for that, and with FPGA_TIMING its translation is
