@@ -46,19 +46,29 @@ module slop_ooo_pages #(
   logic [2*PAGES-1:0] valid_q;
   logic [AW:0]        at, at_q;         // {write, page}
   entry_t             e;
-  logic               hit, ask_q, keep_q, known_q, allow_q, fault_q, fault_page_q, high;
+  // A page is in the table if all parts of its entry are the same. They meet only behind
+  // the register: the address itself comes late.
+  localparam int unsigned TW = $bits(e.mode) + $bits(e.tag), PW = (TW + 2) / 3;
+  logic [TW-1:0]      differ;
+  logic [2:0][PW-1:0] part;
+  logic [3:0]         same, same_q;
+  logic               hit, ask, ask_q, keep_q, known_q, allow_q, fault_q, fault_page_q, high;
   logic [63:0]        va_q;
   logic [55:0]        pa_q;
   assign at = {write_i, va_i[12+:AW]};
   assign at_q = {write_o, va_q[12+:AW]};
   assign e = ram[at];
-  assign hit = valid_q[at] && ({e.mode, e.tag} == {mode_i, va_i[63:12+AW]});
-  assign ok_o = known_q;
+  assign differ = {e.mode, e.tag} ^ {mode_i, va_i[63:12+AW]};
+  assign part = (3*PW)'(differ);
+  assign same = {valid_q[at], part[2] == '0, part[1] == '0, part[0] == '0};
+  assign hit = &same_q;
+  assign ask = ask_q && !hit;
+  assign ok_o = known_q || hit;
   assign pa_o = {8'd0, pa_q};
   assign allow_o = allow_q;
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;
-  assign ask_o = ask_q;
+  assign ask_o = ask;
   assign va_o = va_q;
   assign high = |pa_i[63:56];           // physical addresses have 56 bits
   logic write_q;
@@ -66,14 +76,15 @@ module slop_ooo_pages #(
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       valid_q <= '0;
-      {ask_q, keep_q, known_q, fault_q} <= '0;
+      {ask_q, keep_q, known_q, fault_q, same_q} <= '0;
     end else begin
       keep_q <= 1'b0;
       if (!access_i) begin
-        known_q <= hit;
+        same_q  <= same;
+        known_q <= 1'b0;
         fault_q <= 1'b0;
-        ask_q   <= soon_i && !hit;
-      end else if (ask_q) begin
+        ask_q   <= soon_i;
+      end else if (ask) begin
         known_q <= pa_ok_i;
         fault_q <= fault_i;
         keep_q  <= pa_ok_i && allow_i && page_allow_i && !high;
@@ -88,7 +99,7 @@ module slop_ooo_pages #(
       write_q <= write_i;
       pa_q    <= {e.page, va_i[11:0]};
       allow_q <= 1'b1;
-    end else if (ask_q) begin
+    end else if (ask) begin
       pa_q[55:12]  <= pa_i[55:12];
       allow_q      <= allow_i && !high;
       fault_page_q <= fault_page_i;
@@ -110,7 +121,7 @@ module slop_ooo_pages #(
       chk_mode_q <= mode_i;
       if (access_i && ({va_i, write_i, mode_i} != {va_q, write_q, chk_mode_q})) $error("slop_ooo_pages: the access changes");
       if (access_i && empty_i) $error("slop_ooo_pages: emptied during an access");
-      if (ask_q && access_i && pa_ok_i && fault_i) $error("slop_ooo_pages: a page and a fault");
+      if (ask && access_i && pa_ok_i && fault_i) $error("slop_ooo_pages: a page and a fault");
     end
 `endif
 endmodule
