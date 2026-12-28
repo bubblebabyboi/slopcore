@@ -507,13 +507,32 @@
 
   // Float -> integer, stage 1: align the significand to a
   // 64.64 fixed point (bit 64 = 2^0) and apply the rounding
-  // increment.
-  function automatic fp_f2i_t f2i_s1(input unpacked_t u, input logic [2:0] rm);
+  // increment. aux: 0=W 1=WU 2=L 3=LU. The largest magnitude the
+  // integer may have and the result beyond it are chosen here, too.
+  function automatic fp_f2i_t f2i_s1(input unpacked_t u, input logic [2:0] rm,
+                                     input logic [1:0] aux);
     fp_f2i_t r;
     logic [127:0] w;
     logic [63:0]  ip;
     logic [6:0]   sh;
     logic g, st, up;
+    logic [3:0] lim, sat;
+    unique case (aux)
+      2'd0: begin
+        lim = u.sign ? 4'b0010 : 4'b0001;
+        sat = (u.sign && !u.is_nan) ? 4'b1110 : 4'b0001;
+      end
+      2'd2: begin
+        lim = u.sign ? 4'b1000 : 4'b0111;
+        sat = (u.sign && !u.is_nan) ? 4'b1000 : 4'b0111;
+      end
+      default: begin
+        lim = u.sign ? 4'b0000 : {{2{aux[1]}}, 2'b11};
+        sat = (u.sign && !u.is_nan) ? 4'b0000 : 4'b1111;
+      end
+    endcase
+    r.lim = lim;
+    r.sat = sat;
     r.sign = u.sign;
     r.nan = u.is_nan;
     r.big = 1'b0;
@@ -542,28 +561,17 @@
   endfunction
 
   // Float -> integer, stage 2: range check, saturation and
-  // sign. aux: 0=W 1=WU 2=L 3=LU. NaN saturates like +big.
+  // sign. NaN saturates like +big.
   function automatic fp_eval_result_t f2i_s2(input fp_f2i_t s, input logic [1:0] aux);
     fp_eval_result_t r;
     logic [64:0] lim;
     logic [63:0] m;
-    logic neg;
-    unique case (aux)
-      2'd0:    lim = s.sign ? 65'h0_8000_0000 : 65'h0_7FFF_FFFF;
-      2'd1:    lim = s.sign ? 65'd0 : 65'h0_FFFF_FFFF;
-      2'd2:    lim = s.sign ? 65'h0_8000_0000_0000_0000 : 65'h0_7FFF_FFFF_FFFF_FFFF;
-      default: lim = s.sign ? 65'd0 : 65'h0_FFFF_FFFF_FFFF_FFFF;
-    endcase
-    neg = s.sign && !s.nan;
+    lim = {1'b0, s.lim[3], {31{s.lim[2]}}, s.lim[1], {31{s.lim[0]}}};
     m = s.sign ? (64'd0 - s.ip[63:0]) : s.ip[63:0];
     r.flags = 5'd0;
     if (s.nan || s.big || (s.ip > lim)) begin
       r.flags[4] = 1'b1;
-      unique case (aux)
-        2'd0:    r.result = neg ? 64'hFFFF_FFFF_8000_0000 : 64'h0000_0000_7FFF_FFFF;
-        2'd2:    r.result = neg ? 64'h8000_0000_0000_0000 : 64'h7FFF_FFFF_FFFF_FFFF;
-        default: r.result = neg ? 64'd0 : 64'hFFFF_FFFF_FFFF_FFFF;
-      endcase
+      r.result = {s.sat[3], {31{s.sat[2]}}, s.sat[1], {31{s.sat[0]}}};
     end else begin
       r.flags[0] = s.inexact;
       r.result = aux[1] ? m : {{32{m[31]}}, m[31:0]};
