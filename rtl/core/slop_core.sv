@@ -1827,6 +1827,9 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .vl_o          (csr_vl),
       .vstart_o      (csr_vstart),
       .vset_vl_o     (csr_vset_vl),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .vset_vill_o   (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .vset_en_i     (vset_en),
       .vset_avl_i    (vset_avl),
       .vset_vtype_i  (vset_vtype_raw),

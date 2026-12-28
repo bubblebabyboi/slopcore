@@ -83,7 +83,8 @@ module slop_csr #(
     output logic [63:0] vtype_o,
     output logic [63:0] vl_o,
     output logic [63:0] vstart_o,
-    output logic [63:0] vset_vl_o,    // vl result of a vset in EX
+    output logic [63:0] vset_vl_o,    // vl result of a vset in EX,
+    output logic        vset_vill_o,  // and whether that vtype is not supported
     input  wire        vset_en_i,     // a vset instruction commits
     input  wire [63:0] vset_avl_i,
     input  wire [63:0] vset_vtype_i,  // raw requested vtype value
@@ -203,7 +204,6 @@ module slop_csr #(
 
   // vsetvl* next-state computation (combinational; committed
   // in EX like other CSR writes). VLEN=512, ELEN=64.
-  logic        vset_vill;
   logic [63:0] vset_vlmax;
   always_comb begin
     logic [12:0] group_bits;
@@ -223,10 +223,10 @@ module slop_csr #(
     vset_vlmax = {51'd0, group_bits >> ({1'b0, vset_vtype_i[5:3]} + 4'd3)};
     // vill: reserved fields or SEW > ELEN. Fractional LMUL
     // with SEW/LMUL > ELEN (VLMAX < 8) is also supported.
-    vset_vill = (vset_vtype_i[5:3] > 3'd3) ||
+    vset_vill_o = (vset_vtype_i[5:3] > 3'd3) ||
                 (vset_vtype_i[2:0] == 3'd4) ||
                 (vset_vtype_i[63:8] != 56'd0) || (vset_vlmax == 64'd0);
-    if (vset_vill) begin
+    if (vset_vill_o) begin
       vset_vl_o = 64'd0;
     end else if (vset_keep_vl_i) begin
       vset_vl_o = (vl_o < vset_vlmax) ? vl_o : vset_vlmax;
@@ -891,11 +891,11 @@ module slop_csr #(
       // vsetvl* commit (EX). Setting vill zeroes vl and the
       // remaining vtype fields; vstart always clears.
       if (vset_en_i) begin
-        vtype_vill_q <= vset_vill;
-        vtype_vma_q <= !vset_vill && vset_vtype_i[7];
-        vtype_vta_q <= !vset_vill && vset_vtype_i[6];
-        vtype_vsew_q <= vset_vill ? 3'd0 : vset_vtype_i[5:3];
-        vtype_vlmul_q <= vset_vill ? 3'd0 : vset_vtype_i[2:0];
+        vtype_vill_q <= vset_vill_o;
+        vtype_vma_q <= !vset_vill_o && vset_vtype_i[7];
+        vtype_vta_q <= !vset_vill_o && vset_vtype_i[6];
+        vtype_vsew_q <= vset_vill_o ? 3'd0 : vset_vtype_i[5:3];
+        vtype_vlmul_q <= vset_vill_o ? 3'd0 : vset_vtype_i[2:0];
         vl_q <= vset_vl_o[9:0];
         vstart_q <= 9'd0;
         mstatus_vs_q <= 2'b11;
