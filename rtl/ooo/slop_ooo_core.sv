@@ -163,11 +163,11 @@ module slop_ooo_core
   logic [63:0] satp;
   logic        sum, mxr;
   logic [11:0] csr_addr;
-  logic [63:0] csr_rdata, csr_rmw_rdata, csr_wdata;
-  logic        csr_illegal, csr_intent, csr_we;
+  logic [63:0] csr_read, csr_rmw_read, csr_rdata, csr_rmw_rdata, csr_wdata;
+  logic        csr_bad, csr_illegal, csr_intent, csr_we;
   logic [2:0]  sys_op;
-  logic        sys_illegal, ret, irq;
-  logic [63:0] ret_pc, irq_cause;
+  logic        sys_bad, sys_illegal, ret, irq_now, irq;
+  logic [63:0] ret_pc, irq_cause_now, irq_cause;
   logic        trap, trap_halted;
   logic [63:0] trap_cause, trap_pc, trap_tval, trap_target;
   logic [25:0] events;
@@ -175,7 +175,8 @@ module slop_ooo_core
   logic        fp_written;
   logic        fpu_req, fpu_ack, fpu_ready, fpu_done;
   logic [63:0] fpu_result;
-  logic [4:0]  fpu_flags;
+  logic [4:0]  fpu_flags, flags_q;
+  logic        flags_we_q, flags_dirty_q;
   logic [2:0]  fpu_rm, frm;
   slop_pkg::ctrl_t head_ctrl, next_ctrl;
   logic [7:0]  next_konst;
@@ -219,20 +220,39 @@ module slop_ooo_core
   logic [63:0] side_data;                      // what head or walker have read
   logic        fetch_xlate, data_xlate, walk_req, data_on, data_write;
   logic [1:0]  walk_acc;
+  // What the head reads here comes from registers. It has its CSR number two cycles before it
+  // looks, and what changes a CSR is over by then. A counter is one cycle older, an
+  // interrupt comes one cycle later. The flags of the FPU have time until the next CSR
+  // instruction, too.
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) {irq, flags_we_q, flags_dirty_q} <= '0;
+    else begin
+      irq <= irq_now;
+      flags_we_q <= fpu_done || vec_flags_we;
+      flags_dirty_q <= (fpu_done && (fpu_flags != '0)) || vec_flags_we;
+    end
+  always_ff @(posedge clk_i) begin
+    csr_rdata <= csr_read;
+    csr_rmw_rdata <= csr_rmw_read;
+    // Without FPGA_TIMING slop_csr looks at csr_we for a write of a read-only CSR.
+    csr_illegal <= csr_bad || (csr_intent && (csr_addr[11:10] == 2'b11));
+    sys_illegal <= sys_bad;
+    irq_cause <= irq_cause_now;
+    flags_q <= vec_flags_we ? vec_flags : fpu_flags;
+  end
   slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
       .clk_i, .rst_ni,
-      .addr_i(csr_addr), .rdata_o(csr_rdata), .rmw_rdata_o(csr_rmw_rdata), .illegal_o(csr_illegal),
+      .addr_i(csr_addr), .rdata_o(csr_read), .rmw_rdata_o(csr_rmw_read), .illegal_o(csr_bad),
       .wr_en_i(csr_we), .wr_intent_i(csr_intent), .wdata_i(csr_wdata),
-      .sys_illegal_o(sys_illegal), .sys_op_i(sys_op), .ret_en_i(ret),
+      .sys_illegal_o(sys_bad), .sys_op_i(sys_op), .ret_en_i(ret),
       .trap_take_i(trap), .trap_cause_i(trap_cause), .trap_pc_i(trap_pc), .trap_tval_i(trap_tval),
-      .trap_target_o(trap_target), .irq_valid_o(irq), .irq_cause_o(irq_cause),
+      .trap_target_o(trap_target), .irq_valid_o(irq_now), .irq_cause_o(irq_cause_now),
       .time_i, .irq_m_timer_i, .irq_m_soft_i, .irq_m_ext_i, .irq_s_timer_i, .irq_s_ext_i,
       .priv_o(priv), .sum_o(sum), .mxr_o(mxr), .satp_o(satp), .mstatus_o(mstatus),
       .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .fs_o(fs), .vec_vs_o(vs),
       .fp_load_pend_i(1'b0),
       // Flags are final as soon as the FPU has them. Compares change nothing else.
-      .fflags_we_i(fpu_done || vec_flags_we), .fflags_i(vec_flags_we ? vec_flags : fpu_flags),
-      .frm_o(frm), .fp_dirty_i(fp_written || (fpu_done && (fpu_flags != '0)) || vec_flags_we),
+      .fflags_we_i(flags_we_q), .fflags_i(flags_q), .frm_o(frm), .fp_dirty_i(fp_written || flags_dirty_q),
       .vset_en_i(new_vtype_we), .vset_avl_i(new_avl), .vset_vtype_i(new_vtype),
       .vset_keep_vl_i(keep_vl), .vset_vlmax_i(max_vl), .vec_dirty_i(vec_dirty),
       .vstart_we_i(vstart_we), .vstart_wdata_i(new_vstart), .vl_we_i(vl_we), .vl_wdata_i(new_vl),
