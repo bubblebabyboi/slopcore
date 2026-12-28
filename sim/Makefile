@@ -81,7 +81,7 @@ CACHE_RTL := $(RTL)/slop_cache_pkg.sv $(RTL)/slop_sram_sp.sv \
 # $(INORDER) the in-order one. That is the reference for the traces
 # (sim/ooo_tests.txt) and what the F2 and the chips have (rtl/slop_soc_files.mk).
 OOO_RTL  := $(ROOT)/rtl/ooo
-CPU_PKG  := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv
+CPU_PKG  := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_vec_pkg.sv
 CPU_RTL  := $(CPU_PKG) \
             $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
               sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv pages.sv dcache.sv core.sv) \

@@ -8,6 +8,7 @@
 //     half are loaded, the first one in it faults (cause, tval, vstart).
 //  4: the same for vse8.   5: the same for vle8ff: vl is trimmed.
 //  6: vle8 from a device: one read per element.
+//  7: a store directly behind the load of 5 writes only the shorter vl.
 // Exit value: 0 = pass, else the number of the failing test.
     .option arch, +v
     .option norvc
@@ -270,6 +271,20 @@ pmp_cases:
     csrr t1, vl
     li t2, 12
     bne t1, t2, fail
+
+    li s0, 7
+    la s3, res
+    vsetvli zero, t0, e8, m1, tu, mu
+    vmv.v.i v10, 3
+    vse8.v v10, (s3)
+    csrs mstatus, s11
+    vle8ff.v v8, (s2)
+    vse8.v v9, (s3)
+    csrc mstatus, s11
+    bnez a6, fail
+    li t5, 5
+    li t6, 3
+    call check_split
     csrw pmpcfg0, zero
 
     // Device reads: the counter at DEV counts every read of it.
