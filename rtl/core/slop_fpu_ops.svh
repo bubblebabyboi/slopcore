@@ -10,8 +10,9 @@
   // Leading-zero normalisers. The count comes from the input alone,
   // two bits of it at a time, the highest first (four groups, then
   // the four parts of the first group that is not zero), and each
-  // pair shifts as soon as it is known. lz = shift applied; an
-  // all-zero input returns lz = width-1 and v = 0.
+  // pair shifts as soon as it is known. norm64 has the lower pairs
+  // of every group ready before it knows the group. lz = shift
+  // applied; an all-zero input returns lz = width-1 and v = 0.
   // ---------------------------------------------------------
   // The first of four parts that is not zero; 3 if there is none.
   function automatic logic [1:0] first4(input logic [3:0] some);
@@ -20,16 +21,25 @@
 
   function automatic fp_norm64_t norm64(input logic [63:0] v);
     fp_norm64_t r;
-    logic [3:0]  s16;                  // which 16 bits, 4 bits have a one
-    logic [15:0] s4;
-    logic [63:0] x;
-    for (int i = 0; i < 16; i++) s4[i] = |v[4*i +: 4];
-    for (int i = 0; i < 4; i++) s16[i] = |v[16*i +: 16];
-    r.lz[5:4] = first4(s16);
+    logic [3:0]       s16;             // which 16 bits, 4 bits have a one
+    logic [15:0]      s4;
+    logic [15:0][1:0] n4;              // zeros in front, in every 4 bits,
+    logic [3:0][3:0]  n16;             // in every 16 bits
+    logic [1:0]       n;
+    logic [63:0]      x;
+    for (int i = 0; i < 16; i++) begin
+      s4[i] = |v[4*i +: 4];
+      n4[i] = first4(v[4*i +: 4]);
+    end
+    for (int i = 0; i < 4; i++) begin
+      s16[i] = |v[16*i +: 16];
+      n = first4(s4[4*i +: 4]);
+      n16[i] = {n, n4[{2'(i), ~n}]};
+    end
+    n = first4(s16);
+    r.lz = {n, n16[~n]};
     x = v << {r.lz[5:4], 4'd0};
-    r.lz[3:2] = first4(4'(s4 >> {~r.lz[5:4], 2'd0}));
     x = x << {r.lz[3:2], 2'd0};
-    r.lz[1:0] = first4(x[63:60]);
     r.v = x << r.lz[1:0];
     return r;
   endfunction
@@ -67,12 +77,29 @@
                ? 64'hFFFF_FFFF_7FC0_0000 : v;
   endfunction
 
+  // emin - lz, without a carry chain: emin is -1024 + 2, or -128 + 2,
+  // and below that only the seven bits of t = 2 - lz = ~lz + 3 count.
+  function automatic logic signed [15:0] exp_sub(input logic [5:0] lz,
+                                                 input logic d);
+    logic [6:0] t;
+    logic       c;
+    t[1:0] = {lz[1] ^ lz[0] ^ 1'b1, lz[0]};
+    c = !(lz[1] && lz[0]);
+    for (int i = 2; i < 6; i++) begin
+      t[i] = c ^ !lz[i];
+      c = c && !lz[i];
+    end
+    t[6] = !c;                          // the sign
+    return d ? {5'h1F, !t[6], {3{t[6]}}, t} : {8'hFF, !t[6], t};
+  endfunction
+
   function automatic unpacked_t unpack(input logic [63:0] v,
                                        input logic d);
     unpacked_t u;
     logic [10:0] efield;
     logic [51:0] frac;
     logic        boxed, emax_f, e_zero, f_zero;
+    logic signed [15:0] normal;
     fp_norm64_t  n;
     boxed = d || (&v[63:32]);
     u.raw = fp_box_check(v, d);
@@ -92,17 +119,12 @@
     u.is_snan = emax_f && !f_zero && !frac[51];
     // Subnormal: value = {0,frac} * 2^(emin-52); shift the
     // leading one up to bit 52 and lower the exponent to match.
-    n = norm64({1'b0, frac, 11'b0});
-    if (!e_zero) begin
-      u.sig = {1'b1, frac};
-      u.exp = ({5'b0, efield}) - (d ? 16'sd1023 : 16'sd127);
-    end else if (f_zero) begin
-      u.sig = 53'd0;
-      u.exp = FPU_ZERO_EXP;
-    end else begin
-      u.sig = n.v[63:11];
-      u.exp = (d ? -16'sd1022 : -16'sd126) - ({10'b0, n.lz});
-    end
+    // A normal number has its one there, so it does not move, and
+    // of a zero nothing is left.
+    n = norm64({!e_zero, frac, 11'b0});
+    u.sig = n.v[63:11];
+    normal = ({5'b0, efield}) - (d ? 16'sd1023 : 16'sd127);
+    u.exp = u.is_sub ? exp_sub(n.lz, d) : u.is_zero ? FPU_ZERO_EXP : normal;
     // A single that is not NaN-boxed counts as the canonical NaN.
     if (!boxed) begin
       {u.sign, u.is_zero, u.is_sub, u.is_inf, u.is_snan} = 5'd0;
