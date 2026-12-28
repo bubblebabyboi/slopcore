@@ -292,6 +292,7 @@ const vector<Proof> kProofs = {
       {"the walk for a store does not wait for older loads", "((ask_q.store == store_left_i) && !ask_q.behind)", "(ask_q.store == store_left_i)"},
       {"one that is certain waits for the question of another", "(m2_certain_q || (!busy && !kept &&", "((!busy && !kept &&"},
       {"the page of one that is certain can be pushed out before it was used", "!busy && !kept &&", "!busy &&", true},
+      {"the place is free as soon as anybody has its page", "passes && (keep_q.rob == m2_q.rob);", "passes;"},
       {"nobody hears that a place is free again", "soon_q || (lets_go && blocks_q);", "soon_q;", true},
       {"a load goes on although its walk wrote the A bit", "load_ok: page_i.load_ok && !again,", "load_ok: page_i.load_ok,", true},
       {"a store goes on although its walk wrote the D bit", "store_ok: page_i.store_ok && !again,", "store_ok: page_i.store_ok,", true},
