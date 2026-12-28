@@ -492,6 +492,7 @@ module slop_vec
   logic        s2_abit_q, s2_bbit_q, s2_m_q, s2_first_q, s2_last_q;
   logic        s2_skip_q;
   logic [6:0]  s2_step_q;
+  logic        s2_long_q, s2_end_q;      // it takes several steps, and this is the last one
 
   // Multi-cycle datapath registers.
   logic [127:0] mprod_q;            // signed product
@@ -798,10 +799,8 @@ module slop_vec
   // SEW-bit values; SEW=32 operands are presented NaN-boxed
   // (the scalar convention).
   logic [1:0]  fp_end_q;     // the last sub-step of an element
-  logic        fp_last;
   logic [63:0] fp_a, fp_b, fp_c;
   fp_eval_result_t fp_res;   // registered sub-step result (fr_q)
-  assign fp_last = s2_step_q == {5'd0, fp_end_q};
   // The at most three steps are decoded in the first cycle of the instruction. An
   // element comes here two cycles later at the earliest.
   fp_step_t [2:0] steps_q;
@@ -838,13 +837,13 @@ module slop_vec
   // (fp_wait) until its sub-step result is registered in fr_q
   // (fr_v_q); that result is consumed the next cycle, either by
   // an intermediate step (fa_q/fb_q, step + 1) or by the element
-  // completion (fp_ok). Operands come from S2 registers only and
+  // completion (s2_done). Operands come from S2 registers only and
   // stay stable while the FPU works (it samples them at issue).
-  logic            fp_need, fp_wait, fp_ok;
+  logic            fp_need, fp_wait;
   logic            fr_v_q, est_v_q;
   fp_eval_result_t fr_q;
   unpacked_t       eu_q;      // estimate operand, unpacked
-  assign fp_need = s2_v_q && (s2_kind_q == K_ELEM) && is_fp && src_act && !is_strm;
+  assign fp_need = s2_v_q && s2_long_q && is_fp;
   // A streamed element leaves S2 in one cycle. Its write address waits
   // in sf_* (at most six are in flight) and its result is written when
   // it comes out of the FPU. Integer multiplies do the same through the
@@ -881,7 +880,6 @@ module slop_vec
   always_ff @(posedge clk_i)
     if (s2_free) fp_q <= steps_q[0];
     else if (!fp_wait) fp_q <= steps_q[s2_step_q[0] ? 2 : 1];
-  assign fp_ok = fr_v_q && fp_last;
   // vfncvt.(rtz.)x(u).f.w at SEW=16 (the only FCVT with a 16-bit
   // destination that reaches the unit): the FPU converts the f32
   // element to a 32-bit integer; outside the int16/uint16 range
@@ -981,9 +979,16 @@ module slop_vec
   logic        bit_wr;// this element updates its mask bit
   logic        bit_v;
   // An active element stays in S2 until its last FP step is done, or its division has all
-  // its bits. All others need one cycle; streamed ones are written later.
-  assign s2_done = s2_v_q && !((s2_kind_q == K_ELEM) && src_act &&
-                               ((is_fp && !is_strm && !fp_ok) || (is_div && (s2_step_q != div_n + 7'd1))));
+  // its bits. All others need one cycle; streamed ones are written later. Whether the next
+  // element may be read hangs on this, so the last step is known when it begins.
+  assign s2_done = s2_v_q && (!s2_long_q || (s2_end_q && (is_div || fr_v_q)));
+`ifndef SYNTHESIS
+  always @(posedge clk_i)
+    if (chk_armed && s2_v_q &&
+        ((s2_long_q != ((s2_kind_q == K_ELEM) && src_act && ((is_fp && !is_strm) || is_div))) ||
+         (s2_long_q && (s2_end_q != (s2_step_q == (is_div ? div_n + 7'd1 : {5'd0, fp_end_q}))))))
+      $error("slop_vec: op %0d step %0d is long %0d, last %0d", op_q, s2_step_q, s2_long_q, s2_end_q);
+`endif
   always_comb begin
     s2_we = 1'b0;
     s2_waddr = 8'd0;
@@ -1472,8 +1477,11 @@ module slop_vec
         s2_last_q <= s1_last_q;
         s2_skip_q <= s1_skip_q;
         s2_step_q <= 7'd0;
+        s2_long_q <= (s1_kind_q == K_ELEM) && (vm_q || s1_m_q) && ((is_fp && !is_strm) || is_div);
+        s2_end_q <= !is_div && (fp_end_q == 2'd0);
       end else if (s2_v_q && !s2_done && !fp_wait) begin
         s2_step_q <= s2_step_q + 7'd1;
+        s2_end_q <= s2_step_q == (is_div ? div_n : {5'd0, fp_end_q - 2'd1});
       end
 
       // ---- S2 multi-cycle datapaths ----
@@ -1490,7 +1498,7 @@ module slop_vec
             dquo_q <= {dquo_q[62:0], div_ge};
           end
         end
-        if (is_fp && fr_v_q && !fp_last) begin
+        if (is_fp && fr_v_q && !s2_end_q) begin
           // Intermediate conversion results: of vs2 or of vs1.
           if (fp.a == A_VS2) begin
             fa_q <= fp_res.result;
