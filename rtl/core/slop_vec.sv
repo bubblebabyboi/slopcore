@@ -224,6 +224,17 @@ module slop_vec
     return k;
   endfunction
 
+  /* verilator lint_off UNUSEDSIGNAL */ // only some classes have a result of their own
+  function automatic int_ctl_t ctl_of(input logic [6:0] op, input vec_class_t k);
+  /* verilator lint_on UNUSEDSIGNAL */
+    ctl_of = int_ctl(op);
+    if (k.red) ctl_of.res = R_ACC;
+    else if (k.mask_dest) ctl_of.res = R_MASK;
+    else if (k.div) ctl_of.res = R_DIV;
+    else if (k.fp) ctl_of.res = R_FP;
+    else if (k.mul) ctl_of.res = R_MUL;
+  endfunction
+
   // One step of an element on the FPU: the operation, and where its operands come from.
   typedef enum logic [2:0] {A_VS2, A_VS1, A_OLD, A_FA, A_ACC} fp_a_t;
   typedef enum logic [1:0] {B_VS1, B_VS2, B_FA, B_FB} fp_b_t;
@@ -508,6 +519,7 @@ module slop_vec
   logic [7:0]  w_addr_q;
   logic [2:0]  w_w_q, w_off_q;
   logic [63:0] w_d_q;
+  logic        w_clip_q, w_neg_q;        // instead the largest, or the smallest value
   // Write combining. The port-C read of each element is the whole old
   // vd word; it travels with the element (row, "still current" flag
   // cleared by any write to that row while the element is in S1/S2).
@@ -590,34 +602,33 @@ module slop_vec
   assign sum = op_x + (op_y ^ {65{c_q.sub}}) + {64'd0, cin ^ c_q.sub};
   assign less = sum[64];                 // after a subtraction: op_x < op_y
 
-  // Shifts to the right, averages and saturating additions. low: the bits that
-  // fall out of a shift.
-  logic [63:0] r_shift, r_avg, r_clip, low;
-  logic [64:0] shift_q, shift_v;
+  // Shifts to the right, averages and saturating additions. What falls out of a shift,
+  // and whether the result is too big, is looked at beside the shift and the adder.
+  logic [63:0] r_shift, r_avg, r_other;
+  logic [64:0] shift_v;
+  logic [61:0] below;                    // the bits below the highest one that falls out
   logic [5:0]  shift_n;
-  logic        guard, rest, odd, shift_over, sum_over;
+  logic        guard, rest, odd, shift_up, shift_over, sum_over;
   assign shift_n = c_q.narrow ? shamt_w : shamt;
   assign odd = c_q.rnd && (vxrm_q == 2'b11);
+  assign shift_v = 65'(signed'(op_a) >>> shift_n);
+  for (genvar i = 0; i < 62; i++) begin : g_below
+    assign below[i] = shift_n > 6'(i + 1);
+  end
+  assign guard = 1'({op_a[62:0], 1'b0} >> shift_n);
+  assign rest = |(op_a[61:0] & below);
+  assign shift_up = c_q.rnd && rnd_up(vxrm_q, shift_v[0], guard, rest);
   always_comb begin
-    shift_q = 65'(signed'(op_a) >>> shift_n);
-    low = 64'({op_a[63:0], 64'd0} >> shift_n);
-    guard = low[63];
-    rest = |low[62:0];
-    shift_q[0] = shift_q[0] | (odd && (guard || rest));
-    shift_v = shift_q + {64'd0, c_q.rnd && rnd_up(vxrm_q, shift_q[0], guard, rest)};
-    shift_over = c_q.sat && too_big(shift_v, c_q.sgn, ones_s);
-    r_shift = shift_over ? clip(shift_v[64], c_q.sgn, ones_s) : shift_v[63:0];
+    logic [1:0] over;
+    over = too_big_up(shift_v, c_q.sgn, ones_s);
+    shift_over = c_q.sat && (shift_up ? over[1] : over[0]);
+    r_shift = {shift_v[63:1], shift_v[0] | (odd && (guard || rest))} + {63'd0, shift_up};
     r_avg = {sum[64:2], sum[1] | (odd && sum[0])} +
             {63'd0, rnd_up(vxrm_q, sum[1], sum[0], 1'b0)};
     // An unsigned difference below 0 becomes 0.
     sum_over = (c_q.sub && !c_q.sgn) ? sum[64] : too_big(sum, c_q.sgn, ones_s);
-    r_clip = !sum_over ? sum[63:0]
-           : (c_q.sub && !c_q.sgn) ? 64'd0 : clip(sum[64], c_q.sgn, ones_s);
   end
 
-  logic [63:0] r_int, r_other;
-  logic        sat_int;
-  assign sat_int = (c_q.res == R_CLIP) ? sum_over : (c_q.res == R_SHIFT) && shift_over;
   always_comb begin
     r_other = a;       // vslideup, vcompress; permutations: S0 has selected a
     unique case (op_q)
@@ -634,15 +645,6 @@ module slop_vec
       VOP_SLIDE1UP, VOP_SLIDE1DOWN: r_other = s2_skip_q ? scalar_q : a;
       default: ;
     endcase
-    unique case (c_q.res)
-      R_SUM:   r_int = sum[63:0];
-      R_SHIFT: r_int = r_shift;
-      R_AVG:   r_int = r_avg;
-      R_CLIP:  r_int = r_clip;
-      R_LEFT:  r_int = a << shamt;
-      R_LESS:  r_int = less ? a : b;     // min, max
-      default: r_int = r_other;
-    endcase
   end
 
   // ---- Mask-destination bit ----
@@ -650,13 +652,11 @@ module slop_vec
   logic src_act;     // in range (by construction) and mask-enabled
   assign src_act = vm_q || s2_m_q;
   always_comb begin
-    unique case (op_q)
-      VOP_CMPEQ: mbit = op_a == op_b;
-      VOP_CMPNE: mbit = op_a != op_b;
-      VOP_CMPLTU, VOP_CMPLT, VOP_CMPGTU, VOP_CMPGT, VOP_MSBC: mbit = less;
-      VOP_CMPLEU, VOP_CMPLE: mbit = !less;
-      VOP_MADC: mbit = sum[7'd8 << sew_q];
-      VOP_MLOG: begin
+    unique case (c_q.bit_is)
+      M_EQ: mbit = (op_a == op_b) ^ c_q.bit_not;
+      M_LESS: mbit = less ^ c_q.bit_not;
+      M_CARRY: mbit = sum[7'd8 << sew_q];
+      M_LOGIC: begin
         unique case (imm_q[2:0])
           3'd0: mbit = s2_abit_q & ~s2_bbit_q;     // vmandn
           3'd1: mbit = s2_abit_q & s2_bbit_q;      // vmand
@@ -668,7 +668,7 @@ module slop_vec
           default: mbit = ~(s2_abit_q ^ s2_bbit_q);// vmxnor
         endcase
       end
-      default: begin  // VOP_MSBIT (VOP_FCMP comes from the FP step)
+      default: begin  // not for VOP_FCMP: its bit comes from the FPU
         unique case (imm_q[1:0])
           2'd1: mbit = !seen_q && !(src_act && s2_abit_q); // vmsbf
           2'd2: mbit = src_act && s2_abit_q && !seen_q;    // vmsof
@@ -737,7 +737,13 @@ module slop_vec
     endcase
     if (vxrm_q == 2'b11) p_rnd[0] = p_rnd[0] | guard_m | rest_m;
     p_rnd = p_rnd + {127'd0, rnd_up(vxrm_q, p_rnd[0], guard_m, rest_m)};
-    sat_mul = 1'b0;
+    // Only the smallest value times itself does not fit into vsmul's result.
+    unique case (sew_q)
+      3'd0: sat_mul = p[15:14] == 2'b01;
+      3'd1: sat_mul = p[31:30] == 2'b01;
+      3'd2: sat_mul = p[63:62] == 2'b01;
+      default: sat_mul = p[127:126] == 2'b01;
+    endcase
     unique case (op_q)
       VOP_MULH, VOP_MULHU, VOP_MULHSU: r_mul = 64'(p >>> (7'd8 << sew_q));
       VOP_MACC, VOP_WMACC, VOP_WMACCU, VOP_WMACCSU, VOP_WMACCUS:
@@ -745,7 +751,7 @@ module slop_vec
       VOP_NMSAC: r_mul = mul_add - p[63:0];
       VOP_MADD: r_mul = p[63:0] + mul_add;
       VOP_NMSUB: r_mul = mul_add - p[63:0];
-      VOP_SMUL: r_mul = sat_s(p_rnd, sew_q, sat_mul);
+      VOP_SMUL: r_mul = p_rnd[63:0];
       default: r_mul = p[63:0];  // vmul, vwmul*
     endcase
   end
@@ -782,17 +788,11 @@ module slop_vec
   // here (unpack, then table and pack). Vector elements are raw
   // SEW-bit values; SEW=32 operands are presented NaN-boxed
   // (the scalar convention).
-  logic [6:0]  fp_nst;       // sub-steps for this element
+  logic [1:0]  fp_end_q;     // the last sub-step of an element
   logic        fp_last;
   logic [63:0] fp_a, fp_b, fp_c;
   fp_eval_result_t fp_res;   // registered sub-step result (fr_q)
-  always_comb begin
-    fp_nst = 7'd1;
-    if (op_q == VOP_FMACCW) fp_nst = 7'd3;
-    else if (op_q == VOP_FBINW) fp_nst = imm_q[7] ? 7'd2 : 7'd3;
-    else if (op_q == VOP_FWRED) fp_nst = 7'd2;
-  end
-  assign fp_last = (s2_step_q == (fp_nst - 7'd1));
+  assign fp_last = s2_step_q == {5'd0, fp_end_q};
   // The at most three steps are decoded in the first cycle of the instruction. An
   // element comes here two cycles later at the earliest.
   fp_step_t [2:0] steps_q;
@@ -913,7 +913,7 @@ module slop_vec
     end
   end
   always_ff @(posedge clk_i) begin
-    if (fpu_req_o && fpu_done_i) begin
+    if ((fpu_req_o && fpu_done_i) || is_strm) begin   // S3 takes a streamed one from here
       fr_q.result <= fpu_result_i;
       fr_q.flags <= fpu_flags_i;
     end else if (est_v_q) begin
@@ -932,7 +932,7 @@ module slop_vec
   always @(posedge clk_i or negedge rst_ni) if (!rst_ni) chk_armed <= 1'b1;
   // What was decoded belongs to the instruction that runs.
   always_ff @(posedge clk_i)
-    if (chk_armed && run_q && ((c_q != int_ctl(op_q)) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
+    if (chk_armed && run_q && ((c_q != ctl_of(op_q, k_q)) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
       $error("slop_vec: decoded for another instruction than op %0d", op_q);
   for (genvar i = 0; i < 3; i++) begin : g_chk_step
     always_ff @(posedge clk_i)
@@ -960,50 +960,43 @@ module slop_vec
   // ---- S2 control / write-back ----
   logic active;       // element-wise op: element written
   logic [9:0] wi;     // destination element index
-  logic [63:0] r_el;
   logic [63:0] mword; // mask word incl. this element's bit
   logic        bit_wr;// this element updates its mask bit
   logic        bit_v;
+  // An active element stays in S2 until its last FP step is done, or its division has all
+  // its bits. All others need one cycle; streamed ones are written later.
+  assign s2_done = s2_v_q && !((s2_kind_q == K_ELEM) && src_act &&
+                               ((is_fp && !is_strm && !fp_ok) || (is_div && (s2_step_q != div_n + 7'd1))));
   always_comb begin
-    s2_done = 1'b0;
     s2_we = 1'b0;
     s2_waddr = 8'd0;
     s2_wfull = 1'b0;
     s2_wfbe = 8'hff;
     s2_ww = dw_q;
     s2_woff = 3'd0;
-    s2_wdata = 64'd0;
     active = 1'b0;
     wi = s2_i_q;
-    r_el = r_int;
     bit_wr = 1'b0;
     bit_v = mbit;
     mword = (s2_first_q || (s2_i_q[5:0] == 6'd0)) ? s2_cw_q : acc_q;
     if (s2_v_q) begin
       unique case (s2_kind_q)
-        K_SEED: s2_done = 1'b1;
+        K_SEED: ;
         K_FIN: begin
-          s2_done = 1'b1;
           if (vl10_q != 10'd0) begin
             s2_we = 1'b1;
             s2_waddr = {vd_q, 3'b000};
             s2_ww = (op_q == VOP_FWRED) ? 3'd3 : dw_q;
-            s2_wdata = acc_q;
           end
         end
         default: begin  // K_ELEM
           if (is_mvr) begin
-            s2_done = 1'b1;
             s2_we = 1'b1;
             s2_waddr = {vd_q, 3'b000} + 8'(s2_i_q);
             s2_wfull = 1'b1;
             s2_wfbe = s2_first_q ? mvr_be0_q : 8'hff;
-            s2_wdata = a;
           end else if (is_scalar_op || is_red) begin
-            // Scalar results and reduction folds write nothing
-            // per element (multi-step FP folds hold S2).
-            s2_done = !((op_q == VOP_FRED) || (op_q == VOP_FWRED)) ||
-                      !src_act || fp_ok;
+            // Scalar results and reduction folds write nothing per element.
           end else if (is_mask_dest) begin
             if (op_q == VOP_FCMP) begin
               bit_v = fp_res.result[0] ^ (imm_q[2:0] == 3'd1);
@@ -1015,13 +1008,10 @@ module slop_vec
               bit_wr = src_act;  // compares and vmsbf family
             end
             if (bit_wr) mword[s2_i_q[5:0]] = bit_v;
-            // An active vmf* element waits for its FPU compare.
-            s2_done = (op_q != VOP_FCMP) || !src_act || fp_ok;
             if (s2_done && (s2_last_q || (s2_i_q[5:0] == 6'd63))) begin
               s2_we = 1'b1;
               s2_waddr = bit_addr(vd_q, s2_i_q);
               s2_wfull = 1'b1;
-              s2_wdata = mword;
             end
           end else begin
             // Element-wise classes.
@@ -1031,22 +1021,10 @@ module slop_vec
               active = s2_bbit_q && cnt_ok_q;
               wi = cnt_q;
             end
-            if (is_mul) begin
-              s2_done = 1'b1;
-            end else if (is_div && active) begin
-              s2_done = (s2_step_q == (div_n + 7'd1));
-              r_el = r_div;
-            end else if (is_fp && active) begin
-              s2_done = is_strm || fp_ok;
-              r_el = fp_res.result;
-            end else begin
-              s2_done = 1'b1;
-            end
             if (active && s2_done && !is_strm && !is_mul) begin
               s2_we = 1'b1;
               s2_waddr = el_addr(vd_q, wi, dw_q);
               s2_woff = el_off(wi, dw_q);
-              s2_wdata = r_el;
             end
           end
         end
@@ -1056,8 +1034,37 @@ module slop_vec
     if (sf_pop) begin
       s2_we = 1'b1;
       {s2_waddr, s2_woff} = sf_q[sf_rp_q];
-      s2_wdata = is_mul ? r_mul : fpu_result_i;
     end
+  end
+  // Where the result comes from is the same for all elements of an instruction. One that
+  // does not fit is replaced in S3.
+  logic s2_clip, s2_neg;
+  always_comb begin
+    s2_clip = 1'b0;
+    s2_neg = 1'b0;
+    unique case (c_q.res)
+      R_SUM:   s2_wdata = sum[63:0];
+      R_CLIP: begin
+        s2_wdata = sum[63:0];
+        {s2_clip, s2_neg} = {sum_over, sum[64]};
+      end
+      R_SHIFT: begin
+        s2_wdata = r_shift;
+        {s2_clip, s2_neg} = {shift_over, op_a[64]};
+      end
+      R_AVG:   s2_wdata = r_avg;
+      R_LEFT:  s2_wdata = a << shamt;
+      R_LESS:  s2_wdata = less ? a : b;  // min, max
+      R_ACC:   s2_wdata = acc_q;
+      R_MASK:  s2_wdata = mword;
+      R_DIV:   s2_wdata = r_div;
+      R_MUL: begin
+        s2_wdata = r_mul;
+        s2_clip = c_q.sat && sat_mul;
+      end
+      R_FP:    s2_wdata = fp_res.result;
+      default: s2_wdata = r_other;
+    endcase
   end
 
   // ------------------------------------------------------------
@@ -1177,10 +1184,13 @@ module slop_vec
   assign we_o = w_v_q;
   assign waddr_o = w_addr_q;
   logic [7:0]  w_pbe;    // element byte enables
-  logic [63:0] w_pdata, w_pmask, w_base;
+  logic [63:0] w_el, w_pdata, w_pmask, w_base;
   logic        w_comb_hit, w_cw_hit;
   assign w_pbe = be_w(w_w_q) << w_off_q;
-  assign w_pdata = (w_d_q & ones_w(w_w_q)) << {w_off_q, 3'b000};
+  assign w_el = is_strm ? fr_q.result
+              : !w_clip_q ? w_d_q
+              : (c_q.sub && !c_q.sgn) ? 64'd0 : clip(w_neg_q, c_q.sgn, ones_s);
+  assign w_pdata = (w_el & ones_w(w_w_q)) << {w_off_q, 3'b000};
   for (genvar wb = 0; wb < 8; wb++) begin : g_wmask
     assign w_pmask[wb*8 +: 8] = {8{w_pbe[wb]}};
   end
@@ -1288,6 +1298,8 @@ module slop_vec
       w_w_q <= s2_ww;
       w_off_q <= s2_woff;
       w_d_q <= s2_wdata;
+      w_clip_q <= s2_clip;
+      w_neg_q <= s2_neg;
     end
   end
   assign scalar_o = sres_q;
@@ -1336,8 +1348,10 @@ module slop_vec
   always_ff @(posedge clk_i) begin
     if (start_i && !run_q) begin
       op_q <= op_i;
-      c_q <= int_ctl(op_i);
+      c_q <= ctl_of(op_i, class_i);
       k_q <= class_i;
+      fp_end_q <= (op_i == VOP_FMACCW) ? 2'd2 : (op_i == VOP_FBINW) ? (imm_i[7] ? 2'd1 : 2'd2)
+                : (op_i == VOP_FWRED) ? 2'd1 : 2'd0;
       form_q <= form_i;
       sew_q <= sew_i;
       dw_q <= dw_i;
@@ -1462,8 +1476,8 @@ module slop_vec
         end
       end
 
-      if (fpu_sdone_i) ff_q <= ff_q | fpu_flags_i;
-      if (mul_out && sat_mul) sat_q <= 1'b1;
+      if (w_v_q && is_strm) ff_q <= ff_q | fr_q.flags;
+      if (w_v_q && w_clip_q) sat_q <= 1'b1;
 
       // ---- Op-level accumulators (on element completion) ----
       if (s2_v_q && s2_done) begin
@@ -1504,9 +1518,7 @@ module slop_vec
             endcase
           end
           if (active) begin
-            if (!is_mul && !is_div && !is_fp && sat_int)
-              sat_q <= 1'b1;
-            if (is_fp && !is_strm) ff_q <= ff_q | fp_res.flags | ((fp_nst > 7'd1) ? fl_q : 5'd0);
+            if (is_fp && !is_strm) ff_q <= ff_q | fp_res.flags | ((fp_end_q != 2'd0) ? fl_q : 5'd0);
           end
           if ((op_q == VOP_IOTA) && src_act && s2_abit_q) cnt_q <= cnt_q + 10'd1;
           if ((op_q == VOP_COMPRESS) && s2_bbit_q) begin
