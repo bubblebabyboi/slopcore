@@ -466,12 +466,13 @@ module slop_ooo_head
   assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56]));
   assign traps = accesses && (pa_fault_i || refused);
   // The program sees the D bit change with the instruction, not later (privileged
-  // architecture: "in program order"). Loads do not wait for an AMO or SC, unless they
-  // read the same 8 bytes, so one of them may have read the PTE already. So if the walk
-  // has written one, all that is younger goes. Behind other stores of the head loads wait.
+  // architecture: "in program order"), and the A bit no later than a FENCE behind it.
+  // Loads do not wait for an atomic, unless they read the same 8 bytes, nor for a vector
+  // load, so one of them may have read the PTE already. So if the walk has written one,
+  // all that is younger goes. Behind all others that read or write memory here, loads wait.
   logic wrote_q, removes;
   always_ff @(posedge clk_i) wrote_q <= !start && (wrote_q || pte_written_i);
-  assign removes = wrote_q && run_q.atomic && run_q.bars;
+  assign removes = wrote_q && (run_q.atomic || !run_q.bars);
 
   // An atomic may be here before the older stores are written. It reaches a device only
   // behind them; whether it is one comes too late for the first cycle, but the cache
@@ -615,7 +616,7 @@ module slop_ooo_head
   assign vset_last = vec_set_o && !(run_q.writes && book_taken_i);
   assign vec_start_o = (state_q inside {OPND, HELD}) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
   assign vec_access_o = state_q == VLS;
-  assign vec_last = (state_q == VEC) ? vec_done_i && !run_q.writes : vec_access_o && vec_over_i;
+  assign vec_last = (state_q == VEC) ? vec_done_i && !run_q.writes : vec_access_o && vec_over_i && !removes;
 
   // ---- What becomes of it ----
   typedef enum logic [2:0] {
@@ -717,9 +718,11 @@ module slop_ooo_head
           if (vec_fault_i)
             state_q <= TRAP;
           else if (vec_over_i) begin
-            state_q <= start ? starts_in : IDLE;
-            {report_o.valid, report_o.done, report_o.shut} <= '1;
-            over_o.valid <= 1'b1;
+            state_q <= removes ? FAIL : start ? starts_in : IDLE;
+            {report_o.valid, report_o.done} <= '1;
+            report_o.shut <= !removes;
+            report_o.fail <= removes;
+            over_o.valid <= !removes;
           end
         TRAP:                         // trap_target_i belongs to cause_q now
           if (!trap_halt_i) begin
@@ -748,6 +751,9 @@ module slop_ooo_head
       tval_q   <= exec_tval;
       effect_q <= exec_traps ? TAKE_TRAP : (c.mret || c.sret) ? RETURN : c.sfence ? FLUSH_TLB
                 : csr_steers ? WRITE_CSR : NOTHING;
+    end
+    if (state_q == VLS) effect_q <= NOTHING;
+    if (state_q inside {EXEC, VLS}) begin
       next_o.to_head <= 1'b0;
       next_o.pc <= (c.mret || c.sret) ? ret_pc_i : run_q.pc + (run_q.half ? 64'd2 : 64'd4);
       if (run_q.stop && (run_q.what == STOP_IRQ)) next_o <= '{to_head: 1'b1, pc: run_q.pc};
