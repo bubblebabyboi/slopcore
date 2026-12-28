@@ -731,7 +731,7 @@ simulators say in their names what they hold:
 | Simulator | Core |
 |---|---|
 | `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | the default, out-of-order |
-| `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder` | in-order |
+| `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder`, `slop_host_tb_inorder` | in-order |
 | `..._fpga`, `..._sky130`, `..._fakeram45` | in-order, as the F2 image and the chips; also `..._oreg` |
 | `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga` | out-of-order, the last two with the structures of the F2 build |
 
@@ -884,7 +884,7 @@ queue have theirs already, the rest comes with each ticket.
 | A device sees an access only from an instruction that nothing older can remove any more, exactly once, in program order. Fetch and the page walks for fetch obey the same rule | head: done, `slop_ooo_head.sv` (#188). Fetch: done, `ireq_spec_o`. A page walk for fetch does not wait yet, as in today's core (#191) | no |
 | CSRs, `fflags`, `instret`, the LR reservation and the D bits of page tables change only for instructions that retire. A bits may also change for a page walk of fetch | CSRs, `instret`, reservation: done, `slop_ooo_head.sv`. D bits: done, `slop_ooo_core.sv`; that a load behind the instruction sees them: `dbit_directed` and `page_ask_directed` (#367). `fflags`: done, the FPU starts only for an instruction that nothing older can remove, `slop_ooo_head.sv` (#192) | no |
 | The load pipe reads the result of the head: it is there in time, also when the FPU has booked before it was done, and it stays, also when a slow unit took its cycle | head: done, `slop_ooo_head.sv` (#188, #192) | no |
-| Something retires at least every 100,000 cycles. WFI does not sleep | reorder buffer (#188) | no |
+| Something retires at least every 100,000 cycles, not counting those in which memory has not answered. WFI does not sleep | `slop_cpu.sv` (#188, #370) | no |
 
 A new block is ready when bugs planted in it are found: by its proof, by its
 assertions, or by the random programs.

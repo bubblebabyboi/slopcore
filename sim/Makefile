@@ -1159,9 +1159,9 @@ fpgatop-l2-16: $(L2_FW)
 fpgatop-l2-1024: $(L2_FW)
 	$(MAKE) L2_KIB=1024 fpgatop-f2-quick fpgatop-f2-examples slop-host-sim
 	$(MAKE) L2_KIB=1024 fpgatop-f2-examples FPGA_AXI_ARGS="$(FPGA_AXI_ARGS) --no-l2"
-# The F2 build with it, which has the in-order core.
+# The F2 build with it, which has the in-order core, and that core with slop_host.
 fpgatop-l2-f2: $(L2_FW)
-	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga fpgatop-f2-quick fpgatop-f2-examples
+	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga HOST_TB=slop_host_tb_inorder fpgatop-f2-quick fpgatop-f2-examples slop-host-sim
 
 fpgatop: fpgatop-quick fpgatop-examples
 	cd $(BUILD) && ./fpga_top_tb_w512$(L2X) 400000000 $(FPGA_AXI_ARGS) \
@@ -1208,12 +1208,13 @@ fpgaocl: fpgaocl-quick $(FPGA_FW)
 
 # fpga/host/slop_host.c against the simulated FPGA with a second-level cache
 # of L2_KIB: a disk larger than the cache is written, saved, booted again.
-# Without L2_KIB, 16 KiB.
+# Without L2_KIB, 16 KiB. slop_host_tb_inorder has the in-order core.
+HOST_TB ?= slop_host_tb
 HOSTDIR := $(ROOT)/fpga/host
 $(OBJ)/slop_host_sim.o: $(HOSTDIR)/slop_host.c $(HOSTDIR)/cosim/slop_host_cosim.h | $(OBJ)
 	$(CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DSV_TEST -I$(HOSTDIR)/test/mock -c -o $@ $<
-$(BUILD)/slop_host_tb$(L2X): $(ROOT)/tb/cpp/slop_host_tb.cpp $(OBJ)/slop_host_sim.o $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/slophost$(L2X) --top-module slop_fpga_ocl $(L2_DEF) "-GRAM_SIZE=64'h1400000000" \
+$(BUILD)/slop_host_tb$(L2X) $(BUILD)/slop_host_tb_inorder$(L2X): $(ROOT)/tb/cpp/slop_host_tb.cpp $(OBJ)/slop_host_sim.o $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$(@F) --top-module slop_fpga_ocl $(if $(findstring _inorder,$@),$(INORDER)) $(L2_DEF) "-GRAM_SIZE=64'h1400000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -I$(abspath $(HOSTDIR)/test/mock) -CFLAGS -DL2_KIB=$(L2_KIB) \
 	  -o $(abspath $@) $(FPGA_OCL_RTL) $(abspath $(ROOT)/tb/cpp/slop_host_tb.cpp $(OBJ)/slop_host_sim.o)
 .PHONY: slop-host-sim
@@ -1221,8 +1222,8 @@ ifeq ($(L2X),)
 slop-host-sim:
 	$(MAKE) L2_KIB=16 $@
 else
-slop-host-sim: $(BUILD)/slop_host_tb$(L2X) $(SOCFW)/disk_test.bin
-	cd $(BUILD) && ./slop_host_tb$(L2X) $(SOCFW)/disk_test.bin $$(($(L2_KIB) + 256)) $(FPGA_AXI_ARGS)
+slop-host-sim: $(BUILD)/$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin
+	cd $(BUILD) && ./$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin $$(($(L2_KIB) + 256)) $(FPGA_AXI_ARGS)
 endif
 
 $(BUILD)/%.bin: $(ROOT)/sw/core-tests/%.S $(ROOT)/sw/core-tests/link.ld | $(BUILD)

@@ -254,7 +254,6 @@ module slop_ooo_rob
   rob_t        chk_told_q;        // progress_o.oldest when the group in uop_i was renamed
   head_runs_t  chk_ran_q;         // head_runs_i when progress_o was found out
   logic [PLACES-1:0] chk_could_q; // it could fail when it came in
-  int unsigned chk_quiet_q;       // cycles without a commit
   logic        chk_live_q;
   // How many places there are from a to b, which was filled later.
   function automatic int unsigned chk_count(input rob_t a, input rob_t b);
@@ -273,7 +272,6 @@ module slop_ooo_rob
       chk_told_q  <= '0;
       chk_ran_q   <= '0;
       chk_could_q <= '0;
-      chk_quiet_q <= 0;
     end else if (chk_live_q) begin
       automatic rob_t              first = chk_first_q, next = chk_next_q;
       automatic logic [PLACES-1:0] done = done_q, shut = ~open_q;
@@ -299,7 +297,6 @@ module slop_ooo_rob
         $error("slop_ooo_rob: a flush, but the oldest instruction did not fail");
       if (progress_o.oldest != chk_first_q)
         $error("slop_ooo_rob: progress_o.oldest gives a place free too early or too late");
-      if (chk_quiet_q == 100_000) $error("slop_ooo_rob: nothing has retired for 100,000 cycles");
 
       if (!flush_o.valid) begin
         // Nobody is told that nothing older can fail while something can.
@@ -338,7 +335,6 @@ module slop_ooo_rob
       chk_next_q  <= flush_o.valid ? first : next;
       chk_told_q  <= progress_o.oldest;
       chk_ran_q   <= head_runs_i;
-      chk_quiet_q <= commit_o[0].valid ? 0 : chk_quiet_q + 1;
     end
 `endif
 endmodule

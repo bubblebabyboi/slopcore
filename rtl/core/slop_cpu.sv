@@ -294,6 +294,22 @@ module slop_cpu import slop_cache_pkg::*; #(
 `include "slop_perf.svh"
 `else
 `include "slop_perf_ooo.svh"
+  // Something retires at least every 100,000 cycles. Those in which memory makes
+  // us wait do not count: a second-level cache of 1 MiB that is switched off
+  // writes its lines back first, and that takes longer.
+  int unsigned chk_quiet_q;       // cycles without a commit
+  logic        chk_owed_q;        // memory has a whole request and has not answered yet
+  always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      chk_quiet_q <= 0;
+      chk_owed_q  <= 1'b0;
+    end else begin
+      if (bus_req_valid_o && bus_req_ready_i) chk_owed_q <= !bus_req_write_o || bus_req_last_o;
+      else if (bus_rsp_valid_i && bus_rsp_last_i) chk_owed_q <= 1'b0;
+      if (u_core.commit[0].valid) chk_quiet_q <= 0;
+      else if (!chk_owed_q && !(bus_req_valid_o && !bus_req_ready_i)) chk_quiet_q <= chk_quiet_q + 1;
+      if (chk_quiet_q == 100_000) $error("slop_cpu: nothing has retired for 100,000 cycles");
+    end
 `endif
 `endif
 endmodule
