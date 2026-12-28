@@ -231,7 +231,7 @@ module slop_ooo_slow
       .result_o  (div_result)
   );
 
-  slop_crypto_pipe #(.FPGA_TIMING(FPGA_TIMING)) u_crypto (
+  slop_crypto_pipe #(.FPGA_TIMING(FPGA_TIMING), .LATE(1'b1)) u_crypto (
       .clk_i, .rst_ni,
       .en_i      (!crypto_busy),
       .kill_i    (flush_i.valid),
@@ -295,22 +295,21 @@ module slop_ooo_slow
       from_q     <= {from_q[2:1], from};
     end
 
-  logic [63:0] short_q;                          // is one cycle too early
+  logic [63:0] quot_q;                           // of the divider, which holds its result for three cycles and more
   always_ff @(posedge clk_i) begin
     at_q <= start;
     x_op_q <= g.op[OP_W-2:0];
     x_round_q <= g.round;
     if (go_q && (g.cls == C_CLMUL)) {clmul_rob_q, clmul_dst_q} <= {g.rob, g.dst};
     if (go_q && (g.cls == C_DIV)) {div_rob_q, div_dst_q} <= {g.rob, g.dst};
-    short_q <= crypto_lo;
+    if (div_done) quot_q <= div_result;
     unique case (from_q[3])
       FROM_LOW:   result_o <= prod[63:0];
       FROM_HIGH:  result_o <= prod[127:64];
       FROM_WORD:  result_o <= {{32{prod[31]}}, prod[31:0]};
       FROM_AES:   result_o <= crypto_hi;
-      FROM_SHORT: result_o <= short_q;
-      FROM_CLMUL: result_o <= crypto_lo;
-      default:    result_o <= div_result;
+      FROM_SHORT, FROM_CLMUL: result_o <= crypto_lo;
+      default:    result_o <= quot_q;
     endcase
   end
 
@@ -338,6 +337,8 @@ module slop_ooo_slow
       end
       if ($countones(chk_waits_q) != $countones(valid_q) + 32'(go_o.valid))
         $error("slop_ooo_slow: an instruction is lost in the queue");
+      if ((from_q[3] == FROM_DIV) && (!div_done || (quot_q != div_result)))
+        $error("slop_ooo_slow: the quotient in the register is not that of the divider");
       if ((x_mul_q && vec_req_i) || (x_crypto_q && crypto_busy) || (x_div_q && div_runs_q))
         $error("slop_ooo_slow: two instructions in one unit");
       for (int i = 0; i < int'(PLACES); i++)

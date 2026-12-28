@@ -57,7 +57,8 @@ module slop_mul_pipe import fv_ooo_slow_pkg::*; (
 endmodule
 
 module slop_crypto_pipe import fv_ooo_slow_pkg::*; #(
-    parameter bit FPGA_TIMING = 1'b0
+    parameter bit FPGA_TIMING = 1'b0,
+    parameter bit LATE        = 1'b0       // all but the carry-less multiply one cycle later
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -73,7 +74,8 @@ module slop_crypto_pipe import fv_ooo_slow_pkg::*; #(
 );
   logic        aes, clmul, m_aes_q;
   logic [2:0]  left_q;                   // cycles that a carry-less multiply still needs
-  stamp_t      stamp, m_stamp_q, m_aes_stamp_q, w_aes_stamp_q;
+  stamp_t      stamp, m_stamp_q, l_stamp_q, m_aes_stamp_q, w_aes_stamp_q;
+  logic        l_clmul_q;
   logic [63:0] any;                      // anything, in every cycle
   assign aes = slop_bext_pkg::bop_wb(op_i);
   assign clmul = op_i inside {slop_bext_pkg::BOP_CLMUL, slop_bext_pkg::BOP_CLMULH, slop_bext_pkg::BOP_CLMULR};
@@ -85,12 +87,14 @@ module slop_crypto_pipe import fv_ooo_slow_pkg::*; #(
       if (m_aes_q) w_aes_stamp_q <= m_aes_stamp_q;
       if (req_i && !aes) m_stamp_q <= stamp;
     end
+    l_stamp_q <= m_stamp_q;
+    l_clmul_q <= m_stamp_q.op inside {slop_bext_pkg::BOP_CLMUL, slop_bext_pkg::BOP_CLMULH, slop_bext_pkg::BOP_CLMULR};
     if (!rst_ni || kill_i) left_q <= '0;
     else if (en_i && req_i && clmul) left_q <= 3'd4;
     else if (left_q != '0) left_q <= left_q - 3'd1;
   end
   assign busy_o = left_q != '0;
-  assign lo_o = busy_o ? any : by_crypto(m_stamp_q);
+  assign lo_o = (LATE && !l_clmul_q) ? by_crypto(l_stamp_q) : busy_o ? any : by_crypto(m_stamp_q);
   assign hi_o = by_aes(w_aes_stamp_q);
 endmodule
 
