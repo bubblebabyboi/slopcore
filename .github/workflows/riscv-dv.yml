@@ -5,7 +5,7 @@ name: riscv-dv random regression
 #
 # Our own (tools/random-programs, job `random-programs`, no Python): every
 # night seeds 1-100, the same programs every night, and 100 new ones, on
-# three builds of the core and on Spike.
+# three builds of the core, two of the out-of-order core and on Spike.
 #
 # Issue #8: riscv-dv random programs on the in-house core, every retired
 # instruction compared with Spike (docs/VERIFICATION.md, "riscv-dv random-
@@ -60,9 +60,22 @@ concurrency:
 
 jobs:
   random-programs:
-    name: Our random programs on three builds of the core and Spike
+    name: Our random programs on Spike and on the core (${{ matrix.core }})
+    # core_tb in each job: Spike does not run the programs with the test device.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: in-order
+            builds: core_tb core_tb_single core_tb_fpga
+          - core: out-of-order
+            builds: core_tb core_tb_ooo
+          - core: out-of-order, FPGA version
+            builds: core_tb core_tb_ooo_fpga
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      BUILDS: ${{ matrix.builds }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -89,10 +102,10 @@ jobs:
         if: steps.spike-cache.outputs.cache-hit != 'true'
         run: scripts/build_spike.sh "$HOME/opt/spike"
 
-      - name: Build the core with the retire trace, three times
+      - name: Build the cores with the retire trace
         run: |
-          make -C sim ../build/sim/core_tb ../build/sim/core_tb_single ../build/sim/core_tb_fpga \
-            COV=0 BJOBS=4
+          read -ra builds <<< "$BUILDS"
+          make -C sim "${builds[@]/#/../build/sim/}" COV=0 BJOBS=4
 
       # A failing program: make -C sim random-programs SEEDS=<seed> SPIKE=...
       - name: Run the generated programs
@@ -131,7 +144,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: random-programs-${{ github.run_number }}-${{ github.sha }}
+          name: random-programs-${{ strategy.job-index }}-${{ github.run_number }}-${{ github.sha }}
           path: |
             build-ci-random.log
             build-ci-directed.log

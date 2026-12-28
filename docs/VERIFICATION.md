@@ -16,7 +16,7 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml` when one of them changes |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
 | **riscv-dv vs Spike** | random programs; every retired instruction compared with Spike | `make -C sim riscv-dv` (this page); nightly/manual CI `.github/workflows/riscv-dv.yml` |
-| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on three builds of the core and on Spike | `make -C sim random-programs` (this page); every pull request, and nightly with Spike |
+| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on three builds of the core, on the out-of-order core and on Spike | `make -C sim random-programs` (this page); every pull request, and nightly with Spike |
 
 ## Full regression
 
@@ -741,7 +741,9 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
 - **Random programs** ([below](#our-own-random-programs)), on five builds and settings.
 - **Vector instructions right behind others**: `vec_follow_directed`, each case with 0 to
   8 instructions in between. The head starts one in the last cycle of the other and has
-  read its operands before; results, legality and order are what can go wrong then.
+  read its operands before; results, legality and order are what can go wrong then. Some
+  of the others take 64 elements, so that the next one has to wait for them, and three
+  that wait are illegal: each must trap and do nothing.
 - **The front end** (#155) has three programs for what its tables may get wrong: a page
   that goes away (`judge_directed`) or moves to a place with other permissions
   (`verdict_directed`) in the very cycle in which fetch asks for it, both without
@@ -824,9 +826,11 @@ are counted, and a run of 20 seeds or more fails if something never happened:
   something.
 
 Every pull request runs seeds 1-20, without Spike. The nightly run
-(`riscv-dv.yml`) takes 100 seeds that never change and 100 new ones, with
-Spike, and the twelve [directed programs](#test-list) with two seeds on all three
-builds.
+(`riscv-dv.yml`) takes seeds 1-100 and 100 new ones, and the twelve
+[directed programs](#test-list) with two seeds, on these three builds, on the
+out-of-order core and its FPGA version, and on Spike. So after a change of the
+generator, run `make -C sim random-programs SEEDS=1-100 BUILDS=core_tb` once: a
+program that ends on no core would fail every night.
 
 ## What the out-of-order core must promise
 
