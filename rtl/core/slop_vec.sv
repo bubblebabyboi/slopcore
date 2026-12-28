@@ -406,6 +406,7 @@ module slop_vec
   // Start-time decode of the incoming instruction.
   logic [2:0]  dw_i, aw_i;
   logic [9:0]  vl10_i, vstart10_i, beg_i, end_i;
+  logic        any_i;              // beg_i < end_i, but without waiting for them
   logic        wide_i, narrow_i;
   logic [63:0] off64_i, gidx64_i;
   assign wide_i = f_wide(op_i, imm_i[4:0]);
@@ -446,6 +447,14 @@ module slop_vec
       end_i = vl10_i;
       beg_i = (vstart10_i > vl10_i) ? vl10_i : vstart10_i;
     end
+  end
+  always_comb begin
+    unique case (op_i)
+      VOP_MVR:             any_i = vstart_i < ({54'd0, nreg_i, 6'd0} >> sew_i);
+      VOP_MVXS, VOP_FMVFS: any_i = 1'b1;
+      VOP_MVSX:            any_i = (vstart_i == 64'd0) && (vl_i != 64'd0);
+      default:             any_i = (vstart_i < vl_i) && (vstart_i < 64'd512);
+    endcase
   end
   assign off64_i = (form_i == VFORM_VX) ? scalar_i : {59'd0, imm_i[4:0]};
   assign gidx64_i = off64_i;
@@ -937,6 +946,9 @@ module slop_vec
   logic chk_armed;
   initial chk_armed = 1'b0;
   always @(posedge clk_i or negedge rst_ni) if (!rst_ni) chk_armed <= 1'b1;
+  always_ff @(posedge clk_i)
+    if (chk_armed && start_i && !run_q && (any_i != (beg_i < end_i)))
+      $error("slop_vec: op %0d has elements %0d to %0d, and any_i is %0d", op_i, beg_i, end_i, any_i);
   // What was decoded belongs to the instruction that runs.
   always_ff @(posedge clk_i)
     if (chk_armed && run_q && ((c_q != ctl_of(op_q, k_q)) || (k_q != vec_class(op_q, form_q, imm_q[4:0]))))
@@ -1338,7 +1350,7 @@ module slop_vec
       if (start_i) begin
         run_q <= 1'b1;
         if (class_i.red) s0_ph_q <= PH_SEED;
-        else s0_ph_q <= (beg_i < end_i) ? PH_ELEM : PH_END;
+        else s0_ph_q <= any_i ? PH_ELEM : PH_END;
       end
     end else begin
       if (done_o && ack_i) run_q <= 1'b0;
