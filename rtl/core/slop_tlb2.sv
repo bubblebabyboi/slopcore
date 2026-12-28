@@ -78,7 +78,7 @@ module slop_tlb2 #(
   logic [2:0]  step_q;                  // cycle of the lookup, 0: none
   logic        on_q;                    // it started with no sweep going on
   logic        sweep_q;                 // all sets are being cleared
-  size_e       size_q;                  // compared in this cycle, from cycle 2 on,
+  size_e       size, size_q;            // compared in this cycle, from cycle 2 on,
   logic [26:0] page_q;                  // and the page's number
   set_t        read_set;
   entry_t [3:0] out_q;
@@ -90,8 +90,9 @@ module slop_tlb2 #(
     size_q <= (step_q == 3'd3) ? P64K : (step_q == 3'd2) ? P2M : P4K;
     page_q <= number(vpn_i, (step_q == 3'd1) ? P4K : (step_q == 3'd2) ? P2M : P64K);
   end
+  assign size = size_q;
   for (genvar w = 0; w < 4; w++) begin : g_match
-    assign match[w] = on_q && (step_q >= 3'd2) && out_q[w].valid && (out_q[w].size == size_q) &&
+    assign match[w] = on_q && (step_q >= 3'd2) && out_q[w].valid && (out_q[w].size == size) &&
                       (out_q[w].tag == page_q[26:IW]) &&
                       (out_q[w].g || (out_q[w].asid == asid_i));
     assign fits[w] = match[w] && (out_q[w].d || !write_i);
@@ -106,8 +107,8 @@ module slop_tlb2 #(
   end
   assign hit_o = |fits;
   assign done_o = hit_o || (step_q == 3'd4) || ((step_q != 3'd0) && !on_q);
-  assign level_o = (size_q == P2M) ? 2'd1 : 2'd0;
-  assign pte_o = {size_q == P64K, 9'd0, found.ppn, 2'd0,
+  assign level_o = (size == P2M) ? 2'd1 : 2'd0;
+  assign pte_o = {size == P64K, 9'd0, found.ppn, 2'd0,
                   found.d, 1'b1, found.g, found.u, found.x, found.w, found.r, 1'b1};
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
@@ -131,7 +132,7 @@ module slop_tlb2 #(
     end else begin
       if (put_i) next_q <= next_q + 2'd1;
       if (step_q >= 3'd2)
-        way_q[size_q] <= empty[0] ? 2'd0 : empty[1] ? 2'd1 : empty[2] ? 2'd2 :
+        way_q[size] <= empty[0] ? 2'd0 : empty[1] ? 2'd1 : empty[2] ? 2'd2 :
                        empty[3] ? 2'd3 : next_q;
     end
   end
