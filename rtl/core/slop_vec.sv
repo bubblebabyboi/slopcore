@@ -570,6 +570,7 @@ module slop_vec
   logic [127:0] mprod_q;            // signed product
   logic [63:0]  my_q;               // divisor magnitude
   logic         mneg_q, rneg_q;     // quotient and remainder signs
+  logic         mzero_q;            // the divisor is 0
   logic [63:0]  drem_q;             // divider partial remainder
   logic [63:0]  dquo_q;             // dividend in / quotient out
   logic [63:0]  fa_q, fb_q;         // FP converted operands
@@ -708,9 +709,14 @@ module slop_vec
     r_shift = {shift_v[63:1], shift_v[0] | (odd && (guard || rest))} + {63'd0, shift_up};
     r_avg = {sum[64:2], sum[1] | (odd && sum[0])} +
             {63'd0, rnd_up(vxrm_q, sum[1], sum[0], 1'b0)};
-    // An unsigned difference below 0 becomes 0.
-    sum_over = (c_q.sub && !c_q.sgn) ? sum[64] : too_big(sum, c_q.sgn, ones_s);
   end
+  // The operands have SEW bits and are extended, so one or two bits of the sum say whether it fits:
+  // the first one that an element does not have, and with a sign also the one below. An unsigned
+  // difference below 0 becomes 0.
+  logic [3:0] sum_top, sum_msb;          // for each SEW
+  assign sum_top = {sum[64], sum[32], sum[16], sum[8]};
+  assign sum_msb = {sum[63], sum[31], sum[15], sum[7]};
+  assign sum_over = sum_top[sew_q[1:0] | {2{c_q.sub && !c_q.sgn}}] ^ (c_q.sgn && sum_msb[sew_q[1:0]]);
 
   always_comb begin
     r_other = a;       // vslideup, vcompress; permutations: S0 has selected a
@@ -735,14 +741,13 @@ module slop_vec
   assign acc_less = signed'({c_q.sgn && acc_q[63], acc_q}) < signed'(op_x_q);
 
   // ---- Mask-destination bit ----
-  logic mbit;
+  logic mbit, sbit;  // sbit: with a sum it is one of its bits, and that comes in last
   logic src_act;     // in range (by construction) and mask-enabled
   assign src_act = vm_q || s2_m_q;
+  assign sbit = sum_top[sew_q[1:0] | {2{c_q.bit_is == M_LESS}}] ^ c_q.bit_not;    // the sign, or a carry
   always_comb begin
     unique case (c_q.bit_is)
       M_EQ: mbit = (op_x_q == op_y_q) ^ c_q.bit_not;
-      M_LESS: mbit = less ^ c_q.bit_not;
-      M_CARRY: mbit = sum[7'd8 << sew_q];
       M_LOGIC: begin
         unique case (imm_q[2:0])
           3'd0: mbit = s2_abit_q & ~s2_bbit_q;     // vmandn
@@ -755,14 +760,16 @@ module slop_vec
           default: mbit = ~(s2_abit_q ^ s2_bbit_q);// vmxnor
         endcase
       end
-      default: begin  // not for VOP_FCMP: its bit comes from the FPU
+      default: begin
         unique case (imm_q[1:0])
           2'd1: mbit = !seen_q && !(src_act && s2_abit_q); // vmsbf
           2'd2: mbit = src_act && s2_abit_q && !seen_q;    // vmsof
           default: mbit = !seen_q;                         // vmsif
         endcase
+        if (op_q == VOP_FCMP) mbit = fp_res.result[0] ^ (imm_q[2:0] == 3'd1);
       end
     endcase
+    if (c_q.bit_is inside {M_LESS, M_CARRY}) mbit = sbit;
   end
 
   // ---- Multiplier operand selection (prep step) ----
@@ -858,7 +865,7 @@ module slop_vec
   assign div_ge = div_t >= {1'b0, my_q};
   logic [63:0] r_div;
   always_comb begin
-    if (dvs_v == 64'd0) begin
+    if (mzero_q) begin
       r_div = ((op_q == VOP_DIV) || (op_q == VOP_DIVU)) ? ones_v : a;
     end else if ((op_q == VOP_DIV) || (op_q == VOP_DIVU)) begin
       r_div = mneg_q ? (64'd0 - dquo_q) : dquo_q;
@@ -1071,6 +1078,14 @@ module slop_vec
          (cin_q != ((c_q.carry && s2_m_q && !(c_q.to_mask && vm_q)) ^ c_q.sub))))
       $error("slop_vec: operands %h %h %0d, shift by %0d of op %0d, elements %h %h", op_x_q, op_y_q,
              cin_q, shift_n_q, op_q, a, b);
+    // The bits of the sum that say something, and the divisor.
+    if (chk_armed && s2_v_q && (s2_kind_q == K_ELEM) &&
+        (((c_q.res == R_CLIP) && (sum_over != ((c_q.sub && !c_q.sgn) ? sum[64] : too_big(sum, c_q.sgn, ones_s)))) ||
+         ((c_q.bit_is == M_LESS) && (mbit != (less ^ c_q.bit_not))) ||
+         ((c_q.bit_is == M_CARRY) && (mbit != sum[7'd8 << sew_q])) ||
+         (is_div && (s2_step_q != 7'd0) && (mzero_q != (dvs_v == 64'd0)))))
+      $error("slop_vec: element %0d of op %0d: sum %h, too big %0d, bit %0d, division by 0 %0d", s2_i_q, op_q, sum,
+             sum_over, mbit, mzero_q);
     if (run_q && s2_v_q && (op_q == VOP_RED)) begin
       if (s2_kind_q == K_SEED) chk_acc_q <= a;
       else if ((s2_kind_q == K_ELEM) && src_act)
@@ -1095,7 +1110,6 @@ module slop_vec
   logic [9:0] wi;     // destination element index
   logic [63:0] mword; // mask word incl. this element's bit
   logic        bit_wr;// this element updates its mask bit
-  logic        bit_v;
   // An active element stays in S2 until its last FP step is done, or its division has all
   // its bits. All others need one cycle; streamed ones are written later. Whether the next
   // element may be read hangs on this, so the last step is known when it begins.
@@ -1116,7 +1130,6 @@ module slop_vec
     active = 1'b0;
     wi = s2_i_q;
     bit_wr = 1'b0;
-    bit_v = mbit;
     mword = (s2_first_q || (s2_i_q[5:0] == 6'd0)) ? s2_cw_q : acc_q;
     if (s2_v_q) begin
       unique case (s2_kind_q)
@@ -1135,16 +1148,12 @@ module slop_vec
           end else if (is_scalar_op || is_red) begin
             // Scalar results and reduction folds write nothing per element.
           end else if (is_mask_dest) begin
-            if (op_q == VOP_FCMP) begin
-              bit_v = fp_res.result[0] ^ (imm_q[2:0] == 3'd1);
-              bit_wr = src_act;
-            end else if ((op_q == VOP_MADC) || (op_q == VOP_MSBC) ||
-                         (op_q == VOP_MLOG)) begin
+            if ((op_q == VOP_MADC) || (op_q == VOP_MSBC) || (op_q == VOP_MLOG)) begin
               bit_wr = 1'b1;  // no element masking
             end else begin
               bit_wr = src_act;  // compares and vmsbf family
             end
-            if (bit_wr) mword[s2_i_q[5:0]] = bit_v;
+            if (bit_wr) mword[s2_i_q[5:0]] = mbit;
             if (s2_done && (s2_last_q || (s2_i_q[5:0] == 6'd63))) begin
               s2_we = 1'b1;
               s2_wfull = 1'b1;
@@ -1635,6 +1644,7 @@ module slop_vec
           if (s2_step_q == 7'd0) begin
             mneg_q <= dvd_n ^ dvs_n;
             rneg_q <= dvd_n;
+            mzero_q <= dvs_v == 64'd0;
             my_q <= (dvs_v ^ {64{dvs_n}}) + 64'(dvs_n);
             dquo_q <= ((dvd_v ^ {64{dvd_n}}) + 64'(dvd_n)) << (7'd64 - div_n);
             drem_q <= '0;
