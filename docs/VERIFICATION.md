@@ -453,13 +453,14 @@ in their names what they hold:
 | `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | out-of-order |
 | `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder`, `slop_host_tb_inorder` | reference |
 | `..._fpga`, `..._sky130`, `..._fakeram45` | reference, as for the F2 image and the chips; also `..._oreg` |
-| `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga` | out-of-order, the last two with the structures of the F2 build |
+| `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga`, `fpga_top_tb_ooo_fpga` | out-of-order, the last three with the structures of the F2 build |
 
 SDK examples, crypto library, second-level cache, Linux and benchmarks run on the first row.
 Whether the time of the crypto library depends on secrets is a question to each core, so
 `soc_rtl_tb_fpga` answers it for the one in the F2 image. The F2 build, whose core comes from
 `SLOP_SOC_DEFINES` in [`rtl/slop_soc_files.mk`](../rtl/slop_soc_files.mk), also has its memory
-map and second-level cache tested (`make -C sim fpgatop-l2-f2`), and AES after a reset.
+map and second-level cache tested (`make -C sim fpgatop-l2-f2`). Resets in the middle of AES
+(`make -C sim fpgatop-aes-reset`) run on the F2 build of both cores.
 
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request, ooo-alone at night

@@ -222,8 +222,8 @@ Shell PCIS (host loads DDR) ─> PCIS_SLC (register slice) ─> SmartConnect "XD
   reset; any other table that Vivado puts in block RAM needs the same, unless
   wrong contents do no harm (those of the direction and jump predictors are only hints). While the core clock stands still the reset waits:
   assert it before changing the clock, as the AWS SDK does.
-  `make -C sim fpgatop-aes-reset` tests the order, not the electrical
-  effect.
+  `make -C sim fpgatop-aes-reset` tests the order, with either core, not the
+  electrical effect.
 - Clock-domain crossings: only the two AXI clock converters and XPM
   CDC cells (`xpm_cdc_async_rst`, `xpm_cdc_single`,
   `xpm_cdc_array_single`).
