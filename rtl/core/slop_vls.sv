@@ -186,8 +186,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign raddr_c_o = vls_word(vls_freg, vls_new ? vls_b_q[9:3] : vls_at_q[9:3]);
   // With ADDR_REG nobody looks at the address before ACC: the place comes from a register then.
   assign vls_xo = (!ADDR_REG && vls_new) ? vls_x_q[2:0] : vls_xo_q;
-  // An index lies at a multiple of its size, so its higher bytes have fewer places. Chosen bit by
-  // bit: also a choice of 8 bits would be shared, as a shifter.
+  // An index lies at a multiple of its size, so its higher bytes have fewer places than the lowest
+  // one: eight, four, two and one.
   always_comb begin
     vls_index = 64'd0;
     for (int k = 0; k < 8; k++) begin
