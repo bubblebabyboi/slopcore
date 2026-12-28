@@ -397,6 +397,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q && valid_i) begin
+      if (we_o && (re_a_o || re_c_o)) $error("slop_vls: reads and writes the registers in one cycle");
       if (vls_freg != vd_i + 5'({1'b0, vls_f} * ctl_i.field_stride))
         $error("slop_vls: field %0d is not at register %0d", vls_f, vls_freg);
       if (vls_new && vls_in_range && !ctl_i.indexed && (vls_ea !=
