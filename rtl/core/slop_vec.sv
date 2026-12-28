@@ -387,6 +387,43 @@ module slop_vec
     return k;
   endfunction
 
+  // The operands of a step: elements of vs2, vs1 and vd, what earlier steps left in fa
+  // and fb, and the sum so far.
+  typedef struct packed {
+    logic [63:0] a, b, c;
+  } fp_opnd_t;
+  /* verilator lint_off UNUSEDSIGNAL */ // of k only the choice
+  function automatic fp_opnd_t fp_opnd_of(input fp_step_t k, input logic [63:0] a,
+                                          input logic [63:0] b, input logic [63:0] old,
+                                          input logic [63:0] fa, input logic [63:0] fb,
+                                          input logic [63:0] acc);
+    fp_opnd_t o;
+    unique case (k.a)
+      A_VS1:   o.a = b;
+      A_OLD:   o.a = old;
+      A_FA:    o.a = fa;
+      A_ACC:   o.a = acc;
+      default: o.a = a;
+    endcase
+    unique case (k.b)
+      B_VS2:   o.b = a;
+      B_FA:    o.b = fa;
+      B_FB:    o.b = fb;
+      default: o.b = b;
+    endcase
+    unique case (k.c)
+      C_VS2:   o.c = a;
+      C_FA:    o.c = fa;
+      default: o.c = old;
+    endcase
+    if (k.a_box) o.a[63:32] = '1;
+    if (k.b_box) o.b[63:32] = '1;
+    if (k.c_box) o.c[63:32] = '1;
+    if (k.a_ext && a[15]) o.a[63:16] = '1;    // these bits of a are 0
+    return o;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+
   // ------------------------------------------------------------
   // Instruction state (latched at start)
   // ------------------------------------------------------------
@@ -600,7 +637,7 @@ module slop_vec
   // The operands are cut or extended to their width on the way into S2, and swapped and
   // inverted for a subtraction (op_x_q, op_y_q; bit 64 is the sign, or 0). So S2 does not
   // wait for the width.
-  logic [63:0] x_a, x_b;                 // the elements, still in S1
+  logic [63:0] x_a, x_b, x_old;          // the elements, still in S1
   logic [64:0] op_a, op_b, op_x_q, op_y_q, sum;
   logic [5:0]  shamt_all, shift_n_q;
   logic        cin_q, less;
@@ -818,35 +855,13 @@ module slop_vec
   // The at most three steps are decoded in the first cycle of the instruction. An
   // element comes here two cycles later at the earliest.
   fp_step_t [2:0] steps_q;
-  fp_step_t       fp, fp_q;
+  /* verilator lint_off UNUSEDSIGNAL */
+  fp_step_t       fp, fp_q;              // what it says of the operands is only for the check
+  /* verilator lint_on UNUSEDSIGNAL */
   always_ff @(posedge clk_i)
     for (int i = 0; i < 3; i++)
       steps_q[i] <= fp_step_of(op_q, form_q, imm_q[7:0], sew_q, aw_q, dw_q, frm_q, 2'(i));
   assign fp = fp_q;
-  always_comb begin
-    unique case (fp.a)
-      A_VS1:   fp_a = b;
-      A_OLD:   fp_a = old_el;
-      A_FA:    fp_a = fa_q;
-      A_ACC:   fp_a = acc_q;
-      default: fp_a = a;
-    endcase
-    unique case (fp.b)
-      B_VS2:   fp_b = a;
-      B_FA:    fp_b = fa_q;
-      B_FB:    fp_b = fb_q;
-      default: fp_b = b;
-    endcase
-    unique case (fp.c)
-      C_VS2:   fp_c = a;
-      C_FA:    fp_c = fa_q;
-      default: fp_c = old_el;
-    endcase
-    if (fp.a_box) fp_a[63:32] = '1;
-    if (fp.b_box) fp_b[63:32] = '1;
-    if (fp.c_box) fp_c[63:32] = '1;
-    if (fp.a_ext && a[15]) fp_a[63:16] = '1;  // these bits of a are 0
-  end
   // Sub-step sequencing. An active FP element (fp_need) waits
   // (fp_wait) until its sub-step result is registered in fr_q
   // (fr_v_q); that result is consumed the next cycle, either by
@@ -894,6 +909,23 @@ module slop_vec
   always_ff @(posedge clk_i)
     if (s2_free) fp_q <= steps_q[0];
     else if (!fp_wait) fp_q <= steps_q[s2_step_q[0] ? 2 : 1];
+  // So are its operands, because the FPU has enough to do with them. Those of the first
+  // step come from S1, with the sum that the element in front leaves in acc_q in this
+  // cycle. The next steps begin when the result of the last one goes into fa_q or fb_q.
+  fp_opnd_t    fp_opnd_q;
+  logic [63:0] fp_acc;
+  always_comb begin
+    fp_acc = acc_q;
+    if (s2_v_q && (s2_kind_q == K_SEED)) fp_acc = (sew_q == 3'd2) ? {32'hffff_ffff, a[31:0]} : a;
+    else if (s2_v_q && src_act) fp_acc = fr_q.result;
+  end
+  always_ff @(posedge clk_i)
+    if (s1_adv) fp_opnd_q <= fp_opnd_of(steps_q[0], x_a, x_b, x_old, fa_q, fb_q, fp_acc);
+    else if (fr_v_q && !s2_end_q)
+      fp_opnd_q <= fp_opnd_of(steps_q[s2_step_q[0] ? 2 : 1], a, b, old_el,
+                              (fp.a == A_VS2) ? fr_q.result : fa_q,
+                              (fp.a == A_VS2) ? fb_q : fr_q.result, acc_q);
+  assign {fp_a, fp_b, fp_c} = fp_opnd_q;
   // vfncvt.(rtz.)x(u).f.w at SEW=16 (the only FCVT with a 16-bit
   // destination that reaches the unit): the FPU converts the f32
   // element to a 32-bit integer; outside the int16/uint16 range
@@ -971,6 +1003,10 @@ module slop_vec
   always_ff @(posedge clk_i)
     if (chk_armed && s2_v_q && is_fp && (fp_q != steps_q[s2_step_q[1:0]]))
       $error("slop_vec: not step %0d of op %0d", s2_step_q, op_q);
+  always_ff @(posedge clk_i)
+    if (chk_armed && s2_v_q && (s2_kind_q == K_ELEM) && src_act && is_fp &&
+        (fp_opnd_q != fp_opnd_of(fp_q, a, b, old_el, fa_q, fb_q, acc_q)))
+      $error("slop_vec: step %0d of op %0d has operands %h %h %h", s2_step_q, op_q, fp_a, fp_b, fp_c);
   always_ff @(posedge clk_i) begin
     fp_eval_result_t chk;
     if (chk_armed && !kill_i && fpu_req_o && fpu_done_i) begin
@@ -1259,7 +1295,7 @@ module slop_vec
 `endif
 
   // S1 operand extraction.
-  logic [63:0] x_old, x_seed;
+  logic [63:0] x_seed;
   logic [2:0]  seed_w;
   assign seed_w = (op_q == VOP_FWRED) ? 3'd3 :
                   ((op_q == VOP_RED) || (op_q == VOP_FRED)) ? sew_q : dw_q;
