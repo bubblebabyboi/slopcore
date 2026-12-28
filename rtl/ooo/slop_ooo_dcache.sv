@@ -28,6 +28,13 @@
 // does not find the store in the queue any more. It gets the data of the store, as if
 // there were one more way (m2_new_q), or tries again if it needs other bytes, too.
 //
+// Loads for the line that comes do not wait until it is in: each word can be read as soon
+// as it is in fill_q (m1_comes), again as if there were one more way. The load pipe hears of
+// the line early enough for that: a hint takes three cycles until the load is in X again, and
+// one more until M1. So it comes with the first word, or for the last words of a line
+// as many words later as the load that asked for the line has to wait (hint_q). Not if a line
+// with the same PART bits is still in the set.
+//
 // Head and walker: one access at a time, in the state side_q. LOOK compares the
 // tags, DATA picks the word and answers the head, DONE answers in all other cases. They
 // read the RAMs when no load is in X, or after three cycles in its place. No store of
@@ -220,6 +227,7 @@ module slop_ooo_dcache
   logic             enters;                       // all of it is written: it goes in with the next cycle
   logic             joins, joined_q;              // one is; one was in the last cycle: it is in w_at_q, w_data_q
   logic             all_used_q;
+  word_t            hint_q;                       // when this word comes, the load that has asked may try again
   logic             cleans_q;                     // it is for CLEAN: no line comes
   logic             last_set, last_word, near, swaps;
   logic             tags_move;                    // no store now: the tags that are compared do not count, or the
@@ -295,6 +303,9 @@ module slop_ooo_dcache
   logic [7:0]       wrote_bytes_q, m1_bytes;
   logic [63:0]      wrote_data_q, m2_new_data_q;
   logic             m1_clash, m1_covers, m2_new_q;
+  logic             m1_comes, m2_comes_q;         // its word has come, if it wants the line that comes
+  word_t            come_at;                      // the RAM where it will be
+  logic [63:0]      come_word;
   logic [WAYS-1:0][PART-1:0] m2_part_q;           // by RAM, not by way
   ways_t       m2_there_q;
   ways_t       m1_there;
@@ -302,6 +313,11 @@ module slop_ooo_dcache
   assign m1_set = m1_offset_q[3+WORD_W+:SET_W];
   assign m1_clash = wrote_q && (wrote_at_q == m1_offset_q[3+:AT_W]);
   assign m1_covers = (m1_bytes & ~wrote_bytes_q) == '0;
+  // Its bits that pick the way must not be those of a line that is still in the set.
+  assign m1_comes = ((line_q == FILL) ? count_q > m1_offset_q[3+:WORD_W] : swaps) && (same_q == '0) &&
+                    (m1_set == set_q);
+  assign come_at = m1_offset_q[3+:WORD_W] ^ way_q;
+  assign come_word = fill_q[come_at];
   always_comb begin
     unique case (m1_funct3_q[1:0])
       2'd0: m1_bytes = 8'h01;
@@ -339,11 +355,10 @@ module slop_ooo_dcache
     wrote_part_q  <= w_part_q;
     wrote_bytes_q <= w_bytes_q;
     wrote_data_q  <= w_data_q;
-    m2_new_q      <= m1_clash;
-    if (m1_clash) begin                           // (with this if no tool makes a shift register of them)
-      m2_new_part_q <= wrote_part_q;
-      m2_new_data_q <= wrote_data_q;
-    end
+    m2_new_q      <= m1_clash || m1_comes;
+    m2_comes_q    <= !m1_clash && m1_comes;
+    m2_new_part_q <= m1_clash ? wrote_part_q : tag_q[PART-1:0];
+    m2_new_data_q <= m1_clash ? wrote_data_q : come_word;
     // In POST the tags are those of the new line, and it has read the old one.
     m2_lost_q   <= m1_lost_q || (line_q == INIT) || ((line_q == POST) && (m1_set == set_q)) ||
                    (m1_clash && !m1_covers);
@@ -369,7 +384,7 @@ module slop_ooo_dcache
       pick[k] = m2_there_q[k] && !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0]));
       picked |= {64{pick[k]}} & ram[k];
     end
-    m2_hit = |m2_match;
+    m2_hit = (|m2_match) || (m2_comes_q && !(|(tag_q ^ m2_addr.tag)));
     word = (page_i.other ? page_i.data : picked) >> {m2_offset_q[2:0], 3'b000};
     unique case (m2_funct3_q)
       3'b000:  tell_o.data = {{56{word[7]}}, word[7:0]};
@@ -685,6 +700,7 @@ module slop_ooo_dcache
     end
   always_ff @(posedge clk_i) begin
     if (line_q == IDLE) begin
+      hint_q  <= !load_misses ? '1 : (32'(m2_addr.word) > 4) ? m2_addr.word - word_t'(4) : '0;
       tag_q   <= miss_addr.tag;
       same_q  <= load_misses ? m2_same : look_same;
     end
@@ -769,12 +785,14 @@ module slop_ooo_dcache
   end
 
   // ---- Loads may try again ----
-  // For the first time so early that a load that starts then is in X in the cycle
-  // after SWAP, if the last words come without a gap. The load pipe counts only that
-  // it becomes 1, so two events in a row make two pulses.
+  // While a line comes three times: with hint_q for the load that has asked for it, then so
+  // early that a load that starts then is in X in the cycle after SWAP, if the last words
+  // come without a gap, and with the last word. The load pipe counts only that it becomes
+  // 1, so two events in a row make two pulses.
   logic happens, owed_q;
-  assign happens = enters || ((line_q == FILL) && bus_rsp_valid_i && (last_word || (32'(count_q) + 3 == WAYS))) ||
-                   put_ready_o || (m2_load_q && m2_lost_q);
+  assign happens = enters || put_ready_o ||
+                   ((line_q == FILL) && bus_rsp_valid_i &&
+                    (last_word || (32'(count_q) + 3 == WAYS) || (count_q == hint_q))) || (m2_load_q && m2_lost_q);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       again_q <= 1'b0;

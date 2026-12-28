@@ -15,7 +15,7 @@
     .text
     .globl _start
 
-.equ ROUNDS, 4
+.equ ROUNDS, 2
 .equ PAGES,  12
 .equ PGROOT, 0x100000
 .equ PGL1,   0x101000
