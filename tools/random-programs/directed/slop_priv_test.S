@@ -1,8 +1,6 @@
-# Directed program for the riscv-dv flow (issue #8): the privileged
-# architecture that riscv-dv's pygen cannot generate (no page tables, no
-# PMP setup, no trap delegation, no interrupts), run through the same
-# Spike vs DUT commit-trace comparison as the generated tests. A
-# xorshift64 PRNG seeded with RDV_SEED (-DRDV_SEED=<gen_seed>) drives
+# The privileged architecture against Spike (`make -C sim random-directed`,
+# #8): page tables, PMP, trap delegation and interrupts. A
+# xorshift64 PRNG seeded with SEED drives
 # N_ITER iterations. Each iteration, in M-mode:
 #   - rewrites the Sv39 test mappings: eight 4 KiB leaves at TEST_VA
 #     (random V/R/W/X/U/G/D, A set, random backing page, sometimes a
@@ -36,8 +34,8 @@
 # stores (FS may be dirtied imprecisely), no WFI, ASID 0, NAPOT groups
 # are written whole, and the root table is never under random PMP (the
 # stub and the handlers translate through it).
-#ifndef RDV_SEED
-#define RDV_SEED 0
+#ifndef SEED
+#define SEED 0
 #endif
 #define N_ITER    128
 #define TEST_VA   0xC0000000
@@ -149,7 +147,7 @@ _start:
         li      a0, 0
         li      a1, 0
         li      s0, 0x9e3779b97f4a7c15
-        li      t0, RDV_SEED
+        li      t0, SEED
         xor     s0, s0, t0
         la      t0, mtrap
         csrw    mtvec, t0

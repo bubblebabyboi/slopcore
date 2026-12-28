@@ -13,9 +13,8 @@ values do, and which registers share storage.
 
 1. Describe it in `regs/slop_csrs.rdl` and run `make regs`. That rewrites
    this page, the C header `sw/sdk/include/slop_csr.h`, the test table
-   `tb/cpp/csr_desc.h` and the trace tools' names
-   `tools/random-programs/csr_names.h` and `sim/riscv-dv/csr_names.py`. CI
-   fails if they are out of date.
+   `tb/cpp/csr_desc.h` and the names for the random programs,
+   `tools/random-programs/csr_names.h`. CI fails if they are out of date.
 2. Add it to `rtl/core/slop_csr.sv`: the read mux, its simulation copy for
    the commit trace, and the write logic.
 3. Run `make -C sim csr`. It names every difference.

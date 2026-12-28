@@ -123,7 +123,7 @@ TESTS    += vls_mask_fault_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
-.PHONY: core-single all alu muldiv muldiv_mc decoder regfile csr csr-desc plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-par core-quick core-quick-fpga core-par-fpga core-par-fpga-nocache core-ds1 core-xinit sw coverage clean riscv-tests riscv-dv \
+.PHONY: core-single all alu muldiv muldiv_mc decoder regfile csr csr-desc plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-par core-quick core-quick-fpga core-par-fpga core-par-fpga-nocache core-ds1 core-xinit sw coverage clean riscv-tests \
         core-mdcomb srammacro directed-bins \
         axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
         fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples \
@@ -139,32 +139,20 @@ riscv-tests: $(BUILD)/core_tb
 ## ---- Random programs (#193, #254) -------------------------------------
 # The same programs on three builds of the core (or BUILDS), and on Spike with
 # SPIKE=path. SEEDS=7 or 1-20, JOBS=4. random-programs fails if some kind of
-# instruction or situation never came up, or if only the traces in COVERS=DIR
-# have it. random-directed: the programs written by hand. docs/VERIFICATION.md.
+# instruction or situation never came up. random-directed: the programs written
+# by hand. docs/VERIFICATION.md.
 RANDOM_SRC := $(wildcard $(ROOT)/tools/random-programs/*.cpp) \
   $(addprefix $(ROOT)/tools/core-model/,trace.cpp predictor.cpp inorder.cpp ooo.cpp)
 BUILDS ?= core_tb core_tb_single core_tb_fpga
 .PHONY: random-programs random-directed
 random-programs: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1-20) jobs=$(JOBS) out=$(BUILD)/../random-programs \
-	  $(if $(SPIKE),spike=$(SPIKE)) $(if $(COVERS),covers=$(COVERS)) $(filter-out $<,$^)
+	  $(if $(SPIKE),spike=$(SPIKE)) $(filter-out $<,$^)
 random-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1) jobs=$(JOBS) out=$(BUILD)/../random-directed \
-	  $(if $(SPIKE),spike=$(SPIKE)) directed=$(ROOT)/sim/riscv-dv/directed $(filter-out $<,$^)
+	  $(if $(SPIKE),spike=$(SPIKE)) directed=$(ROOT)/tools/random-programs/directed $(filter-out $<,$^)
 $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs/*.h $(ROOT)/tools/core-model/*.h) | $(BUILD)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -pthread $(RANDOM_SRC) -o $@
-
-## ---- riscv-dv random-instruction regression vs Spike (issue #8) --------
-# Not part of `all`. TESTS=a,b on the command line (default: every
-# supported test; this Makefile's own TESTS list of directed programs is
-# not used), SEEDS=1,2,3 or 1-10 (default 1,2,3), JOBS=N (default
-# min(16, cores)); other driver options via RDV_ARGS (see
-# scripts/riscv_dv_regress.sh --help). Results in
-# build/riscv-dv/run/results.csv; see docs/VERIFICATION.md.
-RDV_TESTS := $(if $(filter command line,$(origin TESTS)),$(TESTS))
-riscv-dv: $(BUILD)/core_tb
-	bash $(ROOT)/scripts/riscv_dv_regress.sh $(if $(RDV_TESTS),--tests $(RDV_TESTS)) \
-	  $(if $(SEEDS),--seeds $(SEEDS)) $(if $(JOBS),--jobs $(JOBS)) $(RDV_ARGS)
 
 ## ---- Formal proofs of single units (#193) -----------------------------
 # Not part of `all`: needs scripts/install_formal.sh. PROOFS="dcache bpred"
@@ -766,7 +754,7 @@ icache dcache: %: $(foreach w,$(CACHE_TB_WAYS),$(BUILD)/%_tb_w$(w))
 # core_tb cacheability: [0, 0x1000_0000) (directed tests at PA 0)
 # plus the default DRAM window at 0x8000_0000 (ELF tests).
 # SLOP_COMMIT_TRACE: the core's sim-only retire trace reads
-# +slop_trace=FILE (riscv-dv regression, docs/VERIFICATION.md).
+# +slop_trace=FILE (docs/VERIFICATION.md).
 $(BUILD)/core_tb: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \

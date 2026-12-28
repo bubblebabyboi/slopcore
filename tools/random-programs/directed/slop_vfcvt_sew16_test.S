@@ -1,6 +1,5 @@
-# Directed program for the riscv-dv flow (issue #8): which FP vector
-# conversions are legal at SEW 8 and 16 on a Zve64d core without Zvfh /
-# Zvfhmin, against Spike. RVV 1.0: an encoding is reserved when the EEW
+# Which FP vector conversions are legal at SEW 8 and 16 on a Zve64d core
+# without Zvfh / Zvfhmin, against Spike (`make -C sim random-directed`, #8). RVV 1.0: an encoding is reserved when the EEW
 # of a floating-point operand is not a supported FP type (sec. 13);
 # Zve32f/Zve64d implement all vector FP instructions for FP operands
 # with EEW=32 (and 64); Zvfh adds the int8 <-> binary16 conversions at
@@ -11,17 +10,13 @@
 #   vfncvt.x.f.w / vfncvt.xu.f.w and the .rtz forms   f32 -> int16
 # while every form with a 16-bit FP operand (vfwcvt.f.f.v, vfwcvt.x[u].f.v,
 # vfncvt.f.f.w, vfncvt.rod.f.f.w, vfncvt.f.x[u].w, all other FP at
-# SEW=16) and every FP form at SEW=8 is reserved. Seeded with RDV_SEED:
+# SEW=16) and every FP form at SEW=8 is reserved. Seeded with SEED:
 # random data, mask, frm, ta/ma and AVL; e16 at LMUL mf4..m4 and e8.
 # A trap resumes after the trapping instruction and is compared with
 # the reference.
-#
-# Status: fails on the RTL as of 65a48ae (pre-existing, also on main):
-# slop_core.sv ex_fp_bad makes every FP vector instruction at SEW < 32
-# illegal, so the core traps on the six legal conversions at SEW=16.
 
-#ifndef RDV_SEED
-#define RDV_SEED 1
+#ifndef SEED
+#define SEED 1
 #endif
 #define ITERS 16
 #define NVT 6
@@ -54,7 +49,7 @@ _start:
         li      t0, (3 << 13) | (3 << 9)
         csrs    mstatus, t0
         li      s0, 0x9e3779b97f4a7c15
-        li      t0, RDV_SEED
+        li      t0, SEED
         xor     s0, s0, t0
         la      s2, buf_a
         la      s3, buf_b

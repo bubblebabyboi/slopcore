@@ -1,7 +1,7 @@
 // Runs random programs on builds of the core and on Spike.
 //
 //   random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH]
-//                   [directed=DIR] [covers=DIR] SIMULATOR...
+//                   [directed=DIR] SIMULATOR...
 //
 // Three programs for each seed:
 // - one that fills the window of an out-of-order core,
@@ -17,9 +17,7 @@
 //
 // What happened is counted (measure.cpp, coverage.cpp), and a run of 20 seeds
 // or more fails if something that must happen never did. All counts are in
-// DIR/counts.txt, next to the files of the programs that fail. covers=DIR
-// also counts the traces (dut.trace) in that folder, names what only they
-// reached, and fails if there is anything.
+// DIR/counts.txt, next to the files of the programs that fail.
 #include <algorithm>
 #include <atomic>
 #include <cinttypes>
@@ -40,7 +38,7 @@ using std::to_string;
 struct Options {
   uint64_t first = 1, last = 20;
   int jobs = 2;
-  string out = "build/random-programs", spike, directed, covers, gcc = "riscv64-unknown-elf-gcc";
+  string out = "build/random-programs", spike, directed, gcc = "riscv64-unknown-elf-gcc";
   std::vector<string> simulators;
 };
 
@@ -90,7 +88,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   string source = base + ".S", flags;
   if (!o.directed.empty()) {
     source = o.directed + "/" + kDirected[which].file;
-    flags = " -Wl,--no-relax -DRDV_SEED=" + to_string(seed) + kDirected[which].defines;
+    flags = " -Wl,--no-relax -DSEED=" + to_string(seed) + kDirected[which].defines;
   } else {
     std::ofstream(source) << (isa ? GenerateIsa(seed) : GenerateWindow(seed, device));
   }
@@ -151,27 +149,6 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   return "";
 }
 
-// Names what only the traces in o.covers reached.
-bool CoversOthers(const Options& o, const Counts& ours) {
-  Coverage others;
-  for (const auto& f : std::filesystem::recursive_directory_iterator(o.covers)) {
-    bool ended;
-    if (f.path().filename() == "dut.trace") Cover(ReadCore(f.path().string(), false, &ended), &others);
-  }
-  const Counts theirs = Name(others, o.gcc, o.out + "/names");
-  std::ofstream list(o.out + "/counts-others.txt");
-  size_t missing = 0;
-  for (const auto& [what, count] : theirs) {
-    list << count << "\t" << what << "\n";
-    if (count == 0 || (ours.count(what) && ours.at(what) > 0)) continue;
-    std::printf("only in %s: %s, %" PRIu64 " times\n", o.covers.c_str(), what.c_str(), count);
-    missing++;
-  }
-  std::printf("%zu kinds of instructions and situations in %s, %zu of them not in ours\n", theirs.size(),
-              o.covers.c_str(), missing);
-  return !theirs.empty() && missing == 0;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -191,15 +168,13 @@ int main(int argc, char** argv) {
       o.spike = value;
     } else if (a.rfind("directed=", 0) == 0) {
       o.directed = value;
-    } else if (a.rfind("covers=", 0) == 0) {
-      o.covers = value;
     } else {
       o.simulators.push_back(a);
     }
   }
   if (o.simulators.empty() || o.last < o.first) {
     std::fprintf(stderr, "random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH] [directed=DIR]"
-                         " [covers=DIR] SIMULATOR...\n");
+                         " SIMULATOR...\n");
     return 2;
   }
   std::filesystem::create_directories(o.out);
@@ -250,7 +225,6 @@ int main(int argc, char** argv) {
       else if (enough) report(what, 0);
     }
     std::printf("%zu of %zu kinds of instructions, CSRs and situations\n", reached, must.size());
-    if (!o.covers.empty()) all &= CoversOthers(o, counts);
   }
   std::printf("random programs: %zu on %zu builds%s, %d failed\n", programs, o.simulators.size(),
               o.spike.empty() ? "" : " and Spike", failed);

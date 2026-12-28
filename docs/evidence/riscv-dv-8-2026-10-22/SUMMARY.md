@@ -17,7 +17,7 @@ interrupt with cause/epc/tval, and the `tohost` exit).
 |---|---|
 | Host | sigil-verify, AWS c7i.8xlarge (32 vCPU, 61 GiB), Ubuntu 24.04.5, shared with the perf-harness workflow (16 jobs or fewer) |
 | Spike | riscv-isa-sim `2c300cd90eb74bb79f3fcdd58596a6f8d842d01c` (1.1.1-dev), built by [`scripts/build_spike.sh`](../../../scripts/build_spike.sh); `--isa=rv64imafdcbvh_zicsr_zifencei_zicntr_zbc_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zcb_zvl512b_svnapot_svadu --priv=msu --triggers=0 --pmpregions=16 --pmpgranularity=4 --wfi-as-nop` (`_svadu` since `a36305c`) |
-| riscv-dv | chipsalliance/riscv-dv `0d71c2b666dec48dde0b804a2138426da56aa252`, Python generator with patches A-AE ([`pygen-sigil.patch`](../../../sim/riscv-dv/patches/pygen-sigil.patch)) |
+| riscv-dv | chipsalliance/riscv-dv `0d71c2b666dec48dde0b804a2138426da56aa252`, Python generator with patches A-AE ([`pygen-sigil.patch`](https://github.com/bubblebabyboi/slopcore/blob/0cded0b6/sim/riscv-dv/patches/pygen-slop.patch)) |
 | Python | 3.12.3; pyvsc 0.9.1.10086043874, pyboolector 3.2.4.20240823.1, pyucis 0.1.3.7162246580 |
 | Toolchain | riscv64-unknown-elf GCC 16.1.0 (`g6afcc4f6d`), binutils 2.47 (`deps/`; CI: riscv-collab `2026.08.27`, the same release) |
 | DUT simulator | Verilator 5.048 (`deps/`); CI and the CI replays: Ubuntu apt Verilator 5.020 |
@@ -168,7 +168,7 @@ must be ported for FPGA_TIMING (section 6 there; exact lines in
 
 ## CI
 
-[`.github/workflows/riscv-dv.yml`](../../../.github/workflows/riscv-dv.yml):
+[`.github/workflows/riscv-dv.yml`](https://github.com/bubblebabyboi/slopcore/blob/0cded0b6/.github/workflows/riscv-dv.yml):
 `workflow_dispatch` (tests, seeds, instruction count) and nightly
 (03:41 UTC, every test with seed 1 and seed 1000 + run number); never on
 push or pull_request, not a required check. It builds the pinned Spike

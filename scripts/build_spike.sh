@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the pinned Spike (riscv-isa-sim) that the riscv-dv regression uses
+# Build the pinned Spike (riscv-isa-sim) that the random programs are compared with
 # as its reference model (issue #8; docs/VERIFICATION.md).
 #
 #   scripts/build_spike.sh [PREFIX]     default $SPIKE_PREFIX or ~/opt/spike

@@ -1,7 +1,7 @@
-# viota.m program for the riscv-dv flow (issue #8), self-checking.
+# viota.m, self-checking (`make -C sim random-directed`, #8).
 #
 # Every iteration loads all 32 vector registers with PRNG data (seeded
-# with RDV_SEED), picks a random legal vtype (SEW 8..64, LMUL mf8..m8,
+# with SEED), picks a random legal vtype (SEW 8..64, LMUL mf8..m8,
 # random vta/vma), an AVL from {0, 1, 2, VLMAX-1, VLMAX, >= 2*VLMAX,
 # random in [0, VLMAX]}, masked or unmasked, a destination group vd
 # (aligned to LMUL; v0 only when unmasked) and a source mask register
@@ -21,13 +21,11 @@
 # One iteration in 16 each runs an encoding RVV 1.0 makes illegal
 # instead (vd not aligned to LMUL; v0.t with vd = v0; vtype.vill set);
 # it must trap as an illegal instruction and change no register.
-# The riscv-dv flow compares every scalar read of the stored register
-# file, the vstart read and the traps with Spike as well.
+# Every scalar read of the stored register file, the vstart read and the
+# traps are compared with Spike as well.
 #
 # Two optional modes, for the must-trap / reserved cases (assemble with
-# -D...; testlist entries slop_viota_vstart_test and
-# slop_viota_overlap_test; Slopcore traps both since the commit after
-# 4958c3f):
+# -D...; the programs viota_vstart and viota_overlap):
 #   VIOTA_VSTART=1   half the iterations run viota.m with vstart != 0,
 #                    which RVV 1.0 (sec. 15.8) requires to raise an
 #                    illegal-instruction exception (Spike does);
@@ -43,7 +41,7 @@
 # (so off every LMUL > 1 boundary) in 6 of 8 iterations, v0 in 1 of 8,
 # any register in 1 of 8. Iteration i runs combination
 # (SWEEP_START + i) mod 1408; by default ITERS = 88 and SWEEP_START =
-# (RDV_SEED mod 16) * 88, one of 16 chunks, each every vtype under four
+# (SEED mod 16) * 88, one of 16 chunks, each every vtype under four
 # AVL classes and one policy/masking pair.
 #
 # With SLOP_CORE_TEST defined it builds as a directed core test
@@ -53,8 +51,8 @@
 #   4 masked-off element, 5 active element (count), 6 tail element,
 #   7 register outside vd changed, 8 vstart not 0 afterwards.
 
-#ifndef RDV_SEED
-#define RDV_SEED 1
+#ifndef SEED
+#define SEED 1
 #endif
 #ifndef VIOTA_SWEEP
 #define VIOTA_SWEEP 0
@@ -67,7 +65,7 @@
 #endif
 #endif
 #ifndef SWEEP_START
-#define SWEEP_START ((RDV_SEED % 16) * 88)
+#define SWEEP_START ((SEED % 16) * 88)
 #endif
 #ifndef VIOTA_VSTART
 #define VIOTA_VSTART 0
@@ -147,7 +145,7 @@ _start:
         li      t1, (3 << 13) | (3 << 9)   # mstatus.FS and .VS = Dirty
         csrs    mstatus, t1
         li      s0, 0x9e3779b97f4a7c15
-        li      t1, RDV_SEED
+        li      t1, SEED
         xor     s0, s0, t1
         li      s1, ITERS
         la      s2, regs_in
