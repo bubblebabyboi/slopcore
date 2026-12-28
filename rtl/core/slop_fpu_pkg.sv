@@ -23,7 +23,7 @@
 // the very same functions combinationally as the reference
 // that slop_fpu and slop_vec cross-check every result
 // against in simulation. No data-dependent loops: normalisation uses
-// log-depth leading-zero shifters (norm64/norm128), and the
+// log-depth leading-zero counts (zeros64, norm128), and the
 // only loop (fp_eval's div/sqrt chain) has a constant bound.
 //
 // NaN results are the canonical quiet NaN, as RISC-V requires.
@@ -169,11 +169,6 @@ package slop_fpu_pkg;
     logic        sign;
     logic        nan;
   } fp_f2i_t;
-
-  typedef struct packed {
-    logic [5:0]  lz;
-    logic [63:0] v;
-  } fp_norm64_t;
 
   typedef struct packed {
     logic [6:0]   lz;
