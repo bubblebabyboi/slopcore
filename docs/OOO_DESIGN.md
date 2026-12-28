@@ -56,8 +56,8 @@ are named. (m): measured with the core model or Yosys, (e): an
 That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.436
 instructions per cycle, 5.48 CoreMark/MHz.** Quicksort gets slower per cycle, because a
 wrong guess costs 9 cycles instead of 3. **The larger part must come from the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
-as many as 300 MHz allows (#149). Joined, [one path has 9](#size-and-longest-paths), and
-today's divider has 10; the whole core has 16. **And real programs need the
+as many as 300 MHz allows (#149), only the front end 9. Joined, [one path has 9](#size-and-longest-paths),
+and today's divider has 10; the whole core has 16. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
 
@@ -624,24 +624,24 @@ branches.
 ## Size and longest paths
 
 LUTs as Yosys counts them for the F2's FPGA (`make -C sim ooo-levels`). Registers without
-those that only the test puts around a block.
+those that only the test puts around a block. The script that counts has changed since most of
+these circuits were made: with the one before, the same files gave one level less for decode,
+rename and the front end.
 
 | Part | LUTs + as RAM | Registers | Levels |
 |---|---:|---:|---:|
-| Two ALUs, branches, bypass, x and f registers | 4,878 + 1,680 | 880 | 8 |
-| ALU queues, with constants | 3,330 + 184 | 1,114 | 5 |
-| Memory queue, order of the store data, load pipe, small TLB | 2,400 + 184 | 1,475 | 7 |
-| Store queue, with its search | 696 + 184 | 335 | 6 |
-| Reorder buffer | 1,401 + 96 | 211 | 6 |
-| Decode, with three groups that wait. About 1,200 of it are the two decoders, which today's core has as well | 2,699 | 1,716 | 8 |
-| Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 802 | 7 |
-| Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,923 | 1,417 | 10 |
+| Two ALUs, branches, bypass, x and f registers | 4,855 + 1,680 | 880 | 8 |
+| ALU queues, with constants | 3,334 + 184 | 1,114 | 5 |
+| Memory queue, order of the store data, load pipe, small TLB | 2,446 + 184 | 1,489 | 7 |
+| Store queue, with its search | 696 + 184 | 336 | 6 |
+| Reorder buffer | 1,400 + 96 | 213 | 6 |
+| Decode, with three groups that wait. About 1,200 of it are the two decoders, which today's core has as well | 2,699 | 1,720 | 8 |
+| Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 803 | 7 |
+| Today's multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 6,929 | 1,417 | 10 |
 | Head, with its queue | 4,458 | 2,338 | 7 |
-| D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 4,363 + 1,024 | 3,929 with those around it | 8 |
-| Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,407 + 1,208 | 1,934 | 8 |
-| Today's fetch with its predictors, and 10 of these block RAMs | 4,099 + 312 | 676 | 17 |
-| Slow queue and rest of load pipe (e), and the 308 that the front end has more | about 1,500 | | |
-| Parts of today's pipeline that go away (e) | about -5,500 | | |
+| D$, 32 KiB in 16 block RAMs. Today's: 2,799 + 368, 9 levels, as many block RAMs | 4,372 + 1,024 | 3,933 with those around it | 8 |
+| Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
+| Today's fetch with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 
 Vector unit, FPU, CSRs and MMU are those of the in-order core.
 
