@@ -246,7 +246,7 @@ module slop_ooo_core
     fpu_flags_q <= fpu_flags;
     vec_flags_q <= vec_flags;
   end
-  slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
+  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .WR_LEGAL(1'b1)) u_csr (
       .clk_i, .rst_ni,
       .addr_i(csr_addr), .rdata_o(csr_read), .rmw_rdata_o(csr_rmw_read), .illegal_o(csr_bad),
       .wr_en_i(csr_we), .wr_intent_i(csr_intent), .wdata_i(csr_wdata),
@@ -666,6 +666,8 @@ module slop_ooo_core
         if (chk_bare && (head_pa[55:0] != head_va[55:0]))
           $error("slop_ooo_core: %h is translated to %h", head_va, head_pa);
       end
+      // slop_csr does not look at this any more (WR_LEGAL).
+      if (csr_we && csr_bad) $error("slop_ooo_core: a write of CSR %h, but it is illegal now", csr_addr);
     end
 
   // An atomic that starts before all older stores are written.
