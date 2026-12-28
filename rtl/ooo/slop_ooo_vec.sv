@@ -235,13 +235,20 @@ module slop_ooo_vec
 `ifndef SYNTHESIS
   // What this block relies on.
   logic chk_live_q;
+  logic chk_illegal;                     // what runs, not the one behind it as illegal_o may be
+  slop_vlegal u_chk_vlegal (
+      .ctrl_i, .instr_i(insn_i), .imm_i(imm_i[7:0]), .rd_i(insn_i[11:7]), .vill_i(vtype_i[63]),
+      .sew_i(sew), .lmul_i(lmul), .vstart_i, .vs_i, .fs_i, .frm_i, .illegal_o(chk_illegal),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .vstart0_o());
+      /* verilator lint_on PINCONNECTEMPTY */
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q) begin
       if ((vset_i && (start_i || busy_o || access_i)) || (start_i && (busy_o || access_i)) || (busy_o && access_i))
         $error("slop_ooo_vec: two vector instructions at a time");
-      if ((vset_i || start_i) && (illegal_o || next_i))
+      if ((vset_i || start_i || access_i) && chk_illegal)
         $error("slop_ooo_vec: an illegal instruction runs");
     end
 `endif
