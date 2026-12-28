@@ -204,6 +204,10 @@ What the units and caches do:
   does not accept an uncached fetch until it is low. So a wrong path,
   or the instructions behind one that will trap, cannot reach a device
   mapped as executable. Cached fetches ignore it.
+- **Atomics** (`slop_amo`). An AMO is a load and then a store of the combined
+  value, and the D$ takes no store between the two. A failing SC makes no access.
+  The reservation of LR and SC goes by physical address, and an eviction from
+  the D$ does not end it.
 - **Page-table walker** requests go
   through the D$ (coherent with PTE stores by construction;
   A/D updates are D$ stores). They share a port with the head, which has
@@ -555,8 +559,8 @@ inter-beat gaps and request backpressure (`--mem-lat A:B`,
 the caches off (`--no-cache`). `core_tb` observes the stores of the
 core (`dbg_st_*`) for the exit/HTIF protocol,
 because `tohost` is cacheable and may never be written back.
-`make core-test` runs every directed test with caches on and
-random latency, and again uncached.
+`make core-test` runs every directed test on the reference core with caches
+on and random latency, and again uncached.
 
 The reset PC is `boot_pc_i` (`0` for
 the directed binaries, the ELF entry in HTIF mode); `trap_o`
@@ -924,8 +928,9 @@ multiply, and none takes longer for some operands than for others.
 
 - **Changing a stage.** `bop_pipe` and `bop_wb` in `slop_bext_pkg.sv` say
   which instructions the unit does and which of them are ready one cycle later. The
-  core follows them. With `LATE = 1`, as here, all but the carry-less multiply are
-  ready in the same cycle.
+  slow units follow the second one. Which instructions go there is decided once more
+  in `slop_ooo_decode.sv` (`slow`). With `LATE = 1`, as here, all but the carry-less
+  multiply are ready in the same cycle.
 - **AES S-box.** `slop_aes` has two versions, chosen by `FPGA_TIMING`.
   Chips and the default simulation compute the S-box. The FPGA
   looks it up in block RAM (#208): four 18 Kb blocks, each for two bytes

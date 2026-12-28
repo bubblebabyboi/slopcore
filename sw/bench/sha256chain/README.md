@@ -124,7 +124,8 @@ Each region prints the harness's `SLOP PERF` line and a `RESULT` line
 with:
 - cycles per hash (or per KiB);
 - bytes/cycle, counting 32 message bytes per hash;
-- hashes/s (or KiB/s) at 62.5 MHz (F2 today) and at 100 MHz (target).
+- hashes/s (or KiB/s) at 62.5 MHz (the F2 image of October 2026) and at
+  100 MHz (the one of 2026-12-26).
 
 On hardware, where only `mcycle`/`minstret` exist, this is the
 measurement. Measured numbers are kept in `docs/evidence/`, not here.
