@@ -16,7 +16,8 @@
 //   - a translation stays while the access that uses it is on its way.
 // Some loads and stores may only look (d_look_i), as if they were on a wrong path. They
 // get an answer from the TLB, or soon "none". For them the walker reads and writes no
-// PTE. Meanwhile they may go away, or be allowed to walk after all.
+// PTE. Meanwhile they may go away, or be allowed to walk after all. Or one of the other
+// kind asks for the same page and may walk: a load after the look of a store sets no D bit.
 // So nothing old can stay after SFENCE.VMA, in no order of events, and no D
 // bit can be used that is not in memory.
 #include <algorithm>
@@ -63,7 +64,7 @@ struct Access {
 
 struct Counts {
   long ok[2], needs[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
-      satp, traps, old, calm, looks, none, allowed;
+      satp, traps, old, calm, looks, none, allowed, other_kind;
 };
 
 struct Bench {
@@ -336,12 +337,16 @@ void Cycle(Bench* b) {
       b->n.looks += b->data.look && d->d_ok_o;
       b->data_state = goes && !d->flush_i && Percent(30) ? 3 : 0;
       if (d->d_fault_o && !b->data.look && Percent(70)) d->abort_i = 1;
-    } else if (b->data.look && (d->d_none_o || Percent(5))) {
+    } else if (b->data.look && (d->d_none_o || Percent(15))) {
       // It is certain now, or goes away.
       b->n.none += d->d_none_o;
       b->waited = 0;
-      if (Percent(60)) b->data.look = false, b->n.allowed++;
-      else b->data_state = 0;
+      const int what = Rnd(5);
+      b->data_state = what == 0 ? 0 : what == 1 ? 1 : 2;
+      b->data.look = false;
+      b->data.write ^= what == 1;                // another one comes
+      b->n.other_kind += what == 1;
+      b->n.allowed += what > 1;
     }
   } else if (b->data_state == 3) {
     // Its translation has to stay, or slop_core would forget the access.
@@ -461,6 +466,7 @@ int main(int argc, char** argv) {
   Happened(&b, "translations for loads and stores that may only look", b.n.looks);
   Happened(&b, "... that are not there without a walk", b.n.none);
   Happened(&b, "... that may walk after all", b.n.allowed);
+  Happened(&b, "... that make room for the other kind of access to the same page", b.n.other_kind);
   Happened(&b, "PTEs read", b.n.reads);
   Happened(&b, "A and D bits set", b.n.updates);
   Happened(&b, "PTEs changed", b.n.changes);

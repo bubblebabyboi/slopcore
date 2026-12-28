@@ -19,6 +19,8 @@
 //     and on this core also without them. The page of the table is known before.
 // 10: but the D bit that a store sets is not there for the loads before it. They wait for
 //     an older store into the same word, and all of them for two divisions.
+// 11: a store on a wrong path looks for its page. Just behind it an older access asks for one,
+//     too, and may walk: that must not become a walk for the store, or the D bit is set.
 // M builds the tables, the rest runs in S and U. t0 = test number; exit store 0 = pass.
     .option norvc
     .text
@@ -446,6 +448,64 @@ s_main:
     bnez a2, 2f
     j fail
 2:
+    .endr
+    .endr
+    addi s0, s0, -1
+    beqz s0, 2f
+    j 1b
+2:
+
+    // 11
+    li t0, 11
+    li s0, 10
+    li s1, PLAIN
+    li s2, L0 + 32
+    li s3, 7
+    li s4, P0
+    li s5, 1
+    li s6, 0x5851f42d4c957f2d
+1:  .irp other, 0, 1
+    .irp later, 1, 3, 4, 5, 7
+    ld a2, 0(s2)
+    andi a2, a2, ~0x80
+    sd a2, 0(s2)
+    fence
+    sfence.vma s1
+    ld t5, 0(s2)
+    mul s5, s5, s6
+    addi s5, s5, 11
+    srli a5, s5, 63             // 0 or 1: nobody can guess it
+    li t5, 1000
+    fence rw, rw
+    div t5, t5, s3
+    div t5, t5, s3
+    and t3, t5, x0
+    and t4, t5, x0
+    .rept \later
+    addi t3, t3, 0
+    .endr
+    .rept \later / 2
+    addi t4, t4, 0
+    .endr
+    add t4, t4, s1
+    .if \other
+    add t3, t3, s4
+    sd x0, 16(t3)               // a store to another page,
+    .else
+    add t3, t3, s1
+    ld a3, 0(t3)                // or a load of the same one
+    .endif
+    div t6, a5, s3
+    div t6, t6, s3
+    add t6, t6, a5
+    bnez t6, 2f
+    sd x0, 48(t4)
+2:  fence
+    ld a2, 0(s2)
+    srli a2, a2, 7
+    andi a2, a2, 1
+    add a2, a2, a5              // D, or no store
+    WANT a2, 1
     .endr
     .endr
     addi s0, s0, -1
