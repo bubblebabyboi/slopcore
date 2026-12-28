@@ -1,10 +1,8 @@
 build/
 build_*.log
 third_party/
-.venv/
 *.vcd
 obj_dir/
-__pycache__/
 /deps
 .claude/
 # AWS F2 CL (issue #54): the HDK layout needs a tracked build/ dir;
