@@ -1,17 +1,17 @@
 # In-house core (issue #18)
 
-Our own RV64 core, written from scratch in SystemVerilog. Target ISA:
-**RV64GCV**, built and verified in stages.
-Each stage lands only with its own C++ Verilator testbenches green and
-coverage reported; ACT (riscv-arch-test) and Spike tandem runs — which
-take far longer — are stage gates, not per-commit checks.
+Our own RV64 core, written from scratch in SystemVerilog: **RV64GCV**, two instructions
+per cycle, out of order. How it works as a whole is in [OOO_DESIGN.md](OOO_DESIGN.md), and
+its hard circuits are in [OOO_CIRCUITS.md](OOO_CIRCUITS.md).
 
-This page describes the in-order core, `slop_core.sv`: two instructions per cycle,
-started in program order. Since #370 the default is the out-of-order core (#185),
-which has a page of its own, [OOO_DESIGN.md](OOO_DESIGN.md). `+define+SLOP_INORDER`
-picks the in-order one. It is the core of the F2 image and of the chip layouts, and the
-reference of the other one's tests. Both have the same instruction set, CSRs, MMU,
-units and I$, and everything outside of `slop_cpu` in common.
+This page describes the units that it is built from, in `rtl/core`: FPU, multiplier and
+divider, crypto unit, vector unit, both predictors, MMU, PMP and event counters. It also
+describes what is around the core: the first-level caches, the memory bus and the
+second-level cache.
+
+`rtl/core` has one more core, `slop_core.sv`. It is the
+[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests, and uses
+the same units.
 
 ## Verification strategy
 
@@ -33,10 +33,16 @@ units and I$, and everything outside of `slop_cpu` in common.
 
 ## Stages
 
+In these stages the instruction set and the units were built in October 2026, on an
+earlier core. The results in the table are from then; those of today are in
+[COMPLIANCE.md](COMPLIANCE.md). Each stage landed only with its own C++ Verilator
+testbenches green and coverage reported; ACT (riscv-arch-test) and Spike tandem runs were
+stage gates, not per-commit checks.
+
 | Stage | Scope | Gate | Status |
 |---|---|---|---|
-| 1 | RV64I base integer, single-cycle, Harvard SRAM ports | unit TBs (ALU, decoder via directed asm), directed RV64I asm, coverage report | done |
-| 2 | M extension + 5-stage pipeline (hazards, forwarding) behind the stage-1 module boundaries | directed M asm (incl. div/rem edges), stage-1 directed suite still green on the pipelined core | done |
+| 1 | RV64I base integer | unit TBs (ALU, decoder via directed asm), directed RV64I asm, coverage report | done |
+| 2 | M extension | directed M asm (incl. div/rem edges), stage-1 directed suite still green | done |
 | 3 | Privileged M/S/U, CSRs, traps/interrupts, Sv39+Svnapot MMU, PMP | riscv-tests `rv64ui/um` (needs CSR/trap state), ACT I/M + priv suites, Linux boot attempt | Done (riscv-tests 64/64, ACT 180/181 with 1 waiver; OpenSBI/Linux attempt blocked on A — needs stage 4, see evidence log) |
 | 4 | A, F/D (IEEE-754, all rounding modes), Zba/Zbb/Zbc/Zbs, Zcb, Zicond, Zkn | ACT suites per extension, TestFloat vectors (flow exists) | **Done**: A + F/D + B/Zicond/Zkn (ACT 494/495). Zcb needs C (stage 5) |
 | 5 | C (Zca/Zcb/Zcd) — fetch realignment | ACT C suites, misaligned-fetch probes | **Done**: decompressor + fetch realignment/page-straddle, IALIGN=16 (riscv-tests 123/123, ACT 543/544 with the same 1 waiver) |
@@ -51,61 +57,28 @@ evidence. The CLINT/PLIC/UART/DTB
 + OpenSBI work is part of stage 6 (the platform Linux boots
 on), not a step after it.
 
-Single-cycle in stage 1 was deliberate: ISA semantics (decoder,
-ALU, load/store datapath) got verified with zero hazard noise, and
-stage 2 reused the same modules inside a classic 5-stage pipeline
-— full forwarding to EX (EX/MEM and MEM/WB) plus a WB→ID bypass,
-one load-use bubble, all control transfers resolved in EX
-(predict not-taken at first; IF predicts them since #57, see
-"Branch prediction" below), and exceptions carried to
-WB so a trapping instruction and everything younger perform no
-writes. The M-unit divider was combinational in stage 2 (a
-correctness vehicle); the multi-cycle `slop_muldiv_mc` with
-an EX stall has since replaced it (see "M unit" below).
-Pipeline performance
-beyond correctness is not yet a goal at this stage.
-
 ## EX-stage multi-cycle units (fpu-multicycle)
 
-The scalar FPU (`rtl/core/slop_fpu.sv`) is a multi-cycle
-unit: the FP instruction stays in EX until the unit completes.
-The handshake is generic so other EX units (the multi-cycle M
-unit, see "M unit" below) reuse it unchanged:
+The FPU (`rtl/core/slop_fpu.sv`) and the divider (`slop_muldiv_mc.sv`, see
+"M unit" below) need several cycles for an operation. Both have the same
+handshake. "EX" in their comments is the stage of the core in which a unit
+works:
 
 | Signal | Driver | Meaning |
 |---|---|---|
-| `req_i` | core | level: the instruction in EX uses this unit and is not already excepting (`idex_valid && uses_unit && !idex_exc && !ex_illegal`) |
-| `done_o` | unit | `result_o`/`flags_o` valid this cycle; may be in the issue cycle (fast ops) |
-| `ack_i` | core | `ex_advance`: EX moves to EX/MEM this cycle (`!trap_take && !freeze && !mem_stall && !ex_hold`), consuming the result |
-| `kill_i` | core | `trap_take`; dropping `req_i` also squashes |
+| `req_i` | core | level: an instruction uses this unit, and it is legal |
+| `done_o` | unit | `result_o`/`flags_o` valid this cycle; may be in the first cycle (fast ops) |
+| `ack_i` | core | the core takes the result in this cycle. Until then the unit keeps it |
+| `kill_i` | core | the instruction was removed; dropping `req_i` also squashes |
 
-Core side (`slop_core.sv`):
-
-- `ex_mc_busy = OR over units of (req && !done)`; `ex_hold =
-  vec_wb_stall || ex_mc_busy`. While `ex_hold`, PC, IF/ID and
-  ID/EX keep their contents, a bubble enters EX/MEM, and the
-  older instructions in MEM/WB drain normally. `irq_inject` is
-  suppressed, so an interrupt is taken on the next instruction
-  boundary after the held op completes (precise, never mid-op).
-- Held-EX operand refresh: every held cycle copies the
-  forwarded `ex_rs1/rs2/frs1-3` back into ID/EX, because the
-  producers keep draining through MEM/WB and would otherwise
-  fall out of the forwarding window. (This also fixed a latent
-  stale-operand bug on the pre-existing `vec_wb_stall` hold:
-  `fp_stall_directed.S` test 4 fails on the previous core.)
-- Side effects of the EX instruction (fflags accrual, FS dirty)
-  commit only in its `done` cycle under the usual
-  `!trap_fire && !mem_exc && !mem_stall` gating, so a squashed
-  op leaves no architectural trace.
 - The unit samples its operands and the resolved rounding mode
   when it accepts the op (idle and `req_i`), so later changes
-  of the forwarding network or of `frm` cannot affect it; a
-  `done` without `ack` (e.g. `mem_stall` from an older vector
-  load) parks the result in a HOLD state until EX advances.
-- Adding a unit: compute its `req`, OR `req && !done` into
-  `ex_mc_busy`, drive `ack_i` from `ex_advance` and `kill_i`
-  from `trap_take`, select its result into `ex_result`, and
-  gate any EX-committed side effect with its `done`.
+  of the operands or of `frm` cannot affect it.
+- **The FPU runs at the head** of the window
+  ([Floating point and vector](OOO_DESIGN.md#floating-point-and-vector)): an FP
+  instruction starts when nothing older can fail, so it is never killed.
+- **The divider is one of the [slow units](OOO_CIRCUITS.md#slow-units).** Its
+  instruction may be on a wrong path, so a flush kills it.
 
 FPU structure: every operation is a chain of stage functions in
 `slop_fpu_ops.svh` (unpack, special cases, align, add,
@@ -120,7 +93,7 @@ Normalisation counts the leading zeros two bits at a time and shifts as soon as 
 known; there are no data-dependent loops. On its own `slop_fpu` has 13 LUT levels between two
 registers (Yosys): aligning, normalising and rounding take as many each.
 
-Latency (cycles the instruction occupies EX; 1 = no stall):
+Latency (cycles in the unit, the first and the last one included):
 
 | Operation | Cycles |
 |---|---|
@@ -158,20 +131,18 @@ called done:
 
 ## Memory interface and L1 caches
 
-The stage-1..9 core read memory combinationally (same-cycle
-`imem_rdata_i`/`dmem_rdata_i`). That contract is retired: the
-core now has two latency-tolerant request/response ports, and
-`rtl/core/slop_cpu.sv` wraps it with a blocking L1 I$, a
-blocking write-back L1 D$ and a two-master bus arbiter behind
-one memory-bus master port. Synchronous SRAM/BRAM and DDR can
-now sit behind the caches (#32 F2 gap 2, #11, #4).
+`rtl/core/slop_cpu.sv` puts the core, an L1 I$ and a two-master bus arbiter
+behind one memory-bus master port. The L1 D$ is inside the core
+(`slop_ooo_dcache.sv`), because loads, stores and page walks reach it in
+different stages. Synchronous SRAM/BRAM and DDR can sit behind the caches.
 
 ```text
  slop_cpu
  +-------------------------------------------------------------------------+
- | slop_core                                                               |
- |   IF --ireq/irsp--> slop_icache -------+                                |
- |   MEM/PTW --dreq/drsp--> slop_dcache --+-> slop_bus_arb --> mbus master |
+ | slop_ooo_core                                                           |
+ |   fetch --ireq/irsp--> slop_icache ----+                                |
+ |   loads, stores, head, page walks      +-> slop_bus_arb --> mbus master |
+ |       --> slop_ooo_dcache --dbus-------+                                |
  |   FENCE.I --icache_inval--> I$                                          |
  +-------------------------------------------------------------------------+
 ```
@@ -183,128 +154,34 @@ Instruction port: `ireq_valid_o`, `ireq_ready_i`, `ireq_addr_o`
 `irsp_rdata_i[63:0]` (the aligned doubleword around it),
 `irsp_wide_i` (both words are valid; an uncached fetch returns
 only the requested one), plus `icache_inval_o` (FENCE.I pulse).
-Data port: `dreq_valid_o`, `dreq_ready_i`, `dreq_addr_o` (exact
-byte PA), `dreq_op_o` (`DOP_LOAD`/`DOP_STORE`/`DOP_CLEAN` of `slop_cache_pkg`),
-`dreq_wdata_o` (lane-replicated store data), `dreq_be_o` (accessed lanes, for loads too),
-`drsp_valid_i`, `drsp_rdata_i` (the aligned 64-bit word). Two
-qualifiers go with a request: `dreq_may_o` (one may be presented this
-cycle; from registered state, before its permission checks) and
-`dreq_fast_o` (it may be answered in this cycle: MEM's requests, never
-the walker's). The look-ahead `dpre_valid_o`, `dpre_load_o`,
-`dpre_addr_o[11:0]` names the access MEM is expected to make in the
-next cycle.
+Data port: `dbus_*`, the [memory bus](#memory-bus-mbus) of the D$.
 
-Rules: at most one request in flight per port; a request is
+Rules of the instruction port: at most one request in flight; a request is
 accepted in the cycle `valid && ready`; every accepted request
-gets exactly one response, no earlier than the next cycle, except that
-the D$ answers a look-ahead hit in the accept cycle. The core may
+gets exactly one response, no earlier than the next cycle. The core may
 change or withdraw a request that has not been accepted (e.g. a
-fetch whose PC was just redirected), so an L1
-must decide acceptance in the cycle itself (the caches accept
-whenever idle; the I$ also in the cycle of a hit).
+fetch whose PC was just redirected), so the I$
+must decide acceptance in the cycle itself (it accepts
+whenever idle, and also in the cycle of a hit: 8 bytes of code per cycle).
 
-Pipeline behaviour:
+What the units and caches do:
 
-- **IF** (`slop_fetch`) holds `pc_q` until its fetch word is in the fetch buffer
-  (`fetch_stall`). The buffer (`fb_q`) has two doubleword slots:
-  the one `pc_q` is in and the next one. While IF has its word or
-  is waiting for it, the next doubleword is prefetched if it is in the
-  same page, the current one came from cacheable memory, and the PMP
-  allows the whole page. A taken jump stops that, unless its own second half
-  is there. The I$ accepts a request in the cycle it
-  answers the previous one with a hit, so sequential code gets 8 bytes
-  per cycle (#58). The page's PMP verdict is kept (`pgv_*`) until fetch
-  leaves the page or the target buffer is emptied; code in a page that
-  the PMP splits is fetched word by word. The buffer only supplies data: every word IF
-  consumes is translated and PMP-checked in that cycle, so faults
-  do not depend on what was prefetched. A 32-bit instruction that
-  crosses a word boundary takes one cycle when both halves are
-  buffered and allowed, else two. A flush or trap empties the
-  buffer and marks an outstanding fetch stale (`ifq_drop_q`).
-- **Changes of the translation context.** The next instruction can be
-  at the very address IF was already fetching: behind an xRET or a
-  `csrw satp` in the last word of a page (#231). So a fetch page fault
-  counts only for the VA, privilege and ASID its walk was made for. A
-  CSR write to `satp` or the PMP flushes the instructions fetched behind
-  it, like SFENCE, and stops a running walk, because the new root can
-  come with the same ASID (`vm_fetch_directed.S`, tests 11 to 15).
-- **Branch prediction** (#57). When IF hands an instruction to ID, it
-  also picks the next `pc_q`:
-  - a conditional branch follows the [direction predictor](#direction-predictor)
-    (`slop_bpred`), a `jal` is always taken; the target comes from the
-    instruction itself;
-  - a return (`jalr` from `x1`/`x5` that does not link) goes to the top
-    of a return stack of 8 entries, which calls push;
-  - any other indirect jump goes where the [jump predictor](#jump-predictor)
-    (`slop_jpred`) thinks, if it knows the jump. If not, fetch goes on
-    behind it.
-
-  The fetch after a predicted jump has no empty cycle if the target
-  buffer (#138) holds the target: 16 entries, direct-mapped by
-  `pc[6:3]`, each with the doubleword at a recent target and its whole
-  virtual address as tag. A hit fills buffer slot 0 in the target's
-  first cycle, while the I$ fetches the doubleword after it. Only
-  cacheable doublewords in pages that the PMP allows as a whole are stored. The
-  word consumed is still translated and PMP-checked, and a trap, any
-  flush not caused by a jump or branch (xRET, `sfence`, `fence.i`,
-  a CSR write to `satp` or the PMP) or I$ invalidation empties the
-  target buffer (`target_buffer_directed.S`).
-
-  EX compares the guess with the outcome (`ex_mispredict`) and flushes
-  IF/ID and ID/EX if it was wrong, the same two slots as before. The
-  direction predictor and the stack are hints only and need no
-  invalidation.
-- **Second lane** (#58). Up to two instructions issue per cycle. IF hands
-  over a second instruction when its bytes are buffered, it lies in the
-  same, wholly allowed page, and the first one is neither a jump nor
-  predicted taken; it is predicted like the first. IF/ID is a queue of
-  two (`ifid_*`, then `ifid1_*`), so an instruction left behind can pair
-  with the next one fetched.
-
-  Lane 0 is the full pipeline. Lane 1 (`idex1_*`, `exmem1_*`,
-  `memwb1_*`) has one ALU and takes only `OP`, `OP-IMM` (and their
-  32-bit forms), `LUI` and `AUIPC` instructions that the ALU executes,
-  rotates and `bext` included. It cannot trap, redirect
-  or stall, so every exception, memory access, CSR access and redirect
-  is still in lane 0. ID issues a pair (`pair`) when:
-  - one of the two is such an ALU instruction and the other is an ALU,
-    B-extension, multiply, scalar load/store, branch or jump
-    instruction;
-  - the younger neither reads nor writes the older one's destination,
-    and does not wait for a load, a multiply or a crypto result;
-  - no interrupt is pending.
-
-  Everything else (CSR, system, fence, atomic, divide, FP arithmetic,
-  vector) issues alone. If the older of a pair is the ALU instruction it
-  takes lane 1 and the younger one lane 0 (`id_swap`; `idex1_old_q`
-  keeps the order). When lane 0 redirects or traps, a younger lane 1
-  instruction is dropped and an older one completes and counts. Both
-  lanes forward to both, and the register file has four read and two
-  write ports (on the FPGA two LUT RAM copies and a last-writer bit per
-  register). `minstret` counts up to two per cycle; the commit trace
-  writes a pair as two lines with the same cycle, in program order.
-  `+define+SLOP_SINGLE_ISSUE` builds the core without lane 1
-  (`make -C sim core-single`). Tests: `pair_directed.S`.
 - **Event counters** (#161). `mhpmcounter3-10` count one of 25 events
   each, chosen by `mhpmevent3-10`; `hpmcounter3-10` are the user copies.
-  The events are registered where they happen (`ev[]` in `slop_core.sv`,
+  The events are registered where they happen (`ev[]` in `slop_ooo_core.sv`,
   misses in the caches), so nothing in the pipeline waits for them and a
-  count is a few cycles old when read. In simulation `slop_perf.svh`
-  compares every pulse with its own, separately derived counters. No
-  overflow interrupt (Sscofpmf).
-  In the out-of-order core (`slop_ooo_core.sv`) events 12 to 15 are the cycles in
-  which nothing retires because the oldest instruction is a load, a multiply or
-  divide, an FP or a vector instruction.
-  Two loads that retire in the same cycle count as two there (`ev_two_i` of
+  count is a few cycles old when read. No overflow interrupt (Sscofpmf).
+  Events 12 to 15 are the cycles in which nothing retires because the oldest
+  instruction is a load, a multiply or divide, an FP or a vector instruction.
+  Two loads that retire in the same cycle count as two (`ev_two_i` of
   `slop_csr.sv`), and so do stores, branches, jumps, FP and vector instructions.
 - **Block timer** (#115). Two read-only custom CSRs: `0xCC0` counts clock
   cycles since reset, `0xCC1` counts traps taken (interrupts in bits
   31:0, exceptions in 63:32). Neither can be written or stopped, and the
-  TM bits of `mcounteren`/`hcounteren`/`scounteren` gate them like
-  `time`. A read returns the cycle in which it leaves EX. It issues
-  alone, and a busy unit or a pending memory access of an older
-  instruction holds it in EX, so two reads differ by exactly the cycles
-  the code between them took plus one. `time` is no longer a counter of
+  TM bits of `mcounteren`/`scounteren` gate them like
+  `time`. A read waits until everything before it is over, and nothing
+  behind it starts before it is done ([Commit](OOO_DESIGN.md#commit)). So
+  two reads measure all of the code between them. `time` is no counter of
   the core: it is the CLINT's `mtime`, one cycle late (input `time_i`).
   C interface: `slop_time.h` ([PROGRAMMING.md](PROGRAMMING.md#13-performance-counters)).
   Tests: `block_timer_directed.S`, `sw/examples/block_timer`.
@@ -323,75 +200,55 @@ Pipeline behaviour:
   which checks these waiting times, too.
   Sizes and speed: [below](#pmp-tables-of-the-f2-build).
 - **Uncached fetches are never speculative** (#131). `ireq_spec_o`
-  is high while any older instruction is in the pipeline, and the I$
+  is high while any older instruction is in the core, and the I$
   does not accept an uncached fetch until it is low. So a wrong path,
   or the instructions behind one that will trap, cannot reach a device
   mapped as executable. Cached fetches ignore it.
-- **MEM** issues its access only when no older instruction is
-  trapping (`!trap_fire`), so a MEM access is never abandoned;
-  the whole pipeline holds (`mem_stall`) until the final
-  response. A D$ hit normally responds in the access's first MEM
-  cycle, so it does not hold the pipeline at all. Stores, SC and AMO write phases are therefore
-  non-speculative when they reach the D$. A failing SC makes
-  no access. AMOs are a LOAD then a STORE of the combined
-  value, with the port held by MEM in between (single hart:
-  atomic). LR/SC reservations stay physical-address based in
-  the core and survive D$ evictions.
-- **Look-ahead** (#110). EX sends the page offset of its load or store
-  to the D$ (`dpre_*`), which reads its arrays while the instruction
-  moves to MEM. Translation, PMP and the tag compare then share the
-  first MEM cycle. While MEM keeps the pipeline for itself the
-  look-ahead names MEM's own next access: the vector access about to
-  be made (two cycles per access on a hit) or an AMO's write
-  phase. It is only a hint: a wrong, lost or repeated one costs a
-  cycle and changes no result, so flushes and traps ignore it.
-- **Page-table walker** requests share the data port and go
+- **Page-table walker** requests go
   through the D$ (coherent with PTE stores by construction;
-  A/D updates are D$ stores). MEM has priority; an MMU
-  flush/abort (SFENCE.VMA, trap, `satp` or PMP write) while a walker
+  A/D updates are D$ stores). They share a port with the head, which has
+  priority. An MMU flush/abort (SFENCE.VMA, trap, `satp` or PMP write) while a walker
   request is out drops its response, and so does a walk the MMU
   abandons itself (`walk_abandon_o`: a data-TLB miss preempting a
   fetch walk), including a read issued in the abandoning cycle (issue
   #73; `ptw_preempt*_directed.S`). The A/D update is atomic: from
   the read of a leaf PTE that needs A/D to its write-back the
-  walker keeps the port (`walk_lock_o`), so an older store to
+  D$ takes no store (`walk_lock_o`), so an older store to
   that PTE cannot land in between and be overwritten by the
   stale PTE with A set (`ptw_ad_store_race_directed.S`,
   `ptw_svadu_race_directed.S`).
   PMP-denied PTE accesses complete without a memory access.
-  Simulation checks: the walker takes only its own response
-  (`a_walk_rsp`), and a live walker request always belongs to
-  the walk in progress (`a_walk_live`).
-- **FENCE.I** (MISC-MEM funct3=001) serializes in EX like
-  SFENCE (redirect to pc+4, younger instructions flushed), then
-  in MEM issues `DOP_CLEAN` (D$ writes back every dirty line)
-  and, on its response, pulses `icache_inval_o`. Fetch is
-  blocked while FENCE.I is in MEM. A refill in flight when the
+  Which instruction may start a walk is in
+  [OOO_DESIGN.md](OOO_DESIGN.md#memory).
+- **Changes of the translation context.** The next instruction can be
+  at the very address that fetch was already asking for: behind an xRET or a
+  `csrw satp` in the last word of a page (#231). So a fetch page fault
+  counts only for the VA, privilege and ASID its walk was made for. A
+  CSR write to `satp` or the PMP removes the instructions fetched behind
+  it, like SFENCE, and stops a running walk, because the new root can
+  come with the same ASID (`vm_fetch_directed.S`, tests 11 to 15).
+- **FENCE.I** (MISC-MEM funct3=001) runs at the head, when nothing older
+  is left. The D$ writes back every dirty line (`DOP_CLEAN`), then
+  `icache_inval_o` empties the I$, and fetch, which was blocked meanwhile,
+  starts again behind the FENCE.I. A refill in flight when the
   I$ is invalidated does not leave its line valid.
 - **SFENCE.VMA** needs nothing from the caches: both are
   physically indexed and tagged, so TLB invalidation is the
   whole job, in [both levels of the TLB](#second-level-tlb).
-- Misaligned accesses still trap in EX and never reach a port.
-  Vector loads/stores issue one access per response.
-- The vector load/store sequencer in MEM issues one D$
+- Misaligned accesses trap and never reach memory.
+- The vector load/store sequencer issues one D$
   request per element group (see "Packing" below) or per active
-  element (or segment field) and completes it only on its response
-  (`slop_vls` waits for `mem_port_done`); MEM is frozen while
-  it waits. Vector accesses to I/O addresses go out as single
+  element (or segment field) and completes it only on its response.
+  Vector accesses to I/O addresses go out as single
   uncached beats per element, like scalar ones.
-- Front-end holds: IF consumes its word only when ID can
-  accept it (`!stall && !ex_hold` and no MEM stall), so a word
-  that arrives while EX is held stays buffered. `ex_hold` is
-  the generic EX hold (vector unit and every multi-cycle EX
-  unit: FPU, M unit), so a new unit on that handshake is
-  covered automatically.
 
 ### PMP tables of the F2 build
 
 Linux needs few permissions but much memory. Its firmware sets seven PMP entries, and most
 of the memory lies in one large region. So it pays to let an entry of the table cover more,
 not to have more entries (#327). Python on the simulated F2, 8 million instructions, before
-the second level of the TLB was there:
+the second level of the TLB was there. These numbers and all others in this section are of
+the reference core, which the F2 build has:
 
 | Table for each of code, data and page walks | Answers missing per 1,000 instructions | Instructions per cycle | LUTs | Registers |
 |---|---:|---:|---:|---:|
@@ -411,9 +268,9 @@ they lose 0 to 1.7% to the tables, before 5 to 13%.
 The speed in the fourth row was measured before the checker left out entries that are off,
 which only shortens a miss; its size is the final one.
 
-Levels of LUTs and size of the whole core in the F2 build, with the old and the new tables on
-main 9d8d617. The result depends a little on how dear the mapping tool counts a wire, so here
-are four settings of it (`ooo_levels` uses 3,000):
+Levels of LUTs and size of the whole reference core in the F2 build, with the old and the new
+tables on main 9d8d617. The result depends a little on how dear the mapping tool counts a
+wire, so here are four settings of it (`ooo_levels` uses 3,000):
 
 | Weight of a wire | Longest path before | now | LUTs before | now |
 |---:|---:|---:|---:|---:|
@@ -422,7 +279,7 @@ are four settings of it (`ooo_levels` uses 3,000):
 | 3,000 | 30 | 31 | 56,102 | 53,707 |
 | 3,500 | 29 | 30 | 56,197 | 54,021 |
 
-The longest path starts in the FPU each time and does not touch the tables. The core needs
+The longest path starts in the FPU each time and does not touch the tables. That core needs
 about 2,200 LUTs less and 573 registers more (19,704). Paths through the translated data
 address are 1 or 2 levels shorter (25 to 27). The longest path through the tables had 26
 levels and now has 26 to 28: it is the checker's compare over the 54 address bits, which the
@@ -431,16 +288,16 @@ like the old one. If this chain shows up after place and route, it can be writte
 
 ### Caches
 
-| | I$ | D$ |
+| | I$ (`slop_icache`) | D$ (`slop_ooo_dcache`) |
 |---|---|---|
-| Default geometry (#176) | 64 sets x 8 ways x 64 B = 32 KiB | 64 sets x 8 ways x 64 B = 32 KiB |
-| nangate45 SoC config | 2 ways = 8 KiB | 4 ways = 16 KiB |
-| sky130hd SoC config | 1 way = 4 KiB | 1 way = 4 KiB |
-| Policy | read-only, blocking | write-back + write-allocate, blocking |
-| Replacement | first empty way, else one that was not used lately ([below](#which-line-has-to-go)) | same |
-| Arrays (per way) | data 512 x 64 b, tag 64 x 44 b | data 512 x 64 b (8 byte lanes), tag 64 x 44 b |
-| Flops | valid bits | valid bits, 1-line write-back buffer |
-| Small RAMs (LUTs on an FPGA, flops on an ASIC) | used bits | used and dirty bits |
+| Geometry (#176) | 64 sets x 8 ways x 64 B = 32 KiB | 64 sets x 8 ways x 64 B = 32 KiB |
+| Policy | read-only, blocking | write-back + write-allocate; hits go on behind a miss and while an old line leaves |
+| Replacement | first empty way, else one that was not used lately ([below](#which-line-has-to-go)) | the same, but first the line whose tag has the same 8 bits that pick the way |
+| Arrays | per way: data 512 x 64 b, tag 64 x 44 b | 8 RAMs of 512 x 64 b with 8 byte lanes; tags in LUT RAM |
+
+The chip builds have smaller caches: 4 KiB each with one way for sky130hd, 8 KiB (2 ways) and
+16 KiB (4 ways) for nangate45. They have the reference core with its own data cache,
+`slop_dcache`; `slop_ooo_dcache` needs as many ways as there are words in a line.
 
 Parameters on `slop_cpu`: `IC_SETS`, `IC_WAYS`, `DC_SETS`,
 `DC_WAYS`, `LINE_BYTES` (power of two, 16..2048), and the
@@ -448,28 +305,25 @@ cacheable windows below. `slop_soc_top` passes its own
 `IC_SETS/IC_WAYS/DC_SETS/DC_WAYS` (same defaults) through; the
 ASIC flows and their simulation builds set smaller caches
 (`SLOP_SOC_PARAMS_SKY130` and `SLOP_SOC_PARAMS_NANGATE45` in
-`rtl/slop_soc_files.mk`; see `docs/SOC_AREA.md`). Arrays are
+`rtl/slop_soc_files.mk`; see `docs/SOC_AREA.md`).
+
+**I$.** Its arrays are
 `slop_sram_sp` instances: single-port, synchronous read, per-lane
 write mask, no read-during-write forwarding needed — i.e. an SRAM
-macro or a BRAM in NO_CHANGE mode (the D$'s data ways: READ_FIRST mode,
-see the write-back buffer below). Read latency is one cycle, or two
+macro or a BRAM in NO_CHANGE mode. Read latency is one cycle, or two
 with registered SRAM outputs (`slop_cache_pkg::SRAM_OREG`: always
 on for the sky130 macro build, `+define+SLOP_SRAM_OREG` elsewhere;
 off by default). Hit latency is one cycle after acceptance (two with
-`SRAM_OREG`: an `S_RD` wait state before the lookup), or the accept
-cycle itself for a D$ look-ahead hit; a miss adds a
-line refill (one burst) and a one-cycle replay. A dirty victim is
-written back (one burst) after that, while the program goes on.
+`SRAM_OREG`: an `S_RD` wait state before the lookup); a miss adds a
+line refill (one burst) and a one-cycle replay.
 Uncached responses are registered in the cache (one extra
 cycle), so no bus input reaches the core combinationally: the
 core sees only cache state and SRAM outputs.
 
-Write-back was chosen over write-through because every store
-would otherwise be a bus transaction (and, with blocking
-caches, a pipeline stall of a full DDR round trip on F2); the
-costs are a dirty-victim buffer and a clean-all walk on
-FENCE.I: it looks at all ways of a set at once (64 cycles if
-nothing is dirty) and adds a line write-back burst per
+**D$.** [OOO_CIRCUITS.md](OOO_CIRCUITS.md#data-cache) explains how it works. It is write-back,
+because every store would otherwise be a bus transaction. The costs are a register for an old
+line that was written to, and a walk over all sets on
+FENCE.I, which looks at all ways of a set at once and writes back each
 dirty line; Linux issues FENCE.I when it maps new executable
 pages.
 
@@ -477,55 +331,30 @@ pages.
 
 A cache grows by ways, not by sets: 64 sets of 64 bytes are one 4 KiB page,
 so the arrays can be read before the address is translated. Eight ways mean
-eight tags to compare and eight words to choose from in the same cycle, and
-the longest path of the D$ already led through the compares to the store
-buffer. Four changes keep it short (#176):
+eight tags to compare and eight words to choose from in the same cycle.
 
-- **Nothing waits for the number of the way.** Each way's word passes only if
-  its own compare says so, and an OR joins them. Before, the compares were
-  first turned into a way number, which then steered a selector.
-- **The store buffer has a tag of its own** and is compared like one more way.
-  Before, the D$ had to know which way hit to know whether the buffered
-  store belongs to it.
-- **Valid, dirty and used bits are looked up with a register** (`da_q`), at the
-  same time as the tags are compared, not after the request's address is there.
-- **What a hit does not need no longer waits for it:** the registers of the
-  store buffer and of the victim load every time, and only a valid bit says
-  whether they count.
+In the I$ **nothing waits for the number of the way** (#176). Each way's word passes only if
+its own compare says so, and an OR joins them. Before, the compares were
+first turned into a way number, which then steered a selector.
 
-Each cache alone between registers, F2 build (Yosys; place and route was not run):
+The I$ alone between registers, F2 build (Yosys; place and route was not run):
 
-| Ways, size | I$ before: levels, LUTs + as RAM | I$ now | D$ before | D$ now | Block RAMs of 18 Kb |
-|---|---:|---:|---:|---:|---:|
-| 2, 8 KiB | 6, 495 + 88 | 6, 433 + 90 | 8, 2,000 + 88 | 7, 1,336 + 92 | 4 |
-| 4, 16 KiB | 7, 866 + 176 | 7, 803 + 180 | 10, 4,011 + 176 | 8, 1,849 + 184 | 8 |
-| 8, 32 KiB | 7, 1,687 + 352 | **7, 1,500 + 360** | 12, 7,237 + 352 | **9, 2,995 + 368** | 16 |
-
-The whole core, same tool:
-
-| F2 build | Caches of 8 and 16 KiB | 32 KiB each, old circuit | 32 KiB each, now |
+| Ways, size | Before: levels, LUTs + as RAM | Now | Block RAMs of 18 Kb |
 |---|---:|---:|---:|
-| Logic levels, longest path | 28 | 29 | 30 |
-| through the I$, through the D$ | 26, 26 | 27, 25 | 28, 26 |
-| LUTs + as RAM | 54,950 + 952 | 59,448 + 1,392 | 55,339 + 1,416 |
-| Registers | 17,757 | 19,101 | 18,623 |
-| Block RAMs of 18 Kb | 32 | 52 | 52 |
+| 2, 8 KiB | 6, 495 + 88 | 6, 433 + 90 | 4 |
+| 4, 16 KiB | 7, 866 + 176 | 7, 803 + 180 | 8 |
+| 8, 32 KiB | 7, 1,687 + 352 | **7, 1,500 + 360** | 16 |
 
-The 30 levels, and the 29, are in the floating-point unit, which is the same in all
-three. The tool maps it in another way each time, so one or two levels between two
-cores say little. The paths through the I$ go on through the fetch unit. They are
-two levels longer than before, as long as the longest path of the core was then.
-
-FENCE.I takes 81 cycles if nothing is dirty (273 before) and 20 for each dirty
-line, as before, so 10,321 instead of 5,393 when all of the D$ is dirty (memory
-that answers after 1 cycle; 59 for each line after 40 cycles).
+The D$ picks the way by 8 bits of the tag instead
+([OOO_CIRCUITS.md](OOO_CIRCUITS.md#data-cache)).
 
 ### Which line has to go
 
 A miss takes the first empty way of the set. If there is none, it takes the
 first one whose *used* bit is 0. Every hit sets the bit of its line. A miss
 that finds all bits of the set at 1 clears them and takes way 0. So a line
-that was used since the last clearing stays.
+that was used since the last clearing stays. In the D$ a line with the same 8 tag bits
+that pick the way goes before all others.
 
 Before, one counter for all sets named the next way. That is good enough for
 2 or 4 ways and gives away part of 8. Misses per 1,000 instructions, mean of
@@ -541,67 +370,6 @@ instructions each, traces of #284):
 True LRU would take 28 bits for each set and a write to them for each hit.
 The used bits are 8.
 
-### D$ look-ahead and store buffer
-
-- The look-ahead needs the set index inside the 4 KiB page offset
-  (`DC_SETS * LINE_BYTES <= 4096`, true for every shipped geometry) and
-  a one-cycle array read. Otherwise, and with `SRAM_OREG`, the D$ keeps
-  the two-cycle path for every access and has no store buffer.
-- The D$ remembers the set and doubleword it read ahead (`da_q`) and
-  compares them with the request, so it never relies on the core's
-  pipeline to know whether the look-ahead was for this access.
-- The arrays have one port. A store hit therefore marks its line dirty
-  and parks its byte lanes in a one-entry buffer, which is written into
-  the array in the first cycle without a look-ahead load. If the buffer
-  is full and another store arrives, the buffer is written at once and
-  a load behind that store loses its look-ahead (one cycle).
-- Every lookup, including the page-table walker's, takes the buffered
-  lanes in place of the array's, so the buffer is not visible outside
-  the D$. It is empty before a victim line is read, a line is filled or
-  FENCE.I writes a line back.
-- Still two cycles: walker accesses, an access that waited for its
-  translation, and an AMO/SC or load whose look-ahead lost the port.
-
-Tests: `dcache_tb` (right, wrong, stale and missing look-ahead) and
-`store_buffer_directed.S` (every store size and offset against every
-load in the doubleword, evictions with the buffer full, AMO, LR/SC and
-FENCE.I straight after a store).
-
-### D$ write-back buffer
-
-A miss often replaces a line that was written to (a dirty victim). The D$
-asks for the new line at once and keeps the old one in a buffer of one line
-until the new one is there. Then it writes it back. The access that missed
-does not wait for that (#275).
-
-- **Out of the array.** The refill's beats cannot be held back, and the
-  array has one port. So the block RAMs run in READ_FIRST mode: the access
-  that writes a word of the new line also reads the old word at that place,
-  which goes into the buffer. This costs no cycle. The ASIC macros cannot
-  do it (`slop_cache_pkg::SRAM_SWAP = 0`, also with `SRAM_OREG`): there the
-  D$ first reads the whole old line, 9 or 10 cycles, and then asks for the
-  new one.
-- **Order.** Whatever needs the bus or an up-to-date memory waits until
-  memory has acknowledged the write-back: the next refill, a device access
-  and FENCE.I. An access to the old line itself misses, waits like any other
-  miss and reads the line back from memory, so the buffer is never searched.
-  Hits do not wait. Stores, page walks, vector accesses and the two phases
-  of AMO, LR and SC are ordinary requests here and need no rule of their own.
-- **On the bus** the write-back follows the refill without a gap, so no
-  other transaction gets between the two. The memory bus carries one
-  transaction at a time, so a read cannot overtake the write-back.
-- **Bus errors** do not reach the D$: the AXI bridge records them and
-  answers normally. The old line is written back whatever the refill brought.
-- A reset drops the buffer, like every dirty line.
-- **Size** when it came (Yosys, 16 KiB): the D$ grew from 2,879 to 2,996 LUTs and
-  from 1,571 to 1,623 registers, with `SLOP_FPGA_TIMING` from 2,858 to 3,011
-  LUTs. The number of block RAMs stays the same.
-
-Tests: `dcache_tb` compares every bus transaction with a model of the tags
-and fails if one of the cases above never happened;
-`write_back_buffer_directed.S` uses a line right after it was replaced with
-every kind of access; and the proof ([VERIFICATION.md](VERIFICATION.md#formal-proofs)).
-
 ### Cacheability (PMA)
 
 A PA is cacheable iff `cache_en_i` (a strap; 0 makes every
@@ -612,9 +380,9 @@ Defaults: C0 = `0x8000_0000..0xFFFF_FFFF`, C1 off, so the
 
 **Make a window exactly as large as the memory behind it.** The core
 reads cacheable addresses on a guess: it fetches behind a wrongly
-predicted jump or return, and the out-of-order core also loads. Such a
-read outside the memory would be reported as a bus error although the
-program did nothing wrong (#276). The windows of our builds, all from
+predicted branch, jump or return, and with `LINES_EARLY = 1` loads there would
+ask memory, too. Such a read outside the memory would be reported as a bus
+error although the program did nothing wrong (#276). The windows of our builds, all from
 `0x8000_0000`:
 
 | Build | Memory | Cacheable |
@@ -670,8 +438,7 @@ selected device (boot ROM, CLINT, PLIC, UART)
 for one cycle, with the read-enable/byte-enables asserted exactly once, and
 the captured data is returned as a single response beat one
 cycle later. Boot-ROM instruction fetches use the same path
-without a read-enable. The core's former `dmem_stall_i` input
-is gone; the request/response data port covers it. `rst_ni` reaches the SoC through a two-flop
+without a read-enable. `rst_ni` reaches the SoC through a two-flop
 reset synchronizer in `slop_soc_top` (asynchronous assert,
 release two rising edges after `rst_ni` rises). For FPGA builds
 `rtl/fpga/slop_fpga_top.sv` wraps the SoC and serves the external
@@ -708,7 +475,8 @@ that memory is up to date. `slop_fpga_top` uses it for every SoC reset.
 `fence.i` only writes back the L1 and does not reach this cache: the
 instruction cache reads through it too, so code is always up to date.
 
-Simulated on the F2 build, 1 MiB and 8 ways, in cycles. The memory answers
+Simulated on the F2 build, 1 MiB and 8 ways, in cycles. That build has the reference
+core, so the numbers here are not those of the out-of-order core. The memory answers
 after 24 cycles (the harness's default) or after 38, which gives the 52
 cycles per L1 miss that are close to the F2 at 100 MHz:
 
@@ -761,8 +529,7 @@ that is written, saved after the power-off, compared and booted again).
 **How the interface will grow.** Today one request is in flight. None of
 this is built, but nothing here has to be undone for it:
 
-- *Several open requests* (prefetching, #178; two misses at once from the
-  out-of-order core, #191). The memory bus gets a small number, `req_id`,
+- *Several open requests* (prefetching, #178; two misses at once, #191). The memory bus gets a small number, `req_id`,
   that comes back as `rsp_id`; the beats of one line stay together, but
   answers may change places. With one possible value it is today's bus.
 - *Inside the cache*, `S_REQ` and `S_FILL` move out of the state machine
@@ -779,33 +546,19 @@ this is built, but nothing here has to be undone for it:
   keeping the L1 caches coherent is a separate matter. The host's DMA goes
   around it, which is why the host may only touch memory after a flush.
 
-### Performance expectations
-
-Both caches are blocking. An I$ hit costs two cycles (request,
-response; three with `SRAM_OREG`, i.e. on sky130). A fetch returns 64
-bits, so straight-line 32-bit code can run at one instruction per cycle
-(two per three cycles on sky130). A load or store that hits the D$ does
-not hold the pipeline (two or three cycles in MEM on sky130); a load
-still costs one bubble if the next instruction uses its result. Misses
-add the bus latency plus an 8-beat burst. A dirty victim is written back
-after that, which delays only what needs the bus next, and FENCE.I (see
-[D$ write-back buffer](#d-write-back-buffer)). Obvious next steps:
-critical-word-first refills and more than one outstanding miss. Recorded
-cycle counts are in `docs/evidence/`.
-
 ### Test harness
 
-`core_tb` and `soc_tb` instantiate `slop_cpu` and model the
+`core_tb`, `core_tb_ooo` and `soc_tb` instantiate `slop_cpu` and model the
 bus slave (`tb/cpp/mbus_model.h`) with seeded random latency,
 inter-beat gaps and request backpressure (`--mem-lat A:B`,
 `--mem-gap N`, `--mem-ready PCT`, `--mem-seed S`) and can turn
-the caches off (`--no-cache`). `core_tb` observes stores at the
-core's data port (`dbg_st_*`) for the exit/HTIF protocol,
+the caches off (`--no-cache`). `core_tb` observes the stores of the
+core (`dbg_st_*`) for the exit/HTIF protocol,
 because `tohost` is cacheable and may never be written back.
 `make core-test` runs every directed test with caches on and
 random latency, and again uncached.
 
-Unchanged from stage 1: the reset PC is `boot_pc_i` (`0` for
+The reset PC is `boot_pc_i` (`0` for
 the directed binaries, the ELF entry in HTIF mode); `trap_o`
 pulses with `trap_cause_o`/`trap_pc_o` when a trap is taken,
 and `trap_halt_i` freezes on the first trap for the
@@ -821,7 +574,7 @@ page walk is up to three loads. The MMU now looks here first and walks only if t
 page is not here, either.
 
 **The 32 entries stay as they are.** What the second level finds goes into them,
-and only they answer the pipeline. So all checks at each use (address space,
+and only they answer the core. So all checks at each use (address space,
 global, U, SUM, MXR, R, W, X, A and D) are the ones from before, at the same place.
 
 No two of the 32 match one address: a page that comes in removes all that overlap it. That
@@ -853,9 +606,10 @@ entries. A walk that ends in a fault puts in nothing. A store that finds a page
 without D drops it and walks: the walker sets the bit in memory and the page comes back
 with it. So no D is ever set here that is not in memory.
 
-**Not while MEM uses its translation.** Its access may be on its way, and a page that comes
-in could throw out just the entry it uses. A walk has no data port then, but a lookup needs
-none. So a page for fetch that is found just then does not come in, and fetch asks again.
+**Not while a data access uses its translation.** The access may be on its way, and a page
+that comes in could throw out just the entry it uses. A walk has no data port then, but a
+lookup needs none. So a page for fetch that is found just then does not come in, and fetch
+asks again.
 
 **SFENCE.VMA** empties the 32 entries as before and stops a lookup or a walk.
 
@@ -885,16 +639,17 @@ with so few walks left it saves at most about 0.3 loads per 1,000 instructions.
 **A write to `satp`**, SUM, MXR or a PMP register, a trap and an xRET stop a lookup, as they
 stop a walk, and leave the pages where they are. Entries carry their address space.
 
-**Cost** in the F2 build, whole core, Yosys: 436 LUTs (55,666 to 56,102), 508 registers and the
-12 block RAMs. The longest path stays at 30 levels, those through the caches at 26 and 27.
-Real programs gain [3 to 12%](PERFORMANCE.md#sizes-for-real-programs).
+**Cost** in the F2 build, Yosys: 436 LUTs, 508 registers and the 12 block RAMs, and no level
+more in the longest path. Real programs gain
+[3 to 12%](PERFORMANCE.md#sizes-for-real-programs). Both were measured with the reference core.
 
 **Not in the ASIC builds.** They have no memory macro for it; `TLB2_SETS` is 0 there and
 the MMU is the one from before.
 
 **Seeing it work.** Event 25 counts misses of the 32 entries that were found here; events 21
-and 22 count all misses. In simulation `tlb2_hit`, `walk` and `walk_read` are counters of
-[the measurement](PERFORMANCE.md#event-counters).
+and 22 count all misses. In simulation `tlb2_hit` is a counter of
+[the measurement](PERFORMANCE.md#event-counters), with the reference core also `walk` and
+`walk_read`.
 
 Tests: `make -C sim tlb2` (the unit against page tables that change at random),
 `mmu-random` (both levels and the walker against page tables in memory, with traps, late
@@ -923,47 +678,41 @@ the address. An entry has 8 tag bits (is it for this branch and this
 history?), a 3-bit counter for the direction, the direction of the branch
 before (`after`) and a bit that says whether its last guess was right
 (`useful`). The table with the longer history wins. If no entry knows the
-branch, one of 64 two-bit counters picked by `pc[6:1]` guesses, as before
-#180. Tagged tables with several history lengths are the idea of TAGE
-(Seznec and Michaud, "A case for (partially) tagged geometric history length
-branch prediction", 2006).
+branch, one of 64 two-bit counters picked by `pc[6:1]` guesses. Tagged tables
+with several history lengths are the idea of TAGE (Seznec and Michaud, "A case for
+(partially) tagged geometric history length branch prediction", 2006).
 
-**Looked up early.** IF needs the guess in the cycle in which it has the
+**Looked up early.** Fetch needs the guess in the cycle in which it has the
 branch, but a block RAM answers one cycle later and the tag compare takes
-another one. Correcting a fast guess one cycle later is no way out: a wrong
-guess costs only about three cycles here, and in the core model 0.7% instead
-of 4.4% was left on CoreMark. So the lookup starts two branches ahead (ahead
+another one. So the lookup starts two branches ahead (ahead
 pipelining: Seznec and Fraboulet, "Effective ahead pipelining of instruction
 block address generation", 2003). Say branches A, B and C follow each other:
 
 | When | What happens for C |
 |---|---|
-| A has left IF; the code from A to B starts | its address and the history up to A pick C's entries, the block RAM reads |
-| B has left IF; the code from B to C starts | its address and the history up to B must match the entries' tags. The result is stored for both directions B can have |
-| IF has C | the direction of B picks the result |
+| Fetch has handed on A; the code from A to B starts | its address and the history up to A pick C's entries, the block RAM reads |
+| Fetch has handed on B; the code from B to C starts | its address and the history up to B must match the entries' tags. The result is stored for both directions B can have |
+| Fetch has C | the direction of B picks the result |
 
-So the next `pc_q` waits for a small LUT RAM and two LUTs, not for a table. If
+So the next address waits for a small LUT RAM and two LUTs, not for a table. If
 branches follow so closely that the lookup is not done, the 64 counters guess.
 
-**Learning.** When a branch leaves MEM, nothing can throw it away any more.
+**Learning.** When a branch commits, nothing can throw it away any more.
 Then the entry that knew it moves its counter. If the guess was wrong, a
 table with a longer history gets a new entry, in place of one that was not
 useful.
 
-**History after a flush.** Branches are numbered modulo 8, and everything
+**History after a wrong guess.** Branches are numbered, and everything
 that was looked up is stored by number. A wrong guess, a trap, xRET, FENCE.I
 or any other restart of fetch takes the numbers back to the instructions that
-stay. In the next cycle the history comes back from a copy that holds only
-the branches that have left MEM (a wrongly guessed one is then added with its
-real direction), and the block RAM reads again what the wrong path had pushed
-out. So no branch carries a snapshot of the history. The 64 directions are
-kept folded into 11 and 8 bits, one step per branch (`fi`, `ft`).
+stay. In the next cycle the history comes back from a small RAM that holds it by
+number, and the block RAM reads again what the wrong path had pushed out. The 64
+directions are kept folded into 11 and 8 bits, one step per branch (`fi`, `ft`).
 
 A wrong history would show in no result, only in more wrong guesses. So
-every simulation compares it with the directions themselves in every cycle,
-and checks that no branch stays behind when the pipeline is empty.
+every simulation compares it with the directions themselves in every cycle.
 
-**What it brings** (`soc` memory, before and after):
+**What it brought** on an earlier core (#180, December 2026; `soc` memory, before and after):
 
 | | Cycles before | Cycles after | Wrong guesses before | after | Model |
 |---|---:|---:|---:|---:|---:|
@@ -975,7 +724,7 @@ and checks that no branch stays behind when the pipeline is empty.
 | `lz` | 342,677 | 340,287 | 5,903 | 4,596 | 4,634 |
 | `hash` | 95,314 | 94,113 | 1,946 | 1,469 | 1,465 |
 
-`tree` gets 0.1% slower: its branches depend on random data, and the counters
+`tree` got 0.1% slower: its branches depend on random data, and the counters
 guess those a little better. The model
 ([`tools/core-model/bpred.h`](../tools/core-model/bpred.h)) is the same
 predictor in C++. `make -C sim bpred` compares it with the RTL in every cycle.
@@ -989,18 +738,18 @@ FENCE.I and faults between them; it counts the wrong guesses) and
 
 ### With 16 branches in any order
 
-The [front end](OOO_DESIGN.md#front-end) of the out-of-order core uses the same
-`slop_bpred` and `slop_jpred` with `ANY_ORDER = 1` (#295). Up to
-16 branches and `jalr` are on their way there (`BRANCHES`), and a wrong guess can
-come to light while older ones are still open. The in-order core is built with
-`ANY_ORDER = 0`.
+The [front end](OOO_DESIGN.md#front-end) uses `slop_bpred` and the
+[jump predictor](#jump-predictor) with `ANY_ORDER = 1` (#295). Up to
+16 branches and `jalr` are on their way (`BRANCHES`), and a wrong guess can
+come to light while older ones are still open. (`ANY_ORDER = 0` is for the reference
+core, where they turn out wrong one after the other.)
 
 - **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15,
   at most one per cycle, because rename also takes only one. In the core model that
   costs nothing. While all 16 are in use, fetch waits.
 - **An indirect jump waits for its table.** The guess is there in the third cycle
   of a block. A jump that comes sooner waits these one or two cycles, for a wrong
-  guess costs many more. In the in-order core few jumps come so soon.
+  guess costs many more.
 - **Going back.** Each number has a row in small LUT RAMs: the history and the
   number of indirect jumps before it, and which entry of the return stack was the
   newest behind it. A wrong guess reads the row of its number, a trap that of the
@@ -1020,7 +769,7 @@ come to light while older ones are still open. The in-order core is built with
 
   Once a call has committed, its entry moves to a stack of 8, one per cycle, and its
   place in the ring is free again. A program can be deeper than 8, then the oldest
-  callers are lost, as in the in-order core.
+  callers are lost.
 - **Direct calls** (`jal` that writes `ra` or `t0`) have no number, but they push,
   too. A trap can throw away some that no row knows about. So the core reports those that
   commit (`calls_i`), and after a trap the return stack is the one behind the last
@@ -1030,14 +779,11 @@ come to light while older ones are still open. The in-order core is built with
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers |
 |---|---:|---:|---:|
-| `slop_bpred` in order / with 16 | 5 / 6 | 252 / 298 | 156 / 138 |
-| `slop_jpred` in order / with 16 | 3 / 6 | 263 / 423 | 231 / 192 |
-| all of `slop_fetch` | 17 to 19 | | 723 |
+| `slop_bpred` | 6 | 298 | 138 |
+| `slop_jpred` | 6 | 423 | 192 |
 
-So the predictors stay within the 8 levels of the design. `slop_fetch` as a whole does
-not: it finds, expands and guesses two instructions in one cycle. The front end of the
-out-of-order core does. It gives the predictors 16 more marks, for jumps that have no
-number.
+So the predictors stay within the 8 levels of the design. The front end gives them 16 more
+marks, for jumps that have no number.
 
 Tests: `make -C sim bpred_16 jpred_16` compares each predictor with its C++ model, on
 random branches, wrong guesses inside wrong guesses and traps (`ooo_window.h` plays the
@@ -1050,7 +796,7 @@ calls and returns, and a ring that is full. The front end around them has a
 ## Jump predictor
 
 `slop_jpred.sv` (#182) guesses where an indirect jump goes, that is a `jalr`:
-its target is in a register, and IF needs it long before EX has read that
+its target is in a register, and fetch needs it long before the jump has read that
 register. Returns come from a stack, all others from tables. An example is the
 main loop of an interpreter:
 
@@ -1068,7 +814,7 @@ comes next.
 
 **Block and path.** After every jump or taken branch a new block starts at the
 address where the code goes on. From there to the next jump the code is a
-straight line, so the start of a block names the jump at its end before IF has
+straight line, so the start of a block names the jump at its end before fetch has
 got there. The path is made of the starts of the last 16 blocks: 8 bits of
 each, one bit further left with every block, 16 bits in all (path history:
 Nair, "Dynamic path-based branch correlation", 1995; for indirect jumps:
@@ -1089,34 +835,21 @@ single target do not push out the few that need the path (a cascade: Driesen and
 | 2nd | the tags are compared |
 | from the 3rd | the guess waits in a register for the jump |
 
-So the next `pc_q` waits for a register, not for a table. If the jump comes
-earlier and IF can hand it over at once, there is no guess. EX compares the
-whole 64-bit target. A wrong or missing guess costs 2 cycles, as before, and
-is learned in the cycle after.
+So the next address waits for a register, not for a table. When the jump runs, its
+whole 64-bit target is compared. A wrong guess costs
+[9 cycles](OOO_DESIGN.md#pipeline), and the jump is learned when it commits.
 
-**Return stack.** A wrong path can contain returns and calls. A return takes
-the newest entry, and a call after it writes over that entry. So a redirect
-takes back the pointer, and also the entry that the last return took (Skadron
-et al., "Improving prediction for procedure returns with
-return-address-stack repair mechanisms", 1998). At most two instructions wait
-behind a wrong guess, so one saved entry is enough. Two rare cases still lose
-an entry, which costs one wrong return later: a trap with a return, a call
-and another return behind it, and a call on a wrong path that would be the
-ninth one deep.
-
-**After a flush.** The path, the stack pointer and the number of jumps exist
-three times: behind IF, behind EX and behind MEM. A redirect from EX takes IF
-back to EX's copy, a trap takes both back to MEM's. What the tables said is
-stored by jump number (modulo 4) until the jump has left EX. When nothing waits
-between IF and EX, the first two copies must be equal; every simulation checks
-that.
+**Going back.** The path, the number of indirect jumps and the newest entry of the return
+stack are kept for each branch and jump on its way
+([above](#with-16-branches-in-any-order), which also explains the return stack). What the
+tables said is stored by jump number until the jump commits.
 
 **A target is only a hint.** Whatever a table or the stack holds, no result
 depends on it:
 
-- IF translates and PMP-checks a guessed address like any other, with the
+- Fetch translates and PMP-checks a guessed address like any other, with the
   page tables, privilege and PMP of that moment. The tables store no
-  permission. A fault counts only if the instruction reaches WB.
+  permission. A fault counts only if the instruction becomes the oldest one.
 - A device is never read on a guess: an uncached fetch waits until all older
   instructions are certain (#131).
 - So FENCE.I, SFENCE.VMA and writes to `satp` or the PMP do not empty the
@@ -1132,20 +865,20 @@ path and the stack:
 
 - A program can plant a target, so that the kernel or another program starts
   to fetch at an address that the attacker picks, among those that the victim
-  itself may execute. This is how Spectre variant 2 begins. It ends early
-  here: the jump is checked in EX, and nothing behind it can have reached MEM
-  by then, so no load or store runs on a wrong guess. What stays is the fetch
-  itself: a line in the instruction cache, or a page walk.
+  itself may execute. This is how Spectre variant 2 begins, and nothing ends it
+  early here: until the jump has been compared, the instructions at that address
+  run, loads too. They change no result, but wrong paths leave traces in the caches
+  ([what they may do](OOO_DESIGN.md#rules)).
 - A program can time its own jumps and find out that another one has replaced
   an entry, so something about the jumps the other one made. Code with secrets
   must not jump to addresses that depend on them; that was already so because
   of the caches.
-- The out-of-order core (#185) runs loads on wrong paths. There the first
-  point becomes a real attack, and the tables have to be emptied or tagged when
-  the privilege or the process changes ([OOO_DESIGN.md](OOO_DESIGN.md#rules)).
+- The design wants entries that count only for the privilege level that made them, and
+  tables that a write to `satp` empties ([OOO_DESIGN.md](OOO_DESIGN.md#rules)).
+  **That is not built yet:** `slop_jpred` knows neither the privilege level nor `satp`.
 
-**What it brings** (`soc` memory, before and after; wrong are the returns and
-other indirect jumps that EX had to correct):
+**What it brought** on an earlier core (#182, December 2026; `soc` memory, before and
+after; wrong are the returns and other indirect jumps that were guessed wrong or not at all):
 
 | | Cycles before | Cycles after | Wrong before | after |
 |---|---:|---:|---:|---:|
@@ -1157,16 +890,14 @@ other indirect jumps that EX had to correct):
 | `lz` | 340,287 | 340,285 | 0 | 0 |
 | `hash` | 94,113 | 94,122 | 0 | 0 |
 
-The interpreter gets 1.20x as fast; the others hardly use such jumps.
+The interpreter got 1.20x as fast; the others hardly use such jumps.
 [`CORE_MODEL.md`](CORE_MODEL.md#branch-predictors) says what other sizes
 bring. The model ([`tools/core-model/jpred.h`](../tools/core-model/jpred.h))
 is the same predictor in C++. `make -C sim jpred` compares it with the RTL in
 every cycle.
 
-**Size.** 216 LUTs, 231 registers and three block RAMs, by Yosys for the
-F2's FPGA family. The core grows by 182 LUTs (0.3%) and has 29 registers fewer,
-because the old return stack was made of registers. From the predictor's
-registers to the next `pc_q` it is 7 LUT levels. The ASIC builds have no
+**Size.** Three block RAMs, and the LUTs and registers
+[above](#with-16-branches-in-any-order). The ASIC builds have no
 memory macro for the tables and leave them out (`JPRED_IW` in
 `slop_cache_pkg.sv`); they only have the return stack.
 
@@ -1176,52 +907,30 @@ wrong guess, deeper calls, functions left without a return) and
 and FENCE.I in between; `spec_fetch_io_directed.S`. `make -C sim core-xinit`
 starts the tables with random entries.
 
-## Shifter in `slop_alu`
+## Crypto, byte lookup and bit counting: `slop_crypto_pipe`
 
-Each of the two ALUs has one shifter (#211) for all shifts and rotates,
-`slli.uw` and `bext`, 64 and 32 bits wide:
-
-- **Rotate.** The operand is rotated right by `n`: the amount, or minus
-  the amount for a shift or rotate to the left. A 32-bit operation
-  rotates two copies of its word and uses the lower half.
-- **Mask.** `n` bits have come round to the top. A right shift
-  overwrites them with zeros or the sign, a left shift overwrites all
-  others, a rotate keeps everything. `bext` keeps only bit 0.
-
-The rotates cost no extra logic in the ALU, so they are in both lanes
-and pair like shifts. `bset`, `bclr` and `binv` stay in `slop_bext`: from
-this mask they would cost about 490 LUTs more in each ALU and save 104
-there. A funnel shifter was larger (1,151 against 804 LUTs for the whole
-ALU, Yosys).
-
-Tests: `alu_tb.cpp` (every amount, against plain C++ shifts),
-`shift_directed.S` (both lanes, against additions and logic).
-
-## Bit manipulation and crypto: `slop_bext` and `slop_crypto_pipe`
-
-`rtl/core/slop_bext.sv` does the other short bit-manipulation instructions
-in EX, next to the ALU. The rest are in `rtl/core/slop_crypto_pipe.sv`
-(#207), which works like the multiplier below: it samples the operands
-as the instruction leaves EX and moves with the pipeline registers. A
+`rtl/core/slop_crypto_pipe.sv` (#207) has AES, SHA, carry-less multiply, `xperm` and bit
+counting; the short bit-manipulation instructions are in the
+[ALUs](OOO_CIRCUITS.md#registers-alus-and-branches). It is one of the
+[slow units](OOO_CIRCUITS.md#slow-units), and works like the multiplier below: a
 new instruction can start every cycle, except behind a carry-less
 multiply, and none takes longer for some operands than for others.
 
-| instructions | result ready | instructions that read it wait |
+| instructions | a user starts | the next one starts |
 |---|---|---|
-| `sha256*`, `sha512*`, `xperm4/8`, `clz*`, `ctz*`, `cpop*` | end of MEM, like MUL | 1 cycle |
-| `aes64*` (`slop_aes`) | WB, like MULH | 2 cycles |
-| `clmul*` (`slop_clmul`) | end of MEM, where it stays for five cycles | 5 cycles, all others behind it 4 |
+| `sha256*`, `sha512*`, `xperm4/8`, `clz*`, `ctz*`, `cpop*` | 4 cycles after it | 1 cycle after it |
+| `aes64*` (`slop_aes`) | 4 | 1 |
+| `clmul*` (`slop_clmul`) | 7 | 5 |
 
-- **Waiting.** `cry_stall` is the wait in ID. No instruction in EX reads
-  a result that is still in the unit (`a_mul_fwd`, `a_lane1_mul`).
 - **Changing a stage.** `bop_pipe` and `bop_wb` in `slop_bext_pkg.sv` say
-  which instructions the unit does and which of them are ready in WB. The
-  core follows them.
+  which instructions the unit does and which of them are ready one cycle later. The
+  core follows them. With `LATE = 1`, as here, all but the carry-less multiply are
+  ready in the same cycle.
 - **AES S-box.** `slop_aes` has two versions, chosen by `FPGA_TIMING`.
-  Chips and the default simulation compute the S-box in MEM. The FPGA
+  Chips and the default simulation compute the S-box. The FPGA
   looks it up in block RAM (#208): four 18 Kb blocks, each for two bytes
-  per cycle. A block samples its address at the end of EX and loads its
-  output register at the end of MEM, so both versions have the same
+  per cycle. A block samples its address together with the operands and loads its
+  output register one cycle later, so both versions have the same
   timing and the core does not know which one it has. Yosys counts 395
   LUTs and the four blocks, against 1,381 LUTs for the logic version. Not
   checked in Vivado yet (#233). The table is filled from `aes_sbox_fi`,
@@ -1232,9 +941,8 @@ multiply, and none takes longer for some operands than for others.
   only the half of the 128-bit product that is asked for is computed,
   and `clmulh` and `clmulr` are `clmul` with the bits of the operands and
   of the result in reversed order. The steps are listed in
-  `slop_clmul.sv`. Meanwhile `busy_o`, a register, holds the pipeline
-  through `mem_stall`, also for instructions that do not need the
-  result. A trap ends the multiply at once.
+  `slop_clmul.sv`. Meanwhile `busy_o`, a register, keeps the unit still, and the
+  rest of the core goes on. A flush ends the multiply at once.
   In Yosys the FPGA version of the crypto unit has 2,112 LUTs with it. It
   had 3,963 with a multiplier that takes one cycle. Two steps (two such
   multipliers) or three (one full 32x32-bit multiplier, Karatsuba) save
@@ -1251,53 +959,27 @@ multiply, and none takes longer for some operands than for others.
 
 ## M unit: `slop_mul_pipe` and `slop_muldiv_mc`
 
-Multiplies (#135) do not hold EX. `rtl/core/slop_mul_pipe.sv` samples
-the operands as the multiply leaves EX and moves with the pipeline
-registers, so a new multiply can start every cycle and traps and
-squashes need no handling of their own:
-
-| op | result ready | instructions that read it wait |
-|---|---|---|
-| MUL, MULW | end of MEM, like a load | 1 cycle |
-| MULH, MULHSU, MULHU | WB (`wb_result`) | 2 cycles, in ID; WB-to-ID bypass |
-
-`mul_stall` is that wait. A high half is never forwarded to EX
-(`a_mul_fwd`). The multiplier is 65×65 signed (per-op sign/zero
+Both are [slow units](OOO_CIRCUITS.md#slow-units) of the core. `rtl/core/slop_mul_pipe.sv`
+(#135) takes a new multiply every cycle, and a user of the result starts 4 cycles after
+it. It has no state of its own, so traps and flushes need no handling there. The vector unit
+multiplies in it, too. The multiplier is 65×65 signed (per-op sign/zero
 extension) as four 33×33 signed partial products: 2×2 DSP48 tiles on
-FPGA, Booth arrays on ASIC. With `+define+SLOP_MULDIV_COMB` multiplies
-stay in the single-cycle unit. The rest of this section is the divider.
+FPGA, Booth arrays on ASIC. The rest of this section is the divider.
 
-`rtl/core/slop_muldiv_mc.sv` is the divider in EX
-(`u_muldiv`), on the generic multi-cycle handshake above:
-`muldiv_req = idex_valid && muldiv && !idex_mul && !idex_exc && !ex_illegal`,
-its `req && !done` term is ORed into `ex_mc_busy`, `ack =
-ex_advance`, `kill = trap_take`. Operands are sampled in the
-issue cycle, so later forwarding changes are ignored;
+`rtl/core/slop_muldiv_mc.sv` is the divider,
+on the generic multi-cycle handshake above. Operands are sampled in the
+issue cycle, so later changes are ignored;
 `done_o`/`result_o` come only from unit registers. The unit
 returns to IDLE on ack, kill or a dropped `req`, and nothing is
 registered in a done state, so a done result can never be seen
-by the next op (which always starts from IDLE). The M unit and
-the FPU are asserted (simulation) never to be in flight together,
-and an M op never shares EX with an FP or vector op. Vector
-integer mul/div (in `slop_vec`) are unaffected. An interrupt
-waits for a held M op like any EX hold
-(it is injected on a younger instruction). An older instruction's
-exception kills it (`kill = trap_take`) and it re-executes after
-the handler returns. That kill can come at any cycle of the op: an
-older access parked in MEM by `mem_stall` (a page-table walk, or a
-vector load/store that faults on a later element) keeps the M op
-running in EX for as long as the stall lasts. A result finished
-during the stall is acked in the cycle the stall ends with the
-fault and then flushed from EX/MEM by the trap; a trap firing in
-the done cycle itself kills the unit in its done state. Covered by
-`md_kill_directed.S` (vector load faulting on element 8 behind
-long divides, multiplies and x/0; x/0 behind a misaligned load)
-and `md_irq_directed.S`.
+by the next op (which always starts from IDLE). A flush kills it in any
+cycle of the op, also in its done state (`md_kill_directed.S`,
+`md_irq_directed.S`).
 
-| op | cycles in EX, default `COMB=0` (minimum 2: every divide stalls EX) |
-|----|------------------------------------------------------------------|
-| DIV/REM(U)(W) by zero, signed overflow | 2 |
-| other DIV/REM(U)(W) | 3 + n, n = max(0, ceil((clz\|b\| − clz\|a\| + 1)/2)) |
+| op | cycles in the unit | a user starts | the next divide starts |
+|----|---:|---:|---:|
+| DIV/REM(U)(W) by zero, signed overflow | 2 | 6 cycles after it | 5 |
+| other DIV/REM(U)(W) | 3 + n, n = max(0, ceil((clz\|b\| − clz\|a\| + 1)/2)) | 7 + n | 6 + n |
 
 n is 0..32 (0..16 for W forms): |a| < |b| with a different MSB
 position takes 3 cycles, a full 64-bit quotient 35 (the unit's
@@ -1308,8 +990,8 @@ magnitudes (compare against d, 2d, 3d in parallel), normalized by
 leading-zero counts (taken in the issue cycle) so only significant quotient digits iterate;
 FIX applies signs and the W sign extension. `COMB=1` keeps the legacy
 single-cycle behaviour behind the same handshake (`done_o = req_i`);
-the core selects it with `+define+SLOP_MULDIV_COMB`
-(`make -C sim core-mdcomb` runs the directed suite on that build).
+only the reference core can have it (`+define+SLOP_MULDIV_COMB`,
+`make -C sim core-mdcomb`).
 Simulation builds cross-check every completion against
 `slop_muldiv`.
 
@@ -1323,7 +1005,7 @@ operation including the done hold); exact latency is checked on
 every op. Verilator line and toggle coverage of
 `slop_muldiv_mc.sv` is 100% (COMB=0 and COMB=1 builds merged).
 
-Block synthesis (`scripts/synth_unit_nangate45.sh`, Yosys `synth
+Block synthesis of 2026-10-16 (`scripts/synth_unit_nangate45.sh`, Yosys `synth
 -booth` + ABC, OpenSTA at 10 ns, no placement/buffering; evidence in
 `docs/evidence/muldiv-multicycle-upstream-2026-10-16.log`):
 
@@ -1331,14 +1013,6 @@ Block synthesis (`scripts/synth_unit_nangate45.sh`, Yosys `synth
 |------|-----------|-------|------------|
 | `slop_muldiv` (combinational) | 49,787 µm² | 0 | 115.8 ns in→out (1,758 cells) |
 | `slop_muldiv_mc` | 28,566 µm² | 274 | 4.69 ns reg→reg (MUL1 partial products, 70 cells); 4.25 ns reg→`result_o` (MUL2 sum); divider ITER step 3.3 ns |
-
-Reset PC is the `boot_pc_i` input (`0x0000_0000` for the directed
-binaries, the ELF entry point in HTIF mode). Traps assert `trap_o` with
-`trap_cause_o` (RISC-V mcause encoding) and freeze the PC; full trap
-handling state arrives in stage 3. The core harness
-(`tb/cpp/core_tb.cpp`) maps RAM at 0 and treats a store to
-`0x1000_0000` as test exit (value 0 = pass, nonzero = failing test
-number), matching the `sw/core-tests/` convention.
 
 ## Vector unit (element-serial, #32)
 
@@ -1355,7 +1029,7 @@ output register after its replica, loaded under the consumer's
 `ld_*` enable. The vector unit then inserts a stage **R** between S0
 and S1 (the slot whose reads are in flight; R and S1 stall together,
 the output registers load only when S1 takes R's slot), a
-`vrgather.vv` vs2 read waits one extra S1 cycle, and the MEM
+`vrgather.vv` vs2 read waits one extra S1 cycle, and the load/store
 sequencer spends a `VLS_RW` cycle between an element's VRF read and
 its access. Element results and the write-combining rules are
 unchanged (the old-vd currency flag is also cleared by writes while
@@ -1378,9 +1052,8 @@ makes almost every element write full-word, and S0/gather
 retry a read that would hit a partial write one cycle later
 (see docs/SOC_AREA.md). v0 is mirrored in a 512-bit shadow register so any
 element's mask bit is available without a read port. The
-port mux gives the MEM vector load/store sequencer the ports
-while a vector memory op is in MEM, the vector unit
-otherwise (they never overlap).
+load/store sequencer has the ports while a vector load or store
+runs, the vector unit otherwise (they never overlap).
 
 **Vector unit pipeline** (`slop_vec.sv`), one element
 per cycle in steady state:
@@ -1401,7 +1074,7 @@ cases), and FP elements as one or more FP sub-steps
 (widening forms: convert vs2, convert vs1, operate;
 `vfwred*`: convert, fold). Each sub-step is one operation on
 the core's scalar `slop_fpu` (the vector unit drives its
-ports while busy: no scalar FP op can be in EX then, so
+ports while busy: no scalar FP op can run then, so
 sharing costs a 2:1 operand mux instead of a second FPU), or
 for `vfrec7`/`vfrsqrt7` a two-cycle estimate in the vector
 unit (`unpack`, register, `fp_est_fin`). Every sub-step result
@@ -1421,8 +1094,8 @@ sub-steps use as well.
 A small queue (`sf_q`) keeps their write addresses, and `done`
 waits until it is empty. Integer multiplies (all widths,
 widening, MAC, `vsmul`) stream the same way through the core's
-`slop_mul_pipe`: MEM and WB have drained by then, so its stages are
-free; their addend waits in `sa_q`. Compares, min/max, conversions, divide,
+`slop_mul_pipe`: while the vector unit is busy no other multiply starts,
+so its stages are free; their addend waits in `sa_q`. Compares, min/max, conversions, divide,
 square root, widening forms and reductions still take sub-steps.
 
 Read-ahead safety: S0 reads up to three elements ahead of
@@ -1435,31 +1108,26 @@ randomized TB exercises each allowed overlap. Prestart,
 tail and masked-off elements are never written (agnostic =
 undisturbed).
 
-**Core integration** (`slop_core.sv`): a vector
-arithmetic op holds EX (IF/ID frozen, bubbles into EX/MEM)
-from the cycle it reaches EX until `done`. It *starts* only
-when no older instruction can still trap (`!trap_fire`,
-`!mem_exc`, `!mem_stall`) and no vector load/store is in
-MEM, so its element writes are precise; its CSR side effects
-(`vxsat`, `fflags`, VS/FS dirty, `vstart := 0`) commit in the
-cycle it leaves EX. Interrupts are injected in ID and so are
-taken at the instruction boundary after the op (latency
-bound = the op's cycle count, at most 5,124 cycles for
-`vdiv` e8 m8 vl=512). The MEM sequencer (`slop_vls`) steps one element group,
-element or segment field at a time through the MMU/PMP/data port: RD cycle (VRF
+**In the core** ([`slop_ooo_vec.sv`](../rtl/ooo/slop_ooo_vec.sv)): vector
+instructions run at the head, one at a time and in program order
+([Floating point and vector](OOO_DESIGN.md#floating-point-and-vector)). One *starts* only
+when nothing older can still fail, so its element writes are precise and
+nothing is ever undone. Its CSR side effects
+(`vxsat`, `fflags`, VS/FS dirty, `vstart := 0`) come with its last cycle.
+The sequencer (`slop_vls`) steps one element group,
+element or segment field at a time through the MMU, the PMP and the head's port
+of the D$: RD cycle (VRF
 reads for index and store data), ACC cycle (held across TLB
-misses), load elements written to the VRF as they complete
-(gated by `!trap_fire`); segment loads buffer one element's
+misses), load elements written to the VRF as they complete;
+segment loads buffer one element's
 fields and write them after the last field, so a fault never
 leaves a partial segment. A fault sets `vstart` to the
 element index (earlier elements committed); fault-only-first
 trims `vl` for a fault on any element other than element 0
 (only an element-0 fault traps). Whole-register loads/stores
 and `vmv<nr>r.v` honor `vstart` (in elements of the encoded
-EEW, resp. SEW). A CSR access or vset in EX is held for as
-long as a vector load/store is in MEM (the pipeline is
-frozen by `mem_stall` for all but its last cycle anyway), so
-it observes that instruction's `vstart`/`vl` updates.
+EEW, resp. SEW). The next vector instruction, and a CSR instruction that reads
+`vstart` or `vl`, run behind it at the head and see its updates.
 
 Packing (#111): in a consecutive access (unit-stride, whole-register,
 mask and fault-only-first, no segments) all elements that share a
@@ -1476,18 +1144,10 @@ element once at its own width, and a PMP boundary inside a word faults
 on the exact element. `vls_pack_directed.S` compares every offset,
 width, `vl`, `vstart` and mask with a scalar model.
 
-Interrupt latency: a vector arithmetic op delays an
-interrupt by at most its own cycle count (max 5,124 cycles,
-`vdiv` e8 m8 vl=512). A vector load/store in MEM also blocks
-interrupt injection while it runs: 2 cycles per active
-element, element group or segment field (3 with `SRAM_OREG` when it reads the
-VRF: stores and indexed accesses), 1 per skipped element or group, *nf* per
-segment element for write-out, plus page-table walks on TLB
-misses. Without misses the worst case is 1,537 cycles (a
-segment load moving 512 fields: 2 cycles per field plus 1
-write-out cycle per field, plus the final cycle; 1,793 for an
-indexed one with two fields and `SRAM_OREG`); an aligned
-unmasked `vle8.v` with vl=512 takes 129 from cacheable memory.
+Interrupt latency: an interrupt is taken between two instructions, so a vector
+arithmetic op delays it by up to its own cycle count (max 5,124 cycles,
+`vdiv` e8 m8 vl=512), and a vector load or store by the cycles of its accesses (below) and
+of page-table walks on TLB misses.
 
 **Cycle counts** (vector unit, from `start` to `done`
 inclusive; `vec_tb` prints these probes; N = elements in
@@ -1506,8 +1166,9 @@ inclusive; `vec_tb` prints these probes; N = elements in
 | `vmv.x.s`, `vfmv.f.s` | 4 |
 | masked-off element | 1 (no sub-unit) |
 
-The core adds no further cycles: the op occupies EX for
-exactly these cycles. MEM vector loads/stores take 2 cycles
+Vector loads/stores that hit take 2 cycles
 per active element, element group or field, 1 per skipped
 (masked-off or below `vstart`) element or group, plus *nf* write-out cycles per
-element for segment loads and 1 final cycle.
+element for segment loads and 1 final cycle. The first access of a load takes one more,
+and one with an index up to one more for each element, in the F2 build more
+([measured](OOO_CIRCUITS.md#data-cache)).
