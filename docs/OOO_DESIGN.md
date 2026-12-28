@@ -429,8 +429,9 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **The D$** ([circuit](OOO_CIRCUITS.md#data-cache); against today's, in the model: +1.6%,
   real programs 3.2%) goes on with loads and stores that hit while it fetches one line and
   writes one back. For a load that may not ask for its line yet nothing is fetched. A
-  load for the line that is coming gets *later*, too, and a hint when it is there. To be
-  fast it picks the way by 8 bits of the tag, so no two lines of a set may have the same
+  load for the line that is coming gets *later*, too, and a hint when it is there. A line
+  of which stores write every word is not fetched, and Linux starts 4.6% sooner for that.
+  To be fast it picks the way by 8 bits of the tag, so no two lines of a set may have the same
   8: a miss replaces the one that has. A second miss at once needs numbers on the
   [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs 11%, or 6 to 7%
   with a second-level cache.
@@ -610,7 +611,7 @@ those that only the test puts around a block.
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 834 + 280 | 802 | 7 |
 | Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,923 | 1,417 | 10 |
 | Head, with its queue | 3,210 | 1,951 | 7 |
-| D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 4,054 + 1,024 | 3,897 with those around it | 8 |
+| D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 4,218 + 1,024 | 3,918 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,407 + 1,208 | 1,934 | 8 |
 | Today's fetch with its predictors, and 10 of these block RAMs | 4,099 + 312 | 676 | 17 |
 | Slow queue and rest of load pipe (e), and the 308 that the front end has more | about 1,500 | | |

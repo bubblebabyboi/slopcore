@@ -30,6 +30,8 @@ module slop_ooo_dcache_harness
     input  wire  [63:0] put_data_i,
     input  wire  [11:3] next_i,
     output wire         put_ready_o,
+    output wire         joins_o,           // it is for a line that is not there yet
+    output wire         whole_o,           // this line was written completely: it goes in with the next cycle
     input  wire         head_req_i,
     input  wire  [63:0] head_addr_i,
     input  wire   [1:0] head_op_i,
@@ -78,6 +80,8 @@ module slop_ooo_dcache_harness
   assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
   assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
   assign head_works_o = (|u_dcache.side_q) && !u_dcache.walker_q;
+  assign joins_o = u_dcache.joins;
+  assign whole_o = u_dcache.enters;
   slop_ooo_dcache #(
       .SETS(SETS), .WAYS(WAYS), .PART(PART),
       .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
