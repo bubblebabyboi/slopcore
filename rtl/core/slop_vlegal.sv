@@ -34,23 +34,24 @@ module slop_vrule import slop_pkg::*, slop_vec_pkg::vrule_t; (
   assign is_mask_dest = ((op >= VOP_CMPEQ) && (op <= VOP_CMPGT)) ||
                         (op inside {VOP_MADC, VOP_MSBC, VOP_MLOG, VOP_MSBIT, VOP_FCMP});
   assign is_red = op inside {VOP_RED, VOP_WRED, VOP_FRED, VOP_FWRED};
-  // Register-number bits inside a group of 2^log2n registers
-  // (none for a single register or a fractional group).
-  function automatic logic [4:0] grp_mask(input logic signed [3:0] log2n);
-    grp_mask = (log2n == 4'sd1) ? 5'b00001 :
-               (log2n == 4'sd2) ? 5'b00011 :
-               (log2n >= 4'sd3) ? 5'b00111 : 5'b00000;
+  // What a register is not good for. [n] is about a group of 2^n registers: the register does not
+  // begin one, or v0 is in the one that it begins. No adder and no shifter, only a choice is
+  // left when the size is known: the rule has to be ready when the instruction goes into a queue.
+  typedef logic [1:0] size_t;             // log2 of the registers. Less than one counts as one
+  function automatic logic [3:0] no_group(input logic [2:0] regno);
+    return {|regno, |regno[1:0], regno[0], 1'b0};
   endfunction
-  function automatic logic align_bad(
-      input logic [4:0] regno, input logic signed [3:0] log2n);
-    align_bad = |(regno & grp_mask(log2n));
-  endfunction
+  logic [3:0] vd_bad, vs1_bad, vs2_bad, vd_has_v0;
+  assign vd_bad = no_group(rd_i[2:0]);
+  assign vs1_bad = no_group(instr_i[17:15]);
+  assign vs2_bad = no_group(instr_i[22:20]);
+  assign vd_has_v0 = {rd_i[4:3] == '0, rd_i[4:2] == '0, rd_i[4:1] == '0, rd_i == '0};
   // Registers of vmv<nr>r.v, and of whole-register loads and stores
-  logic signed [3:0] mvr_log2, whole_log2;
-  assign mvr_log2 = (instr_i[19:15] == 5'd1) ? 4'sd1 : (instr_i[19:15] == 5'd3) ? 4'sd2
-                  : (instr_i[19:15] == 5'd7) ? 4'sd3 : 4'sd0;
-  assign whole_log2 = (instr_i[31:29] == 3'd1) ? 4'sd1 : (instr_i[31:29] == 3'd3) ? 4'sd2
-                    : (instr_i[31:29] == 3'd7) ? 4'sd3 : 4'sd0;
+  size_t mvr_size, whole_size;
+  assign mvr_size = (instr_i[19:15] == 5'd1) ? 2'd1 : (instr_i[19:15] == 5'd3) ? 2'd2
+                  : (instr_i[19:15] == 5'd7) ? 2'd3 : 2'd0;
+  assign whole_size = (instr_i[31:29] == 3'd1) ? 2'd1 : (instr_i[31:29] == 3'd3) ? 2'd2
+                    : (instr_i[31:29] == 3'd7) ? 2'd3 : 2'd0;
 
   // ---- Arithmetic: groups ----
   logic grouped, vs1_group, no_v0;
@@ -72,56 +73,58 @@ module slop_vrule import slop_pkg::*, slop_vec_pkg::vrule_t; (
   // index EEW and the data EEW is SEW; whole-register forms
   // align to the register count and must be unmasked.
   logic       ls_groups, ls_indexed, ls_bad;
-  logic [2:0] eew;
-  logic [3:0] data_bad, index_bad;        // with a group of 1 (or less), 2, 4, 8 registers
+  size_t      eew;
+  logic [3:0] data_bad;                   // with a group of 1 (or less), 2, 4, 8 registers
   assign ls_groups = is_ls && !(op inside {VLS_MASK, VLS_WHOLE});
   assign ls_indexed = op == VLS_INDEXED;
   assign ls_bad = is_ls && ((op == VLS_MASK) ? !instr_i[25]
-                          : (op == VLS_WHOLE) && (!instr_i[25] || align_bad(rd_i, whole_log2)));
-  assign eew = (ctrl_i.funct3 == 3'b000) ? 3'd0 : (ctrl_i.funct3 == 3'b101) ? 3'd1
-             : (ctrl_i.funct3 == 3'b110) ? 3'd2 : 3'd3;
-  for (genvar g = 0; g < 4; g++) begin : g_group
-    logic [6:0] regs;                     // NFIELDS * EMUL: at most 8, and none past v31
-    assign regs = (7'(instr_i[31:29]) + 7'd1) << g;
-    assign data_bad[g] = (regs > 7'd8) || ((7'(rd_i) + regs) > 7'd32) || align_bad(rd_i, 4'(g)) ||
-                         (ctrl_i.mem_read && !instr_i[25] && (rd_i < (5'd1 << g)));
-    assign index_bad[g] = align_bad(instr_i[24:20], 4'(g));
-  end
+                          : (op == VLS_WHOLE) && (!instr_i[25] || vd_bad[whole_size]));
+  assign eew = (ctrl_i.funct3 == 3'b000) ? 2'd0 : (ctrl_i.funct3 == 3'b101) ? 2'd1
+             : (ctrl_i.funct3 == 3'b110) ? 2'd2 : 2'd3;
+  // NFIELDS groups have at most 8 registers, and none is past v31. nf is one less than NFIELDS, so
+  // what counts is the carry of the first group's number in v24 to v31 and nf.
+  logic [2:0] nf, last;
+  logic [3:0] past;
+  assign nf = instr_i[31:29];
+  assign last = {3{&rd_i[4:3]}} & rd_i[2:0];
+  assign past[0] = (last[2] && nf[2]) || ((last[2] || nf[2]) &&
+                   ((last[1] && nf[1]) || ((last[1] || nf[1]) && last[0] && nf[0])));
+  assign past[1] = nf[2] || (last[2] && nf[1]) || ((last[2] || nf[1]) && last[1] && nf[0]);
+  assign past[2] = nf[2] || nf[1] || (last[2] && nf[0]);
+  assign past[3] = nf != 3'd0;
+  assign data_bad = past | vd_bad | (vd_has_v0 & {4{ctrl_i.mem_read && !instr_i[25]}});
 
   // ---- By LMUL ----
+  // Classes of vd and vs2: a single register or a mask, or twice as wide as LMUL.
+  logic vd_one, vs2_one, vs2_wide;
+  assign vd_one = is_mask_dest || is_red;
+  assign vs2_one = op inside {VOP_MLOG, VOP_MSBIT, VOP_IOTA};     // a mask
+  assign vs2_wide = is_narrow || (op inside {VOP_WADDW, VOP_WADDUW, VOP_WSUBW, VOP_WSUBUW}) ||
+                    ((op == VOP_FBINW) && imm_i[7]);
   for (genvar k = 0; k < 8; k++) begin : g_lmul
-    localparam logic signed [3:0] LMUL = (k > 3) ? 4'(k) - 4'd8 : 4'(k);   // log2
-    logic signed [3:0] vd, vs2;           // log2 of the groups; -3: one register, no rule
+    localparam size_t ONE = (k > 3) ? 2'd0 : 2'(k);               // LMUL,
+    localparam size_t TWO = (k > 3) ? 2'd0 : (k == 3) ? 2'd3 : 2'(k + 1);   // 2*LMUL (not with 8),
+    localparam size_t HALF = (k > 3) ? 2'd0 : (k == 0) ? 2'd0 : 2'(k - 1);  // LMUL/2
+    localparam size_t QUARTER = (k == 3) ? 2'd1 : 2'd0;           // and LMUL/4. LMUL/8 is one register
+    size_t vd, vs2;
     always_comb begin
-      vd = LMUL;
-      vs2 = LMUL;
-      if (op == VOP_MVR) {vd, vs2} = {mvr_log2, mvr_log2};
-      else if (is_wide) begin
-        vd = LMUL + 4'sd1;
-        if ((op inside {VOP_WADDW, VOP_WADDUW, VOP_WSUBW, VOP_WSUBUW}) || ((op == VOP_FBINW) && imm_i[7]))
-          vs2 = LMUL + 4'sd1;
-      end else if (is_narrow) vs2 = LMUL + 4'sd1;
-      else if (is_mask_dest || is_red) begin
-        // Mask-register sources (logicals, vmsbf family) are
-        // single registers; data sources use the full group.
-        vd = -4'sd3;
-        if (op inside {VOP_MLOG, VOP_MSBIT}) vs2 = -4'sd3;
-      end else if (op == VOP_IOTA) vs2 = -4'sd3;   // vs2 is a mask register
-      else if (op == VOP_EXT)             // imm[2:1]: 01=/8, 10=/4, 11=/2
-        vs2 = LMUL - (4'sd4 - 4'(signed'({2'b00, imm_i[2:1]})));
+      vd = (op == VOP_MVR) ? mvr_size : vd_one ? 2'd0 : is_wide ? TWO : ONE;
+      vs2 = (op == VOP_MVR) ? mvr_size : vs2_one ? 2'd0 : vs2_wide ? TWO : ONE;
+      if (op == VOP_EXT)                  // imm[2:1]: 01=/8, 10=/4, 11=/2
+        vs2 = (imm_i[2:1] == 2'd3) ? HALF : (imm_i[2:1] == 2'd2) ? QUARTER : 2'd0;
     end
     assign rule_o.lmul[k] = ruled &&
-        (ls_bad || (ls_groups && ls_indexed && data_bad[(k > 3) ? 0 : k]) ||
-         (grouped && (align_bad(rd_i, vd) || align_bad(instr_i[24:20], vs2))) ||
-         (vs1_group && (op != VOP_GATHEREI16) && align_bad(instr_i[19:15], LMUL)) ||
-         (no_v0 && (rd_i < (5'd1 << ((vd < 0) ? 3'd0 : vd[2:0])))) ||
+        (ls_bad || (ls_groups && ls_indexed && data_bad[ONE]) ||
+         (grouped && (vd_bad[vd] || vs2_bad[vs2])) ||
+         (vs1_group && (op != VOP_GATHEREI16) && vs1_bad[ONE]) ||
+         (no_v0 && vd_has_v0[vd]) ||
          // Widening and narrowing need 2*LMUL <= 8.
          ((is_wide || is_narrow) && (k == 3)) ||
          // viota.m: vs2 inside the vd group breaks the overlap rule
          // (RVV 1.0 sec. 15.8 / 5.2: reserved); trapped, as Spike does.
          // vd is LMUL-aligned here (else illegal anyway), so vs2 is in
          // the group iff it equals vd above the in-group bits.
-         ((op == VOP_IOTA) && (((instr_i[24:20] ^ rd_i) & ~grp_mask(LMUL)) == 5'd0)));
+         ((op == VOP_IOTA) && (((instr_i[24:20] ^ rd_i) & (5'h1F << ONE)) == 5'd0)));
   end
 
   // ---- By SEW ----
@@ -147,17 +150,19 @@ module slop_vrule import slop_pkg::*, slop_vec_pkg::vrule_t; (
 
   // ---- By LMUL/SEW: EMUL = EEW/SEW * LMUL ----
   for (genvar r = 0; r < 16; r++) begin : g_ratio
-    logic signed [4:0] emul;              // log2, of the data or the indices
-    logic              bad;
-    assign emul = 5'(r) - 5'd6 + {2'b00, eew};
-    always_comb begin
-      bad = ((emul < 0) || (emul > 5'sd3)) ? 1'b0 : ls_indexed ? index_bad[emul[1:0]] : data_bad[emul[1:0]];
-      if (emul < 0) bad = !ls_indexed && data_bad[0];
-      if ((emul > 5'sd3) || (emul < -5'sd3)) bad = 1'b1;
+    logic [3:0] bad;                      // of the data or the indices, for each EEW
+    for (genvar e = 0; e < 4; e++) begin : g_eew
+      localparam int EMUL = r - 6 + e;    // log2
+      if ((EMUL < -3) || (EMUL > 3)) begin : g_none
+        assign bad[e] = 1'b1;
+      end else begin : g_some
+        assign bad[e] = ls_indexed ? vs2_bad[(EMUL < 0) ? 0 : EMUL] : data_bad[(EMUL < 0) ? 0 : EMUL];
+      end
     end
     // The indices of vrgatherei16 have 16 bits: EMUL = 2*LMUL/SEW.
+    localparam size_t INDEX = (r < 5) ? 2'd0 : (r > 8) ? 2'd3 : 2'(r - 5);
     assign rule_o.ratio[r] = ruled && (r < 10) &&
-        ((ls_groups && bad) || (vs1_group && (op == VOP_GATHEREI16) && align_bad(instr_i[19:15], 4'(r) - 4'sd5)));
+        ((ls_groups && bad[eew]) || (vs1_group && (op == VOP_GATHEREI16) && vs1_bad[INDEX]));
   end
 
   // ---- The rest ----
