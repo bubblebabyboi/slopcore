@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [round4-all]
+        ref: [clock-cuts-8]
         how: ["", " --depth"]
     steps:
       - uses: actions/checkout@v4
