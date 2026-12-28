@@ -9,7 +9,8 @@
 // the testbench keeps each value it has had since the last SFENCE.VMA that
 // names its page. In every cycle
 //   - a translation is what one of these values gives and allows, with A set,
-//     and D for a store;
+//     and D for a store. With it a load or store hears if only SUM or MXR
+//     allows it;
 //   - a page fault is what one of these values gives;
 //   - an access fault comes only after the port refused;
 //   - a translation stays while the access that uses it is on its way.
@@ -57,7 +58,7 @@ struct Access {
 };
 
 struct Counts {
-  long ok[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
+  long ok[2], needs[2], fault[2], refused[2], sizes[4], global, stores, reads, updates, quiet, changes, all, one,
       satp, traps, old, calm;
 };
 
@@ -168,7 +169,8 @@ Result Translate(const Bench& b, const Access& a, uint64_t pte, uint64_t* pa) {
   return kOk;
 }
 
-void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_fault) {
+// needs: SUM (1) and MXR (2), as the MMU says it of a load or store.
+void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_fault, int needs = 0) {
   const int port = a.fetch;
   if (!ok && !page_fault) {
     Check(b, b->now - b->refused_at < 40, "an access fault, but the port did not refuse");
@@ -179,7 +181,9 @@ void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_faul
   for (size_t i = a.page->values.size(); i-- > 0 && !found;) {
     uint64_t want = 0;
     const Result r = Translate(*b, a, a.page->values[i], &want);
-    found = ok ? r == kOk && want == pa : r == kPageFault;
+    const uint64_t pte = a.page->values[i];
+    const int right = a.fetch ? 0 : (a.priv == 1 && (pte & kU) ? 1 : 0) | (pte & kR ? 0 : 2);
+    found = ok ? r == kOk && want == pa && needs == right : r == kPageFault;
     if (found && ok && i + 1 < a.page->values.size()) b->n.old++;
   }
   Check(b, found, ok ? a.fetch ? "wrong or old translation of a fetch"
@@ -191,6 +195,8 @@ void CheckResult(Bench* b, const Access& a, bool ok, uint64_t pa, bool page_faul
     return;
   }
   b->n.ok[port]++;
+  b->n.needs[0] += needs & 1;
+  b->n.needs[1] += needs >> 1;
   b->n.sizes[a.page->shift == 12 ? 0 : a.page->shift == 16 ? 1 : a.page->shift == 21 ? 2 : 3]++;
   b->n.global += a.page->global;
   b->n.stores += a.write;
@@ -305,7 +311,7 @@ void Cycle(Bench* b) {
     if (d->flush_i || d->abort_i) b->waited = 0;
     Check(b, b->waited < 1000, "a load or store never gets an answer");
     if (goes || d->d_fault_o) {
-      CheckResult(b, b->data, d->d_ok_o, d->d_pa_o, d->d_fault_page_o);
+      CheckResult(b, b->data, d->d_ok_o, d->d_pa_o, d->d_fault_page_o, d->d_needs_sum_o | d->d_needs_mxr_o << 1);
       if (d->d_ok_o && !b->walked && b->waited > 3) b->n.quiet++;
       b->data_state = goes && !d->flush_i && Percent(30) ? 3 : 0;
       if (d->d_fault_o && Percent(70)) d->abort_i = 1;
@@ -313,7 +319,8 @@ void Cycle(Bench* b) {
   } else if (b->data_state == 3) {
     // Its translation has to stay, or slop_core would forget the access.
     Check(b, d->d_ok_o, "a translation goes away while its access is on its way");
-    if (d->d_ok_o) CheckResult(b, b->data, true, d->d_pa_o, false);
+    if (d->d_ok_o)
+      CheckResult(b, b->data, true, d->d_pa_o, false, d->d_needs_sum_o | d->d_needs_mxr_o << 1);
     if (d->flush_i || d->abort_i || Percent(20)) b->data_state = 0;
   } else if (b->data_state == 1) {
     b->data_state = 2;
@@ -416,6 +423,8 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 4; i++) Happened(&b, names[i], b.n.sizes[i]);
   Happened(&b, "... in global pages", b.n.global);
   Happened(&b, "... of stores", b.n.stores);
+  Happened(&b, "... only because of SUM", b.n.needs[0]);
+  Happened(&b, "... only because of MXR", b.n.needs[1]);
   Happened(&b, "... from a PTE that has changed since", b.n.old);
   if (TLB2_SETS) Happened(&b, "... after a wait, but without the page tables", b.n.quiet);
   Happened(&b, "page faults of loads and stores", b.n.fault[0]);

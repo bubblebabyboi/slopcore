@@ -404,7 +404,9 @@ stores. In M2 it gets one of three answers, always after the same time:
 - **The small TLB** has 64 entries, direct-mapped, each for a whole page (#78) that is
   cacheable and that page table and PMP allow, for reading and for writing. It is
   asked in machine mode too. Each entry says for which mode it is: privilege with MPRV,
-  SUM and MXR. So it stays over traps, xRET and most writes to `mstatus`. SFENCE.VMA and
+  SUM and MXR. It also says if the page would be the same with the other value of SUM or
+  MXR. SUM matters only for a page of the user in S mode, MXR only for one that cannot be
+  read. So entries stay over traps, xRET and most writes to `mstatus`. SFENCE.VMA and
   writes to `satp` or the PMP empty it. Every flush from the head but a redo removes the
   entries that refuse something, because a trap handler may have allowed it since.
 - **The head's accesses** (AMO, LR, SC, vector, devices, redone ones) wait until
@@ -592,7 +594,7 @@ holds the wires between them and today's modules.
 | `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_vregfile`, `slop_crypto_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb`, `slop_vlegal`, `slop_vls` | unchanged. FPU and vector unit are never killed |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data, which it computes and drops today |
-| `slop_mmu` | answers `page_ask_t` with `page_t`, and a walk for fetch waits before it reads uncached memory |
+| `slop_mmu` | answers `page_ask_t` with `page_t`, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
 | `slop_bpred`, `slop_jpred` | 16 numbers (8 and 4 today), and 16 more marks for jumps without a number; learn at commit |
 | `slop_mul_pipe` | more registers inside (#154). `slop_vec`, which expects the product after two cycles, learns the number |
 | `slop_fetch`, `slop_dcache`, `slop_alu`, `slop_bext`, `slop_regfile`, `slop_fpregfile` | replaced |

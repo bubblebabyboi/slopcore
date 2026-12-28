@@ -83,7 +83,8 @@ namespace wake { enum { bet, bet_won, bet_fp, bet_tag, m2_fp, m2_tag, sure, sure
 namespace writes_ { enum { valid, fp, tag, data }; using T = Packed<1, 1, 6, 64>; }
 namespace report { enum { valid, at, done, shut, fail }; using T = Packed<1, 5, 1, 1, 1>; }
 namespace page_ask { enum { valid, is_store, store, vpage }; using T = Packed<1, 1, 4, 52>; }
-namespace page { enum { valid, vpage, page, load_ok, store_ok, store_no }; using T = Packed<1, 52, 44, 1, 1, 1>; }
+namespace page { enum { valid, vpage, page, load_ok, store_ok, store_no, any_sum, any_mxr };
+                 using T = Packed<1, 52, 44, 1, 1, 1, 1, 1>; }
 namespace commit { enum { valid, writes, fpd, rd, is_store, is_branch, is_load, is_call }; using T = Packed<1, 1, 1, 5, 1, 1, 1, 1>; }
 namespace put { enum { valid, addr, bytes, data }; using T = Packed<1, 53, 8, 64>; }
 namespace left { enum { load, load_rob, store }; using T = Packed<1, 6, 4>; }
@@ -141,7 +142,11 @@ struct Reg {
   long bet_from = kNever, bet_to = kNever;  // who starts then has bet,
   bool wins = false;                 // and wins; for the load pipe see m2_ok_o
 };
-struct PageEntry { uint64_t page; bool load_ok, store_ok; };
+struct PageEntry {
+  uint64_t page;
+  bool load_ok, store_ok;
+  unsigned any;                      // 2: the same with the other value of SUM, 1: of MXR
+};
 struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool for_store; };
 struct Queued {                      // a store in the store queue
   uint64_t number;
@@ -179,7 +184,7 @@ struct Mix {
 };
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
-      evicted, other_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
+      evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
       written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
       held, locked, beside_lock;
 };
@@ -217,8 +222,9 @@ struct World {
   // Pages, cache, memory, store queue
   std::vector<uint64_t> vpages, words;
   const uint64_t physical = rng() >> 20;
-  // Two modes that differ in one bit, each with its own pages, as machine and
-  // supervisor mode have them.
+  // Two modes that differ in one bit (8, 4: the privilege, 2: SUM, 1: MXR), each with
+  // its own pages, as machine and supervisor mode have them. If they differ in SUM or
+  // MXR, that does not matter for half of the pages, and the MMU says so.
   unsigned mode = unsigned(Rnd(16)), other_mode = mode ^ 1u << Rnd(4);
   std::map<std::pair<unsigned, uint64_t>, PageEntry> table;
   std::array<SmallEntry, kPages> small{};
@@ -267,14 +273,26 @@ struct World {
     for (unsigned m : {mode, other_mode})
       for (uint64_t v : vpages)
         table[{m, v}] = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), !mix.odd || Percent(92),
-                         !mix.odd || Percent(88)};
+                         !mix.odd || Percent(88), unsigned(Rnd(4))};
+    Same();
+  }
+  // Where the bit in which the modes differ does not matter.
+  void Same() {
+    for (uint64_t v : vpages) {
+      const PageEntry& e = table[{mode, v}];
+      PageEntry& o = table[{other_mode, v}];
+      if (e.any & (mode ^ other_mode)) o = e;
+      else o.any &= ~(mode ^ other_mode);
+    }
   }
   // A trap handler may allow what was refused, without telling anybody.
   void Allow() {
     for (auto& [at, e] : table) {
-      if (!e.load_ok) e = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), bool(Percent(50)), bool(Percent(50))};
+      if (!e.load_ok)
+        e = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), bool(Percent(50)), bool(Percent(50)), e.any};
       else if (!e.store_ok) e.store_ok = Percent(50);
     }
+    Same();
   }
   Inst* Find(long id) {
     for (Inst& i : window) if (i.id == id) return &i;
@@ -508,6 +526,8 @@ struct World {
       Set<page::T>(dut->page_i, page::load_ok, e.load_ok);
       Set<page::T>(dut->page_i, page::store_ok, ask_store && e.store_ok);
       Set<page::T>(dut->page_i, page::store_no, ask_store && !e.store_ok);
+      Set<page::T>(dut->page_i, page::any_sum, e.any >> 1);
+      Set<page::T>(dut->page_i, page::any_mxr, e.any & 1);
     }
 
     // Q. What comes in the cycle of a flush is thrown away with the rest.
@@ -900,7 +920,8 @@ struct World {
     Look l;
     const uint64_t vpage = i.address >> 12;
     const SmallEntry& e = small[vpage % kPages];
-    const bool here = e.valid && e.mode == mode && e.vpage == vpage;
+    const bool here = e.valid && !((e.mode ^ mode) & ~e.e.any) && e.vpage == vpage;
+    seen.any_mode += here && e.mode != mode;
     l.was_known = l.known = i.page_found;
     l.certain = ToldCertain(i);
     if (!l.known) {
@@ -1303,6 +1324,7 @@ int main(int argc, char** argv) {
   Happened("of them all pages forgotten", seen.clears);
   Happened("pages kept over a flush", seen.kept);
   Happened("pages that replaced the one of the other mode", seen.other_mode);
+  Happened("pages used in another mode than they were asked for", seen.any_mode);
   Happened("groups thrown away in the cycle of a flush", seen.thrown);
   Happened("results of slow units and head", seen.booked);
   Happened("of them two at once", seen.both);

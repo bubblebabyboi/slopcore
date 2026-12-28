@@ -416,6 +416,8 @@ package slop_ooo_pkg;
     logic        load_ok;         // the whole page is cacheable, readable and allowed by the PMP. 0: the head has to do it
     logic        store_ok;        // the same for writing, and D is set
     logic        store_no;        // the head has to do a store. Neither: no store has asked yet
+    logic        any_sum;         // the answer is the same with the other value of SUM,
+    logic        any_mxr;         // and of MXR
   } page_t;
 
   typedef struct packed {         // to the store queue, in M1
