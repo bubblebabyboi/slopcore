@@ -96,6 +96,7 @@ module slop_fpu import slop_fpu_pkg::*; (
   logic [2:0]  rm_q;
   logic [1:0]  aux_q;
   unpacked_t   ua_q, ub_q, uc_q;
+  logic [1:0]  order_q;                // of a and b, for min, max and compare
   fp_pp_t      pp_q;
   fp_align_t   al_q;
   fp_sum_t     sum_q;
@@ -109,7 +110,7 @@ module slop_fpu import slop_fpu_pkg::*; (
   fp_special_t     sp;
   fp_eval_result_t rnd_out, f2i_out;
 
-  assign sp      = fp_special(op_q, d_q, ua_q, ub_q, uc_q, aux_q);
+  assign sp      = fp_special(op_q, d_q, ua_q, ub_q, uc_q, aux_q, order_q);
   assign rnd_out = fp_round(rnd_q, d_q, rm_q);
   assign f2i_out = f2i_s2(f2i_q, aux_q);
   // Multiply stages: sign and exponent of the product and the FMA
@@ -303,6 +304,7 @@ module slop_fpu import slop_fpu_pkg::*; (
       ua_q  <= unpack(a_i, (op_i == FPU_F2F) ? !fmt_d_i : fmt_d_i);
       ub_q  <= unpack(b_i, fmt_d_i);
       uc_q  <= unpack(c_i, fmt_d_i);
+      order_q <= fp_order(a_i, b_i, fmt_d_i);
     end
     // EX1
     pp_q      <= fp_mul_pp(ua_q.sig, ub_q.sig);
@@ -415,7 +417,15 @@ module slop_fpu import slop_fpu_pkg::*; (
         $error("slop_fpu: rounds %h (exp %0d sticky %0d d=%0d rm=%0d) to %h", rnd_q.sig, rnd_q.exp,
                rnd_q.sticky, d_q, rm_q, rnd_out);
     end
-  // The same for the shift of the smaller operand.
+  // The order of two numbers, from the unpacked ones.
+  logic [1:0] chk_order;
+  assign chk_order = {(ua_q.exp < ub_q.exp) || ((ua_q.exp == ub_q.exp) && (ua_q.sig < ub_q.sig)),
+                      (ua_q.exp == ub_q.exp) && (ua_q.sig == ub_q.sig)};
+  always_ff @(posedge clk_i)
+    if (chk_armed && !kill_i && (state_q == S_EX1) && ((op_q == FPU_CMP) || (op_q == FPU_MINMAX)) &&
+        !ua_q.is_nan && !ub_q.is_nan && (order_q != chk_order))
+      $error("slop_fpu: %h and %h have the order %b, not %b", ua_q.raw, ub_q.raw, order_q, chk_order);
+  // The shift of the smaller operand.
   fp_align_t chk_al, chk_al_d;
   assign chk_al = op_add ? fp_align(ax, ay) : fp_align(pr_q, c2_q);
   always_comb begin

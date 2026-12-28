@@ -198,16 +198,29 @@
     return r;
   endfunction
 
+  // Two operands without their signs: a is smaller, they are equal.
+  // Not for NaNs. The bits as they come have the order of the numbers,
+  // so this does not wait for unpack. Above the sign of a single
+  // there are only ones.
+  function automatic logic [1:0] fp_order(input logic [63:0] a, input logic [63:0] b,
+                                          input logic d);
+    logic [62:0] x, y;
+    x = {a[62:32], a[31] && d, a[30:0]};
+    y = {b[62:32], b[31] && d, b[30:0]};
+    return {x < y, x == y};
+  endfunction
+
   // ---------------------------------------------------------
   // Special cases and the compare-class ops, from unpacked
   // operands. For FPU_F2F, ua is the operand unpacked in the
   // source format. F2I/I2F never hit (own datapath); fast ops
-  // are handled before this function is consulted.
+  // are handled before this function is consulted. order comes
+  // from fp_order.
   // ---------------------------------------------------------
   function automatic fp_special_t fp_special(
       input logic [4:0] op, input logic d,
       input unpacked_t ua, input unpacked_t ub, input unpacked_t uc,
-      input logic [1:0] aux);
+      input logic [1:0] aux, input logic [1:0] order);
     fp_special_t s;
     logic sb, sp, sc, blt, beq, anan, a0inf;
     logic [9:0] cls;
@@ -224,12 +237,9 @@
       blt = 1'b0; beq = 1'b1;
     end else if (ua.sign != ub.sign) begin
       blt = ua.sign; beq = 1'b0;
-    end else if (ua.exp != ub.exp) begin
-      blt = ua.sign ? (ua.exp > ub.exp) : (ua.exp < ub.exp);
-      beq = 1'b0;
     end else begin
-      blt = ua.sign ? (ua.sig > ub.sig) : (ua.sig < ub.sig);
-      beq = (ua.sig == ub.sig);
+      blt = ua.sign ? (order == 2'b00) : order[1];
+      beq = order[0];
     end
     // (whole-vector assignments: Verilator 5.020 rejects a
     // variable-index write to a local of a non-inlined function)
