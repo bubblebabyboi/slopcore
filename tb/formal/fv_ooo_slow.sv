@@ -290,8 +290,8 @@ module fv_ooo_slow
         end
   end
   slop_ooo_slow #(.PLACES(PLACES)) dut (
-      .clk_i, .rst_ni, .flush_i, .uop_i(uop), .wait_i, .places_i, .won_i, .wake_i, .pause_o(pause),
-      .go_o(go), .opnd_i({{60'd0, b_i}, {62'd0, a_i}}), .book_o(book), .result_o(result), .vec_busy_i,
+      .clk_i, .rst_ni, .rst_soon_i(1'b0), .flush_i, .uop_i(uop), .wait_i, .places_i, .won_i, .wake_i,
+      .pause_o(pause), .go_o(go), .opnd_i({{60'd0, b_i}, {62'd0, a_i}}), .book_o(book), .result_o(result), .vec_busy_i,
       .vec_req_i(vec_req), .vec_sgn_i, .vec_a_i({62'd0, vec_a_i}), .vec_b_i({60'd0, vec_b_i}),
       .vec_prod_o(vec_prod));
 

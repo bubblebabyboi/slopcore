@@ -108,8 +108,8 @@ module slop_ooo_slow_top
     {book_valid_o, book_rob_o, book_fp_o, book_bank_o, book_tag_o} <= book;
   end
   slop_ooo_slow #(.FPGA_TIMING(FPGA_TIMING != 0)) u_slow (
-      .clk_i, .rst_ni, .flush_i(flush_q), .uop_i(uop_q), .wait_i(waits_q), .places_i(places_q), .won_i(won_q),
-      .wake_i(wake_q), .pause_o(pause), .go_o(go), .opnd_i(opnd_q), .book_o(book), .result_o,
+      .clk_i, .rst_ni, .rst_soon_i(1'b0), .flush_i(flush_q), .uop_i(uop_q), .wait_i(waits_q),
+      .places_i(places_q), .won_i(won_q), .wake_i(wake_q), .pause_o(pause), .go_o(go), .opnd_i(opnd_q), .book_o(book), .result_o,
       .vec_busy_i(vec_busy_q), .vec_req_i(vec_req_q), .vec_sgn_i(vec_sgn_q), .vec_a_i(vec_a_q),
       .vec_b_i(vec_b_q), .vec_prod_o);
   assign {go_valid_o, go_rob_o, go_op_o, go_dst_o} = {go.valid, go.rob, go.op, go.dst};

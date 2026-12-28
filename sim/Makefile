@@ -1004,10 +1004,11 @@ $(BUILD)/fpga_top_tb_f2_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DAXI_DW_BYTES=64 -CFLAGS -DSLOP_F2_MAP \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
-# With the core of the F2, which has the AES tables in block RAM.
-$(BUILD)/fpga_top_tb_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgatop_fpga$(L2X) --top-module slop_fpga_top $(L2_DEF) \
-	  $(INORDER) $(SRAM_DEF_fpga) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
+# With the structures of the F2 build, such as the AES tables in block RAM: the
+# core that the F2 image has today, and with _ooo the out-of-order one.
+$(BUILD)/fpga_top_tb_fpga$(L2X) $(BUILD)/fpga_top_tb_ooo_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$(@F) --top-module slop_fpga_top $(L2_DEF) \
+	  $(if $(findstring _ooo_,$(@F)),,$(INORDER)) $(SRAM_DEF_fpga) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
 # FPGA smoke firmware: D$-thrashing memory test with partial
@@ -1071,17 +1072,20 @@ fpgatop-ram-range: $(BUILD)/fpga_top_tb$(L2X) $(BUILD)/fpga_top_tb_fpga$(L2X) $(
 	  ./$$tb 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) --expect-err 0x88000000 || exit 1; \
 	done
 
-# Resets while the core runs AES (#233), on the F2 build: 32 from the
-# host, 8 of them as short as possible, and 8 of the whole FPGA design.
+# Resets while the core runs AES (#233), on both cores with the structures of the
+# F2 build: 32 from the host, 8 of them as short as possible, and 8 of the whole
+# FPGA design.
 # After them the answers must still be right, and slop_fpga_top checks that
 # no AES table is read when a reset starts. Simulation cannot show what a
 # badly timed reset does to a real block RAM.
-fpgatop-aes-reset: $(BUILD)/fpga_top_tb_fpga$(L2X) example-bin-aes
-	cd $(BUILD) && ./fpga_top_tb_fpga$(L2X) 50000000 $(FPGA_AXI_ARGS) \
+fpgatop-aes-reset: $(BUILD)/fpga_top_tb_fpga$(L2X) $(BUILD)/fpga_top_tb_ooo_fpga$(L2X) example-bin-aes
+	cd $(BUILD) && for tb in fpga_top_tb_fpga$(L2X) fpga_top_tb_ooo_fpga$(L2X); do \
+	  ./$$tb 50000000 $(FPGA_AXI_ARGS) \
 	  $$(seq -f '--reset-mid %.0f' 20000 1303 49969) $$(seq -f '--reset-pulse %.0f' 20200 2503 37721) \
 	  $$(seq -f '--cl-reset-mid %.0f' 20500 2503 38021) \
 	  --load 0x80000000=$(EXDIR)/aes/aes.bin \
-	  --exit-string "SLOP TEST PASS aes" --fail-string "SLOP TEST FAIL"
+	  --exit-string "SLOP TEST PASS aes" --fail-string "SLOP TEST FAIL" || exit 1; \
+	done
 
 # The F2 map (fpgatop-f2-quick is in `all`): memory engine across 4 GiB
 # and the DDR4/HBM boundary; f2_platform_test with the TX FIFO drained
