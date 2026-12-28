@@ -70,10 +70,10 @@ every example was built and run with.
 **Ubuntu / Debian:**
 
 ```sh
-./scripts/install_deps.sh          # apt packages incl. gcc-riscv64-unknown-elf,
-                                   # pinned Verilator in deps/, SoftFloat, riscv-tests
+./scripts/install_deps.sh          # apt packages incl. verilator and
+                                   # gcc-riscv64-unknown-elf, SoftFloat, riscv-tests
 ./scripts/install_deps.sh --gcc15  # optional: pinned GCC 15+ RISC-V toolchain (x86_64)
-source deps/env.sh                 # every shell: puts deps/ tools first on PATH
+source deps/env.sh                 # every shell: puts the toolchain in deps/ first on PATH
 ```
 
 `scripts/install_deps.sh` also supports macOS: it uses Homebrew and
