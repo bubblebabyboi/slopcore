@@ -312,9 +312,9 @@ instruction: it is done, it tries again later, or the head has to do it.
   numbers of stores and one bit that says "certain", a cycle old.
 - Whether an entry counts with another SUM or MXR is two bits of the entry that switch
   off two bits of the compare.
-- Who has to try again remembers what it waits for: a page, the cache, or a
-  store. Only that wakes it, or the clock that comes by every 16 cycles, or
-  that nothing older can fail any more. What happened while it was in the
+- Who has to try again remembers what it waits for: a page, the cache, a store, or its
+  line, if that is on its way. Only that wakes it, or the clock that comes by every 16
+  cycles, or that nothing older can fail any more. What happened while it was in the
   pipe counts, too. Nobody comes back without a reason: loads that try in every
   cycle would leave none for the store that they wait for.
 - One more flip-flop per place says that the load waits for an access of the head. The
@@ -426,6 +426,12 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   later if its word is one of the last three. So the load that missed has its data 8 cycles
   after its miss instead of 13, for these three 9 to 11 (memory after 1 cycle). If a line with
   the same eight bits is in the set, it waits until the new one is in, and no hint comes before.
+- **Loads of this line and all others have hints of their own.** One that waits for another
+  line would find nothing with the first word, and be on its way when the cache is free for it.
+  Its hint comes so early that it is in M2 in the first cycle in which the next line can be asked
+  for. What a load in the pipe has heard about its line is forgotten when that line is in: it may
+  ask for the next one in the same try. A loop over 1,024 pages of 2 MiB, whose loads all miss and do
+  not wait for each other, takes 12.3 cycles for each in place of 13.0 (memory after 1 cycle).
 - **The old line is read while the last three words of the new one come,** so it is on
   its way to memory right behind them. When that began some cycles later, a program with
   many written lines was 1.7% slower than with today's D$ (hash table, memory after 38

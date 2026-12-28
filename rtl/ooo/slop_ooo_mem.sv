@@ -53,10 +53,11 @@ module slop_ooo_memq
     input  wire                             booked_i,    // or the slot is taken
     input  wire hold_t                      hold_i,
     // What happens in this cycle: a page came; the data cache has something
-    // new; the store queue has. In M2: which of them can help the one there,
-    // and whether it was certain.
-    input  wire  [2:0]                      event_i,
-    input  wire  [2:0]                      helps_i,
+    // new; the store queue has; the cache has some for loads of the line that
+    // comes. In M2: which of them can help the one there, and whether it was certain.
+    input  wire  [3:0]                      event_i,
+    input  wire                             idle_i,      // of cache_tell_t
+    input  wire  [3:0]                      helps_i,
     input  wire                             certain_i,
     input  wire leave_t                     leave_i,
     output mem_go_t                         go_o,
@@ -87,7 +88,7 @@ module slop_ooo_memq
   spots_t              won_q;              // started two cycles ago, on a bet, and won it
   spots_t              away_q;             // it has started, and its answer is not here
   spots_t              rest_q;             // that was M_LATER, and nothing has happened since
-  spots_t [2:0]        helps_q;            // what it rests for
+  spots_t [3:0]        helps_q;            // what it rests for
   spots_t              certain_q;          // the last try was a certain one
   spots_t              known_q;            // its page is in page_ram
   rob_t   [PLACES-1:0] rob_q;
@@ -146,19 +147,19 @@ module slop_ooo_memq
   typedef struct packed {
     logic            valid;
     logic [AT_W-1:0] at;
-    logic [2:0]      helps;
+    logic [3:0]      helps;
     logic            certain;
   } late_t;
   late_t           late_q;
-  logic [4:0][2:0] seen_q;
+  logic [4:0][3:0] seen_q;
   logic [3:0]      timer_q;
   spots_t          answer, wakes;      // answer: late_q is about it
   always_comb
     for (int i = 0; i < int'(PLACES); i++) begin
-      logic [2:0] helps, seen;
+      logic [3:0] helps, seen;
       logic       tried_certain;
       answer[i] = late_q.valid && (late_q.at == AT_W'(i));
-      for (int e = 0; e < 3; e++) helps[e] = answer[i] ? late_q.helps[e] : helps_q[e][i];
+      for (int e = 0; e < 4; e++) helps[e] = answer[i] ? late_q.helps[e] : helps_q[e][i];
       seen = answer[i] ? seen_q[4] | event_i : event_i;
       tried_certain = answer[i] ? late_q.certain : certain_q[i];
       wakes[i] = (timer_q == '1) || ((helps & seen) != '0) ||
@@ -179,6 +180,7 @@ module slop_ooo_memq
                    at: AT_W'(leave_i.at), helps: helps_i, certain: certain_i};
       timer_q <= timer_q + 4'd1;
       seen_q  <= {seen_q[3:0] | {4{event_i}}, event_i};
+      if (idle_i) for (int k = 0; k < 5; k++) seen_q[k][3] <= 1'b0;
     end
 
   // ---- What the operands wait for ----
@@ -229,7 +231,7 @@ module slop_ooo_memq
       known_q[i] <= !fresh[i] &&
                     ((leave_i.valid && leave_i.known && (AT_W'(leave_i.at) == AT_W'(i))) || known_q[i]);
       if (answer[i]) begin
-        for (int e = 0; e < 3; e++) helps_q[e][i] <= late_q.helps[e];
+        for (int e = 0; e < 4; e++) helps_q[e][i] <= late_q.helps[e];
         certain_q[i] <= late_q.certain;
       end
       need_q[i]  <= place[1][i] ? need[1][0] : place[0][i] ? need[0][0]
@@ -521,14 +523,14 @@ module slop_ooo_mem
   logic       booked, gets_page, again_q, data_won_q, m2_certain_q;
   logic       misses, asks, mine;          // see "The question for a page"
   logic       page_event_q;
-  logic [2:0] helps;
+  logic [3:0] helps;
   assign booked = book_i[0].valid || book_i[1].valid;
   slop_ooo_memq #(.PLACES(PLACES), .STORES(STORES)) u_queue (
       .clk_i, .rst_ni, .flush_i(flush_i.valid), .uop_i, .wait_i, .progress_i, .places_i, .won_i,
       .wake_i(wake_o), .came_i, .data_came_i, .pause_i(pause_i.mem),
       .booked_i(booked), .hold_i,
-      .event_i({(data_go_o.valid && !data_go_o.bet) || data_won_q || gets_page || unlock_i,
-                cache_tell_i.again && !again_q, page_i.valid || page_event_q}),
+      .event_i({cache_tell_i.again_own, (data_go_o.valid && !data_go_o.bet) || data_won_q || gets_page || unlock_i,
+                cache_tell_i.again && !again_q, page_i.valid || page_event_q}), .idle_i(cache_tell_i.idle),
       .helps_i(helps), .certain_i(m2_certain_q || asks || (misses && mine)), .leave_i(leave_o), .go_o,
       .data_go_o, .left_o);
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -653,8 +655,8 @@ module slop_ooo_mem
                 answer: redo_q ? M_REDO : (data || (allowed_q && m2_q.is_store)) ? M_DATA : M_LATER,
                 known: allowed_q, page: m2_q.page};
     gone_o = leave_o.valid && (leave_o.answer != M_LATER);
-    // What it waits for if it stays: {the store queue, the cache, a page}.
-    helps = !allowed_q ? 3'b001 : found_i.overlap ? 3'b110 : 3'b010;
+    // What it waits for if it stays: {its line, which is on its way, the store queue, the cache, a page}.
+    helps = !allowed_q ? 4'b0001 : found_i.overlap ? 4'b0110 : cache_tell_i.comes ? 4'b1000 : 4'b0010;
     m2_ok_o = data;
     wake_o = '{bet: x_valid_q && x_q.writes && (x_q.booked || !no_bets_i), bet_won: x_q.booked,
                bet_fp: x_q.fp, bet_tag: x_q.tag, m2_fp: m2_q.fp, m2_tag: m2_q.tag,

@@ -24,6 +24,9 @@ module slop_ooo_dcache_harness
     output wire         hit_o,
     output wire  [63:0] data_o,
     output wire         again_o,
+    output wire         comes_o,
+    output wire         again_own_o,
+    output wire         idle_o,
     input  wire         put_valid_i,
     input  wire  [55:3] put_addr_i,
     input  wire   [7:0] put_bytes_i,
@@ -80,6 +83,7 @@ module slop_ooo_dcache_harness
   assign page = {page_ok_i, page_fetch_i, page_i, page_other_i, page_data_i};
   assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
   assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
+  assign {comes_o, again_own_o, idle_o} = {tell.comes, tell.again_own, tell.idle};
   assign head_works_o = (|u_dcache.side_q) && !u_dcache.walker_q;
   assign joins_o = u_dcache.joins;
   assign whole_o = u_dcache.enters;

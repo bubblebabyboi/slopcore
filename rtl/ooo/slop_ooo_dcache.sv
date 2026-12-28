@@ -34,6 +34,9 @@
 // one more until M1. So it comes with the first word, or for the last words of a line
 // as many words later as the load that asked for the line has to wait (hint_q). Neither
 // the words nor this hint come early if a line with the same PART bits is still in the set.
+// Loads for other lines do not hear of that: they would find nothing, and be on their way
+// when the cache is free for them. So a load is told whether its line is on its way (comes),
+// and then only `again_own` is for it, else only `again`.
 //
 // Head and walker: one access at a time, in the state side_q. LOOK compares the
 // tags, DATA picks the word and answers the head, DONE answers in all other cases. They
@@ -372,7 +375,8 @@ module slop_ooo_dcache
 
   addr_t       m2_addr;
   ways_t       m2_match, m2_same, pick, side_pick_q;
-  logic        m2_hit, pick_new, again_q;
+  logic        m2_hit, m2_line, pick_new, again_q, own_q;
+  logic        can_miss;                          // a line can be asked for in this cycle
   logic [63:0] picked, word;
   assign m2_addr = {page_i.page, m2_offset_q[11:3]};
   assign pick_new = m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
@@ -384,7 +388,8 @@ module slop_ooo_dcache
       pick[k] = m2_there_q[k] && !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0]));
       picked |= {64{pick[k]}} & ram[k];
     end
-    m2_hit = (|m2_match) || (m2_comes_q && !(|(tag_q ^ m2_addr.tag)));
+    m2_line = !(|(tag_q ^ m2_addr.tag));
+    m2_hit = (|m2_match) || (m2_comes_q && m2_line);
     word = (page_i.other ? page_i.data : picked) >> {m2_offset_q[2:0], 3'b000};
     unique case (m2_funct3_q)
       3'b000:  tell_o.data = {{56{word[7]}}, word[7:0]};
@@ -398,6 +403,12 @@ module slop_ooo_dcache
     if (m2_ones_q) tell_o.data[63:32] = '1;
     tell_o.hit = m2_hit && !m2_lost_q;
     tell_o.again = again_q;
+    // It asks for its line now, or that is the one on its way. If its word is there and only the
+    // RAM was not read, it need not wait for the next word: then the other hint is for it.
+    tell_o.comes = !m2_hit && (can_miss ? page_i.fetch
+                               : (line_q inside {PICK, ASK, FILL}) && m2_line && (m2_addr.set == set_q));
+    tell_o.again_own = own_q;
+    tell_o.idle = line_q == IDLE;
   end
 
   // ------------------------------------------------------------
@@ -620,7 +631,7 @@ module slop_ooo_dcache
   end
 
   // Who gets the next line. A device or CLEAN must not wait behind ever more of them.
-  logic  can_miss, load_misses, miss;
+  logic  load_misses, miss;
   logic  bus_takes, line_goes;                    // the bus takes a word or a request; that for line_q
   /* verilator lint_off UNUSEDSIGNAL */           // not the word
   addr_t miss_addr;
@@ -785,22 +796,26 @@ module slop_ooo_dcache
   end
 
   // ---- Loads may try again ----
-  // While a line comes three times: with hint_q for the load that has asked for it, then so
-  // early that a load that starts then is in X in the cycle after SWAP, if the last words
-  // come without a gap, and with the last word. The load pipe counts only that it becomes
-  // 1, so two events in a row make two pulses.
+  // While a line comes those that wait for it hear of it three times (own_q): with hint_q,
+  // then so early that a load that starts then is in X in the cycle after SWAP, if the last
+  // words come without a gap, and with the last word. The others hear of it twice (again_q):
+  // one word earlier, so that such a load is in M2 when the next line can be asked for, and with
+  // the last word. The load pipe counts only that again_q becomes 1, so two events in a row
+  // make two pulses.
   logic happens, owed_q;
   assign happens = enters || put_ready_o ||
                    ((line_q == FILL) && bus_rsp_valid_i &&
-                    (last_word || (32'(count_q) + 3 == WAYS) || ((count_q == hint_q) && (same_q == '0)))) ||
-                   (m2_load_q && m2_lost_q);
+                    (last_word || (32'(count_q) + 4 == WAYS))) || (m2_load_q && m2_lost_q);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       again_q <= 1'b0;
       owed_q  <= 1'b0;
+      own_q   <= 1'b0;
     end else begin
       again_q <= (happens || owed_q) && !again_q;
       owed_q  <= (happens || owed_q) && again_q;
+      own_q   <= enters || ((line_q == FILL) && bus_rsp_valid_i &&
+                            (last_word || (32'(count_q) + 3 == WAYS) || ((count_q == hint_q) && (same_q == '0))));
     end
 
 `ifndef SYNTHESIS
