@@ -1,8 +1,8 @@
-# Directed program for the riscv-dv flow (issue #8): the scalar operand
-# of every vector-scalar FP (.vf) instruction, against Spike. An f
+# The scalar operand of every vector-scalar FP (.vf) instruction, against
+# Spike (`make -C sim random-directed`, #8). An f
 # register read as a single (SEW=32) must be NaN-boxed (upper 32 bits
 # all ones), otherwise it is the canonical NaN 0x7fc00000; SEW=64 reads
-# it raw; FP at SEW 8/16 is reserved (no Zvfh). Seeded with RDV_SEED.
+# it raw; FP at SEW 8/16 is reserved (no Zvfh). Seeded with SEED.
 #
 # 1. Matrix: each scalar of `scalars` (boxed and unboxed singles, NaN
 #    payloads, doubles, near-boxed patterns) and 6 PRNG scalars (half
@@ -28,8 +28,8 @@
 # A trap resumes after the trapping instruction; every trap is compared
 # with the reference (cause, epc, tval).
 
-#ifndef RDV_SEED
-#define RDV_SEED 1
+#ifndef SEED
+#define SEED 1
 #endif
 #define NSCAL_FIXED 22
 #define NSCAL (NSCAL_FIXED + 6)
@@ -210,7 +210,7 @@ _start:
         li      t0, (3 << 13) | (3 << 9)   # mstatus.FS and .VS = Dirty
         csrs    mstatus, t0
         li      s0, 0x9e3779b97f4a7c15
-        li      t0, RDV_SEED
+        li      t0, SEED
         xor     s0, s0, t0
         la      s2, buf_a
         la      s3, buf_b

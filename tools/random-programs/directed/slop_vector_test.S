@@ -1,7 +1,5 @@
-# Random RVV program for the riscv-dv flow (issue #8). riscv-dv's
-# pygen has no vector instructions, so this program stands in for its
-# vector tests: a xorshift64 PRNG seeded with RDV_SEED (the driver
-# assembles it with -DRDV_SEED=<gen_seed>) picks, every iteration,
+# Random RVV program (`make -C sim random-directed`, #8): a xorshift64
+# PRNG seeded with SEED picks, every iteration,
 #   - fresh random source data (with FP/integer corner values mixed in),
 #   - a random legal vtype (SEW 8..64, LMUL mf8..m8, ta/ma) and a random
 #     AVL in [0, VLMAX],
@@ -26,8 +24,8 @@
 # A trap (none expected) resumes after the trapping instruction, so a
 # trap the reference does not take shows up as a trap record mismatch.
 
-#ifndef RDV_SEED
-#define RDV_SEED 1
+#ifndef SEED
+#define SEED 1
 #endif
 #define ITERS 24
 
@@ -386,7 +384,7 @@ _start:
         li      t0, (3 << 13) | (3 << 9)   # mstatus.FS and .VS = Dirty
         csrs    mstatus, t0
         li      s0, 0x9e3779b97f4a7c15
-        li      t0, RDV_SEED
+        li      t0, SEED
         xor     s0, s0, t0
         li      s1, ITERS
         la      s2, buf_a

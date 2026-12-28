@@ -2347,8 +2347,8 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   // ------------------------------------------------------------
   // With the plusarg +slop_trace=<file>, every retired
   // instruction and every trap taken is written to <file>, one
-  // line each (the DUT side of the riscv-dv regression,
-  // scripts/riscv_dv_regress.sh; format in docs/VERIFICATION.md):
+  // line each, to compare with Spike and with the other core (format in
+  // docs/VERIFICATION.md):
   //   I <cycle> <priv> <pc> <insn> [x<n>=<v>] [f<n>=<v>]
   //     [c<csr>=<v>] [m<va>:<bytes>=<v>] [v<n>=<VLEN bits>]...
   //   E <cycle> <priv> <epc> <cause> <tval>
