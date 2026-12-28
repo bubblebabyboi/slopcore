@@ -9,6 +9,10 @@
 // core (ANY_ORDER = 1 in the RTL) calls its parts itself: LookUpAndLearn(),
 // then GoBack() or HandOver(). It keeps the Count before every branch and JALR,
 // and takes the return stack from returns.h instead of the one here.
+//
+// Enter() is another privilege level, or a write to satp. What was learned before
+// counts only for the same level with the same satp. The traces of the model have
+// neither, so there everything is of one level.
 #ifndef SLOP_CORE_MODEL_JPRED_H_
 #define SLOP_CORE_MODEL_JPRED_H_
 
@@ -36,9 +40,16 @@ struct JpredIn {
 struct Jpred {
   static constexpr int kIndexBits = 9, kPathBits = 16, kRing = 256;
 
+  // Whose entry it is: a privilege level, after so many writes to satp.
+  struct Owner {
+    int level = -1;           // nobody's
+    int64_t writes = 0;
+    bool operator==(const Owner& o) const { return level == o.level && writes == o.writes; }
+  };
   struct Entry {
     uint8_t tag = 0;
     uint64_t to = 0;
+    Owner owner;
   };
   // Table 0 is picked by the address where the code went on after the last
   // taken jump, tables 1 and 2 by the path that led there too.
@@ -46,6 +57,7 @@ struct Jpred {
     uint32_t index[2] = {};
     uint8_t tag[2] = {};
     bool hit[3] = {};
+    bool refused = false;     // the tag is right, but it is somebody else's
     uint64_t to = 0;
     bool Known() const { return hit[0] || hit[1] || hit[2]; }
   };
@@ -57,8 +69,16 @@ struct Jpred {
 
   std::vector<Entry> table[3];
   int victim = 1;                  // table 1 or 2: gets the next new entry
-  std::vector<uint64_t> stack;
-  struct Popped { uint64_t to = 0; size_t at = 0; };
+  Owner owner{3, 0};               // who runs now
+  int64_t first = 0;               // the path begins with this taken jump
+  // The hardware counts the writes to satp modulo 16 and clears its tables, a row
+  // in each cycle, before a number comes back, and after a reset. For so many cycles
+  // they know nothing and learn nothing.
+  int closed = 0;
+  struct Place { uint64_t to = 0; int64_t writes = -1; };   // to: 0 if nobody has been there
+  std::vector<Place> stacks[4];    // by level
+  size_t tops[4] = {};             // where the level left its stack
+  struct Popped { Place was; size_t at = 0; };
   Popped popped;                   // what the last return took, and from where
   bool any_order;
   uint64_t starts[kRing] = {};     // where each taken jump went
@@ -80,14 +100,16 @@ struct Jpred {
   Lesson learn;                    // the jump that is learned at the next edge
 
   explicit Jpred(size_t returns = 8, int index_bits = kIndexBits, bool any_order_ = false)
-      : stack(returns), any_order(any_order_) {
+      : any_order(any_order_) {
     for (auto& t : table) t.resize(size_t(1) << index_bits);
+    for (auto& s : stacks) s.resize(returns);
   }
 
   uint64_t& Start(int64_t n) { return starts[size_t(n) % kRing]; }
   uint64_t Start(int64_t n) const { return starts[size_t(n) % kRing]; }
-  size_t Below(size_t top) const { return (top + stack.size() - 1) % stack.size(); }
-  size_t Above(size_t top) const { return (top + 1) % stack.size(); }
+  std::vector<Place>& stack() { return stacks[owner.level]; }
+  size_t Below(size_t top) const { return (top + stacks[0].size() - 1) % stacks[0].size(); }
+  size_t Above(size_t top) const { return (top + 1) % stacks[0].size(); }
 
   // 38 address bits are kept, as in the hardware: enough for Sv39.
   static uint64_t Kept(uint64_t pc) { return uint64_t(int64_t(pc << 25) >> 25) & ~UINT64_C(1); }
@@ -102,7 +124,7 @@ struct Jpred {
   // further up than the next newer one.
   uint32_t Path(int64_t taken) const {
     uint32_t r = 0;
-    for (int i = 0; i < kPathBits && i < taken; i++) {
+    for (int i = 0; i < kPathBits && i < taken - first; i++) {
       const uint64_t s = Start(taken - 1 - i) >> 1;
       r ^= uint32_t((s ^ s >> 8) & 255) << i;
     }
@@ -123,7 +145,8 @@ struct Jpred {
     l.tag[1] = uint8_t(tag ^ Fold(path, 8) ^ Fold(path, 7) << 1);
     for (int i = 0; i < 3; i++) {   // the path knows better
       const Entry& e = table[i][l.index[i > 0]];
-      l.hit[i] = e.tag == l.tag[i > 0];
+      l.hit[i] = e.tag == l.tag[i > 0] && e.owner == owner && !closed;
+      l.refused |= e.tag == l.tag[i > 0] && !l.hit[i] && e.owner.level >= 0;
       if (l.hit[i] && !(i == 2 && l.hit[1])) l.to = e.to;
     }
     return l;
@@ -133,18 +156,37 @@ struct Jpred {
   // new target. If that was table 0, this jump does not always go to the same
   // place: it gets an entry for the path too.
   void Learn(const Look& l, uint64_t target, bool guessed) {
-    const Entry by_path = {l.tag[1], Kept(target)};
+    if (closed) return;
+    const Entry by_path = {l.tag[1], Kept(target), owner};
     if (l.hit[1] || l.hit[2]) {
       table[l.hit[1] ? 1 : 2][l.index[1]] = by_path;
       return;
     }
-    table[0][l.index[0]] = {l.tag[0], Kept(target)};
+    table[0][l.index[0]] = {l.tag[0], Kept(target), owner};
     if (!l.hit[0] || !guessed) return;
     table[victim][l.index[1]] = by_path;
     victim = 3 - victim;
   }
 
-  uint64_t Return() const { return stack[now.top]; }
+  // Where the next return goes. 0: nobody knows.
+  uint64_t Return() const {
+    const Place& p = stacks[owner.level][now.top];
+    return p.writes == owner.writes ? p.to : 0;
+  }
+
+  // The first cycle of another level, or with another satp: before all else in it.
+  // Nothing is on its way.
+  void Enter(int level, bool satp) {
+    if (learn.valid) Learn(LookOf(learn.jump), learn.to, learn.guessed);
+    learn.valid = false;
+    if (level != owner.level) {
+      first = now.taken;
+      tops[owner.level] = now.top;
+      now.top = ex.top = mem.top = tops[level];
+      owner.level = level;
+    }
+    if (satp && ++owner.writes % 16 == 0) closed = int(table[0].size()) + 1;
+  }
 
   // The part of a clock edge that does not depend on what comes back from EX.
   // pc: the next instruction IF hands to ID.
@@ -164,15 +206,16 @@ struct Jpred {
     }
     if (learn.valid) Learn(LookOf(learn.jump), learn.to, learn.guessed);
     learn.valid = jumped = moved = false;
+    if (closed) closed--;
   }
 
   // What IF hands over in this cycle. `jump`: IF goes on somewhere else.
   void HandOver(bool jump, bool call, bool ret, bool indirect, uint64_t after) {
-    if (ret) popped = {Return(), now.top};
+    if (ret) popped = {stack()[now.top], now.top};
     now.taken += jump;
     now.indirect += indirect;
     Move(&now, call, ret);
-    if (call) stack[now.top] = Kept(after);
+    if (call) stack()[now.top] = {Kept(after), owner.writes};
     if (jump) known = false;
     jumped = moved = jump;
   }
@@ -181,7 +224,7 @@ struct Jpred {
   // gone. A wrong path may have popped an entry and pushed another one there. So
   // what the last return took comes back.
   void GoBack(const Count& keep) {
-    if (now.pops != keep.pops) stack[popped.at] = popped.to;
+    if (now.pops != keep.pops) stack()[popped.at] = popped.was;
     now = keep;
     known = false;
     moved = true;

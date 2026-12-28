@@ -10,9 +10,12 @@
 //   - a call that has committed moves to a stack of 8, one per cycle. There the
 //     ninth one deep takes the place of the first
 //   - there is room for 32 calls that have not moved yet
+// Each privilege level has a stack of 8 of its own, and a write to satp empties all.
+// What has not moved then never does.
 #ifndef SLOP_CORE_MODEL_RETURNS_H_
 #define SLOP_CORE_MODEL_RETURNS_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -29,15 +32,20 @@ struct Returns {
 
   View now, committed;          // behind IF, and behind the last one that committed
   std::deque<Moving> moving;    // have committed, but wait for their turn
-  uint64_t stack[8] = {};
-  int64_t moved = 0;            // calls that are in `stack`, or were
+  struct Stack {
+    uint64_t to[8] = {};        // 0: nothing
+    int64_t depth = 0;          // when the level was left
+  };
+  Stack stacks[4];
+  int level = 3;
+  int64_t moved = 0;            // calls that are in a stack, or were
 
   bool Room() const { return now.next - moved < 32; }
 
-  // Where the next return goes.
+  // Where the next return goes. 0: nobody knows.
   uint64_t Guess() const {
     if (!now.calls.empty() && now.calls.back().no >= moved) return now.calls.back().to;
-    return stack[now.depth & 7];
+    return stacks[level].to[now.depth & 7];
   }
 
   // IF hands over an instruction: a call, a return, or neither.
@@ -55,7 +63,7 @@ struct Returns {
   // Once per cycle, before Commit().
   void Move() {
     if (moving.empty()) return;
-    stack[moving.front().depth & 7] = moving.front().to;
+    stacks[level].to[moving.front().depth & 7] = moving.front().to;
     moving.pop_front();
     moved++;
   }
@@ -63,6 +71,19 @@ struct Returns {
   void Commit(const View& behind, bool call) {
     committed = behind;
     if (call) moving.push_back({behind.depth, behind.calls.back().to});
+  }
+  // The first cycle of another level, or with another satp: behind Move(). Nothing is
+  // on its way, so `now` is `committed`.
+  void Enter(int new_level, bool satp) {
+    stacks[level].depth = committed.depth;
+    level = new_level;
+    if (satp)
+      for (Stack& s : stacks) std::fill(s.to, s.to + 8, 0);
+    moving.clear();
+    moved = committed.next;
+    committed.calls.clear();
+    committed.depth = stacks[level].depth;
+    now = committed;
   }
 };
 

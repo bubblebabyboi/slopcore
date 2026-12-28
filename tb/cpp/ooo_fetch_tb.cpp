@@ -14,6 +14,8 @@
 //   - a page that the program moves or takes away without SFENCE.VMA: the old one or
 //     the new one, but never the address of one with the permissions of the other
 //   - something comes out before long
+//   - the target that comes with an indirect jump or a return is one that this privilege
+//     level has used itself since satp was last written
 // The tables always hold wrong targets: at traps, pages get other code, move, or
 // are not allowed any more, and the two halves of the program lie so that the
 // tables cannot tell them apart.
@@ -22,6 +24,7 @@
 // At the end: two instructions per cycle, also over pages and behind jumps.
 #include <algorithm>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "Vslop_ooo_fetch.h"
@@ -132,6 +135,14 @@ struct Bench {
   Window<Op> window;
   Page pages[kHalves][kPages];
   Program program, trapped_program;   // now, and before the oldest one that has not committed
+  // At a trap the privilege level may change, and satp may be written. Each level has
+  // calls of its own. Indirect jumps go to other places than those of another level, or
+  // before the write.
+  int level = 3;
+  uint64_t writes = 0;          // to satp
+  Program others[4];
+  std::set<uint64_t> used[4], links[4];     // by level, since satp was written: where indirect
+                                            // jumps went, and where returns may go to
   Group group;                  // from the last cycle
   uint64_t pc = 0;
   bool faulted = false;         // the last one could not be fetched
@@ -149,6 +160,7 @@ struct Bench {
   bool dry = false;             // or the I$ is silent
   long given = 0, pairs = 0, numbered = 0, faults = 0, second_half = 0, uncached = 0, far_tables = 0, over_pages = 0;
   long moves = 0, moves_at_once = 0, taken_back = 0, returns = 0, returns_right = 0, branches = 0, branches_right = 0, indirect_guessed = 0, split_words = 0;
+  long levels = 0, unknown = 0;
 
   // ---- memory ----
   Page* Find(uint64_t va) {
@@ -308,6 +320,8 @@ struct Bench {
       goes = op.next = x.target;
     } else if (x.kind == kReturn) {
       op.taken = true;
+      if (guess) Check("a return to where only others, or nobody, called", 0, links[level].count(to), 1);
+      unknown += !guess;
       if (!program.calls.empty()) {
         op.next = program.calls.back();
         program.calls.pop_back();
@@ -318,11 +332,14 @@ struct Bench {
       }
     } else if (x.kind >= kIndirect) {
       op.taken = true;
-      op.next = kBase[pc >> 7 & 1] + ((pc * 31 + (program.dirs & 1) * 978) & (kBytes / 2 - 1) & ~1ULL);
+      op.next = kBase[pc >> 7 & 1] + ((pc * 31 + (program.dirs & 1) * 978 + (writes * 4 + uint64_t(level)) * 1366) &
+                                      (kBytes / 2 - 1) & ~1ULL);
+      if (guess) Check("a target that only others, or nobody, used", 0, used[level].count(to), 1);
+      used[level].insert(op.next);
       indirect_guessed += guess;
     }
     op.wrong = goes != op.next;
-    if (x.kind == kCall || x.kind == kIndirectCall) program.calls.push_back(behind);
+    if (x.kind == kCall || x.kind == kIndirectCall) program.calls.push_back(behind), links[level].insert(behind);
     if (program.calls.size() > 6) program.calls.erase(program.calls.begin());
     op.after = program;
     window.Give(op);
@@ -366,6 +383,10 @@ struct Bench {
     const Op old = window.committed ? *window.committed : Op();
     const uint64_t trap_pc = Start();
     const bool forgets = Percent(50);           // or an instruction is only done again
+    const bool satp = trap && forgets && Percent(5);
+    static constexpr int kLevels[] = {0, 1, 3};
+    const int next_level = trap && forgets && Percent(20) ? kLevels[Rnd(3)] : level;
+    dut->satp_i = satp;
     // flush_t: valid, steer, pc, to_head. resolve_t: valid, branch, taken, pc, redirect
     Put(dut->flush_i, 66, 1, trap || old.wrong);
     Put(dut->flush_i, 65, 1, trap);
@@ -477,6 +498,17 @@ struct Bench {
       faulted = false;
       read_once.clear();
       program = trapped_program;
+      if (next_level != level) {
+        others[level] = program;
+        program = others[next_level];
+        level = next_level;
+        levels++;
+      }
+      if (satp) {
+        writes++;
+        program.calls.clear();
+        for (int i = 0; i < 4; i++) others[i].calls.clear(), used[i].clear(), links[i].clear();
+      }
       if (forgets) {
         answers.clear();
         for (auto& half : pages)
@@ -500,6 +532,7 @@ struct Bench {
       }
     }
     Clock(dut);
+    dut->priv_i = level;
   }
 
   // The group is right: compare it with the program.
@@ -543,6 +576,7 @@ struct Bench {
     Put(dut->flush_i, 65, 2, 3);
     Put(dut->flush_i, 1, 64, to);
     Put(dut->flush_i, 0, 1, 0);
+    dut->satp_i = 0;
     Put(dut->resolve_i, 70, 1, 0);
     Put(dut->resolve_i, 0, 1, 0);
     dut->irsp_valid_i = asked;
@@ -631,6 +665,8 @@ static void Reset(Bench& b) {
   for (int i = 0; i < 67; i++) Put(dut->flush_i, i, 1, 0);
   dut->room_i = dut->commit_i = dut->calls_i = dut->pa_ok_i = dut->fault_i = dut->block_i = 0;
   dut->ireq_ready_i = dut->irsp_valid_i = 0;
+  dut->priv_i = b.level;
+  dut->satp_i = 0;
   for (int i = 0; i < 4; i++) Clock(dut);
   dut->rst_ni = 1;
   b.Cycle(0, 0, 0, 0, 0);       // nothing can trap yet
@@ -687,6 +723,9 @@ int main(int argc, char** argv) {
   Happened("pages whose table is not cached", b.far_tables);
   Happened("words in pages that the PMP splits", b.split_words);
   Happened("indirect jumps with a guess", b.indirect_guessed);
+  Happened("times another privilege level", b.levels);
+  Happened("writes to satp", long(b.writes));
+  Happened("returns without a guess", b.unknown);
   std::printf("  guessed right: %ld of %ld branches, %ld of %ld returns\n", b.branches_right, b.branches,
               b.returns_right, b.returns);
   // The return stack comes back right from wrong guesses and D1's repairs.

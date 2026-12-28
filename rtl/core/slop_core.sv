@@ -857,7 +857,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       $error("slop_core: the predictor waits for a branch that was thrown away");
     // The same for the jump predictor: path, return stack, jump numbers.
     if (!ifid_valid_q && !ifid1_valid_q && !idex_valid_q &&
-        !(exmem_valid_q && exmem_exc_q) && !trap_fire &&
+        !(exmem_valid_q && exmem_exc_q) && !trap_fire && !u_fetch.u_jpred.fresh &&
         (({u_fetch.u_jpred.path, u_fetch.u_jpred.if_q.no} != u_fetch.u_jpred.g_in_order.ex_q) ||
          (u_fetch.u_jpred.g_in_order.if_stack_q != u_fetch.u_jpred.g_in_order.ex_stack_q)))
       $error("slop_core: the jump predictor counts a jump that was thrown away");
@@ -2066,6 +2066,8 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .flush_jump_i  (idex_ctrl_q.branch || idex_ctrl_q.jal || idex_ctrl_q.jalr),
       .outcome_i     (ex_outcome),
       .mem_pc_i      (exmem_pc_q[6:1]),
+      .priv_i        (priv),
+      .satp_i        (csr_we && !csr_illegal && (csr_addr == 12'h180)),
       .va_o          (fetch_va),
       .pa_ok_i       (mmu_if_ok),
       .pa_i          (mmu_if_pa),

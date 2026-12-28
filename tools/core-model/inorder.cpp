@@ -490,7 +490,7 @@ Result RunInOrder(const Trace& t, const InOrderConfig& cfg) {
           }
           if (stall || redirect || given >= room) break;
           if (timed_jumps && y.cls == kJalr) {
-            guess[g].taken = y.ret || jumps.known;
+            guess[g].taken = y.ret ? jumps.Return() != 0 : jumps.known;
             const uint64_t to = y.ret ? jumps.Return() : jumps.to;
             guess[g].wrong = !guess[g].taken || to != y.next;
           } else if (timed && y.cls == kBranch) {

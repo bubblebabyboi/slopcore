@@ -12,6 +12,10 @@
 // cycle the RTL must give the same guesses as the model. A path or a number that
 // is not restored exactly shows as another guess.
 //
+// Traps and restarts often go to another privilege level, and some write satp. All
+// levels run the same code at the same addresses, each with its own calls: so the
+// tables are full of targets that would fit, if somebody else had not put them there.
+//
 // Built with -DANY_ORDER it does the same for the out-of-order core, with
 // ooo_window.h behind IF instead of the pipeline. Its return stack is compared
 // with returns.h of the core model, which is always restored exactly.
@@ -62,6 +66,7 @@ static uint64_t hash(uint64_t x) {
 
 static bool Is(Kind k, Kind a, Kind b) { return k == a || k == b; }
 static bool IsIndirect(Kind k) { return Is(k, kIndirect, kIndirectCall); }
+static bool IsJalr(Kind k) { return IsIndirect(k) || k == kReturn; }
 static bool IsCall(Kind k) { return Is(k, kCall, kIndirectCall); }
 
 // The program's own state: its stack, and a hash of the last real targets.
@@ -92,10 +97,14 @@ struct Bench {
   Slot id[2], ex, mem, wb;
   int waiting = 0;                    // instructions in id
   Program program;
+  Program others[4];                  // of the other levels, as they left it
+  int level = 3, next_level = 3;      // in this cycle and in the next one
+  bool satp = false, next_satp = false;   // it was written in the last cycle, it is in this one
+  bool fresh = false;                 // the first cycle of another level, or with another satp
   Window<Op> window;                  // kAnyOrder: instead of id to wb
   Returns stack;                      // and instead of that of ref
   long cycles = 0, returns = 0, wrong_returns = 0, jumps = 0, wrong_jumps = 0, repairs = 0,
-       traps = 0, restarts = 0, fails = 0;
+       traps = 0, restarts = 0, fails = 0, levels = 0, writes = 0, refused = 0, unknown = 0;
 
   uint64_t H(uint64_t at) const { return hash(at ^ code << 40); }
   uint64_t Len(uint64_t at) const { return H(at) & 1 ? 4 : 2; }
@@ -149,7 +158,7 @@ struct Bench {
     const uint64_t to = Target(H(at));
     if (s.kind == kBranch) s.guess = H(at) >> 46 & 1, s.to = to;
     else if (Is(s.kind, kJump, kCall)) s.guess = true, s.to = to;
-    else if (s.kind == kReturn) s.guess = true, s.to = Return();
+    else if (s.kind == kReturn && Return()) s.guess = true, s.to = Return();
     else if (IsIndirect(s.kind) && ref.known) s.guess = true, s.to = ref.to;
     if (!s.guess) s.to = Wrap(at + Len(at));
     return s;
@@ -171,11 +180,37 @@ struct Bench {
     if (IsIndirect(s.kind)) jumps++, wrong_jumps += wrong;
   }
 
+  // Fetch starts again: maybe at another level, or with another satp.
+  void PlanLevel(bool restart) {
+    static constexpr int kLevels[] = {0, 1, 3};
+    next_level = restart && chance(15) ? kLevels[rng() % 3] : level;
+    next_satp = restart && chance(4);
+    dut->priv_i = level;
+    dut->satp_i = next_satp;
+  }
+  // The end of the cycle.
+  void NextLevel() {
+    fresh = next_satp || next_level != level;
+    writes += next_satp;
+    if (next_level != level) {
+      levels++;
+      others[level] = program;
+      program = others[next_level];
+    }
+    level = next_level;
+    satp = next_satp;
+  }
+
   // The guesses, and what IF hands over in this cycle: one, or none.
   void Compare() {
     dut->eval();
     const auto full = [](uint64_t va) { return Jpred::Kept(va << 1); };
-    if (full(dut->ret_o) != Return()) Fail("return", full(dut->ret_o), Return());
+    if (!fresh) {                     // else nobody asks
+      if (dut->ret_known_o != (Return() != 0)) Fail("a return", dut->ret_known_o, Return());
+      else if (Return() && full(dut->ret_o) != Return()) Fail("return", full(dut->ret_o), Return());
+      unknown += !Return();
+    }
+    refused += ref.looking && ref.look.refused;
     if (dut->known_o != ref.known) Fail("a guess", dut->known_o, ref.known);
     else if (ref.known && full(dut->to_o) != ref.to) Fail("jump", full(dut->to_o), ref.to);
   }
@@ -197,6 +232,7 @@ struct Bench {
     const bool taken = Taken(back.slot, back.next);
     dut->redirect_i = restart;
     dut->trap_i = trap;
+    PlanLevel(trap);
     // Without a wrong guess these mean nothing.
     dut->wrong_no_i = (window.wrong >= 0 ? window.Number(window.wrong) : int64_t(rng())) & 15;
     dut->ex_jump_i = back.numbered ? taken : rng() & 1;
@@ -209,11 +245,11 @@ struct Bench {
     for (int i = 0; i < window.commits; i++)
       if (window.items[size_t(i)].op.slot.kind == kCall) dut->calls_i |= 1 << i;
 
-    const bool give1 = !restart && !chance(rates.fetch_wait) && window.Room() >= 2 &&
+    const bool give1 = !restart && !fresh && !chance(rates.fetch_wait) && window.Room() >= 2 &&
                        window.numbered < Window<Op>::kNumbers && stack.Room();
     const auto numbered = [](Kind k) { return k == kBranch || k == kReturn || IsIndirect(k); };
     const Slot one = Guess(pc), two = Guess(Wrap(pc + Len(pc)));
-    const bool give2 = give1 && !one.guess && !IsIndirect(one.kind) &&
+    const bool give2 = give1 && !one.guess && !IsJalr(one.kind) &&
                        !(numbered(one.kind) && numbered(two.kind)) && chance(80);
     const Slot last = give2 ? two : give1 ? one : Slot();
     const uint64_t after = IsCall(last.kind) ? Wrap(last.pc + Len(last.pc)) : rng();
@@ -229,8 +265,12 @@ struct Bench {
     Clock();
 
     const int64_t pops = ref.now.pops;
-    ref.LookUpAndLearn(pc);
     stack.Move();
+    if (fresh) {
+      ref.Enter(level, satp);
+      stack.Enter(level, satp);
+    }
+    ref.LookUpAndLearn(pc);
     for (int i = 0; i < window.commits; i++) {
       const Op& op = window.items[size_t(i)].op;
       stack.Commit(op.returns, IsCall(op.slot.kind));
@@ -264,6 +304,7 @@ struct Bench {
     if (give1) pc = last.to;
     if (!restart)
       ref.HandOver(last.guess, IsCall(last.kind), last.kind == kReturn, IsIndirect(last.kind), after);
+    NextLevel();
     cycles++;
   }
   void Hand(const Slot& s, bool numbered) {
@@ -284,11 +325,12 @@ struct Bench {
   // down here, without a model.
   int64_t next_no = 0, oldest_no = 0;
   // One cycle: IF hands over a branch, a call or a return, or nothing. Gives back
-  // where a return goes.
+  // where a return goes, 0 if nobody knows.
   uint64_t Step(Kind kind, uint64_t after = 0, int calls = 0) {
     dut->pc_i = dut->ex_jump_i = dut->ex_to_i = dut->wrong_no_i = dut->ind_i = 0;
-    dut->commit_i = dut->commit_wrong_i = dut->redirect_i = dut->trap_i = 0;
+    dut->commit_i = dut->commit_wrong_i = dut->redirect_i = dut->trap_i = dut->satp_i = 0;
     dut->jump_i = Is(kind, kCall, kReturn);
+    dut->priv_i = level;
     dut->call_i = kind == kCall;
     dut->after_i = after >> 1;
     dut->ret_i = kind == kReturn;
@@ -298,20 +340,27 @@ struct Bench {
     dut->oldest_i = oldest_no & 15;
     dut->calls_i = calls;             // direct calls that commit, by lane
     dut->eval();
-    const uint64_t to = Jpred::Kept(dut->ret_o << 1);
+    const uint64_t to = dut->ret_known_o ? Jpred::Kept(dut->ret_o << 1) : 0;
     next_no += dut->give_i;
     Clock();
     return to;
   }
   // Fetch starts again: behind number `wrong`, or without it because of a trap.
-  void GoBack(int64_t wrong = -1) {
+  void GoBack(int64_t wrong = -1, bool writes_satp = false) {
     Step(kPlain);                     // sets everything to nothing
+    dut->satp_i = writes_satp;
     dut->redirect_i = 1;
     dut->trap_i = wrong < 0;
     dut->wrong_no_i = wrong & 15;
     dut->eval();
     Clock();
     next_no = wrong < 0 ? oldest_no : wrong + 1;
+  }
+  // The same because of a trap, to another level or with a write to satp.
+  void Enter(int to, bool writes_satp) {
+    GoBack(-1, writes_satp);
+    level = to;
+    Step(kPlain);
   }
   void CheckReturn(const std::string& behind, uint64_t want) {
     const uint64_t got = Step(kReturn);
@@ -387,6 +436,42 @@ struct Bench {
     for (int i = 44; i-- > 36;) CheckReturn("too many calls", 0x1000 + 16 * uint64_t(i));
   }
 
+  // Calls commit, and `wait` cycles later another level runs, or another satp counts.
+  // It must not see them. Back at the first level they are there, but for some that had
+  // no time to move.
+  void Levels() {
+    for (int from : {0, 1, 3})
+      for (int to : {0, 1, 3})
+        for (int calls = 1; calls <= 8; calls++)
+          for (int wait = 0; wait <= 8; wait++) {
+            const std::string name = "level " + std::to_string(from) + ", then " + std::to_string(to);
+            Enter(from, true);
+            for (int i = 0; i < calls; i++) Step(kCall, 0x1000 + 16 * uint64_t(i));
+            for (int i = 0; i < calls; i += 2) Step(kPlain, 0, calls - i >= 2 ? 3 : 1);
+            for (int i = 0; i < wait; i++) Step(kPlain);
+            Enter(to, to == from);
+            for (int i = 0; i < 9; i++) CheckReturn(name, 0);
+            GoBack();                 // none of them commits
+            Step(kCall, 0x5000);
+            CheckReturn(name + ", its own call", 0x5000);
+            Step(kPlain, 0, 1);       // the call commits, the return never does
+            for (int i = 0; i < 4; i++) Step(kPlain);
+            if (to == from) continue;
+            Enter(from, false);
+            for (int i = calls; i-- > 0;) {
+              const uint64_t want = 0x1000 + 16 * uint64_t(i), got = Step(kReturn);
+              if (got != want && (got || wait >= calls)) Fail((name + " and back").c_str(), got, want);
+            }
+            Enter(to, false);
+            CheckReturn(name + " twice", 0x5000);
+            for (int again : {to, from}) {
+              Enter(again, again == to);
+              for (int i = 0; i < 9; i++) CheckReturn(name + ", then satp", 0);
+            }
+          }
+    Enter(3, false);
+  }
+
   // One cycle of the in-order core.
   void Cycle() {
     // What moves in this cycle.
@@ -416,6 +501,8 @@ struct Bench {
     }
     traps += trap;
     in.redirect = restart;
+    // An xRET or a write to satp in EX. It does nothing if what is in MEM traps.
+    PlanLevel(trap || (done && ex.kind == kRestart && !(mem.valid && mem.kind == kTrap)));
 
     // ID issues its older instruction, or both if one is plain; IF fills up.
     Slot issue;
@@ -429,11 +516,11 @@ struct Bench {
       waiting -= leave;
       if (waiting) id[0] = id[1];
     }
-    const int room = restart || chance(rates.fetch_wait) ? 0 : 2 - waiting;
+    const int room = restart || fresh || chance(rates.fetch_wait) ? 0 : 2 - waiting;
     // No second instruction behind a jump, guessed or not.
     const Slot one = Guess(pc), two = Guess(Wrap(pc + Len(pc)));
     const bool give1 = room >= 1;
-    const bool give2 = room == 2 && !one.guess && !IsIndirect(one.kind) && chance(80);
+    const bool give2 = room == 2 && !one.guess && !IsJalr(one.kind) && chance(80);
     const Slot& last = give2 ? two : one;
     if (give1) {
       in.jump = last.guess;
@@ -464,6 +551,7 @@ struct Bench {
     Compare();
     Clock();
     const int64_t pops = ref.now.pops;
+    if (fresh) ref.Enter(level, satp);
     ref.Clock(in);
     repairs += restart && pops != ref.now.pops;
 
@@ -481,6 +569,7 @@ struct Bench {
     if (give2) id[waiting++] = two;
     if (restart) pc = to;
     else if (give1) pc = last.to;
+    NextLevel();
     cycles++;
   }
 };
@@ -493,6 +582,9 @@ int main(int argc, char** argv) {
   b.ctx = &context;
   b.dut = new Vslop_jpred{&context};
   b.dut->rst_ni = 0;
+  b.dut->priv_i = b.level;
+  b.dut->satp_i = 0;
+  b.ref.closed = 1 << Jpred::kIndexBits;
   for (int i = 0; i < 4; i++) {
     b.dut->clk_i = i & 1;
     b.dut->eval();
@@ -532,11 +624,15 @@ int main(int argc, char** argv) {
                       100.0 * double(b.wrong_returns - wrong_returns) / double(b.returns - returns + 1));
       }
   if (kAnyOrder) b.ReturnStack();
+  if (kAnyOrder) b.Levels();
   if (cov_path) context.coveragep()->write(cov_path);
   if (kAnyOrder) b.traps = b.window.traps;
   const bool reached = b.repairs > 10000 && b.traps > 10000 && b.restarts > 10000 &&
                        (!kAnyOrder || b.window.Reached()) &&
+                       b.levels > 5000 && b.writes > 2000 && b.refused > 10000 && b.unknown > 10000 &&
                        b.jumps - b.wrong_jumps > 10000 && b.returns - b.wrong_returns > 10000;
+  std::printf("  %ld times another level, %ld writes to satp; %ld times the tables knew a target, but of "
+              "somebody else; %ld cycles in which the stack was empty\n", b.levels, b.writes, b.refused, b.unknown);
   std::printf("JPRED TB %s: %ld cycles, %ld indirect jumps, %ld not guessed, %ld returns, "
               "%ld wrong, %ld stack repairs, %ld traps, %ld restarts, %ld fails\n",
               b.fails || !reached ? "FAIL" : "PASS", b.cycles, b.jumps, b.wrong_jumps, b.returns,
