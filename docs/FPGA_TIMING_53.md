@@ -226,7 +226,7 @@ setting:
     `-GFPGA_TIMING=1` `sha512_tb`.
   - A `soc_tb` build with both defines for the Linux boot and the KVM
     smoke test.
-- **`scripts/fpga_timing_equiv.sh`:**
+- **`scripts/fpga_timing_equiv.sh`** (removed with #300):
   - Yosys synthesis of `slop_soc_top` for three configs: default,
     `SLOP_SRAM_FAKERAM45`, and `SLOP_SRAM_SKY130` with the SKY130
     SoC parameters. It uses the sv2v front end, as
@@ -861,7 +861,7 @@ setting (`SLOP_VRF_OREG` + `SLOP_FPGA_TIMING`).
   TestFloat; riscv-dv (#8) where available.
 - **System:** crypto SoC firmware; the OpenSBI + Linux RTL boot to
   `SLOP_LINUX_BOOT_OK`; KVM smoke.
-- **ASIC invariance:** `scripts/fpga_timing_equiv.sh` clean for
+- **ASIC invariance:** `scripts/fpga_timing_equiv.sh` (removed with #300) clean for
   default, FAKERAM45 and SKY130, and `scripts/fpga_timing_stat.sh`
   (canonical netlists and cell counts identical to `main`'s). The
   perf-harness default, sky130, oreg and vrforeg cycle counts must be
