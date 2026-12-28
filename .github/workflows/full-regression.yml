@@ -78,6 +78,9 @@ jobs:
           sudo apt-get install -y verilator build-essential clang device-tree-compiler
           verilator --version
 
+      - name: Replace python3 by a script that fails
+        uses: ./.github/actions/no-python
+
       - name: Build this branch's device tree
         run: bash scripts/build_dtbs.sh
 
