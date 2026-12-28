@@ -120,11 +120,13 @@ package slop_fpu_pkg;
     logic               sign_big, sign_small, eff_sub;
   } fp_align_t;
 
-  // Signed-magnitude sum in the 128-bit window (bit 125 =
-  // 2^exp); for a zero magnitude, sign is the IEEE zero sign.
+  // Signed-magnitude sum in the 128-bit window (bit 127 =
+  // 2^exp, so two more than aligned; below as in fp_rnd_t); for
+  // a zero magnitude, sign is the IEEE zero sign.
   typedef struct packed {
     logic               sign;
     logic signed [15:0] exp;
+    logic signed [15:0] below;
     logic [127:0]       mag;
   } fp_sum_t;
 
@@ -400,10 +402,10 @@ package slop_fpu_pkg;
       unique case (op)
         FPU_ADD, FPU_SUB:
           rn = fp_norm(fp_addsub(fp_align(fop_unp(ua, 1'b0),
-                                          fop_unp(ub, op == FPU_SUB)), rm), fmt_d);
+                                          fop_unp(ub, op == FPU_SUB)), fmt_d, rm));
         FPU_MUL:
           rn = fp_norm(fop_sum(fop_prod(op, ua, ub,
-                                        fp_mul_sum(fp_mul_pp(ua.sig, ub.sig)))), fmt_d);
+                                        fp_mul_sum(fp_mul_pp(ua.sig, ub.sig))), fmt_d));
         FPU_DIV, FPU_SQRT: begin
           ds = ds_init(op == FPU_SQRT, ua, ub);
           for (int i = 0; i < FPU_DS_N_D; i++) begin
@@ -412,13 +414,13 @@ package slop_fpu_pkg;
           rn = ds_fin(ds, fmt_d);
         end
         FPU_I2F:
-          rn = fp_norm(i2f_sum(a, aux), fmt_d);
+          rn = fp_norm(i2f_sum(a, fmt_d, aux));
         FPU_F2F:
           rn = f2f_rnd(ua, fmt_d);
         default:  // FMA family
           rn = fp_norm(fp_addsub(fp_align(
                    fop_prod(op, ua, ub, fp_mul_sum(fp_mul_pp(ua.sig, ub.sig))),
-                   fop_unp(uc, fma_neg_c(op))), rm), fmt_d);
+                   fop_unp(uc, fma_neg_c(op))), fmt_d, rm));
       endcase
       r = fp_round(rn, fmt_d, rm);
     end
