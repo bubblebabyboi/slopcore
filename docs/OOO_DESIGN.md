@@ -58,7 +58,7 @@ instructions per cycle, 5.48 CoreMark/MHz.** Quicksort is slower per cycle than 
 reference core, because a wrong guess costs 9 cycles instead of 3. **The larger part must
 come from the clock.** Each part alone has at most 8 LUT levels between two registers (m),
 as many as 300 MHz allows (#149), only the front end 9. Joined, [one path has 9](#size-and-longest-paths),
-and the divider had 10 before it counted leading zeros a cycle earlier; the whole core has 16. **And real programs need the
+and the divider had 10 before it counted leading zeros a cycle earlier; the whole core has 11. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
 
@@ -660,15 +660,15 @@ reference core with `-DSLOP_INORDER`):
 
 | | LUTs + as RAM | Registers | Block RAMs of 18 Kb | Levels |
 |---|---:|---:|---:|---:|
-| This core | 62,516 + 5,344 | 28,983 | 80 | 17 |
-| Reference core | 54,042 + 1,416 | 19,863 | 64 | 23 |
+| This core | 64,908 + 5,808 | 30,224 | 80 | 11 |
+| Reference core, before the clock cuts (#149) | 54,042 + 1,416 | 19,863 | 64 | 23 |
 
 Without vector unit, FPU, slow units, decoders, CSRs, MMU and fetch the early wakeup takes
 the core from 22,460 LUTs and 8,773 registers to 24,986 and 9,403.
 
 The tool makes every path of the whole core as long as the longest one may be, because that
-saves LUTs. So 17 says little about a single path. Mapped alone, that register (the next
-address of a vector load) needs 12, and the longest path of all that were looked at has 13:
+saves LUTs. So 11 says little about a single path. Before the clock cuts it was 17. These
+paths were looked at then, each mapped alone, and the longest one has 13 levels:
 
 | Longest path | Levels | Way out if it does not fit |
 |---|---|---|
