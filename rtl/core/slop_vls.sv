@@ -108,7 +108,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
   logic [9:0]  vls_i_q, vls_i, vls_vl10, vls_start10;
   logic [2:0]  vls_f_q, vls_f;
   logic [63:0] vls_ea_q, vls_ea;
-  logic [63:0] vls_cur, vls_index, vls_step;
+  logic [63:0] vls_cur, vls_index, vls_step, vls_addr;
   logic [63:0] vls_vl_eff, vls_start_eff;
   logic        vls_vm_eff;
   logic        vls_in_range, vls_act, vls_last_field;
@@ -215,7 +215,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
   // starts at element vls_i; vls_n: elements it steps over. One element
   // unless the access is packed. Computed in RD, used from ACC on.
   logic        vls_pack, vls_slow_q, vls_pack_q;
-  logic [2:0]  vls_vo, vls_mo;
+  logic [2:0]  vls_vo, vls_mo, vls_rot;
   logic [3:0]  vls_room, vls_n, vls_n_q, vls_adv;
   logic [7:0]  vls_v0b, vls_slot_act, vls_lanes, vls_lanes_q;
   assign vls_vo = vls_el_off(vls_i, vls_eew_code);
@@ -263,26 +263,43 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
       vls_pack_q <= vls_pack;
     end
   end
-  assign addr_o = (vls_indexed ? (base_i + vls_index) : vls_ea) +
-                  ({61'd0, vls_f} << vls_eew_code);
-  assign next_o = valid_i && (((vls_ph == VLS_RD) && vls_in_range) ||
-                              (vls_ph == VLS_RW));
+  assign vls_addr = (vls_indexed ? (base_i + vls_index) : vls_ea) +
+                    ({61'd0, vls_f} << vls_eew_code);
+  function automatic logic vls_uneven(input logic [2:0] at, input logic [2:0] w);
+    vls_uneven = ((w == 3'd1) && at[0]) || ((w == 3'd2) && |at[1:0]) || ((w == 3'd3) && |at);
+  endfunction
+  assign next_o = valid_i && (((vls_ph == VLS_RD) && vls_in_range) || (vls_ph == VLS_RW) ||
+                              ((vls_ph == VLS_ACC) && !acc_o));
   assign late_o = vls_indexed && (vls_ph != VLS_ACC);
   assign blind_o = (vls_idx_eew == 3'd3) ||
                    ((vls_i != 10'd0) && (vls_el_off(vls_i, vls_idx_eew) == 3'd0));
-  assign acc_o = valid_i && (vls_ph == VLS_ACC);
   // From an access until the next one is announced: all is in registers by then.
   logic [11:0] vls_hop;
   assign vls_hop = (vls_strided && vls_last_field) ? stride_i[11:0]
                                                    : {8'd0, {1'b0, vls_f} + vls_n_q} << vls_eew_code;
   assign then_o = 9'((vls_ea_q[11:0] + vls_hop) >> 3);
-  assign misalign_o = acc_o &&
-      (((vls_eew_code == 3'd1) && addr_o[0]) ||
-       ((vls_eew_code == 3'd2) && |addr_o[1:0]) ||
-       ((vls_eew_code == 3'd3) && |addr_o[2:0]));
+  if (FPGA_TIMING) begin : g_addr
+    // An access starts from registers. An indexed element, whose index is
+    // there only in ACC, has its first cycle in ACC for that; nothing is lost,
+    // because its translation is looked up in that cycle.
+    logic [63:0] addr_q;
+    logic        uneven_q, acc_q;
+    always_ff @(posedge clk_i) begin
+      addr_q <= vls_addr;
+      uneven_q <= vls_uneven(vls_addr[2:0], vls_eew_code);
+      acc_q <= vls_ph == VLS_ACC;
+    end
+    assign acc_o = valid_i && (vls_ph == VLS_ACC) && (acc_q || !vls_indexed);
+    assign addr_o = acc_o ? addr_q : vls_addr;
+    assign misalign_o = acc_o && uneven_q;
+    assign vls_rot = addr_q[2:0] - vls_vo;
+  end else begin : g_addr_off
+    assign acc_o = valid_i && (vls_ph == VLS_ACC);
+    assign addr_o = vls_addr;
+    assign misalign_o = acc_o && vls_uneven(addr_o[2:0], vls_eew_code);
+    assign vls_rot = addr_o[2:0] - vls_vo;
+  end
   // VRF lane 0 of the element group is memory lane vls_rot.
-  logic [2:0]  vls_rot;
-  assign vls_rot = addr_o[2:0] - vls_vo;
   assign mem_be_o = 8'({vls_lanes_q, vls_lanes_q} >> (4'd8 - {1'b0, vls_rot}));
   // Store data read from the VRF in RD.
   assign mem_wdata_o = vls_rotl(rdata_c_i, vls_rot);
