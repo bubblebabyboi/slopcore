@@ -480,7 +480,7 @@ stores. In M2 it gets one of three answers, always after the same time:
 | load after an AMO or SC to the same address | the load tries again until the head is done |
 | `.aq` and `.rl` | nobody else can see in which order cacheable memory is read and written: there is one hart, and no DMA that the caches see. So a load of other bytes may read before an older atomic, and an atomic may write before an older store of other bytes. Younger stores are written after it, and devices are served by the head, in order, when all older stores are written |
 | FENCE | one that orders only memory (`rw,rw`, FENCE.TSO) does nothing, for the same reason as `.aq` and `.rl`. One that names devices, too, and orders a write before a read runs at the head: it waits until older stores are written, and younger loads wait in the memory queue |
-| LR/SC | never on a wrong path. The reservation works as today: a store from the store queue ends it, too, when it goes to the D$. An SC waits for the older stores of its 8 bytes, the only ones that can end it |
+| LR/SC | never on a wrong path. The reservation works as today: a store from the store queue ends it, too, when it goes to the D$. An SC waits for the older stores of its 8 bytes, the only ones that can end it. The page walker of the same hart does not end it, on both cores: if it sets the A bit of the very entry that is reserved, the SC writes the entry back without that bit. RISC-V asks an SC to fail only for writes of other harts and of devices. An AMO on the entry loses nothing |
 | address, data and control dependences | no value is guessed |
 
 ## Commit
@@ -631,12 +631,12 @@ those that only the test puts around a block.
 | Two ALUs, branches, bypass, x and f registers | 4,878 + 1,680 | 880 | 8 |
 | ALU queues, with constants | 3,330 + 184 | 1,114 | 5 |
 | Memory queue, order of the store data, load pipe, small TLB | 2,400 + 184 | 1,475 | 7 |
-| Store queue, with its search | 633 + 184 | 335 | 6 |
+| Store queue, with its search | 696 + 184 | 335 | 6 |
 | Reorder buffer | 1,401 + 96 | 211 | 6 |
-| Decode, with three groups that wait. About 1,200 of it are the two decoders, which today's core has as well | 2,618 | 1,716 | 7 |
-| Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 834 + 280 | 802 | 7 |
+| Decode, with three groups that wait. About 1,200 of it are the two decoders, which today's core has as well | 2,699 | 1,716 | 8 |
+| Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 802 | 7 |
 | Today's multiplier, divider, crypto unit with the slow queue. The queue alone, about 1,250 (e), belongs to the next line | 6,923 | 1,417 | 10 |
-| Head, with its queue | 3,210 | 1,951 | 7 |
+| Head, with its queue | 4,458 | 2,338 | 7 |
 | D$, 32 KiB in 16 block RAMs. Today's: 2,995 + 368, 9 levels, as many block RAMs | 4,363 + 1,024 | 3,929 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,407 + 1,208 | 1,934 | 8 |
 | Today's fetch with its predictors, and 10 of these block RAMs | 4,099 + 312 | 676 | 17 |
