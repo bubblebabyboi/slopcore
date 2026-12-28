@@ -1,7 +1,7 @@
 # Synthesis script for the Slopcore CL (issue #54), sourced by the HDK's
-# build_all.tcl (aws-fpga v2.3.5) via aws_build_dcp_from_cl.py; run it
-# through fpga/scripts/build_cl_slop.sh, which sets CL_DIR and links
-# the HDK build scripts. Follows the HDK cl_mem_perf synth script.
+# build_all.tcl (aws-fpga v2.3.5); run it through
+# fpga/scripts/build_cl_slop.sh, which sets CL_DIR and links the HDK build
+# scripts. Follows the HDK cl_mem_perf synth script.
 #
 # Sources: the CL glue in $CL_DIR/design (copied to src_post_encryption
 # by encrypt.tcl; never encrypted -- the AFI is meant to be public and

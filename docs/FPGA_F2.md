@@ -288,13 +288,13 @@ converter. Unmapped reads return `0xBAAD_DEC0`; registers alias every
 fpga/scripts/build_cl_slop.sh --recipe-b B1 [--tag NAME]
 ```
 
-runs `aws_build_dcp_from_cl.py -c cl_slop --mode small_shell
---aws_clk_gen --no-encrypt --clock_recipe_a A1 --clock_recipe_b B1
---clock_recipe_c C0 --clock_recipe_hbm H2` (HDK build scripts linked
-into `fpga/cl_slop/build/scripts/`; `synth_cl_slop.tcl` reads the SoC
-RTL straight from `rtl/`). Output:
+starts Vivado with the HDK's `build_all.tcl` for the Small Shell, not
+encrypted, with the clock recipes A1, B1, C0 and H0 (`--recipe-hbm` for
+another one), as the HDK's own `aws_build_dcp_from_cl.py` would. The HDK
+scripts are linked into `fpga/cl_slop/build/scripts/`; `synth_cl_slop.tcl`
+there reads the SoC RTL straight from `rtl/`. Then it packs
 `fpga/cl_slop/build/checkpoints/<tag>.Developer_CL.tar` (routed DCP +
-manifest: the `create-fpga-image` input for #55) and reports in
+manifest: the `create-fpga-image` input for #55). Reports are in
 `fpga/cl_slop/build/reports/`.
 
 Result (2026-10-21, recipe B1, r7iz.8xlarge F2 Developer AMI 1.19.2,
