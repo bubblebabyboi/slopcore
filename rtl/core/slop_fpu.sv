@@ -321,12 +321,12 @@ module slop_fpu import slop_fpu_pkg::*; (
     al_q <= al_d;
     jam_q <= jam_d;
     // Magnitude: ADD, MUL2 of a multiply, or an integer to convert
-    if ((state_q == S_IDLE) && req_i) sum_q <= i2f_sum(a_i, aux_i);
-    else sum_q <= op_mul ? fop_sum(prod_op) : fp_addsub(al_in, rm_q);
+    if ((state_q == S_IDLE) && req_i) sum_q <= i2f_sum(a_i, fmt_d_i, aux_i);
+    else sum_q <= op_mul ? fop_sum(prod_op, d_q) : fp_addsub(al_in, d_q, rm_q);
     // Input of ROUND
     if (state_q == S_EX1)        rnd_q <= f2f_rnd(ua_q, d_q);
     else if (state_q == S_DSFIN) rnd_q <= ds_fin(ds_q, d_q);
-    else                         rnd_q <= fp_norm(sum_q, d_q);
+    else                         rnd_q <= fp_norm(sum_q);
     if (state_q == S_ITER) begin
       ds_q  <= ds_next;
       cnt_q <= cnt_q + 1'b1;

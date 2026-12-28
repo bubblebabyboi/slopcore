@@ -10,9 +10,10 @@
   // Leading-zero normalisers. The count comes from the input alone,
   // two bits of it at a time, the highest first (four groups, then
   // the four parts of the first group that is not zero), and each
-  // pair shifts as soon as it is known. norm64 has the lower pairs
-  // of every group ready before it knows the group. lz = shift
-  // applied; an all-zero input returns lz = width-1 and v = 0.
+  // pair shifts as soon as it is known. The lower pairs of every
+  // group are ready before the group is known, so nothing is counted
+  // behind a shift. lz = shift applied; an all-zero input returns
+  // lz = width-1 and v = 0.
   // ---------------------------------------------------------
   // The first of four parts that is not zero; 3 if there is none.
   function automatic logic [1:0] first4(input logic [3:0] some);
@@ -44,26 +45,45 @@
     return r;
   endfunction
 
+
   // Also: is there a one in the lower half of v?
   function automatic fp_norm128_t norm128(input logic [127:0] v);
     fp_norm128_t r;
-    logic [3:0]   s32;
-    logic [15:0]  s8;
+    logic [31:0]  s4;                  // which 4 bits, 16 bits have a one
+    logic [7:0]   s16;
+    logic [63:0]  n4;                  // zeros in front, in every 4 bits,
+    logic [31:0]  n16;                 // in every 16 bits,
+    logic [31:0]  n32;                 // in every 32 bits
+    logic [1:0]   n;
+    logic [4:0]   m;
+    logic [7:0]   below;               // ones below a shift by 0, 8, ... 56
     logic [127:0] x;
-    for (int i = 0; i < 16; i++) s8[i] = |v[8*i +: 8];
-    for (int i = 0; i < 4; i++) s32[i] = |s8[4*i +: 4];
-    r.lz[6:5] = first4(s32);
-    x = v << {r.lz[6:5], 5'd0};
-    r.lz[4:3] = first4(4'(s8 >> {~r.lz[6:5], 2'd0}));
-    x = x << {r.lz[4:3], 3'd0};
+    for (int i = 0; i < 32; i++) begin
+      s4[i] = |v[4*i +: 4];
+      n4[2*i +: 2] = first4(v[4*i +: 4]);
+    end
+    for (int i = 0; i < 8; i++) begin
+      s16[i] = |v[16*i +: 16];
+      n = first4(s4[4*i +: 4]);
+      n16[4*i +: 4] = {n, 2'(n4[8*i +: 8] >> {~n, 1'b0})};
+      below[i] = |(v[55:0] & (56'hff_ffff_ffff_ffff >> (8*i)));
+    end
+    for (int i = 0; i < 4; i++)
+      n32[8*i +: 8] = s16[2*i + 1] ? {4'd0, n16[8*i + 4 +: 4]} : {4'd1, n16[8*i +: 4]};
+    n = first4({|s16[7:6], |s16[5:4], |s16[3:2], |s16[1:0]});
+    unique case (n)
+      2'd0:    m = n32[28:24];
+      2'd1:    m = n32[20:16];
+      2'd2:    m = n32[12:8];
+      default: m = n32[4:0];
+    endcase
+    r.lz = {n, m};
+    x = v << {n, 5'd0};
+    x = x << {m[4:3], 3'd0};
     // At most 7 bits still move into the upper half.
-    r.low = |x[56:0];
-    r.lz[2:1] = first4({|x[127:126], |x[125:124], |x[123:122], |x[121:120]});
-    x = x << {r.lz[2:1], 1'b0};
-    r.lz[0] = !x[127];
-    x = x << r.lz[0];
-    r.low |= |x[63:57];
-    r.v = x;
+    r.low = (!n[1] && 1'(below >> {n[0], m[4:3]})) || (|(x[63:56] & (8'hff >> m[2:0])));
+    x = x << {m[2:1], 1'b0};
+    r.v = x << m[0];
     return r;
   endfunction
 
@@ -353,10 +373,11 @@
     return (op == FPU_FMS) || (op == FPU_FNMA);
   endfunction
 
-  function automatic fp_sum_t fop_sum(input fp_op_t x);
+  function automatic fp_sum_t fop_sum(input fp_op_t x, input logic d);
     fp_sum_t s;
     s.sign = x.sign;
-    s.exp = x.exp;
+    s.exp = x.exp + 16'sd2;
+    s.below = (d ? -16'sd1025 : -16'sd129) - x.exp;
     s.mag = {2'b0, x.sig, 20'd0};
     return s;
   endfunction
@@ -397,10 +418,12 @@
   // big-sml; a borrow (possible only for exponent distance
   // <= 1, so exact) selects sml-big. Exact zero takes +0,
   // or -0 under RDN.
-  function automatic fp_sum_t fp_addsub(input fp_align_t a, input logic [2:0] rm);
+  function automatic fp_sum_t fp_addsub(input fp_align_t a, input logic d,
+                                        input logic [2:0] rm);
     fp_sum_t s;
     logic [128:0] df;
-    s.exp = a.exp;
+    s.exp = a.exp + 16'sd2;
+    s.below = (d ? -16'sd1025 : -16'sd129) - a.exp;
     df = {1'b0, a.big} - {1'b0, a.sml};
     if (!a.eff_sub) begin
       s.mag = a.big + a.sml;
@@ -422,14 +445,14 @@
   endfunction
 
   // Leading-zero normalise a sum into round-and-pack form.
-  function automatic fp_rnd_t fp_norm(input fp_sum_t s, input logic d);
+  function automatic fp_rnd_t fp_norm(input fp_sum_t s);
     fp_rnd_t r;
     fp_norm128_t n;
     n = norm128(s.mag);
     r.sign = s.sign;
     r.zero = (s.mag == 128'd0);
-    r.exp = s.exp + 16'sd2 - $signed({9'd0, n.lz});
-    r.below = fp_below(s.exp + 16'sd2, d) + $signed({9'd0, n.lz});
+    r.exp = s.exp - $signed({9'd0, n.lz});
+    r.below = s.below + $signed({9'd0, n.lz});
     r.sig = n.v[127:64];
     r.sticky = n.low;
     return r;
@@ -439,8 +462,9 @@
   // Conversions
   // ---------------------------------------------------------
   // Integer -> float: magnitude placed at the window top
-  // (bit 127 = 2^63, so bit 125 = 2^61), then fp_norm.
-  function automatic fp_sum_t i2f_sum(input logic [63:0] a, input logic [1:0] aux);
+  // (bit 127 = 2^63), then fp_norm.
+  function automatic fp_sum_t i2f_sum(input logic [63:0] a, input logic d,
+                                      input logic [1:0] aux);
     fp_sum_t s;
     logic [63:0] iv, m;
     logic neg;
@@ -452,7 +476,8 @@
     neg = !aux[0] && iv[63];
     m = neg ? (64'd0 - iv) : iv;
     s.sign = neg;
-    s.exp = 16'sd61;
+    s.exp = 16'sd63;
+    s.below = d ? -16'sd1086 : -16'sd190;
     s.mag = {m, 64'd0};
     return s;
   endfunction
