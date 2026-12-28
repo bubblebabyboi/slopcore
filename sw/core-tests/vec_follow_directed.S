@@ -13,6 +13,7 @@
 //  8: a wrong guess removes a vector instruction that has read its operands
 //  9: scalar stores, a vector load of them, a vector store, scalar loads of it
 // 10: vector FP raises a flag: FS is Dirty. Without a flag only the trace shows it
+// 11: legal or not depends on vstart, frm or a vtype from a register, changed just before
 // t0 = test; exit store 0 = pass.
     .option norvc
     .option arch, +v
@@ -249,6 +250,57 @@
     .endr
 .endm
 
+.macro CASE11 n
+    vsetivli x0, 4, e64, m1, ta, ma
+    csrwi vstart, 1
+    GAP \n
+    vredsum.vs v9, v8, v8       // needs vstart = 0
+    csrwi vstart, 1
+    fadd.d fa1, fs1, fs1
+    GAP \n
+    vcpop.m a1, v5              // the same behind the FPU
+    TRAPS 2
+    csrwi vstart, 1
+    vadd.vv v9, v9, v9          // leaves 0
+    GAP \n
+    vcpop.m a1, v5
+    csrwi vstart, 1
+    vse64.v v9, (s1)            // so does this
+    GAP \n
+    vcpop.m a2, v5
+    csrwi vstart, 1
+    vsetivli x0, 3, e64, m1, ta, ma  // and this
+    GAP \n
+    vcpop.m a3, v5
+    IS a1, 4
+    IS a2, 4
+    IS a3, 3
+    csrwi frm, 5
+    GAP \n
+    vfadd.vv v9, v8, v8         // no such rounding mode
+    csrwi frm, 0
+    GAP \n
+    vfadd.vv v9, v8, v8
+    TRAPS 1
+    vsetvl x0, x0, s6           // no such vtype
+    GAP \n
+    vl1re64.v v9, (s0)          // needs none
+    vsetvl x0, x0, s6
+    GAP \n
+    vle64.v v9, (s0)
+    TRAPS 1
+    vsetvl x0, a0, s10
+    GAP \n
+    vle64.v v9, (s0)
+    vsetvl x0, a0, s6
+    vsetvl x0, a0, s10          // the last one counts
+    GAP \n
+    vadd.vv v9, v9, v9
+    vmv.x.s a1, v9
+    IS a1, 2
+    TRAPS 0
+.endm
+
 .macro TEST number, macro
     li t0, \number
     li s11, 3
@@ -280,6 +332,7 @@ _start:
     li s7, 0
     li s8, 0x5851f42d4c957f2d
     li s9, 0
+    li s10, 0xd8                // e64, m1, ta, ma
     li t6, 0
     li a0, 5
     vsetvli t2, x0, e8, m8, ta, ma
@@ -304,6 +357,7 @@ _start:
     TEST 8, CASE8
     TEST 9, CASE9
     TEST 10, CASE10
+    TEST 11, CASE11
     li t0, 0
     j exit
 
