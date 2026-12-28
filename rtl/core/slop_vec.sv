@@ -581,7 +581,8 @@ module slop_vec
   logic [7:0]  w_addr_q;
   logic [2:0]  w_w_q, w_off_q;
   logic [63:0] w_d_q;
-  logic        w_clip_q, w_neg_q;        // instead the largest, or the smallest value
+  logic        w_clip_q;                 // instead the largest or the smallest value:
+  logic [4:0]  w_lim_q;                  // its bits 63, 31, 15 and 7 are 3 to 0, all others 4
   // Write combining. The port-C read of each element is the whole old
   // vd word; it travels with the element (row, "still current" flag
   // cleared by any write to that row while the element is in S1/S2).
@@ -1199,6 +1200,14 @@ module slop_vec
     if (c_q.res == R_SHIFT) s2_wdata = r_shift;
     if (c_q.res == R_MUL) s2_wdata = r_mul;
   end
+  // The largest and the smallest value have a sign, and below it only the opposite; without
+  // a sign they are all ones or 0. What is above SEW does not matter: S3 cuts it off. So S3
+  // only has to choose, and does not wait for SEW.
+  logic [4:0] s2_lim;
+  for (genvar s = 0; s < 4; s++) begin : g_lim
+    assign s2_lim[s] = c_q.sgn ? (s2_neg == (sew_q[1:0] == 2'(s))) : !c_q.sub;
+  end
+  assign s2_lim[4] = c_q.sgn ? !s2_neg : !c_q.sub;
 
   // ------------------------------------------------------------
   // S0 slot generation and VRF read addressing
@@ -1320,13 +1329,23 @@ module slop_vec
   assign we_o = w_v_q;
   assign waddr_o = w_addr_q;
   logic [7:0]  w_pbe;    // element byte enables
-  logic [63:0] w_el, w_pdata, w_pmask, w_base;
+  logic [63:0] w_el, w_lim, w_pdata, w_pmask, w_base;
   logic        w_comb_hit, w_cw_hit;
   assign w_pbe = be_w(w_w_q) << w_off_q;
+  assign w_lim = {w_lim_q[3], {31{w_lim_q[4]}}, w_lim_q[2], {15{w_lim_q[4]}}, w_lim_q[1], {7{w_lim_q[4]}},
+                  w_lim_q[0], {7{w_lim_q[4]}}};
   assign w_el = is_strm ? fr_q.result
-              : !w_clip_q ? w_d_q
-              : (c_q.sub && !c_q.sgn) ? 64'd0 : clip(w_neg_q, c_q.sgn, ones_s);
+              : w_clip_q ? w_lim : w_d_q;
   assign w_pdata = (w_el & ones_w(w_w_q)) << {w_off_q, 3'b000};
+`ifndef SYNTHESIS
+  logic chk_neg_q;
+  always_ff @(posedge clk_i) begin
+    if (s2_we) chk_neg_q <= s2_neg;
+    if (chk_armed && w_v_q && w_clip_q &&
+        (((w_lim ^ ((c_q.sub && !c_q.sgn) ? 64'd0 : clip(chk_neg_q, c_q.sgn, ones_s))) & ones_w(w_w_q)) != 64'd0))
+      $error("slop_vec: op %0d saturates to %h", op_q, w_lim);
+  end
+`endif
   for (genvar wb = 0; wb < 8; wb++) begin : g_wmask
     assign w_pmask[wb*8 +: 8] = {8{w_pbe[wb]}};
   end
@@ -1435,7 +1454,7 @@ module slop_vec
       w_off_q <= s2_woff;
       w_d_q <= s2_wdata;
       w_clip_q <= s2_clip;
-      w_neg_q <= s2_neg;
+      w_lim_q <= s2_lim;
     end
   end
   assign scalar_o = sres_q;
