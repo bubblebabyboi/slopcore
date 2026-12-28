@@ -180,20 +180,38 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
 
   // ---- Element group of the current access ----
   // vls_lanes: VRF byte lanes of the active elements in the group that
-  // starts at vls_b_q; vls_n: its bytes. One element unless
-  // the access is packed. Computed in RD, used from ACC on.
+  // starts at vls_b_q. One element unless the access is packed. Computed in RD, used from ACC on.
   logic        vls_pack, vls_slow_q, vls_pack_q;
-  logic [2:0]  vls_vo, vls_mo, vls_rot;
-  logic [3:0]  vls_room, vls_n;
+  logic [2:0]  vls_vo, vls_rot;
   logic [7:0]  vls_mask, vls_lanes, vls_lanes_q;
   assign vls_vo = vls_b_q[2:0];
-  assign vls_mo = base_i[2:0] + vls_vo;  // if it is packed
   assign vls_pack = ctl_i.packs && !vls_slow_q &&
                     !((ctl_i.eew == 3'd1) && base_i[0]) &&
                     !((ctl_i.eew == 3'd2) && |base_i[1:0]);
-  // Bytes up to the end of the memory word or of the VRF word.
-  assign vls_room = 4'd8 - {1'b0, (vls_mo > vls_vo) ? vls_mo : vls_vo};
-  assign vls_n = vls_pack ? vls_room : vls_size;
+  // Packed, a group ends with the memory word or with the VRF word. In the memory a border lies in
+  // front of the first lane k with base + k = 8, and the group has the lanes from its first one on that
+  // lie on the same side. So the lanes, and where the next group begins, are functions of six bits,
+  // without a sum.
+  logic [7:0] vls_far, vls_group;        // lanes behind the border; lanes of the group, active or not
+  logic       vls_far_o;                 // the group is behind it
+  logic [9:0] vls_b_n;                   // where the next one begins in the registers
+  logic [2:0] vls_neg, vls_next_o;       // 8 - base, vls_vo + vls_size
+  always_comb for (int k = 0; k < 8; k++) vls_far[k] = base_i[2:0] > 3'(7 - k);
+  assign vls_far_o = vls_far[vls_vo];
+  always_comb
+    for (int k = 0; k < 8; k++)
+      vls_group[k] = vls_pack ? (3'(k) >= vls_vo) && (vls_far[k] == vls_far_o)
+                              : (3'(k) >> ctl_i.eew) == (vls_vo >> ctl_i.eew);
+  assign vls_neg = {base_i[2] ^ (|base_i[1:0]), base_i[1] ^ base_i[0], base_i[0]};
+  always_comb
+    unique case (ctl_i.eew)
+      3'd0:    vls_next_o = {vls_vo[2] ^ (&vls_vo[1:0]), vls_vo[1] ^ vls_vo[0], !vls_vo[0]};
+      3'd1:    vls_next_o = {vls_vo[2] ^ vls_vo[1], !vls_vo[1], vls_vo[0]};
+      3'd2:    vls_next_o = {!vls_vo[2], vls_vo[1:0]};
+      default: vls_next_o = vls_vo;
+    endcase
+  assign vls_b_n = {vls_b_q[9:3] + {6'd0, vls_group[7]},
+                    !vls_pack ? vls_next_o : vls_group[7] ? 3'd0 : vls_neg};
   // The elements of a VRF word have their mask bits in one byte of v0. The next byte is
   // fetched when the group ends the last word of this one: with 1 << eew words to a byte.
   // A masked instruction does not write v0.
@@ -206,10 +224,10 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign vls_no = vls_number(vls_b_q, ctl_i.eew);
   assign vls_v0b = vls_no[8:3];
   assign vls_mask = vls_started_q ? vls_mask_q : v0_i[7:0];
-  assign vls_mask_ends = (({1'b0, vls_vo} + vls_n) == 4'd8) &&
+  assign vls_mask_ends = vls_group[7] &&
                          (&(vls_b_q[5:3] | (3'b111 << ctl_i.eew)));
   always_comb begin
-    logic       before_end, at_end, behind_first, at_first, group;
+    logic       before_end, at_end, behind_first, at_first;
     logic [2:0] no;
     before_end = vls_b_q[9:3] < ctl_i.len[9:3];
     at_end = vls_b_q[9:3] == ctl_i.len[9:3];
@@ -222,9 +240,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
         3'd2: no = {vls_b_q[4:3], 1'(k >> 2)};
         default: no = vls_b_q[5:3];
       endcase
-      group = vls_pack ? ((4'(k) >= {1'b0, vls_vo}) && (4'(k) < ({1'b0, vls_vo} + vls_room)))
-                       : ((3'(k) >> ctl_i.eew) == (vls_vo >> ctl_i.eew));
-      vls_lanes[k] = group && (ctl_i.unmasked || vls_mask[no]) &&
+      vls_lanes[k] = vls_group[k] && (ctl_i.unmasked || vls_mask[no]) &&
                      (before_end || (at_end && (3'(k) < ctl_i.len[2:0]))) &&
                      (behind_first || (at_first && (3'(k) >= ctl_i.first[2:0])));
     end
@@ -236,8 +252,10 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     for (int k = 7; k >= 0; k--) if (lanes[k]) vls_lowest = 3'(k);
   endfunction
   // Where the next group begins, and what comes behind this access: the next field or that group.
+  // Packed: with the next memory word, or behind the border, where the registers begin a new word.
   logic [63:0] vls_el_n, vls_then, vls_acc_addr;
-  assign vls_el_n = vls_ea + (ctl_i.strided ? stride_i : {57'd0, vls_pack ? {3'd0, vls_room} : ctl_i.step});
+  assign vls_el_n = {vls_ea[63:3], vls_pack ? 3'd0 : vls_ea[2:0]} +
+                    (ctl_i.strided ? stride_i : {57'd0, !vls_pack ? ctl_i.step : vls_far_o ? {4'd0, base_i[2:0]} : 7'd8});
   assign vls_then = vls_last_field ? vls_el_q : vls_acc_addr + {60'd0, vls_size};
   always_ff @(posedge clk_i) begin
     vls_mask_q <= unpack_o ? vls_mask_at_q
@@ -357,7 +375,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     end else begin
       vls_started_q <= 1'b1;
       if (vls_new && !vls_again) begin
-        vls_b_q <= vls_b_q + 10'(vls_n);
+        vls_b_q <= vls_b_n;
         vls_x_q <= vls_x_q + {6'd0, vls_idx_size};
       end
       if (unpack_o) begin
@@ -411,6 +429,11 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   logic       chk_live_q;
   logic [9:0] chk_elem;
   assign chk_elem = vls_b_q >> ctl_i.eew;
+  // A group has the bytes up to the end of the memory word or of the VRF word.
+  logic [2:0] chk_mo;
+  logic [3:0] chk_n;
+  assign chk_mo = base_i[2:0] + vls_vo;
+  assign chk_n = vls_pack ? 4'd8 - {1'b0, (chk_mo > vls_vo) ? chk_mo : vls_vo} : 4'd1 << ctl_i.eew;
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
@@ -418,6 +441,9 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       if (we_o && (re_a_o || re_c_o)) $error("slop_vls: reads and writes the registers in one cycle");
       if (vls_freg != vd_i + 5'({1'b0, vls_f} * ctl_i.field_stride))
         $error("slop_vls: field %0d is not at register %0d", vls_f, vls_freg);
+      if (vls_new && vls_in_range && ((vls_b_n != vls_b_q + 10'(chk_n)) ||
+          (vls_group != 8'(((16'd1 << chk_n) - 16'd1) << vls_vo))))
+        $error("slop_vls: the group at byte %0d does not have %0d bytes", vls_b_q, chk_n);
       if (vls_new && vls_in_range && !ctl_i.indexed && (vls_ea !=
           base_i + 64'(chk_elem) * (ctl_i.strided ? stride_i : 64'(ctl_i.step))))
         $error("slop_vls: element %0d is not at %h", chk_elem, vls_ea);
