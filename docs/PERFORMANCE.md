@@ -15,10 +15,9 @@ This document covers Slopcore's performance (issue
 - **§14.** Upgrade candidates, ranked on the evidence.
 - **§15.** The evidence sets.
 
-**Which core.** Since #370 the out-of-order core is the default (`default`), and
-the in-order core is `inorder` (§4). Everything on this page that does not name
-the out-of-order core is about the in-order one, which was `default` until then.
-So are the results of §11 to §14.
+**Which core.** `default` is the out-of-order core, the design (§4). Numbers of an earlier core
+say so, and all of §11 to §14 are from one (commit `eeaa332`). `inorder` is the
+[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests.
 
 Every number in §11–14 comes from [`docs/evidence/`](evidence/README.md)
 (§15), which records the commit, configuration, tool versions and date
@@ -31,23 +30,12 @@ of each run. Figures come in three kinds:
 - **Estimate** figures are arithmetic on the measured counters, under
   an assumption stated next to them.
 
-From §14, 64-bit fetch and branch prediction are built (#128, #130), and
-so are D$ hits without the stall (#110). Measured for #110 on the `soc`
-memory with the same binaries, before and after (`default` and `fpga`
-give the same scalar counts):
+Several candidates of §14 are built. Four steps in units that the core still has were
+measured when they were built, on 2026-12-26 and 27. **That was on an earlier core**, so the
+cycles below are not today's. Each table compares the same binaries before and after, on the
+`soc` memory.
 
-| | Before | After | Speedup |
-|---|---:|---:|---:|
-| CoreMark, 20 iterations (cycles) | 8,489,222 | 7,318,686 | 1.16x |
-| Dhrystone, 2,000 runs (cycles) | 1,706,225 | 1,354,229 | 1.26x |
-| `stk_dc_lat` on CoreMark (cycles) | 1,365,092 | 40 | |
-| Independent loads, stores (`micro_pipe`) | 8,278 / 8,282 | 4,193 / 4,210 | 1.97x |
-| Byte vector load or store, 512 elements (`micro_vec`) | 393,526 | 262,450 | 1.50x |
-
-None of the 172 measured regions got slower in either configuration.
-
-Packed vector loads and stores (#111) are built too. Measured the same
-way, against #110, in the `fpga` configuration:
+Packed vector loads and stores (#111, commit `91a2dc50`), `fpga` configuration:
 
 | Cycles | Before | After | Speedup |
 |---|---:|---:|---:|
@@ -58,29 +46,10 @@ way, against #110, in the `fpga` configuration:
 | Dhrystone `sdk` (vector struct copy), 2,000 runs | 1,880,231 | 1,390,231 | 1.35x |
 | `sgemm` | 1,376,180 | 1,238,964 | 1.11x |
 
-64-bit elements and scalar code are unchanged, and none of the regions
+64-bit elements and scalar code did not change, and none of the regions
 measured (CoreMark, Dhrystone, kernels, `micro_vec`) got slower.
 
-The target buffer for taken branches (#138) is built too. Measured the
-same way, against #111, with the same scalar counts in `default` and
-`fpga`:
-
-| Cycles | Before | After | Speedup |
-|---|---:|---:|---:|
-| CoreMark, 20 iterations | 7,318,686 | 6,603,106 | 1.11x |
-| Dhrystone, 2,000 runs | 1,354,229 | 1,238,234 | 1.09x |
-| Tight loop (`micro_pipe`) | 12,329 | 8,231 | 1.50x |
-| Call and return (`micro_pipe`) | 20,571 | 14,812 | 1.39x |
-| `memset` in C | 8,401 | 6,345 | 1.32x |
-| `vadd_i32` in C | 41,679 | 33,492 | 1.24x |
-
-CoreMark is now 3.03 per MHz, and `stk_fetch_lat` fell from 14.4% to
-4.2% of its cycles. None of the 153 measured regions got slower. The
-long runs of jumps in `br_taken` and `jal` did not gain: the buffer has
-16 entries, so it helps loops and hot calls.
-
-The pipelined multiplier (#135) is built too. Measured the same way,
-against #138, in the `default` configuration:
+The pipelined multiplier (#135, commit `7f4dbbb8`), `default` configuration:
 
 | Cycles | Before | After | Speedup |
 |---|---:|---:|---:|
@@ -88,12 +57,9 @@ against #138, in the `default` configuration:
 | CoreMark, 20 iterations | 6,603,106 | 6,415,186 | 1.03x |
 | `mac_i8`, `mac_i16`, `idot_i32` in C | | | 1.12x |
 
-CoreMark is now 3.12 per MHz. None of the 61 measured regions got
-slower.
+None of the 61 measured regions got slower.
 
-Streamed vector floating point (#112) is built too. Measured the same
-way, in the `fpga` configuration, against #138 (#135 does not change
-these kernels):
+Streamed vector floating point (#112, commit `eb146ede`), `fpga` configuration:
 
 | Cycles | Before | After | Speedup |
 |---|---:|---:|---:|
@@ -106,8 +72,8 @@ these kernels):
 
 None of the 122 measured regions got slower.
 
-Vector integer multiplies stream too, through the core's multiplier
-(#112). Measured the same way:
+Streamed vector integer multiplies, through the core's multiplier (#112, commit
+`4aeb7fdc`), `fpga` configuration:
 
 | Cycles | Before | After | Speedup |
 |---|---:|---:|---:|
@@ -118,45 +84,11 @@ Vector integer multiplies stream too, through the core's multiplier
 
 None of the 122 measured regions got slower.
 
-The fetch unit then learned to deliver 8 bytes every cycle, and the core
-to run two instructions at once (#58, [CORE.md](CORE.md)). The second
-lane alone, against the faster fetch:
-
-| Cycles | One lane | Two lanes | Speedup |
-|---|---:|---:|---:|
-| CoreMark, 20 iterations | 6,284,041 | 5,200,507 | 1.21x |
-| Dhrystone, 2,000 runs | 1,196,219 | 978,220 | 1.22x |
-| `memset` in C | 6,324 | 4,235 | 1.49x |
-| `memcpy` in C | 10,441 | 8,353 | 1.25x |
-| `idot_i32` in C | 32,860 | 24,648 | 1.33x |
-| `vadd_i64` in C | 17,150 | 13,049 | 1.31x |
-| `saxpy` in C | 57,831 | 49,638 | 1.17x |
-
-On CoreMark 23% of instructions retire in the second lane and IPC is
-1.01. None of the 61 measured regions got slower. The tables in §11–14
-are from before these ten changes.
-
-The data cache asks for the new line before it writes the old one back
-(#275, [CORE.md](CORE.md#d-write-back-buffer)). That helps programs with
-more data than the cache holds. Memory answers after 40 cycles here
-(`MEM=soc PERF_SOC_ARGS="--mem-lat 40:40 --mem-gap 0 --mem-ready 100"`):
-
-| Cycles, [`programs`](../sw/bench/programs/README.md) | Before | After | Speedup | Core model |
-|---|---:|---:|---:|---:|
-| `large`: hash table | 15,234,572 | 11,790,488 | 1.29x | 1.28x |
-| `large`: quicksort | 25,937,173 | 22,894,061 | 1.13x | 1.14x |
-| `large`: compression | 9,058,835 | 8,591,108 | 1.05x | 1.05x |
-| `scalar`: hash table | 115,493 | 105,484 | 1.09x | 1.09x |
-| `scalar`: compression | 358,762 | 347,069 | 1.03x | 1.03x |
-| `scalar`: quicksort | 633,523 | 625,156 | 1.01x | 1.01x |
-
-Tree search and the interpreter, which hardly write, stay within 0.03%.
-The mean of all ten is 1.059x. CoreMark fits into the cache and takes the
-same number of cycles.
-
-Both first-level caches then got 32 KiB with eight ways (#176,
-[CORE.md](CORE.md#32-kib-at-the-same-clock)); before, it was 8 KiB with two ways
-for code and 16 KiB with four for data. Memory answers after 40 cycles again:
+32 KiB with eight ways for each first-level cache (#176, commit `2c51985b`,
+[CORE.md](CORE.md#32-kib-at-the-same-clock)). Before, it was 8 KiB with two ways
+for code and 16 KiB with four for data. Memory answers after 40 cycles here
+(`MEM=soc PERF_SOC_ARGS="--mem-lat 40:40 --mem-gap 0 --mem-ready 100"`), and the programs
+are those of [`programs`](../sw/bench/programs/README.md):
 
 | Cycles, `programs` | Before | After | Speedup |
 |---|---:|---:|---:|
@@ -168,7 +100,7 @@ for code and 16 KiB with four for data. Memory answers after 40 cycles again:
 | `scalar`: compression | 347,069 | 342,093 | 1.01x |
 | `scalar`: quicksort | 625,156 | 617,767 | 1.01x |
 
-The interpreter and the small tree search fit into the old cache and stay within
+The interpreter and the small tree search fit into the old cache and stayed within
 0.05%. The code of all five fits into 8 KiB, so they say nothing about the
 instruction cache. Real programs gain far more
 ([Sizes for real programs](#sizes-for-real-programs)).
@@ -186,7 +118,7 @@ SSH login were recorded in QEMU, kernel included, and replayed in the
 caches (below), and nothing here ran on the F2 board. The gain is against the size before,
 with all other parts at the chosen size:
 
-| Part | Before | Chosen | Misses per 1,000 instructions | Gain, today's core | Planned, 2 lanes | 4 lanes |
+| Part | Before | Chosen | Misses per 1,000 instructions | Gain, reference core | Out of order, 2 lanes | 4 lanes |
 |---|---|---|---:|---:|---:|---:|
 | Second-level cache (#160) | off | 4 MiB, 8 ways | 23 → 1.2 | +49% (e) | +43% (e) | +45% (e) |
 | L1 instruction cache (#176, built) | 8 KiB, 2 ways | 32 KiB, 8 ways | 18.6 → 6.4 | +11% | +11% | +16% |
@@ -198,16 +130,16 @@ with all other parts at the chosen size:
 | Return stack | 8 | stays | 0.2 | | | |
 | **All together** | | | | **2.5x** (e) | **2.3x** (e) | **2.5x** (e) |
 
-(Today's core is the preset `today`, the planned core `design`, 4 lanes `ooo4`; memory
-answers after 40 cycles, as on the F2 at 62.5 MHz. The misses of the second-level cache
-are those that go on to memory, from runs of 300 million instructions. (e): the speed is
+(The [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) is the preset
+`today`, the out-of-order core as it was planned `design`, 4 lanes `ooo4`; memory answers
+after 40 cycles, as on the F2 at 62.5 MHz. The misses of the second-level cache are those that go on to memory, from runs of 300 million instructions. (e): the speed is
 simulated with 1 MiB, because the recorded windows are too short to fill more; what 4 MiB
 adds is estimated from the misses of the long runs. With 1 MiB: +47%, +40%, +40%, and
 2.4x, 2.3x, 2.4x for all together.)
 
 **The RTL confirms the caches and the TLB.** The simulated F2 can go on where QEMU stopped
 ([how](CORE_MODEL.md#real-programs-in-the-rtl)). Instructions per cycle, 8 million
-instructions of each program:
+instructions of each program, on the reference core, which the F2 build has:
 
 | Simulated F2 | Boot | gcc | Python | gzip | SSH | Mean |
 |---|---:|---:|---:|---:|---:|---:|
@@ -216,7 +148,7 @@ instructions of each program:
 | L1 caches of 32 KiB each (#176) | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 |
 | and 1 MiB | 0.528 | 0.493 | 0.563 | 0.562 | 0.658 | 0.558 |
 | and 2,048 pages in a second level of the TLB (#177) | 0.565 | 0.535 | 0.629 | 0.584 | 0.681 | 0.599 |
-| and PMP tables with blocks of any size (#327), as now | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 |
+| and PMP tables with blocks of any size (#327) | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 |
 | the same, if the PMP never had to be waited for | 0.598 | 0.581 | 0.720 | 0.616 | 0.719 | 0.647 |
 
 The model promises a little more: +91% for the first step to 1 MiB (RTL +88%), +69% for the
@@ -229,7 +161,7 @@ What to know when building the rest:
 
 - **Memory comes first.** Before the larger caches real programs ran at 0.26 instructions
   per cycle, CoreMark at 1.06. Even a predictor that is never wrong would only add 1.8% to
-  today's core.
+  the reference core.
 - **Second-level cache:** 512 KiB instead of 1 MiB costs 3 to 4%. 4 MiB instead of 1 brings
   2 to 4%, and 8 to 11% where memory takes 120 cycles (250 MHz); all of these are (e). It
   takes 114 to 128 of the 960 UltraRAMs ([CORE.md](CORE.md#second-level-cache)).
@@ -240,11 +172,11 @@ What to know when building the rest:
   If 64 entries are too slow for the clock, 32 in front of the 1,024 cost the planned cores
   1.3%.
 - **Target buffer:** the second level should hold addresses, not code. Then nothing has to
-  empty it. Today's holds code and is emptied by every trap, xRET, `fence.i`, SFENCE.VMA
+  empty it. That of the reference core holds code and is emptied by every trap, xRET, `fence.i`, SFENCE.VMA
   and write to `satp`; with 4,096 entries that would cause two thirds of the misses. One
-  way instead of four costs only 0.1 to 0.5%. A wrong or missing target costs today's core less than one
-  cycle, so a second level that answers a cycle late gains nothing there. It has to be
-  looked up early, like `slop_bpred`.
+  way instead of four costs only 0.1 to 0.5%. A wrong or missing target costs the reference
+  core less than one cycle, so a second level that answers a cycle late gains nothing there.
+  It has to be looked up early, like `slop_bpred`.
 - **Direction:** the 64 counters behind the tables are too few, not the tables. The model
   reads the 4,096 counters in the cycle of the guess; the hardware has to look them up
   early as well.
@@ -262,53 +194,22 @@ What to know when building the rest:
 ## CoreMark over time
 
 One row per merged core change: 20 iterations in simulation, `soc`
-memory, same binary throughout. Release notes quote these tables.
+memory, same binary throughout. Release notes quote this table. The cycles are as the
+program counts them; `make perf` shows 40 more, those of its markers.
 
-The out-of-order core, the default since #370 (cycles as the program counts them;
-`make perf` shows 40 more, those of its markers):
+| Change | Cycles | CoreMark/MHz | Step |
+|---|---:|---:|---:|
+| The first out-of-order core, still with the fetch and the data cache of the core before it (#316, #334, #339) | 4,426,984 | 4.52 |  |
+| Users of a load start before its data are there (#343) | 4,048,757 | 4.94 | 1.093x |
+| New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x |
+| Lines that stores write as a whole are not fetched (#368) | 3,652,351 | 5.48 | unchanged |
+| Shorter paths, cheaper atomics and page lookups (#366 to #397) | 3,652,347 | 5.48 | unchanged |
 
-| Change | Cycles | CoreMark/MHz | Step | Against the in-order core |
-|---|---:|---:|---:|---:|
-| The core with fetch and data cache of the in-order one (#316, #334, #339) | 4,426,984 | 4.52 |  | 1.14x |
-| Users of a load start before its data are there (#343) | 4,048,757 | 4.94 | 1.093x | 1.25x |
-| New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x | 1.39x |
-| Lines that stores write as a whole are not fetched (#368) | 3,652,351 | 5.48 | unchanged | 1.39x |
-| Shorter paths, cheaper atomics and page lookups (#366 to #397) | 3,652,347 | 5.48 | unchanged | 1.39x |
-
-It retires 1.44 instructions per cycle there, the in-order core 1.04. To run it on both:
+It retires 1.44 instructions per cycle there. To run it:
 
 ```sh
-make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc CONFIG="default inorder"
+make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc
 ```
-
-The in-order core:
-
-| Change | Cycles | CoreMark/MHz | Step | Total |
-|---|---:|---:|---:|---:|
-| Start of the performance work | 14,337,806 | 1.39 |  | 1.00x |
-| 64-bit fetch (#128) | 10,124,190 | 1.98 | 1.42x | 1.42x |
-| Branch prediction (#130) | 8,489,222 | 2.36 | 1.19x | 1.69x |
-| Cache hits without a stall (#136) | 7,318,686 | 2.73 | 1.16x | 1.96x |
-| Packed vector loads and stores (#140) | 7,318,686 | 2.73 | unchanged | 1.96x |
-| Target buffer for taken branches (#141) | 6,603,106 | 3.03 | 1.11x | 2.17x |
-| Pipelined multiplier (#142) | 6,415,186 | 3.12 | 1.03x | 2.23x |
-| Streamed vector floating point (#143) | 6,415,186 | 3.12 | unchanged | 2.23x |
-| Streamed vector integer multiplies (#144) | 6,415,186 | 3.12 | unchanged | 2.23x |
-| 8 bytes of code every cycle (#58) | 6,284,041 | 3.18 | 1.02x | 2.28x |
-| Two instructions per cycle (#58) | 5,200,507 | 3.85 | 1.21x | 2.76x |
-| Pipelined crypto unit (#207) | 5,219,307 | 3.83 | 0.996x | 2.75x |
-| Smaller carry-less multiply (#209) | 5,312,743 | 3.76 | 0.982x | 2.70x |
-| Branches guessed from the ones before them (#180) | 5,095,855 | 3.92 | 1.043x | 2.81x |
-| Indirect jumps guessed, return stack of 8 (#182) | 5,082,976 | 3.93 | 1.003x | 2.82x |
-| Caches of 32 KiB (#176) | 5,082,976 | 3.93 | unchanged | 2.82x |
-| Fetch reads on behind a jump that lies across two doublewords (#330) | 5,060,066 | 3.95 | 1.005x | 2.83x |
-| 2,048 more pages in a second level of the TLB (#331) | 5,060,078 | 3.95 | unchanged | 2.83x |
-| New tables for the memory protection (#333) | 5,060,078 | 3.95 | unchanged | 2.83x |
-
-#207 and #209 are losses, accepted for a smaller core. GCC 16 computes
-CoreMark's checksum with `clmul`. Since #207 the next instruction waits one
-cycle for the result (all 18,800 cycles of that row), and since #209 every
-`clmul` holds the pipeline for four cycles.
 
 ## Contents
 
@@ -360,7 +261,7 @@ make -C sim perf BENCHES=coremark VARIANTS=scalar ITER=1000 MAX_CYCLES=150000000
 benchmark and writes `results.json`, `results.csv` and `report.md` to
 `PERF_OUT`. The target fails if any run fails validation.
 
-To compare a design change against the baseline of §11 (of the in-order core), run it the
+To compare a design change against the baseline of §11 (of an earlier core), run it the
 same way and diff it run by run (§8). The raw results of the baseline are
 in the history of git only:
 
@@ -397,9 +298,9 @@ A marker is a single `csrw mhpmevent31, rs`. The value is
 `0x5045_RRCC`: magic `0x5045` in bits 31:16, the region id in 15:8, and
 the command (1 = begin, 2 = end) in 7:0. `mhpmevent3..31` are legal WARL
 CSRs on this core, and writes to them are ignored. The marker therefore
-has no architectural effect. Of the CSR writes only those to `satp` and
-the PMP flush this pipeline, so the marker costs one ordinary
-instruction. On hardware it is a no-op, and the `SLOP PERF` line (from
+has no architectural effect. Like most CSR instructions it waits until
+everything before it is over, and nothing is fetched again behind it. On
+hardware it is a no-op, and the `SLOP PERF` line (from
 `mcycle`/`minstret`) is the only measurement.
 
 In simulation, the event counters (§3) count every cycle from the begin
@@ -419,30 +320,28 @@ shows it as `HW-counter cycles` next to `cycles`.
 
 ### Wiring
 
-[`rtl/core/slop_perf.svh`](../rtl/core/slop_perf.svh) is textually
+[`rtl/core/slop_perf_ooo.svh`](../rtl/core/slop_perf_ooo.svh) is textually
 included at the end of `slop_cpu` (core + L1s + bus arbiter) inside
-`` `ifndef SYNTHESIS``. This is the one of the in-order core, and so are the tables
-below; the out-of-order core has [its own](#the-out-of-order-core).
+`` `ifndef SYNTHESIS``. With the reference core
+[`slop_perf.svh`](../rtl/core/slop_perf.svh) takes its place, with the same
+markers and the same kind of line; its accounting comes
+[last](#the-accounting-of-the-reference-core).
 
 - **No effect on any netlist.** Every synthesis flow defines
   `SYNTHESIS` (ORFS/slang `-DSYNTHESIS`, `synth_*.sh`, Vivado
   `-verilog_define SYNTHESIS`, sv2v `-DSYNTHESIS`). The preprocessor
-  skips the include, and the two cache taps below are also inside
-  `` `ifndef SYNTHESIS``. With `SYNTHESIS` defined, the preprocessed RTL
+  skips the include. With `SYNTHESIS` defined, the preprocessed RTL
   is byte-identical to the RTL without the harness.
   [`scripts/synth_view_diff.sh`](../scripts/synth_view_diff.sh)
   `<rev-A> <rev-B>` checks this for every flow's define set. Run it on
   any change that should be simulation-only.
 - **Passive.** The block only reads signals through hierarchical
   references and drives nothing in the design:
-  - `u_core.*`: pipeline valid/stall/flush/hold signals, the ID
-    decode, the EX CSR write port (marker decode), MEM stall causes,
-    MMU ready/fault, multi-cycle unit handshakes, vector busy, and
-    `u_csr.mcycle_q`/`minstret_q` for the cross-check.
-  - The core's fetch and data ports (`ireq/irsp/dreq/drsp`) and the
-    bus master port, with `u_arb.busy_q`.
-  - `u_icache.perf_miss` / `u_dcache.perf_miss`: one-line simulation
-    taps (the lookup of the current request missed).
+  - `u_core.*`: what commits, what the oldest instruction in the window
+    is, traps and flushes, the events of the hardware counters, the CSR
+    write port (marker decode), and `u_csr.mcycle_q`/`minstret_q` for the
+    cross-check.
+  - The core's fetch port and the bus master port, with `u_arb.busy_q`.
 - **Every harness gets it.** `core_tb` and `soc_tb` (top `slop_cpu`),
   `soc_rtl_tb` and the srammacro builds (`slop_soc_top`), and
   `fpga_top_tb`/`fpga_ocl_tb` all include it. It is excluded from
@@ -462,9 +361,55 @@ line bytes, `cfg_cache_en`) and `stk_sum`.
 ### Per-cycle accounting (`stk_*`)
 
 Every cycle in the region is charged to exactly one category, so the
-categories sum to `cycles`. A simulation `$error` fires if they do not,
-and the same holds if `stk_retire` differs from `instret`. The core works
-in order, so the slot is read at WB:
+categories sum to `cycles`. The harness fails a run if they do not. The
+cycles are divided by what the oldest instruction in the window does:
+
+| Category | The cycle |
+|---|---|
+| `stk_retire` | at least one instruction retires. So `stk_retire + ret_lane1` is `instret` |
+| `stk_trap` | a trap or an interrupt is taken |
+| `stk_load`, `stk_muldiv`, `stk_fpu`, `stk_vec` | the oldest one is not over, and is a load, a multiply or divide, an FP or a vector instruction |
+| `stk_oldest` | the oldest one is not over, and is something else |
+| `stk_flush` | the window is empty since it was emptied: a wrong guess, a CSR, FENCE.I |
+| `stk_fetch` | the window is empty because fetch had nothing |
+
+### Event counters
+
+These counters are not exclusive. They count raw events or busy cycles. The right column has
+those that only the [reference core](#the-accounting-of-the-reference-core) counts; in the
+reports `-` stands for a counter that a core does not have. One name counts the same thing
+in both:
+
+| Group | Counters | Only with the reference core |
+|---|---|---|
+| Totals | `cycles`, `instret` | |
+| Retired by class | `ret_load` (incl. FP loads), `ret_store`, `ret_branch`, `ret_jump` (all jumps), `ret_muldiv` (all multiplies and divides), `ret_fp` (FPU ops), `ret_vec`, `ret_vls`, `ret_vset`; `ret_lane1` = the second one of a cycle | `ret_alu`, `ret_amo` (incl. LR/SC), `ret_jal`, `ret_jalr`, `ret_mul`, `ret_div`, `ret_csr`, `ret_fence` (FENCE, FENCE.I), `ret_system` (xRET, WFI, SFENCE); `ret_rvc` = compressed, any class. No `ret_jump` and `ret_muldiv` |
+| Branches and redirects | `br_miss` (branches predicted the wrong way), `jalr_redir` (returns and other indirect jumps that the core guessed wrong or not at all), `flush` (the window was emptied) | `br_taken` (taken branches), `jal_redir`, `xret_flush`, `fencei_flush`, `sfence_flush`; `squash_id`, `squash_if` = valid wrong-path instructions squashed. No `flush` |
+| Traps | `trap_exc`, `trap_irq` | |
+| Stall/busy cycles | | `loaduse_cyc`, `muldiv_busy`, `fpu_busy` (scalar FP), `vec_busy`, `vec_ex_stall`, `vls_cyc`, `fetch_stall_cyc`, `itlb_cyc`, `dtlb_cyc`, `mem_stall_cyc` |
+| Address translation | `tlb2_hit` (the 32 entries missed, the second level had the page) | `walk` (page walks), `walk_read` (page-table entries they read) |
+| I$ (fetch port) | `ic_access` (requests accepted), `ic_miss`, `ic_unc` (uncached) | `ic_miss_cyc` (cycles with a miss outstanding) |
+| D$ | `dc_load`, `dc_store`, `dc_miss` | `dc_clean`, `dc_unc`, `dc_miss_cyc`, `dc_unc_cyc` |
+| Memory bus (`slop_cpu` master port) | `bus_ifill`, `bus_iunc`, `bus_dfill`, `bus_dwb` (write-back bursts), `bus_dunc` (single beats); `bus_busy_cyc` (transaction in flight or offered), `bus_req_wait` (valid && !ready), `bus_rsp_wait` (in flight, no request beat, no response beat) | |
+
+Two items of the #56 counter list have no counter of their own:
+
+- **Cache hits are derived.** An uncached access never looks up the
+  arrays, and each lookup that misses is counted once, so I$ hits =
+  `ic_access − ic_miss − ic_unc` and D$ hits = `dc_load + dc_store −
+  dc_miss − dc_unc`. The report prints the second one, and the
+  miss-outstanding cycles, only for the reference core (§8).
+- **Few CSR writes flush.** Only a write to `satp` or the PMP does, or one
+  that changes FS or VS. They count in `flush`, like every other time that
+  the window is emptied, and traps also in `trap_exc` and `trap_irq`. The
+  reference core has their empty slots in `stk_serial`.
+
+### The accounting of the reference core
+
+The [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) has
+other categories, and so has the earlier core of §11 to §14. A simulation
+`$error` fires if `stk_retire + ret_lane1` differs from `instret`. Its
+pipeline is IF, ID, EX, MEM, WB, and the slot is read at WB:
 
 1. **WB traps** (an excepting instruction is in WB) → `stk_trap`.
 2. **The whole pipeline is frozen by MEM** (`mem_stall`). The cycle is
@@ -508,55 +453,6 @@ in order, so the slot is read at WB:
    squashed wrong-path instructions. The refetch latency after a
    redirect is charged to `stk_fetch_*`.
 
-### Event counters
-
-These counters are not exclusive. They count raw events or busy cycles:
-
-| Group | Counters |
-|---|---|
-| Totals | `cycles`, `instret` |
-| Retired by class | `ret_alu`, `ret_load` (incl. FP loads), `ret_store`, `ret_amo` (incl. LR/SC), `ret_branch`, `ret_jal`, `ret_jalr`, `ret_mul`, `ret_div`, `ret_fp` (FPU ops), `ret_vec`, `ret_vls`, `ret_vset`, `ret_csr`, `ret_fence` (FENCE, FENCE.I), `ret_system` (xRET, WFI, SFENCE); `ret_rvc` = compressed, any class |
-| Branches and redirects | `br_taken` (taken branches), `br_miss` (branches predicted the wrong way), `jal_redir`, `jalr_redir` (jumps that EX had to redirect: returns and other indirect jumps that the core guessed wrong or not at all), `xret_flush`, `fencei_flush`, `sfence_flush`; `squash_id`, `squash_if` = valid wrong-path instructions squashed |
-| Traps | `trap_exc`, `trap_irq` |
-| Stall/busy cycles | `loaduse_cyc`, `muldiv_busy`, `fpu_busy` (scalar FP), `vec_busy`, `vec_ex_stall`, `vls_cyc`, `fetch_stall_cyc`, `itlb_cyc`, `dtlb_cyc`, `mem_stall_cyc` |
-| Address translation | `tlb2_hit` (the 32 entries missed, the second level had the page), `walk` (page walks), `walk_read` (page-table entries they read) |
-| I$ (fetch port) | `ic_access` (requests accepted), `ic_miss`, `ic_unc` (uncached), `ic_miss_cyc` (cycles with a miss outstanding) |
-| D$ (data port: MEM + walker) | `dc_load`, `dc_store`, `dc_clean`, `dc_miss`, `dc_unc`, `dc_miss_cyc`, `dc_unc_cyc` |
-| Memory bus (`slop_cpu` master port) | `bus_ifill`, `bus_iunc`, `bus_dfill`, `bus_dwb` (write-back bursts), `bus_dunc` (single beats); `bus_busy_cyc` (transaction in flight or offered), `bus_req_wait` (valid && !ready), `bus_rsp_wait` (in flight, no request beat, no response beat) |
-
-Two items of the #56 counter list have no counter of their own:
-
-- **Cache hits are derived.** An uncached access never looks up the
-  arrays, and each lookup that misses is counted once, so I$ hits =
-  `ic_access − ic_miss − ic_unc` and D$ hits = `dc_load + dc_store −
-  dc_miss − dc_unc`. The report prints both, with the miss-outstanding
-  cycles (§8).
-- **Few CSR writes flush.** Only a write to `satp` or the PMP does.
-  Those flushes have no counter of their own (their empty slots are in
-  `stk_serial`). CSR instructions are counted by `ret_csr`, the other
-  serializing flushes by `xret_flush`, `fencei_flush` and
-  `sfence_flush`, and traps by `trap_exc` and `trap_irq`.
-
-### The out-of-order core
-
-[`rtl/core/slop_perf_ooo.svh`](../rtl/core/slop_perf_ooo.svh) takes the place of
-`slop_perf.svh` there, with the same markers and the same kind of line. An event
-counter with the name of one above counts the same thing; in the reports `-` stands for one
-that this core does not have. The accounting (`stk_*`) is its own: the cycles are divided by
-what the oldest instruction in the window does:
-
-| Category | The cycle |
-|---|---|
-| `stk_retire` | at least one instruction retires. So `stk_retire + ret_lane1` is `instret` |
-| `stk_trap` | a trap or an interrupt is taken |
-| `stk_load`, `stk_muldiv`, `stk_fpu`, `stk_vec` | the oldest one is not over, and is a load, a multiply or divide, an FP or a vector instruction |
-| `stk_oldest` | the oldest one is not over, and is something else |
-| `stk_flush` | the window is empty since it was emptied: a wrong guess, a CSR, FENCE.I |
-| `stk_fetch` | the window is empty because fetch had nothing |
-
-`flush` counts how often the window was emptied. `ret_jump` are all jumps, `ret_muldiv` all
-multiplies and divides.
-
 ## 4. Configurations and memory models
 
 `CONFIG` selects the RTL build. All of them are the same RTL as the
@@ -564,8 +460,8 @@ synthesized design, with the same defines and parameters:
 
 | `CONFIG` | Build | L1 geometry | SRAM read latency |
 |---|---|---|---|
-| `default` | default SoC, out-of-order core | I$ and D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
-| `inorder` | the same with the in-order core (`SLOP_INORDER`), as all the following | default | 1 cycle |
+| `default` | default SoC | I$ and D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
+| `inorder` | the same with the [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) (`SLOP_INORDER`), which all the following have, too | default | 1 cycle |
 | `sky130` | sky130hd chip configuration: `SLOP_SRAM_SKY130`, the OpenRAM macro behavioural models, `SLOP_SOC_PARAMS_SKY130` (srammacro family `sky130`) | I$ and D$ 4 KiB direct-mapped | 2 cycles (`SRAM_OREG`: caches and VRF) |
 | `oreg` | `SLOP_SRAM_OREG` on the default arrays (family `oreg`) | default | 2 cycles |
 | `fpga` | the F2 build: `SLOP_VRF_OREG` and `SLOP_FPGA_TIMING` (family `fpga`, #53) | default | VRF 2 cycles, caches 1 |
@@ -601,13 +497,13 @@ The effective miss penalty is `ic_miss_cyc / ic_miss` and
 **F2 hardware** is the third memory system: the CL's real DDR4 path
 (§10). Two simulation configurations matter for it:
 
-- **`inorder`.** The public AFI `agfi-035116450e0a0d093` was built from
-  `4058108`, before `VRF_OREG` existed, so it runs this configuration (called
-  `default` then). Compare it with `inorder`/`axi`.
+- **`inorder`.** The AFI `agfi-035116450e0a0d093` of §11 has an earlier core
+  (commit `4058108`), from before `VRF_OREG` existed. This configuration, called
+  `default` then, is the nearest one: compare it with `inorder`/`axi`.
 - **`fpga`.** The next AFI will be built with `VRF_OREG`; `fpga`
   predicts that one.
 
-On the current AFI, a line refill costs about 1.5 cycles more than in
+On that AFI, a line refill costs about 1.5 cycles more than in
 the 24-cycle `axi` model, and a dirty write-back about 10 cycles less
 (§11.3). The `oreg` configuration exists for experiments and is not
 part of the baseline.
@@ -728,12 +624,12 @@ example, F2 runs at 62.5 MHz today (`docs/FPGA_F2.md`). `CLOCK_MHZ`
 adds that projection to the report; it is arithmetic on simulation
 cycles, not a hardware measurement.
 
-**Code placement.** On this core a 32-bit instruction that straddles a
-4-byte fetch word costs a second fetch (`stk_fetch_straddle`), so the
-same instructions at a different address can take a different number
-of cycles. Shifting the `kernels` C code by 2 bytes moved its cycles by
-−24% to +26%, and without `-falign-functions=64` the `sha256chain`
-SHA-512 accelerator chain took 43% more cycles
+**Code placement.** The same instructions at a different address can take
+a different number of cycles. On the earlier core of §11 a 32-bit
+instruction that straddles a 4-byte fetch word costs a second fetch
+(`stk_fetch_straddle`). There, shifting the `kernels` C code by 2 bytes
+moved its cycles by −24% to +26%, and without `-falign-functions=64` the
+`sha256chain` SHA-512 accelerator chain took 43% more cycles
 ([`docs/evidence/`](evidence/README.md), `perf-kernels-56-*` and
 `perf-sha256chain-56-*`). `kernels` and `sha256chain*` therefore align
 their measured functions to 64 bytes. Dhrystone and CoreMark use the
@@ -845,6 +741,11 @@ cost guardrails) for loading an AFI. Terminate the instance when done.
 The last full run used 5 min 35 s of instance time.
 
 ## 11. Baseline: main `eeaa332`
+
+**§11 to §14 are about an earlier core**: main `eeaa332`, measured on
+2026-10-22, one instruction per cycle, no branch prediction. "The core",
+"today" and `default` mean that one there. For the core of today see
+[CoreMark over time](#coremark-over-time).
 
 This is the reference that #53 and every later change is compared
 against (§1, `benchmarks diff`).
