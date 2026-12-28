@@ -388,7 +388,7 @@ package slop_fpu_pkg;
     ua = unpack(a, (op == FPU_F2F) ? !fmt_d : fmt_d);
     ub = unpack(b, fmt_d);
     uc = unpack(c, fmt_d);
-    sp = fp_special(op, fmt_d, ua, ub, uc, aux);
+    sp = fp_special(op, fmt_d, ua, ub, uc, aux, fp_order(a, b, fmt_d));
     rn = '0;
     if (fp_is_fast(op)) begin
       r.result = fp_fastop(op, fmt_d, a, b, aux);
