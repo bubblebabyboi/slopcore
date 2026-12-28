@@ -387,7 +387,7 @@ module slop_fpu import slop_fpu_pkg::*; (
     x = (sh > 16'd63) ? 64'd0 : ri.sig >> sh;
     lost = (sh > 16'd63) || ((x << sh) != ri.sig);
     guard = d ? x[10] : x[39];
-    rest = ri.sticky || lost || (d ? (x[9:0] != '0) : (x[38:0] != '0));
+    rest = (|ri.sticky) || lost || (d ? (x[9:0] != '0) : (x[38:0] != '0));
     lsb = d ? x[11] : x[40];
     up = away ? (guard || rest) : (rm == 3'b000) ? (guard && (rest || lsb)) :
          (rm == 3'b100) ? guard : (rm == 3'b101) && (guard || rest) && !lsb;
@@ -397,11 +397,11 @@ module slop_fpu import slop_fpu_pkg::*; (
     ovf = (ri.exp > emax) || ((ri.exp == emax) && (d ? (&n[62:52]) : (&n[30:23])));
     // Rounded one binade below emin as if there were no limit, does it reach emin?
     guard = d ? ri.sig[10] : ri.sig[39];
-    rest = ri.sticky || (d ? (ri.sig[9:0] != '0) : (ri.sig[38:0] != '0));
+    rest = (|ri.sticky) || (d ? (ri.sig[9:0] != '0) : (ri.sig[38:0] != '0));
     up0 = away ? (guard || rest) : near && guard;
     tiny = sub && !((ri.exp == emin - 16'sd1) && up0 && (d ? (&ri.sig[63:11]) : (&ri.sig[63:40])));
     guard = d ? x[10] : x[39];
-    rest = ri.sticky || lost || (d ? (x[9:0] != '0) : (x[38:0] != '0));
+    rest = (|ri.sticky) || lost || (d ? (x[9:0] != '0) : (x[38:0] != '0));
     r.flags = {2'b00, ovf, (guard || rest) && tiny, guard || rest || ovf};
     r.result = d ? {ri.sign, n} : {32'hFFFF_FFFF, ri.sign, n[30:0]};
     if (ovf) r.result = (near || away) ? fp_inf(d, ri.sign) : fp_maxfin(d, ri.sign);
