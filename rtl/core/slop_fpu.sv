@@ -154,6 +154,61 @@ module slop_fpu import slop_fpu_pkg::*; (
     sx_round_q <= sx_norm_q;
   end
 
+  // Aligning, in EX1 of an add and in ALIGN of an FMA. al_d and jam_d together are what
+  // fp_align says, but the shifter does not wait for more than it has to: the exponents
+  // of an FMA are compared in MUL2 already, those of an add both ways at once, and the
+  // big steps of the shift come first. What falls out is looked at beside the shift, and
+  // its last two parts meet in ADD (jam_q belongs to bit 0 of al_q.sml).
+  fp_op_t       ax, ay;                 // the operands of an add
+  logic [16:0]  axy, fxy;               // exponents: this one less the other
+  logic [15:0]  ayx, fyx;
+  logic         a_far, f_big_q, f_far_q, far;
+  logic [6:0]   f_by_q, by;
+  logic [105:0] f_small, a_small;
+  logic [127:0] sh0, sh1, sh2, sh3;
+  logic [7:0]   some, fine;             // ones in 16 bits; ones that the small steps drop
+  logic [15:0]  drop;
+  logic         coarse;                 // ones that the big steps drop
+  fp_align_t    al_d, al_in;
+  logic [1:0]   jam_d, jam_q;
+  assign ax = fop_unp(ua_q, 1'b0);
+  assign ay = fop_unp(ub_q, op_q == FPU_SUB);
+  assign axy = 17'(ax.exp) - 17'(ay.exp);
+  assign ayx = ay.exp - ax.exp;
+  assign fxy = 17'(ph_exp_q) - 17'(c1_q.exp);
+  assign fyx = c1_q.exp - ph_exp_q;
+  always_ff @(posedge clk_i) begin
+    f_big_q <= !fxy[16];
+    f_by_q <= fxy[16] ? fyx[6:0] : fxy[6:0];
+    f_far_q <= fxy[16] ? (|fyx[15:7]) : (|fxy[15:7]);
+  end
+  assign by = !op_add ? f_by_q : axy[16] ? ayx[6:0] : axy[6:0];
+  assign a_far = axy[16] ? (|ayx[15:7]) : (|axy[15:7]);
+  assign far = op_add ? a_far : f_far_q;
+  assign f_small = f_big_q ? c2_q.sig : pr_q.sig;
+  assign a_small = axy[16] ? ax.sig : ay.sig;
+  assign sh0 = {2'b0, op_add ? a_small : f_small, 20'd0};
+  assign sh1 = sh0 >> {by[6:5], 5'd0};
+  assign sh2 = far ? 128'd0 : by[4] ? {16'd0, sh1[127:16]} : sh1;
+  assign sh3 = sh2 >> {by[3:2], 2'd0};
+  assign drop = ~(16'hffff << by[3:0]);
+  for (genvar i = 0; i < 8; i++) begin : g_some
+    assign some[i] = |sh0[16*i +: 16];
+    assign fine[i] = |(sh2[2*i +: 2] & drop[2*i +: 2]);
+  end
+  assign coarse = |(some & (~(8'hff << by[6:4]) | {8{far}}));
+  assign jam_d = {coarse | (|fine[7:6]), |fine[5:0]};
+  always_comb begin
+    al_d.big = {2'b0, op_add ? (axy[16] ? ay.sig : ax.sig) : (f_big_q ? pr_q.sig : c2_q.sig), 20'd0};
+    al_d.sml = sh3 >> by[1:0];
+    al_d.exp = op_add ? (axy[16] ? ay.exp : ax.exp) : (f_big_q ? pr_q.exp : c2_q.exp);
+    al_d.sign_big = op_add ? (axy[16] ? ay.sign : ax.sign) : (f_big_q ? pr_q.sign : c2_q.sign);
+    al_d.eff_sub = op_add ? (ax.sign ^ ay.sign) : (pr_q.sign ^ c2_q.sign);
+    al_d.sign_small = al_d.sign_big ^ al_d.eff_sub;
+    al_in = al_q;
+    al_in.sml[0] = al_q.sml[0] | (|jam_q);
+  end
+
   localparam int DsCycD = FPU_DS_N_D / FPU_DS_BITS;  // cycles in ITER
   localparam int DsCycS = FPU_DS_N_S / FPU_DS_BITS;
   // ITER cycle counter, sized for the longest (binary64) count.
@@ -263,11 +318,11 @@ module slop_fpu import slop_fpu_pkg::*; (
     pr_q <= prod_op;
     c2_q <= c1_q;
     // EX1 of an add, or ALIGN of an FMA
-    al_q <= op_add ? fp_align(fop_unp(ua_q, 1'b0), fop_unp(ub_q, op_q == FPU_SUB))
-                   : fp_align(pr_q, c2_q);
+    al_q <= al_d;
+    jam_q <= jam_d;
     // Magnitude: ADD, MUL2 of a multiply, or an integer to convert
     if ((state_q == S_IDLE) && req_i) sum_q <= i2f_sum(a_i, aux_i);
-    else sum_q <= op_mul ? fop_sum(prod_op) : fp_addsub(al_q, rm_q);
+    else sum_q <= op_mul ? fop_sum(prod_op) : fp_addsub(al_in, rm_q);
     // Input of ROUND
     if (state_q == S_EX1)        rnd_q <= f2f_rnd(ua_q, d_q);
     else if (state_q == S_DSFIN) rnd_q <= ds_fin(ds_q, d_q);
@@ -360,6 +415,18 @@ module slop_fpu import slop_fpu_pkg::*; (
         $error("slop_fpu: rounds %h (exp %0d sticky %0d d=%0d rm=%0d) to %h", rnd_q.sig, rnd_q.exp,
                rnd_q.sticky, d_q, rm_q, rnd_out);
     end
+  // The same for the shift of the smaller operand.
+  fp_align_t chk_al, chk_al_d;
+  assign chk_al = op_add ? fp_align(ax, ay) : fp_align(pr_q, c2_q);
+  always_comb begin
+    chk_al_d = al_d;
+    chk_al_d.sml[0] = al_d.sml[0] | (|jam_d);
+  end
+  always_ff @(posedge clk_i)
+    if (chk_armed && !kill_i && ((state_q == S_ALIGN) || sv_align_q ||
+                                 (op_add && ((state_q == S_EX1) || sv_ex1_q))) &&
+        (chk_al != chk_al_d))
+      $error("slop_fpu: op %0d aligns to %h, not to %h", op_q, chk_al_d, chk_al);
   // Streamed ops: the same check, in issue order.
   logic [2:0]      chk_wp, chk_rp;
   fp_eval_result_t chk_sq [8];
