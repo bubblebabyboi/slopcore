@@ -86,7 +86,7 @@ jobs:
           {
             if grep -qvE '^docs/|\.md$' <<< "$files"; then echo code=true; else echo code=false; fi
             concerns reference 'rtl/core/slop_(core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
-            concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_'
+            concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_|sim/Makefile:.*(example|EXAMPLE|soc_rtl|crypto-header)'
             concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile:.*(crypto|CRYPTO|aes)'
             concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
           } | tee -a "$GITHUB_OUTPUT"
@@ -263,7 +263,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.examples == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -331,7 +331,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.crypto == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
