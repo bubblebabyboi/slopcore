@@ -116,8 +116,9 @@ vector unit runs its FP elements on the same FPU instance (see
 the vector unit below). `fp_eval` chains the very same
 functions combinationally; it is the simulation reference:
 every FPU completion, scalar or vector, is asserted against it.
-Normalisation uses log-depth leading-zero shifters; there are no
-data-dependent loops.
+Normalisation counts the leading zeros two bits at a time and shifts as soon as a pair is
+known; there are no data-dependent loops. On its own `slop_fpu` has 13 LUT levels between two
+registers (Yosys): aligning, normalising and rounding take as many each.
 
 Latency (cycles the instruction occupies EX; 1 = no stall):
 
