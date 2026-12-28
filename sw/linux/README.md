@@ -66,7 +66,8 @@ On 2026-12-26 the faster core took 113,212,299 cycles, and its FPGA
 version 116,552,296, with the kernel of release `slop-linux-f2-2026-12-26`
 ([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52010507922)).
 On 2026-12-27 the out-of-order core, the default since then, took 79,488,636
-cycles with the same kernel, and the in-order one 81,987,140:
+cycles with the same kernel, and the in-order one 81,987,140
+([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52211342192) of `28f3d83`):
 
 ```bash
 make -C sim COV=0 ../build/sim/soc_rtl_tb    # or soc_rtl_tb_inorder, or soc_rtl_tb_fpga: the F2 build

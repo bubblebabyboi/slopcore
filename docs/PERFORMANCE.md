@@ -264,7 +264,8 @@ What to know when building the rest:
 One row per merged core change: 20 iterations in simulation, `soc`
 memory, same binary throughout. Release notes quote these tables.
 
-The out-of-order core, the default since #370:
+The out-of-order core, the default since #370 (cycles as the program counts them;
+`make perf` shows 40 more, those of its markers):
 
 | Change | Cycles | CoreMark/MHz | Step | Against the in-order core |
 |---|---:|---:|---:|---:|
