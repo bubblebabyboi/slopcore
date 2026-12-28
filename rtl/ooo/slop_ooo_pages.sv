@@ -29,7 +29,7 @@ module slop_ooo_pages #(
     output wire         ask_o,          // only with access_i: an element that is not aligned has none
     output wire  [63:0] va_o,
     output wire         write_o,
-    input  wire         pa_ok_i,
+    input  wire         pa_ok_i,        // never with fault_i
     input  wire  [63:12] pa_i,
     input  wire         allow_i,
     input  wire         page_allow_i,   // all of its page
@@ -74,9 +74,9 @@ module slop_ooo_pages #(
         fault_q <= 1'b0;
         ask_q   <= soon_i && !hit;
       end else if (ask_q) begin
-        known_q <= pa_ok_i && !fault_i;
+        known_q <= pa_ok_i;
         fault_q <= fault_i;
-        keep_q  <= pa_ok_i && !fault_i && allow_i && page_allow_i && !high;
+        keep_q  <= pa_ok_i && allow_i && page_allow_i && !high;
         ask_q   <= !pa_ok_i && !fault_i;
       end
       if (keep_q) valid_q[at_q] <= 1'b1;
@@ -110,6 +110,7 @@ module slop_ooo_pages #(
       chk_mode_q <= mode_i;
       if (access_i && ({va_i, write_i, mode_i} != {va_q, write_q, chk_mode_q})) $error("slop_ooo_pages: the access changes");
       if (access_i && empty_i) $error("slop_ooo_pages: emptied during an access");
+      if (ask_q && access_i && pa_ok_i && fault_i) $error("slop_ooo_pages: a page and a fault");
     end
 `endif
 endmodule
