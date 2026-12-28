@@ -962,6 +962,23 @@ multiply, and none takes longer for some operands than for others.
 - **Tests:** `crypto_pipe_tb.cpp` (results and latency of both versions,
   against a golden model), `crypto_pipe_directed.S`, `crypto_irq_directed.S`.
 
+### What the leaner core changed
+
+Epic #205 took the hypervisor out and made the crypto unit smaller. The whole
+`slop_cpu` with its caches in the F2 build, counted by Yosys
+(`make -C sim ooo-levels_cpu`), and CoreMark with 20 rounds in simulation:
+
+| | Before, 2026-12-26 | After | Out-of-order core, 2026-12-28 |
+|---|---:|---:|---:|
+| LUTs, without those used as RAM (5,472 in the last column) | 65,571 | 53,139 | 63,798 |
+| Registers | 18,209 | 15,790 | 30,269 |
+| CoreMark, cycles | 5,200,507 | 5,312,731 | 3,652,347 |
+| CoreMark/MHz | 3.85 | 3.76 | 5.48 |
+
+The first two columns are the core of that day, which ran in order. How fast AES and
+SHA are is in [`PROGRAMMING.md`](PROGRAMMING.md#speed). The clock of these units is not
+measured yet (#233).
+
 ## M unit: `slop_mul_pipe` and `slop_muldiv_mc`
 
 Both are [slow units](OOO_CIRCUITS.md#slow-units) of the core. `rtl/core/slop_mul_pipe.sv`
