@@ -3,9 +3,10 @@
 The out-of-order core (#185) gains its speed from a few circuits
 that must finish within one clock cycle. If they take two, much of the gain
 is lost. So they were built first, each alone, in [`rtl/ooo`](../rtl/ooo), to
-see whether 300 MHz is possible (#187). Nothing
-here is part of the in-order core. [OOO_DESIGN.md](OOO_DESIGN.md) says how the core
-is built and what it changes in these circuits.
+see whether 300 MHz is possible (#187). [OOO_DESIGN.md](OOO_DESIGN.md) says how the core
+is built and what it changes in these circuits. Where this page compares it with
+something, that is the
+[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests.
 
 **The clock is not measured yet.** [`ooo_clock.tcl`](../fpga/scripts/ooo_clock.tcl)
 places and routes every circuit on the F2's FPGA, but has not been run. Until
@@ -43,7 +44,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,535 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,496 | | | |
-| Slow units, the queue with today's units | queue of 3 | **10** / 6,929 | | | |
+| Slow units, the queue with its units | queue of 3 | **10** / 6,929 | | | |
 | Memory queue and load pipe | 8 places, 64 pages | 7 / 2,630 | | | |
 | Decode | two groups of two decoded instructions wait | 8 / 2,699 | | | |
 | Head | 4 places | 7 / 4,458 | | | |
@@ -194,7 +195,7 @@ operand register to ALU to operand register, cannot be split either, for the
 same loss as above.
 
 - [`slop_ooo_alu.sv`](../rtl/ooo/slop_ooo_alu.sv) has all 49 one-cycle
-  operations of today's core with one carry chain. The control signals come
+  operations with one carry chain. The control signals come
   decoded from registers.
 - The forwarding is chosen while the registers are read. In the loop there is
   only the last multiplexer: the two ALUs, the load pipe, or everything else.
@@ -264,8 +265,9 @@ small change they were 6 and 8.
 ## Slow units
 
 [`slop_ooo_slow.sv`](../rtl/ooo/slop_ooo_slow.sv) (#190) is a queue of 3 in
-front of today's multiplier, divider and crypto unit. In every cycle the oldest
-instruction starts that has its operands and a free unit.
+front of the [multiplier, divider](CORE.md#m-unit-slop_mul_pipe-and-slop_muldiv_mc) and
+[crypto unit](CORE.md#crypto-byte-lookup-and-bit-counting-slop_crypto_pipe). In every
+cycle the oldest instruction starts that has its operands and a free unit.
 
 | Cycles from its start until | a user starts | the next one of its kind starts |
 |---|---:|---:|
@@ -336,8 +338,8 @@ instruction: it is done, it tries again later, or the head has to do it.
 
 ## Decode
 
-[`slop_ooo_decode.sv`](../rtl/ooo/slop_ooo_decode.sv) (#188, #192) puts two of
-today's decoders to work and turns their answers into `dec_t`: where an
+[`slop_ooo_decode.sv`](../rtl/ooo/slop_ooo_decode.sv) (#188, #192) puts two
+`slop_decoder` to work and turns their answers into `dec_t`: where an
 instruction runs, what it reads and writes, and its constants, ready to use.
 Behind the decoders two groups wait for rename, which takes the oldest two
 instructions, one of them, or none.
@@ -345,7 +347,7 @@ instructions, one of them, or none.
 What keeps it fast:
 
 - Whether an instruction exists is the longest question, 6 to 7 levels in
-  today's decoder. Where it runs is clear from a few bits of it. So both are
+  `slop_decoder`. Where it runs is clear from a few bits of it. So both are
   worked out side by side, and the answer "no" only makes a stop of it.
 - There is one adder. It adds the PC and the immediate, or the PC and the
   length of the instruction, for no instruction needs both.
@@ -355,7 +357,7 @@ What keeps it fast:
   for none, one and two of them, and the answer only picks. It does not go on
   to fetch: there is room when registers say so.
 
-About 1,200 of the LUTs are the two decoders, which today's core has as well.
+About 1,200 of the LUTs are the two `slop_decoder`.
 Rename says in the same cycle what it takes. Decode and rename joined, without
 registers between them, have 7 levels, too (measured once by hand).
 
@@ -384,7 +386,7 @@ instructions that need the result.
   can be done while the result of the one before it is still on its way.
 - 2,338 of its bits are registers, most of them the four places of its queue. They could
   go into LUT RAM. It adds an address of 64 bits, and has the arithmetic of the atomics
-  and the shifter for its loads, as MEM of today's core.
+  and the shifter for its loads.
 
 It has no testbench of its own. The whole core tests it, with
 [programs](VERIFICATION.md#the-tests-of-the-out-of-order-core), and so do its assertions.
@@ -393,8 +395,8 @@ It has no testbench of its own. The whole core tests it, with
 
 [`slop_ooo_fetch.sv`](../rtl/ooo/slop_ooo_fetch.sv) (#155, #181) makes the path of the
 program from tables and checks it against the bytes two cycles later.
-[OOO_DESIGN.md](OOO_DESIGN.md#front-end) explains it with an example. Today's fetch,
-with the same predictors, has 17 levels and 3,632 LUTs.
+[OOO_DESIGN.md](OOO_DESIGN.md#front-end) explains it with an example. `slop_fetch`, the
+fetch of the reference core, has 17 levels and 3,632 LUTs with the same predictors.
 
 What keeps it fast:
 
@@ -420,7 +422,8 @@ What keeps it fast:
 [`slop_ooo_dcache.sv`](../rtl/ooo/slop_ooo_dcache.sv) (#191, #178): while it fetches
 one line and writes another one back, loads and stores that hit go on. A load can come in
 every cycle and gets its answer always at the same time, so nothing has to ask first
-whether the cache is free. In front of today's D$ that question took 12 levels.
+whether the cache is free. In front of `slop_dcache`, the D$ of the reference
+core, that question took 12 levels.
 
 - **Eight bits of the tag pick the way,** and the whole tag, compared beside it, says
   whether it is a hit. For that a set never holds two lines with the same eight bits.
@@ -456,7 +459,7 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   their words come just in time.
 - **The old line is read while the last three words of the new one come,** so it is on
   its way to memory right behind them. When that began some cycles later, a program with
-  many written lines was 1.7% slower than with today's D$ (hash table, memory after 38
+  many written lines was 1.7% slower than with `slop_dcache` (hash table, memory after 38
   cycles). Now it is 0.7% faster.
 - **A store is written one cycle after it was taken.** A load that reads in this cycle
   gets the bytes of the store, as if from a ninth way. Without that CoreMark lost 0.7%.
@@ -483,10 +486,10 @@ It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of 
 address that a page leaves alone, so more memory means more ways. A second miss at once
 is step 14 of the [design](OOO_DESIGN.md#build-order).
 
-Measured in #340 against today's D$ in the same core, which still had today's fetch and no
+Measured in #340 against `slop_dcache` in the same core, which still had `slop_fetch` and no
 early wakeup:
 
-| Cycles | Today's D$ | This one | |
+| Cycles | `slop_dcache` | This one | |
 |---|---:|---:|---:|
 | CoreMark, 20 iterations | 4,426,984 | 4,426,926 | 0.0% |
 | [Programs](../sw/bench/programs/programs.c) with 10 to 20 times as much data, memory after 38 cycles: sort | 13,633,426 | 13,576,762 | -0.4% |
@@ -502,14 +505,14 @@ early wakeup:
 
 Where all data fit, the same programs take between 1.0% less and 1.0% more. The one that
 loses is the hash table, 516 of 50,256 cycles with memory after 1 cycle. Probably that is
-the first store to each line: it waits for the whole line, and today's D$ keeps it in a
+the first store to each line: it waits for the whole line, and `slop_dcache` keeps it in a
 buffer. The core model expects 1.6% for small programs and 3.2% for real ones. Real ones
 need Linux and are not measured yet.
 
 Lines that stores write as a whole, and loads that do not wait for the whole line, measured
 in #350 (memory after 1 cycle):
 
-| Cycles | Today's core | This one before | Whole lines not fetched | Loads do not wait, too |
+| Cycles | Reference core | This one before | Whole lines not fetched | Loads do not wait, too |
 |---|---:|---:|---:|---:|
 | Linux boot to user space, in millions | 82.0 | 84.3 | 80.4 | 79.0 |
 | A store of a loop that writes 64 KiB, lines not in the cache | 2.63 | 2.88 | 1.50 | 1.50 |
@@ -527,7 +530,7 @@ that keeps the bus busy for 18 cycles. The loops are `fill_64K_miss`,
 Vector loads and stores run at the head. The 15 vector loops of
 [`sw/bench/kernels`](../sw/bench/kernels/README.md), 4 calls each, memory after 1 cycle:
 
-| Cycles | Today's core | Without the last two points above | With them |
+| Cycles | Reference core | Without the last two points above | With them |
 |---|---:|---:|---:|
 | All 15 | 1,161,846 | 2,063,115 | 1,176,178 |
 | `dgemm` | 468,973 | 870,334 | 473,300 |
@@ -544,7 +547,7 @@ All these loops go from one word to the next. Others do not. Cycles for one inst
 with eight elements of 64 bits that all hit, from
 [`micro_vec`](../sw/bench/micro_common/README.md) with memory after 1 cycle:
 
-| | Today's core | Cache guesses the next word | Vector load says where it goes |
+| | Reference core | Cache guesses the next word | Vector load says where it goes |
 |---|---:|---:|---:|
 | `vle64` | 17.2 | 18.2 | 18.2 |
 | `vse64` | 17.1 | 17.3 | 17.3 |
@@ -562,7 +565,7 @@ translation of such an element, as the F2 build did, and the head names its addr
 that cycle, not before.
 
 In the F2 build strided and segment loads gain the same. `vluxei8`, `vluxei64` and `vsuxei64`
-take 49 cycles there, before and after, and 41 on today's core: an address from an index
+take 49 cycles there, before and after, and 41 on the reference core: an address from an index
 waited a cycle for its translation there, and the head did not tell the cache about it.
 
 ## Run it

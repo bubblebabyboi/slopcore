@@ -3,8 +3,10 @@
 How big should the parts of the out-of-order core be? Building each size in
 RTL would take months. [`tools/core-model`](../tools/core-model) answers it
 in seconds: a small C++ program that replays the instructions of a real run
-and counts the cycles, once on the in-order core ("today's" on this page) and once on the planned
-out-of-order one (#185). All speeds here are per clock cycle. What a size
+and counts the cycles, once on the out-of-order core (#185) and once on the
+[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests, with
+which the tables compare it. The preset for the reference core is called `today`: it was the
+only core when the model was written. All speeds here are per clock cycle. What a size
 does to the clock is not in the model: the circuits that decide it are built
 alone (#187, [OOO_CIRCUITS.md](OOO_CIRCUITS.md)).
 
@@ -33,9 +35,9 @@ options.
 
 | Preset | What it is |
 |---|---|
-| `today` | the in-order core of this repository, the default until #370, with the caches it had before #176 |
-| `ooo2`, `ooo3`, `ooo4` | the planned core with 2, 3 and 4 lanes and the sizes below |
-| `design` | the planned core with 2 lanes and all rules of [OOO_DESIGN.md](OOO_DESIGN.md) |
+| `today` | the reference core, with the caches it had before #176 |
+| `ooo2`, `ooo3`, `ooo4` | an out-of-order core with 2, 3 and 4 lanes and the sizes below |
+| `design` | the core of [OOO_DESIGN.md](OOO_DESIGN.md), with 2 lanes and all its rules |
 | `frost` | FROST, with the numbers from its documents, for comparison |
 
 `record.sh` builds the benchmarks and the simulator, runs them, and keeps
@@ -89,7 +91,7 @@ a size has to shrink:
 
 The first number is the mean, the second the program that gains most.
 
-All limits together, against today's core at the same clock:
+All limits together, against the reference core at the same clock:
 
 | Core | CoreMark, instructions per cycle | Mean of all programs |
 |---|---:|---:|
@@ -102,9 +104,9 @@ All limits together, against today's core at the same clock:
 | **`ooo4`** | 2.66 | **1.91x** |
 
 The third lane is worth 1.19x and the fourth 1.13x on average, less than on
-CoreMark (1.32x and 1.18x). Not every program gains: quicksort is 7% slower
-per cycle than today with two lanes, because a wrong guess costs more in the
-longer pipeline. Scalar floating point falls from 0.55 to 0.31 instructions
+CoreMark (1.32x and 1.18x). Not every program gains: with two lanes quicksort is
+7% slower per cycle than on the reference core, because a wrong guess costs more
+in the longer pipeline. Scalar floating point falls from 0.55 to 0.31 instructions
 per cycle, because each such instruction runs alone (#192).
 
 **The design came later** ([OOO_DESIGN.md](OOO_DESIGN.md)), and its rules are
@@ -145,10 +147,10 @@ Linux about 50% and `tree.l` about 60%.
 
 ## Branch predictors
 
-Speed against 64 two-bit counters on today's core, and against `tage:1024`
-in the planned cores, which also guess indirect jumps:
+Speed against 64 two-bit counters on the reference core, and against `tage:1024`
+in the out-of-order cores, which also guess indirect jumps:
 
-| Predictor | Today | Wrong per 1,000 | 2 lanes | 3 lanes | 4 lanes |
+| Predictor | `today` | Wrong per 1,000 | 2 lanes | 3 lanes | 4 lanes |
 |---|---:|---:|---:|---:|---:|
 | 64 two-bit counters (`counters:64`) | 0 | 34.9 | -5.6% | -7.2% | -7.9% |
 | 1,024 counters | +0.2% | 33.2 | -5.1% | -6.7% | -7.3% |
@@ -156,39 +158,39 @@ in the planned cores, which also guess indirect jumps:
 | Tagged tables, 4 of 256 (`tage:256`) | +1.1% | 26.5 | -0.6% | -1.0% | -0.9% |
 | 4 of 512 | +1.2% | 25.8 | +0.2% | +0.4% | +0.2% |
 | **4 of 1,024** | +1.2% | 25.6 | 0 | 0 | 0 |
-| **2 of 2,048, looked up early (`ahead:2048`): today's core since #180** | +1.2% | 26.7 | -0.8% | -0.9% | -1.2% |
+| **2 of 2,048, looked up early (`ahead:2048`): `slop_bpred`, built in #180** | +1.2% | 26.7 | -0.8% | -0.9% | -1.2% |
 | 4 of 4,096 | +1.4% | 24.8 | +0.8% | +0.9% | +1.2% |
 | 6 of 4,096, longer history (`tagebig:4096`) | +1.5% | 24.1 | +1.4% | +2.0% | +2.0% |
 | Never wrong | +7.3% | 0 | +30% | +42% | +50% |
 
 **Direction (#180).** Only tagged tables with several history lengths help;
-counters picked with global history do not. On today's core they bring 4.5%
+counters picked with global history do not. On the reference core they bring 4.5%
 on CoreMark but only 1.2% on average. Out of order 512 to 1,024 entries per
 table are enough for these programs. Their code is small; large programs
 want more, see [Real programs](#real-programs).
 
 The model reads all four tables in the cycle of the guess, which block RAM
-cannot do. Today's core has the predictor `ahead:2048` instead
+cannot do. The RTL has the predictor `ahead:2048` instead
 ([`CORE.md`](CORE.md#direction-predictor)): it reads two larger tables two
-branches ahead and is as fast there. A fast guess that the four tables correct
-a cycle later would only have brought 0.7% on CoreMark. The planned cores lose
-about 1% with `ahead:2048`, because wrong guesses cost them more.
+branches ahead and is as fast on the reference core. A fast guess that the four
+tables correct a cycle later would only have brought 0.7% on CoreMark there. The
+out-of-order cores lose about 1% with `ahead:2048`, because wrong guesses cost them more.
 
 **Indirect jumps (#182).** Speed against a core that does not guess them, with
-4 returns, today and with two lanes:
+4 returns, on the reference core and with two lanes:
 
-| Indirect jumps | Returns | Today, mean | `interp` | Linux | 2 lanes, mean | `interp` | Linux |
+| Indirect jumps | Returns | `today`, mean | `interp` | Linux | 2 lanes, mean | `interp` | Linux |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | not guessed | 8 | 0 | 0 | +0.1% | 0 | 0 | +0.7% |
 | the last target (`indirect=1`) | 8 | +0.1% | 0 | +0.8% | +0.5% | +0.1% | +5.5% |
 | two tables of 1,024 picked by the last 3 and 16 targets, read at once (`indirect=2`) | 8 | +2.4% | +17% | +0.8% | +14.6% | 2.4x | +6.0% |
-| **`slop_jpred` (`indirect=3`): today's core** | 8 | +2.7% | +20% | +0.6% | +18.6% | 3.2x | +5.7% |
+| **`slop_jpred` (`indirect=3`): as built** | 8 | +2.7% | +20% | +0.6% | +18.6% | 3.2x | +5.7% |
 | the same | 4 | | | | +18.5% | 3.2x | +4.9% |
 | the same | 16 | +2.7% | +20% | +0.6% | +18.6% | 3.2x | +6.2% |
 
 The path of earlier jumps is what the interpreter needs; the last target brings
 nothing there. [`CORE.md`](CORE.md#jump-predictor) describes the circuit. In
-the model of the planned core it always answers in time.
+the model of the out-of-order core it always answers in time.
 
 Of the designs tried, `slop_jpred` is the smallest that keeps nearly all of the
 gain. The sizes come from replaying the indirect jumps of CoreMark, `interp`,
@@ -212,17 +214,17 @@ Left out, with what it would bring:
   interpreter apart: 53% of the jumps in `interp` stay wrong.
 - **1,024 entries by address:** 7.7% instead of 9.8% wrong on Linux.
 - **Far calls.** Half of the indirect jumps in Linux are the second half of an
-  `auipc`/`jalr` pair, a direct call to a far function. IF could compute their
+  `auipc`/`jalr` pair, a direct call to a far function. Fetch could compute their
   target. With 512 entries for the others, 763 instead of 4,031 of the 37,286
   jumps would go wrong.
 - **Waiting for a late guess.** 9% of the jumps in Linux come so soon after the
-  one before that the guess is not there yet. On today's core waiting costs as
-  much as a wrong guess.
+  one before that the guess is not there yet. On the reference core waiting
+  costs as much as a wrong guess.
 
-**Taken branches.** Today 16 targets are remembered. 64 bring 1.4% on
-average. The planned cores need 128 or more.
+**Taken branches.** The reference core remembers 16 targets. 64 bring it 1.4% on
+average. The out-of-order cores need 128 or more.
 
-**For today's core**, 64 targets, `tage:512`, path history and 8 returns
+**For the reference core**, 64 targets, `tage:512`, path history and 8 returns
 together bring 4.6% on average and 6.4% on CoreMark.
 
 ## Real programs
@@ -282,9 +284,9 @@ Real programs run at a quarter of CoreMark's speed, and most of the time goes in
 waiting for memory. The chosen sizes are in
 [PERFORMANCE.md](PERFORMANCE.md#sizes-for-real-programs).
 
-"Today" on this page means the caches before #176: 8 KiB for code and 16 KiB for data.
-The core has 32 KiB for each now. It also replaces lines in another way since then
-(`used=1`), which the presets and the tables do not have yet, except where they say so.
+The preset `today` has the caches from before #176: 8 KiB for code and 16 KiB for data.
+In the RTL it is 32 KiB for each now, and lines are replaced in another way (`used=1`).
+The presets and the tables do not have that yet, except where they say so.
 
 ### Misses of real programs
 
@@ -293,22 +295,22 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 
 | | Boot | gcc | Python | gzip | SSH | Mean | Others | Long |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Instruction cache, 8 KiB, 2 ways (today) | 9.87 | 31.3 | 37.0 | 1.39 | 13.5 | 18.6 | 17.9 | 19.1 |
+| Instruction cache, 8 KiB, 2 ways (`today`) | 9.87 | 31.3 | 37.0 | 1.39 | 13.5 | 18.6 | 17.9 | 19.1 |
 | 16 KiB, 8 ways | 6.57 | 20.7 | 16.4 | 0.83 | 8.02 | 10.5 | 10.3 | 11.2 |
 | **32 KiB, 8 ways** | 4.49 | 14.2 | 6.91 | 0.39 | 5.94 | 6.39 | 5.51 | 6.27 |
 | 64 KiB, 8 ways | 2.91 | 8.84 | 2.42 | 0.14 | 4.21 | 3.70 | 2.74 | 3.25 |
 | Data cache, 8 KiB, 8 ways | 53.3 | 38.8 | 44.8 | 48.8 | 25.4 | 42.2 | 37.5 | 42.0 |
-| 16 KiB, 4 ways (today) | 41.9 | 24.9 | 29.2 | 38.8 | 15.1 | 30.0 | 25.9 | 28.4 |
+| 16 KiB, 4 ways (`today`) | 41.9 | 24.9 | 29.2 | 38.8 | 15.1 | 30.0 | 25.9 | 28.4 |
 | **32 KiB, 8 ways** | 34.6 | 13.8 | 14.2 | 27.1 | 8.49 | 19.6 | 15.3 | 17.0 |
 | 64 KiB, 8 ways | 30.1 | 8.46 | 8.62 | 14.3 | 5.99 | 13.5 | 9.42 | 10.3 |
-| TLB, 32 entries (today) | 11.6 | 20.7 | 35.0 | 7.98 | 11.5 | 17.4 | 18.3 | 19.5 |
+| TLB, 32 entries (`today`) | 11.6 | 20.7 | 35.0 | 7.98 | 11.5 | 17.4 | 18.3 | 19.5 |
 | 64 | 3.83 | 10.7 | 17.4 | 0.12 | 4.74 | 7.35 | 6.83 | 7.99 |
 | 128 | 1.39 | 5.22 | 6.25 | 0.03 | 1.18 | 2.81 | 2.74 | 3.26 |
 | 32, then 256 | 1.12 | 3.20 | 3.23 | 0.02 | 0.96 | 1.71 | 1.49 | 1.86 |
 | 32, then 1,024 | 0.97 | 1.04 | 1.45 | 0.02 | 0.76 | 0.85 | 0.59 | 0.84 |
 | **... and SFENCE.VMA drops only what it names** | 0.42 | 0.35 | 0.11 | 0.01 | 0.11 | 0.20 | 0.10 | 0.16 |
 | 32, then 4,096, the same | 0.37 | 0.10 | 0.04 | 0.01 | 0.06 | 0.11 | 0.06 | 0.05 |
-| Target buffer, 16 entries (today) | 38.7 | 81.2 | 84.4 | 25.5 | 52.7 | 56.5 | 57.6 | 59.6 |
+| Target buffer, 16 entries (`today`) | 38.7 | 81.2 | 84.4 | 25.5 | 52.7 | 56.5 | 57.6 | 59.6 |
 | 256, 4 ways | 11.4 | 31.5 | 30.8 | 1.82 | 14.5 | 18.0 | 18.0 | 19.4 |
 | 1,024, 4 ways | 9.83 | 17.3 | 10.7 | 1.79 | 10.6 | 10.1 | 8.86 | 11.0 |
 | 4,096, 4 ways | 9.73 | 10.5 | 8.31 | 1.78 | 10.3 | 8.12 | 7.21 | 9.26 |
@@ -316,16 +318,16 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 | **4,096, 4 ways, never emptied** | 2.10 | 6.30 | 1.39 | 0.08 | 2.89 | 2.55 | 2.08 | 2.41 |
 | 16,384, 4 ways, never emptied | 0.90 | 2.38 | 0.22 | 0.07 | 0.86 | 0.88 | 0.82 | 0.88 |
 | Direction, 64 counters | 15.1 | 36.0 | 37.4 | 15.5 | 22.2 | 25.2 | 25.6 | 26.9 |
-| `ahead:2048` (today) | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 | 8.68 | 10.1 |
+| `ahead:2048` (as built) | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 | 8.68 | 10.1 |
 | `ahead:16384` | 4.19 | 11.8 | 4.77 | 9.20 | 5.06 | 7.00 | 6.50 | 7.46 |
 | **`ahead:2048+4096`** | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 | 5.79 | 6.67 |
 | `tage:1024` | 3.75 | 10.0 | 4.12 | 8.49 | 4.89 | 6.25 | 5.78 | 6.61 |
 | `tage:4096` | 2.67 | 6.18 | 3.02 | 8.25 | 2.97 | 4.62 | 4.39 | 5.09 |
 | Return stack, 4 entries | 0.48 | 1.02 | 0.73 | 0.11 | 0.65 | 0.60 | 0.59 | 0.62 |
-| **8 (today)** | 0.19 | 0.24 | 0.13 | 0.06 | 0.23 | 0.17 | 0.15 | 0.18 |
+| **8 (as built)** | 0.19 | 0.24 | 0.13 | 0.06 | 0.23 | 0.17 | 0.15 | 0.18 |
 | 16 | 0.04 | 0.04 | 0.03 | 0.02 | 0.07 | 0.04 | 0.04 | 0.04 |
 | Other indirect jumps, last target | 0.49 | 1.50 | 3.29 | 0.02 | 1.04 | 1.27 | 1.50 | 1.68 |
-| **3 tables of 512 (today)** | 0.43 | 1.73 | 1.69 | 0.02 | 0.67 | 0.91 | 0.79 | 0.90 |
+| **3 tables of 512 (as built)** | 0.43 | 1.73 | 1.69 | 0.02 | 0.67 | 0.91 | 0.79 | 0.90 |
 | 3 tables of 2,048 | 0.24 | 0.97 | 0.88 | 0.01 | 0.39 | 0.50 | 0.44 | 0.53 |
 
 The RTL replaces lines in another way since #176 (`used=1`): 5.87 misses instead of 6.39
@@ -347,16 +349,16 @@ for it only the long windows count. Behind L1 caches of 32 KiB:
 
 What stands out:
 
-- **Direction.** The tables of today's predictor are not too small; the 64 counters
+- **Direction.** The tables of the predictor are not too small; the 64 counters
   behind them are. They guess every branch that the tables do not know, and large
   programs have many of those. With 4,096 counters (`ahead:2048+4096`) the predictor
   is better than with tables of 65,536 entries, and as good as `tage:1024`. The model
   reads the counters in the cycle of the guess. In hardware so many have to be
   looked up early, like the tables, by the start of the block.
-- **Target buffer.** Today's holds code, so every trap, every return from one, `fence.i`,
-  SFENCE.VMA and writes to `satp` or the PMP empty it. With 4,096 entries that causes two
-  thirds of the misses. A second level that holds only addresses, like `slop_jpred`, may
-  keep them.
+- **Target buffer.** The one of the reference core holds code, so every trap, every
+  return from one, `fence.i`, SFENCE.VMA and writes to `satp` or the PMP empty it. With
+  4,096 entries that causes two thirds of the misses. A second level that holds only
+  addresses, like `slop_jpred`, may keep them.
 - **TLB.** If every SFENCE.VMA empties everything, that causes three quarters of the page
   walks that are left behind a large second level. So in the RTL (#177) an SFENCE.VMA with
   an address clears only the [sets of this address](CORE.md#second-level-tlb) there. The 32
@@ -418,8 +420,8 @@ changes most with 4 lanes.
 (e): estimates. The short windows give the cycles that a miss costs, the long ones how
 many misses there are. A hit in the second level takes 7 cycles to the first word up
 to 1 MiB, 8 up to 4 MiB and 9 with 8 MiB, like in the RTL. `ooo2` and `ooo4` guess
-indirect jumps with larger tables (`indirect=2`) than `today` and `design`. The planned
-cores have no code in the target buffer, so nothing empties it there.
+indirect jumps with larger tables (`indirect=2`) than `today` and `design`. The
+out-of-order cores have no code in the target buffer, so nothing empties it there.
 
 One part alone, added to the core as it was:
 
@@ -483,9 +485,9 @@ The programs do the same as in QEMU until the first interrupt, which comes at an
 time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
 equal, one by one. `replay_rtl.sh` checks that.
 
-**Where the model was too fast.** It describes the in-order core without `SLOP_FPGA_TIMING`.
-The F2 build has that and needs extra cycles for its clock, which are not in the model.
-Python, which lost most, with 32 KiB and 1 MiB, before #177 and #327:
+**Where the model was too fast.** It describes the reference core without
+`SLOP_FPGA_TIMING`. The F2 build has that and needs extra cycles for its clock, which are not
+in the model. Python, which lost most, with 32 KiB and 1 MiB, before #177 and #327:
 
 | Build | Instructions per cycle | The model is too fast by |
 |---|---:|---:|
@@ -502,7 +504,7 @@ the model now fits the F2 build, too. `replay_rtl.sh` prints the cycles spent wa
 - **Cycles.** A trace from QEMU has none from the RTL, so `core-model rtl` refuses
   it. That is what the section above is for.
 - **Wrong paths.** What the core fetches and loads after a wrong guess is not in the
-  trace. In the planned cores such loads throw lines out, or bring some in early.
+  trace. In the out-of-order cores such loads throw lines out, or bring some in early.
 - **Physical addresses in the speed model.** The traces say where every page is, and
   `misses` looks the caches up with physical addresses. The speed model uses virtual ones.
   For the L1 caches that is the same, because their index lies inside the page. In a
@@ -520,7 +522,7 @@ the model now fits the F2 build, too. `replay_rtl.sh` prints the cycles spent wa
 
 ## How far to trust it
 
-**Today's core: to the cycle, almost.** A trace holds the cycle in which the
+**The reference core: to the cycle, almost.** A trace holds the cycle in which the
 RTL finished every instruction, so the model can be compared directly
 (`core-model rtl : TRACE...`; `rtl design` compares the design instead):
 
@@ -534,12 +536,12 @@ RTL finished every instruction, so the model can be compared directly
 | C kernels, 13 | 2,404,986 | 4,050,166 | at most 0.65% off, one -2.35% |
 | Linux kernel start-up, memory after 40 cycles | 2,999,999 | 11,880,712 | -0.16% |
 
-These cycles, and `today` in all tables, belong to the core at commit
-d79cc4d, before the pipelined crypto unit (#225). Since #225 an instruction
+These cycles, and `today` in all tables, belong to the reference core at
+commit d79cc4d, before the pipelined crypto unit (#225). Since #225 an instruction
 that needs the result of a carry-less multiply, a bit count, SHA or AES waits
 one or two cycles, and CoreMark takes 5,219,307 cycles. The model does not
-know this yet: those instructions still take one cycle in it, on today's core
-and on the planned ones. Only `design` has the real times of the carry-less
+know this yet: those instructions still take one cycle in it, on the reference
+core and on the out-of-order ones. Only `design` has the real times of the carry-less
 multiply. Adjusting the rest and recording again is still to do.
 
 Since then the preset `today` has got the new direction predictor (#180), the
@@ -553,7 +555,7 @@ The caches of 32 KiB (#176) are not in the presets:
 `today icache=32 iways=8 dcache=32 dways=8 used=1`.
 
 On real programs the model is 3 to 15% too fast against the F2 build, because it
-describes the in-order core without `SLOP_FPGA_TIMING`. There it is 1.2% too fast on
+describes the reference core without `SLOP_FPGA_TIMING`. There it is 1.2% too fast on
 Python, the only one tried ([Real programs in the RTL](#real-programs-in-the-rtl)).
 
 The kernel that is 2.35% off (region 20, `vadd_i64`) is short, and the vector
@@ -596,7 +598,7 @@ than half a minute, on seven tiny traces in `tools/core-model/tests`:
 
 - the short programs with known times, and branch patterns that a predictor
   has to learn;
-- 42 steps for each width, 41 for the design and 13 for today's core (more
+- 42 steps for each width, 41 for the design and 13 for the reference core (more
   lanes, a larger window, a shorter latency, ...): none may be slower. Allowed
   are 0.05% for all programs together and 1% for a single one, because other
   instructions in flight change what the predictor and the caches see, and
@@ -608,9 +610,9 @@ than half a minute, on seven tiny traces in `tools/core-model/tests`:
 - an early version of the model let some wrong guesses cost nothing. That
   mistake can be switched on (`plantbug=1`), and both checks above must
   notice it;
-- the in-order model within 2% of the RTL on a short Dhrystone run (recorded
+- the model of the reference core within 2% of the RTL on a short Dhrystone run (recorded
   before #180, #182 and #279, so with the old predictors and data cache);
-- in the in-order model an interrupt behind a division waits until the division is
+- in the same model an interrupt behind a division waits until the division is
   done. The model once waited for ever there, and the first real programs from the
   RTL showed it;
 - `misses check`: loops over as many lines, pages or jumps as a table holds must miss
@@ -629,8 +631,8 @@ costs 4 cycles). SFENCE.VMA empties both levels, or drops only what it names in 
 (`fence=1`). The RTL does something in between: it empties its 32 entries, but in the second
 level only the sets of the address. With a second level `fence=1` is closer to it.
 
-**In order** (`inorder.cpp`): a copy of the timing rules in
-[`CORE.md`](CORE.md) and `rtl/core`: fetch buffer, target buffer (`btb` entries in
+**The reference core** (`inorder.cpp`): a copy of the timing rules in
+`slop_core.sv`, `slop_fetch.sv` and `slop_dcache.sv`: fetch buffer, target buffer (`btb` entries in
 `btbways`; what empties it in the RTL empties it here, with `btbkeep=1` nothing does), the
 rules for two instructions at once, load look-ahead and store buffer, long
 operations, code fetched on a wrong path.
@@ -663,7 +665,7 @@ instructions need 5 cycles to rename.
   `sure=0` for neither.
 - One branch per cycle retires, because the predictors learn from one (`learn`).
 - The order in which a changed line is written back (`victim`, also for `today`).
-  With `blocking=1` the data cache answers nothing during a miss, like today's.
+  With `blocking=1` the data cache answers nothing during a miss, like that of the reference core.
 
 **Not modelled:**
 
