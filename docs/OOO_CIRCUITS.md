@@ -38,7 +38,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | the same, smaller | 8 / 12 / 12 entries, pairs 6 each | 7 / 2,468 | 7 / 6,874 | 8 / 9,139 | 7 / 6,537 |
 | Rename, for x and f, and all places (#189) | 64 + 64 registers | 6 / 1,279 | | | |
 | before #189: x only | 64 / 80 / 96 registers, 8 / 12 / 12 snapshots | 7 / 2,196 | 7 / 4,357 | 7 / 4,858 | |
-| Load against stores | 8 stores, 1 load per cycle | 6 / 847 | | | |
+| Load against stores | 8 stores, 1 load per cycle | 6 / 880 | | | |
 | before #191 | 8 / 12 / 16 stores, 1 / 2 / 2 loads per cycle | 7 / 1,334 | 7 / 5,731 | 8 / 8,201 | |
 | Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,558 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
@@ -46,9 +46,9 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Slow units, the queue with today's units | queue of 3 | **10** / 6,923 | | | |
 | Memory queue and load pipe | 8 places, 64 pages | 6 / 2,506 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
-| Head | 4 places | 8 / 4,625 | | | |
+| Head | 4 places | 7 / 4,548 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 5,242 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 5,150 | | | |
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -173,6 +173,8 @@ What keeps it small:
 - Bytes of several stores are never put together. Before #191 they were.
 - An AMO or SC at the head is one more thing to wait for. It is compared by address
   bits 11 to 3, too, and by its age in the reorder buffer.
+- The head has an answer of its own, one cycle after it asked: is there no older store
+  with these address bits? Then an atomic does not wait for the older stores.
 - Page, data and all that is read by place only are in LUT RAM.
 - The data are kept as they were in the register, and shifted when they are
   read. So they may come before or after the address.
@@ -363,7 +365,7 @@ instructions that need the result.
   program switches it off.
 - A result moves along in a delay line until the load pipe reads it. So the next atomic
   can be done while the result of the one before it is still on its way.
-- 2,297 of its bits are registers, most of them the four places of its queue. They could
+- 2,308 of its bits are registers, most of them the four places of its queue. They could
   go into LUT RAM. It adds an address of 64 bits, and has the arithmetic of the atomics
   and the shifter for its loads, as MEM of today's core.
 
@@ -420,7 +422,8 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   loop that copies was 1.5% slower. It ends that at the first other store and after four
   cycles without one.
 - **Head and walker** do one access at a time, and read when no load does, or after
-  three cycles in its place.
+  three cycles in its place. Stores are written meanwhile, but not between the two halves
+  of an AMO, and not between the walker's look at an entry and its write.
 - **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
   store that hits is answered in the cycle of its request, a load one cycle later.
 - **A vector load says two cycles ahead where it goes** (`head_then_i`), and the cache reads

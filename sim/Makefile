@@ -1230,6 +1230,8 @@ $(BUILD)/%.bin: $(ROOT)/sw/core-tests/%.S $(ROOT)/sw/core-tests/link.ld | $(BUIL
 	$(RISCV_GCC) $(SWFLAGS) $< -o $(BUILD)/$*.elf
 	$(RISCV_OBJCOPY) -O binary $(BUILD)/$*.elf $@
 
+$(BUILD)/amo_window_directed.bin: $(ROOT)/sw/core-tests/window_ops.h
+
 # Tests written by a program (sw/core-tests/gen_*.cpp) are generated here,
 # not kept in git. The output is the same on every run (fixed seeds).
 GEN_S := $(BUILD)/gen

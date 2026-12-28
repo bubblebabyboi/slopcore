@@ -33,6 +33,7 @@ module slop_ooo_dcache_harness
     output wire         joins_o,           // it is for a line that is not there yet
     output wire         whole_o,           // this line was written completely: it goes in with the next cycle
     input  wire         head_req_i,
+    input  wire         head_early_i,
     input  wire  [63:0] head_addr_i,
     input  wire   [1:0] head_op_i,
     input  wire   [7:0] head_bytes_i,

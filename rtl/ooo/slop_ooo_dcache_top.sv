@@ -19,6 +19,7 @@ module slop_ooo_dcache_top
     input  wire         [11:3] next_i,
     output logic               put_ready_o,
     input  wire                head_req_i,
+    input  wire                head_early_i,
     input  wire         [63:0] head_addr_i,
     input  wire          [1:0] head_op_i,
     input  wire          [7:0] head_bytes_i,
@@ -63,6 +64,7 @@ module slop_ooo_dcache_top
   logic [11:3] next_q;
   logic        head_pre_q, head_then_q;
   logic [11:3] head_pre_addr_q, head_then_addr_q;
+  logic        head_early_q;
   logic        head_req_q, walk_req_q, walk_ok_q, walk_allow_q, walk_lock_q, walk_drop_q, walk_we_q;
   logic [63:0] head_addr_q, head_data_q, walk_addr_q, walk_data_q, bus_rdata_q;
   logic  [1:0] head_op_q;
@@ -82,6 +84,7 @@ module slop_ooo_dcache_top
     head_then_q      <= head_then_i;
     head_then_addr_q <= head_then_addr_i;
     head_req_q   <= head_req_i;
+    head_early_q <= head_early_i;
     head_addr_q  <= head_addr_i;
     head_op_q    <= head_op_i;
     head_bytes_q <= head_bytes_i;
@@ -115,7 +118,7 @@ module slop_ooo_dcache_top
   end
   slop_ooo_dcache #(.SETS(SETS), .WAYS(WAYS), .PART(PART)) u_dcache (
       .clk_i, .rst_ni, .cache_en_i, .ask_i(ask_q), .page_i(page_q), .tell_o(tell), .put_i(put_q),
-      .next_i(next_q), .put_ready_o(put_ready), .head_req_i(head_req_q), .head_addr_i(head_addr_q),
+      .next_i(next_q), .put_ready_o(put_ready), .head_req_i(head_req_q), .head_early_i(head_early_q), .head_addr_i(head_addr_q),
       .head_op_i(head_op_q), .head_bytes_i(head_bytes_q), .head_data_i(head_data_q),
       .head_rsp_o(head_rsp), .head_pre_i(head_pre_q), .head_pre_addr_i(head_pre_addr_q),
       .head_then_i(head_then_q), .head_then_addr_i(head_then_addr_q), .walk_req_i(walk_req_q), .walk_ok_i(walk_ok_q),

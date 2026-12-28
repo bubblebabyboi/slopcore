@@ -95,6 +95,14 @@ package slop_ooo_pkg;
     logic [11:3] offset;
   } lock_t;
 
+  // Head -> store queue: is an older store than this one left that writes in these 8 bytes?
+  // The answer comes one cycle later. It counts if nothing older could fail any more when
+  // that was asked: then all older stores have their address.
+  typedef struct packed {
+    store_t      store;
+    logic [11:3] offset;
+  } before_t;
+
   // Nothing older than the instruction in place p can fail any more. The other
   // two come from progress_t.
   function automatic logic certain(input logic any_open, input rob_t open, input rob_t p);

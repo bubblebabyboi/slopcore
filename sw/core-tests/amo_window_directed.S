@@ -10,175 +10,8 @@
     .globl _start
 
 .equ NC_BASE, 0x20008000     // uncached RAM in core_tb's map
-.set seed, 12345
+#include "window_ops.h"
 
-.macro rnd to, n             // to = 0 .. n - 1
-    .set seed, (seed * 1103515245 + 12345) & 0x7FFFFFFF
-    .set \to, (seed >> 13) % (\n)
-.endm
-
-// Registers by number: values a0 to a7 = x10 to x17; addresses in x18 to x27 (s2 to
-// s11), the first 7 are multiples of 8.
-.macro value to
-    rnd \to, 8
-    .set \to, \to + 10
-.endm
-.macro wide to
-    rnd \to, 7
-    .set \to, \to + 18
-.endm
-.macro narrow to
-    rnd \to, 10
-    .set \to, \to + 18
-.endm
-// The fields of an instruction. The registers are numbers, so .word.
-.macro put_load f3, rd, rs1, imm
-    .word (((\imm) & 0xFFF) << 20) | (\rs1 << 15) | (\f3 << 12) | (\rd << 7) | 0x03
-.endm
-.macro put_store f3, rs2, rs1, imm
-    .word ((((\imm) >> 5) & 0x7F) << 25) | (\rs2 << 20) | (\rs1 << 15) | (\f3 << 12) | (((\imm) & 31) << 7) | 0x23
-.endm
-.macro put_amo f5, aqrl, f3, rd, rs1, rs2
-    .word (\f5 << 27) | (\aqrl << 25) | (\rs2 << 20) | (\rs1 << 15) | (\f3 << 12) | (\rd << 7) | 0x2F
-.endm
-.macro put_reg f7, f3, rd, rs1, rs2
-    .word (\f7 << 25) | (\rs2 << 20) | (\rs1 << 15) | (\f3 << 12) | (\rd << 7) | 0x33
-.endm
-
-.macro any_load
-    value _r
-    rnd _k, 5
-    .if _k < 2
-        wide _b
-        put_load 3, _r, _b, 0
-    .else
-        narrow _b
-        .if _k == 2
-            put_load 6, _r, _b, 0
-        .elseif _k == 3
-            rnd _o, 4
-            put_load 4, _r, _b, _o
-        .else
-            rnd _o, 2
-            put_load 1, _r, _b, (2 * _o)
-        .endif
-    .endif
-.endm
-.macro any_store
-    value _r
-    rnd _k, 5
-    .if _k < 2
-        wide _b
-        put_store 3, _r, _b, 0
-    .else
-        narrow _b
-        .if _k == 2
-            put_store 2, _r, _b, 0
-        .elseif _k == 3
-            rnd _o, 4
-            put_store 0, _r, _b, _o
-        .else
-            rnd _o, 2
-            put_store 1, _r, _b, (2 * _o)
-        .endif
-    .endif
-.endm
-.macro any_amo
-    value _r
-    value _s
-    rnd _a, 4
-    rnd _k, 6
-    .if _k < 3
-        wide _b
-    .else
-        narrow _b
-    .endif
-    .if _k == 0
-        put_amo 0, _a, 3, _r, _b, _s         // amoadd.d
-    .elseif _k == 1
-        put_amo 1, _a, 3, _r, _b, _s         // amoswap.d
-    .elseif _k == 2
-        put_amo 0x14, _a, 3, 0, _b, _s       // amomax.d, nobody wants the old value
-    .elseif _k == 3
-        put_amo 0, _a, 2, _r, _b, _s         // amoadd.w
-    .elseif _k == 4
-        put_amo 4, _a, 2, _r, _b, _s         // amoxor.w
-    .else
-        put_amo 0x18, _a, 2, _r, _b, _s      // amominu.w
-    .endif
-.endm
-// LR and SC with up to two accesses between them, sometimes to the reserved bytes.
-.macro any_pair
-    value _r
-    value _s
-    value _t
-    rnd _k, 3
-    .if _k == 0
-        narrow _p
-        put_amo 2, 1, 2, _r, _p, 0
-    .else
-        wide _p
-        put_amo 2, 0, 3, _r, _p, 0
-    .endif
-    .set _size, _k
-    rnd _n, 3
-    .rept _n
-        rnd _k, 3
-        .if _k == 0
-            any_store
-        .elseif _k == 1
-            any_load
-        .else
-            put_reg 0, 0, _s, _s, _r
-        .endif
-    .endr
-    .if _size == 0
-        put_amo 3, 2, 2, _t, _p, _s
-    .else
-        put_amo 3, 0, 3, _t, _p, _s
-    .endif
-.endm
-.macro any_op
-    rnd _w, 20
-    .if _w < 6
-        any_store
-    .elseif _w < 11
-        any_load
-    .elseif _w < 15
-        any_amo
-    .elseif _w < 17
-        any_pair
-    .elseif _w == 17
-        value _r                             // a value that comes late
-        value _s
-        put_reg 1, 6, _r, _r, _s             // rem
-    .elseif _w == 18
-        // An address that comes late: x28 = the address + (value rem 1).
-        value _r
-        value _s
-        wide _b
-        li t4, 1
-        put_reg 1, 6, 28, _r, 29             // rem t3, value, 1 = 0
-        put_reg 0, 0, 28, 28, _b
-        rnd _k, 3
-        .if _k == 0
-            put_amo 0, 0, 3, _r, 28, _s
-        .elseif _k == 1
-            put_store 3, _s, 28, 0
-        .else
-            put_load 3, _r, 28, 0
-        .endif
-    .else
-        value _r                             // a branch that nobody can guess
-        .word (7 << 20) | (_r << 15) | (7 << 12) | (28 << 7) | 0x13   // andi t3, value, 7
-        slti t3, t3, 4
-        beqz t3, over_\@
-        any_amo
-        any_load
-        any_store
-over_\@:
-    .endif
-.endm
 .macro addresses first, second
     la s2, \first
     la s3, \first + 8
@@ -192,6 +25,34 @@ over_\@:
     la s11, \first + 0x4C
 .endm
 
+// A PTE is written without A and D, and an atomic on its page sets them again: that must
+// come behind the store, which waits for a line or for a division before it. The address
+// of the table is that of part 5.
+.macro any_pte
+    rnd _late, 2
+    rnd _k, 3
+    li t4, 0x40004000
+    li t2, -1
+    ld t3, 8 * _k(t4)
+    andi t3, t3, ~0xC0
+    sfence.vma
+    sb t3, 0x7F8(t4)                         // brings the page of the table back
+    .if _late
+        cold_store
+    .else
+        divu t2, t2, s0
+    .endif
+    sd t3, 8 * _k(t4)
+    .if _k == 0
+        amoadd.d a0, a1, (s2)
+    .elseif _k == 1
+        amoswap.d a0, a1, (s3)
+    .else
+        amoxor.w a0, a1, (s4)
+    .endif
+    ld t3, 8 * _k(t4)
+.endm
+
 _start:
     li s0, 6
     li a0, 1
@@ -202,6 +63,7 @@ _start:
     li a5, -77
     li a6, 0x0123456789ABCDEF
     li a7, 9
+    li t5, COLD
     // 1: in the cache. Every second round begins without the lines.
     li t0, 1
 1:  addresses near, far
@@ -216,10 +78,11 @@ _start:
     add t1, t1, t3
     addi t2, t2, -1
     bnez t2, 3b
-2:
+2:  mv t1, t5
     .rept 250
     any_op
     .endr
+    mv t5, t1
     addi s0, s0, -1
     beqz s0, 4f
     la t1, 1b
@@ -241,9 +104,11 @@ _start:
     sd x0, 0(s4)
     sd x0, 8(s4)
     sd x0, 0x48(s4)
+    mv t1, t5
     .rept 120
     any_op
     .endr
+    mv t5, t1
     addi s0, s0, -1
     beqz s0, 6f
     la t1, 5b
@@ -293,9 +158,92 @@ _start:
     bnez a3, fail
     addi s0, s0, -1
     bnez s0, 8b
-
+    // 5: with translation: two addresses of the same page, an uncached page, and
+    //    SFENCE.VMA in between, so that an atomic needs the page tables while older
+    //    stores are not written yet, one of them perhaps to such a table. The first store
+//    to a page sets A and D.
+    li t0, 5
+    li t1, -1
+    csrw pmpaddr0, t1
+    li t1, 0x1F                              // NAPOT, RWX
+    csrw pmpcfg0, t1
+    la t1, table1
+    srli t1, t1, 2
+    ori t1, t1, 1
+    la t2, table2
+    sd t1, 8(t2)                             // 0x40000000
+    la t1, table0
+    srli t1, t1, 2
+    ori t1, t1, 1
+    la t2, table1
+    sd t1, 0(t2)
+    li t1, COLD >> 2 | 0xC7
+    sd t1, 8(t2)                             // 0x40200000
+    la t1, table2
+    srli t1, t1, 12
+    li t2, 8 << 60
+    or t1, t1, t2
+    csrw satp, t1
+    li s0, 3
+    li t1, 0x40200000 - COLD
+    add t5, t5, t1
+10: li t2, 1 << 17                           // MPRV
+    csrc mstatus, t2
+    la t3, table0
+    la t1, near
+    srli t1, t1, 2
+    ori t1, t1, 0x07                         // RW, not A, not D
+    sd t1, 0(t3)
+    sd t1, 16(t3)                            // the same page again
+    la t1, far
+    srli t1, t1, 2
+    ori t1, t1, 0x07
+    sd t1, 8(t3)
+    li t1, NC_BASE >> 2 | 0x07
+    sd t1, 24(t3)
+    la t1, table0
+    srli t1, t1, 2
+    ori t1, t1, 0xC7
+    sd t1, 32(t3)
+    li t1, 1 << 11                           // as in S-mode
+    csrs mstatus, t1
+    slli t1, t1, 1
+    csrc mstatus, t1
+    csrs mstatus, t2
+    sfence.vma
+    li s2, 0x40000000
+    li s3, 0x40001008
+    li s4, 0x40002000
+    li s5, 0x40002008
+    li s6, 0x40000048
+    li s7, 0x40003000
+    li s8, 0x40000008
+    li s9, 0x40000004
+    li s10, 0x4000200C
+    li s11, 0x4000304C
+    mv t1, t5
+    .rept 160
+    any_op
+    rnd _w, 8
+    .if _w == 7
+        any_pte
+    .elseif _w == 0
+        sfence.vma
+    .elseif _w == 1
+        wide _b
+        .word (9 << 25) | (_b << 15) | 0x73  // sfence.vma address
+    .endif
+    .endr
+    mv t5, t1
+    addi s0, s0, -1
+    beqz s0, 11f
+    la t1, 10b
+    jr t1
+11:
     li t0, 0
 fail:
+    li t1, 1 << 17
+    csrc mstatus, t1
     li t1, 0x10000000
     sd t0, 0(t1)
 9:  j 9b
@@ -304,3 +252,6 @@ fail:
     .align 12
 near:   .space 4096
 far:    .space 4096 * 11
+table0: .space 4096
+table1: .space 4096
+table2: .space 4096

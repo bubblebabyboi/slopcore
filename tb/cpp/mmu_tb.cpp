@@ -149,6 +149,7 @@ int main(int argc, char** argv) {
   };
 
   // Init + reset.
+  d->d_walk_i = 1;
   d->clk_i = 0; d->rst_ni = 0; d->satp_i = 0;
   d->sum_i = 0; d->mxr_i = 0;
   d->flush_i = 0; d->abort_i = 0;

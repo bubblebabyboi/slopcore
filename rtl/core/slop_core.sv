@@ -1982,6 +1982,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .d_write_i        (exmem_ctrl_q.mem_write),
       .d_priv_i         (eff_priv_data),
       .d_valid_i        (data_xlate),
+      .d_walk_i         (1'b1),
       .d_done_i         (!freeze && !mem_stall),
       .d_pa_o           (mmu_d_pa),
       .d_ok_o           (mmu_d_xl),

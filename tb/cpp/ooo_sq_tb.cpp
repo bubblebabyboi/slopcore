@@ -54,6 +54,8 @@ struct Inputs {
   bool leave_store = false;       // else it is the answer to a load
   Address address;
   size_t load = 0;                // which one of the window
+  uint64_t before_n = 0;          // an atomic behind so many stores asks for older ones
+  int before_word = 0;            // of these 8 bytes
   uint64_t ram = 0;               // what it read from the cache
   Answer answer = kData;
   int commits = 0;                // so many instructions of the window
@@ -67,6 +69,7 @@ struct Outputs {
   uint64_t ram = 0, want = 0;     // from the cache; what the program must read
   size_t load = 0;
   bool report = false, put = false;
+  bool answers = false, none = false;  // for the atomic
 };
 struct Mix {
   unsigned busy, stores, pipe, page, data, commit, flush, ready;
@@ -86,7 +89,8 @@ static bool wrote = false;
 static long forwarded = 0, cached = 0, just_there = 0, just_written = 0, old_ram = 0, part = 0,
             other_page = 0, no_page = 0, no_data = 0, two_ready = 0, two_final = 0,
             flushes = 0, flush_commit = 0, flush_put = 0, late = 0, full = 0, all_final = 0,
-            waited = 0, data_first = 0, back_to_back = 0, again = 0, redone = 0, locked = 0, beside_lock = 0;
+            waited = 0, data_first = 0, back_to_back = 0, again = 0, redone = 0, locked = 0, beside_lock = 0,
+            none = 0, none_younger = 0, one_left = 0;
 
 static uint64_t Place(uint64_t n) { return n % PLACES | (n / PLACES % 2) << kStoreBits; }
 static Store& At(uint64_t n) { return stores[n - first]; }
@@ -125,6 +129,20 @@ static Outputs Step(const Outputs& now, const Inputs& in) {
   long ready = 0;
   for (uint64_t n = told; n < Next(); n++) ready += At(n).Whole();
   waited += ready > 1;
+
+  // The atomic: every older store counts that has shown its address, also for the cycle after
+  // its write. One that is a whole lap older is gone.
+  next.answers = next.none = true;
+  bool younger = false;
+  for (uint64_t n = first; n < Next(); n++) {
+    const Store& s = At(n);
+    if (!s.known || s.to.Word() != in.before_word) continue;
+    if (n >= in.before_n) younger = true;
+    else if (in.before_n - n <= PLACES) next.none = false;
+  }
+  one_left += !next.none;
+  none += next.none;
+  none_younger += next.none && younger;
 
   uint64_t by = 0;                // the store that decides, and
   bool was_whole = false;
@@ -223,6 +241,7 @@ static Outputs Step(const Outputs& now, const Inputs& in) {
 }
 
 static void Compare(const Outputs& want) {
+  if (want.answers) Check("no older store of these bytes", 0, dut->none_o, want.none);
   if (want.found) {
     Check("overlap", 0, dut->overlap_o, want.overlap);
     if (want.overlap) Check("covers", 0, dut->covers_o, want.covers);
@@ -378,6 +397,9 @@ static Inputs NextInputs(const Mix& mix, const Inputs& last) {
     }
   }
 
+  in.before_n = left + Rnd(Next() - left + 1);
+  in.before_word = Next() > left && Rnd(4) ? At(left + Rnd(Next() - left)).to.Word() : NewAddress(mix).Word();
+
   // The oldest one has to be done again: nothing else helps.
   const bool stuck = !window.empty() && window[0].is_store && At(window[0].n).redo &&
                      At(window[0].n).known;
@@ -397,6 +419,7 @@ static void Drive(const Inputs& in) {
     Put(dut->lock_i, 16 * k, 16, uint64_t(l.valid) << 15 | uint64_t(l.valid ? l.rob : int(Rnd(64))) << 9 |
                                      uint64_t(l.valid ? l.word : int(Rnd(512))));
   }
+  dut->before_i = SData(Place(in.before_n) << 9 | uint64_t(in.before_word));
   dut->search_offset_i = in.search ? SData(in.address.offset) : SData(Rnd(4096));
   dut->search_bytes_i = in.search ? CData(in.address.bytes) : CData(Rnd(256));
   dut->leave_valid_i = in.leave;
@@ -465,6 +488,9 @@ int main(int argc, char** argv) {
   Happened("  the store has no data yet", no_data);
   Happened("loads of 8 bytes that an atomic before them may write", locked);
   Happened("the same, but the atomic is behind them", beside_lock);
+  Happened("atomics with an older store of their 8 bytes", one_left);
+  Happened("atomics without one", none);
+  Happened("of them with one behind them", none_younger);
   Happened("stores whose data came before the address", data_first);
   Happened("stores that asked for their page again", again);
   Happened("times two stores were complete in the same cycle", two_ready);

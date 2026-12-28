@@ -3,7 +3,8 @@
 // store that decides cannot help yet. Every store is reported once, when it has
 // its page and its data, and reaches the cache once, after it retired, in
 // program order. A flush removes exactly those that have not retired. A load of
-// 8 bytes that an atomic before it has locked waits, whatever the stores say.
+// 8 bytes that an atomic before it has locked waits, whatever the stores say. An atomic
+// hears whether an older store of its 8 bytes is left that has shown its address.
 //
 // The reference is a ring of its own. Its places get everything about a store
 // when it is renamed: page, offset, bytes, data. The queue hears of them later,
@@ -45,6 +46,7 @@ module fv_ooo_sq
     input wire commit_t [NUM_LANES-1:0] commit_i,
     input wire flush_t                  flush_i,
     input wire lock_t [NUM_LOCKS-1:0]   lock_i,
+    input wire before_t                 before_i,
     input wire                          put_ready_i,
     input wire [43:0]                   watch_page_i,
     input wire [11:3]                   watch_word_i,
@@ -169,6 +171,25 @@ module fv_ooo_sq
     end
   end
 
+  // The atomic stands behind b_age stores.
+  before_t asker;
+  num_t    b_age;
+  logic    none, one, one_q, on_q;         // on_q: that was no reset
+  always_comb begin
+    b_age = num_t'(at_t'(before_i.store)) - num_t'(at_t'(left_q)) +
+            ((at_t'(before_i.store) < at_t'(left_q)) ? num_t'(PLACES) : '0);
+    if ((b_age == '0) && before_i.store[STORE_W]) b_age = num_t'(PLACES);
+    if ((int'(at_t'(before_i.store)) >= int'(PLACES)) || (b_age > count_q)) b_age = count_q;
+    asker = '{store: behind(left_q, b_age), offset: before_i.offset};
+    one = 1'b0;
+    for (int i = 0; i < int'(PLACES); i++)
+      if (known_q[i] && (word[i] == asker.offset) &&
+          ((there[i] && (age[i] < b_age)) || (!there[i] && gone_q && (age[i] == num_t'(PLACES - 1)) &&
+                                              (b_age != num_t'(PLACES)))))
+        one = 1'b1;
+  end
+  always_ff @(posedge clk_i) {one_q, on_q} <= {one, rst_ni};
+
   found_t     found;
   report_t    report;
   store_put_t put;
@@ -176,7 +197,7 @@ module fv_ooo_sq
   logic [11:3] next, next_n;
   slop_ooo_sq #(.PLACES(PLACES)) dut (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit),
-      .flush_i, .lock_i, .data_i(data_in), .put_ready_i, .found_o(found), .report_o(report), .put_o(put),
+      .flush_i, .lock_i, .before_i(asker), .none_o(none), .data_i(data_in), .put_ready_i, .found_o(found), .report_o(report), .put_o(put),
       .next_o(next), .left_o(left));
   always_ff @(posedge clk_i) next_n <= next;
 
@@ -299,6 +320,7 @@ module fv_ooo_sq
       if (watched_q && !wait_for)
         a_load: assert ((found.overlap ? found.data[8*lane_n+:8] : cache_q) == want_q);
     end
+    if (on_q) a_none: assert (none == !one_q);
     a_report: assert (report.valid == want_report);
     if (report.valid)
       a_same: assert ((report.at == rob[told][ROB_W-1:0]) && report.done && !report.shut && !report.fail);
@@ -315,6 +337,7 @@ module fv_ooo_sq
     c_just:  cover (asked_q && watched_q && !wait_for && just_q);
     c_part:  cover (asked_q && any_q && !covers_q && (&(paged_q & has_q)));
     c_lock:  cover (asked_q && locked_q && covers_q);
+    c_none:  cover (one && (b_age != count_q) && (count_q == num_t'(PLACES)));
     c_full:  cover (finals_q == num_t'(PLACES));
     c_flush: cover (flush && (retired == num_t'(2)) && (tolds_q > finals_q + retired) && taken);
   end

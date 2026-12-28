@@ -16,10 +16,13 @@ module slop_ooo_load_top
     input  wire hold_t                        hold_i,
     input  wire                               unlock_i,
     input  wire lock_t   [NUM_LOCKS-1:0]      lock_i,
+    input  wire before_t                      before_i,
+    output logic                              none_o,
     input  wire book_t   [1:0]                book_i,
     input  wire  [1:0][63:0]                  book_data_i,
     input  wire page_t                        page_i,
     input  wire                               head_req_i,
+    input  wire                               head_early_i,
     input  wire         [63:0]                head_addr_i,
     input  wire          [1:0]                head_op_i,
     input  wire          [7:0]                head_bytes_i,
@@ -56,6 +59,7 @@ module slop_ooo_load_top
   hold_t                        hold_q;
   logic                         unlock_q;
   lock_t   [NUM_LOCKS-1:0]      lock_q;
+  before_t                      before_q;
   book_t   [1:0]                book_q;
   logic    [1:0][63:0]          book_data_q;
   page_t                        page_q;
@@ -90,6 +94,7 @@ module slop_ooo_load_top
     hold_q      <= hold_i;
     unlock_q    <= unlock_i;
     lock_q      <= lock_i;
+    before_q    <= before_i;
     book_q      <= book_i;
     book_data_q <= book_data_i;
     page_q      <= page_i;
@@ -119,11 +124,11 @@ module slop_ooo_load_top
   end
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit_q),
-      .flush_i(flush_q), .lock_i(lock_q), .data_i(opnd[1]), .put_ready_i(put_ready), .found_o(found),
+      .flush_i(flush_q), .lock_i(lock_q), .before_i(before_q), .none_o, .data_i(opnd[1]), .put_ready_i(put_ready), .found_o(found),
       .report_o(report_o[3]), .put_o(put), .next_o(put_next), .left_o());
   slop_ooo_dcache u_dcache (
       .clk_i, .rst_ni, .cache_en_i(1'b1), .ask_i(ask), .page_i(cache_page), .tell_o(tell), .put_i(put),
-      .next_i(put_next), .put_ready_o(put_ready), .head_req_i, .head_addr_i, .head_op_i, .head_bytes_i,
+      .next_i(put_next), .put_ready_o(put_ready), .head_req_i, .head_early_i, .head_addr_i, .head_op_i, .head_bytes_i,
       .head_data_i, .head_rsp_o(), .head_pre_i, .head_pre_addr_i, .head_then_i, .head_then_addr_i, .walk_req_i, .walk_ok_i, .walk_allow_i,
       .walk_lock_i, .walk_drop_i, .walk_addr_i, .walk_we_i, .walk_data_i(head_data_i), .walk_grant_o(),
       .side_data_o(), .load_o(),

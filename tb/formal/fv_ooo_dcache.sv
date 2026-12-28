@@ -11,6 +11,7 @@
 // what the program must see there, mem_q what memory holds, below_q what it has to hold while a
 // store waits in fill_q for the line to come. Every load is compared with
 // arch_q in the cycle in which it was in X: later stores are still in the store queue.
+// An AMO of the head reads and then writes: no store of the queue comes between.
 //
 // The cache is small (2 sets, 2 ways of 2 words, 2 bits pick the way), and the
 // addresses are 9 bits: 0x100 and up is cacheable, below are devices and page tables.
@@ -20,14 +21,14 @@
 //     was written to it
 //   - loads are aligned, and those with a page and the stores of the queue are cacheable
 //   - a store of the queue stays until it is taken, and next_i names the next one
-//   - the head asks when the queue is empty and wants the same until the answer. Its request
-//     goes away while the MMU has no translation: in the cycle after an answer to the
-//     walker (pause_i), whatever the cache does, and for any time while the cache does not
-//     work on it (gone_i)
-//   - it says a cycle ahead that it asks for a word (pre_i), and may be wrong. But then no
-//     store of the queue comes in the next cycle
-//   - it says two cycles ahead where it may go (then_i): any word, in any cycle, but no store
-//     of the queue comes in the next one
+//   - the head asks when the queue is empty, or has only stores of other words (early_q), and
+//     wants the same until the answer. Its request goes away while the MMU has no
+//     translation: in the cycle after an answer to the walker (pause_i), whatever the cache
+//     does, and for any time while the cache does not work on it (gone_i). It also goes
+//     away one cycle after it has come for a device while the queue still has stores.
+//     Between the two halves of an AMO it stays
+//   - it says a cycle ahead that it asks for a word (pre_i), and two cycles ahead where it
+//     may go (then_i): any word, in any cycle
 //   - the walker keeps its request, too, until the answer or until it drops it. It
 //     writes only what it has just read, with walk_lock_i. The PMP says the same as
 //     long as the request stays
@@ -64,6 +65,9 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     input wire        walk_drop_i,
     input wire        pause_i,
     input wire        gone_i,
+    input wire        early_i,             // the queue has older stores of other words
+    input wire        amo_i,               // a load of the head is the first half of an AMO
+    input wire [63:0] amo_data_i,          // and this the second one
     input wire        pre_i,
     input wire [8:3]  pre_word_i,
     input wire        then_i,
@@ -136,21 +140,33 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     logic [63:0] data;
     logic        allow;
     logic        done;                     // it has written, or a device has it
+    logic        amo;                      // the first half of an AMO
+    logic        second;                   // the second one
   } access_t;
   access_t head_q, walk_q, gone_q, now;    // now: whose turn it is
   logic    walk_ends, does, busy, walks;   // does: a store, or an access to a device, happens
   logic    paused_q, head_req;
-  assign head_req = head_q.on && !((paused_q || (gone_i && !(busy && !walks))) && (head_q.op != DOP_CLEAN));
-  always_ff @(posedge clk_i) paused_q <= rst_ni && walk_grant && pause_i;
+  logic    early_q, tried_q;               // it has asked for a device
+  assign head_req = head_q.on && !((paused_q || (gone_i && !(busy && !walks))) && (head_q.op != DOP_CLEAN) &&
+                                   !head_q.second) && !(early_q && tried_q);
+  always_ff @(posedge clk_i) begin
+    paused_q <= rst_ni && walk_grant && pause_i;
+    tried_q <= rst_ni && head_q.on && !head_rsp && !(cache_en && head_q.addr[8]) && (head_req || tried_q);
+  end
   assign busy = dut.side_q != '0;
   assign walks = busy && dut.walker_q;     // the turn of the walker
   assign walk_ends = walk_drop_i || walk_grant;
   always_comb begin
     put_n = put_q;
     if (!put_q.valid || put_ready)
-      put_n = '{valid: put_i && !head_q.on && cache_en && put_word_i[8], addr: {47'd0, put_word_i},
+      put_n = '{valid: put_i && (!head_q.on || (early_q && (put_word_i != head_q.addr[8:3]))) && cache_en &&
+                       put_word_i[8], addr: {47'd0, put_word_i},
                 bytes: put_bytes_i, data: put_data_i};
   end
+  // The head may come while the queue has stores: early_q, until they are all written.
+  logic may_come;
+  assign may_come = !put_n.valid || (early_i && (head_op_i inside {DOP_LOAD, DOP_STORE}) &&
+                                     (put_n.addr[8:3] != head_addr_i[8:3]));
   always_ff @(posedge clk_i)
     if (!rst_ni) begin
       m1_q.valid <= 1'b0;
@@ -159,16 +175,23 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       head_q <= '0;
       walk_q <= '0;
       gone_q <= '0;
+      early_q <= 1'b0;
     end else begin
+      if (head_q.on) early_q <= early_q && (put_n.valid || early_i) && (!head_rsp || head_q.amo);
       m1_q <= x;
       m2_q <= m1_q;
       put_q <= put_n;
       if (head_q.on) begin
         head_q.on <= !head_rsp;
         if (does && !walks) head_q.done <= 1'b1;
-      end else if (head_i && !put_n.valid) begin
+        if (head_rsp && head_q.amo)
+          head_q <= '{on: 1'b1, addr: head_q.addr, op: DOP_STORE, bytes: head_q.bytes, data: amo_data_i,
+                      allow: 1'b1, done: 1'b0, amo: 1'b0, second: 1'b1};
+      end else if (head_i && may_come) begin
         head_q <= '{on: 1'b1, addr: head_addr_i, op: (head_op_i == 2'd3) ? DOP_CLEAN : head_op_i,
-                    bytes: head_bytes_i, data: head_data_i, allow: 1'b1, done: 1'b0};
+                    bytes: head_bytes_i, data: head_data_i, allow: 1'b1, done: 1'b0,
+                    amo: amo_i && (head_op_i == DOP_LOAD), second: 1'b0};
+        early_q <= early_i && (head_op_i inside {DOP_LOAD, DOP_STORE});
       end
       if (does && walks) begin
         walk_q.done <= !dut.dropped_q;
@@ -180,10 +203,10 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       end
       if (!walk_q.on || walk_ends) begin
         walk_q <= '{on: walk_i, addr: {walk_word_i, 3'd0}, op: DOP_LOAD, bytes: 8'hFF, data: walk_data_i,
-                    allow: walk_allow_i, done: 1'b0};
+                    allow: walk_allow_i, done: 1'b0, amo: 1'b0, second: 1'b0};
         if (walk_q.on && !walk_drop_i && walk_q.allow && (walk_q.op == DOP_LOAD) && walk_write_i)
           walk_q <= '{on: 1'b1, addr: walk_q.addr, op: DOP_STORE, bytes: 8'hFF, data: walk_data_i,
-                      allow: walk_allow_i, done: 1'b0};
+                      allow: walk_allow_i, done: 1'b0, amo: 1'b0, second: 1'b0};
       end
     end
 
@@ -197,10 +220,10 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   ) dut (
       .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .page_i(page), .tell_o(tell),
       .put_i(put_q), .next_i({3'd0, put_n.addr[8:3]}), .put_ready_o(put_ready),
-      .head_req_i(head_req), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
+      .head_req_i(head_req), .head_early_i(head_q.on && early_q), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
       .head_bytes_i(head_q.bytes), .head_data_i(head_q.data), .head_rsp_o(head_rsp),
-      .head_pre_i(pre_i && !put_n.valid), .head_pre_addr_i({3'd0, pre_word_i}),
-      .head_then_i(then_i && !put_n.valid), .head_then_addr_i({3'd0, then_word_i}),
+      .head_pre_i(pre_i), .head_pre_addr_i({3'd0, pre_word_i}),
+      .head_then_i(then_i), .head_then_addr_i({3'd0, then_word_i}),
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
       .walk_we_i(walk_q.op == DOP_STORE), .walk_data_i(walk_q.data), .walk_grant_o(walk_grant),
@@ -281,7 +304,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       if (head_q.op == DOP_CLEAN) a_clean: assert (mem_q == arch_q);
       else a_head_done: assert (head_q.done || does || ((head_q.op == DOP_LOAD) && cache_en && head_q.addr[8]));
     end
-    if (busy && !walks) a_head_stays: assert (head_req);
+    if (busy && !walks) a_head_stays: assert (head_req || ((dut.side_q == 3'd1) && dut.early_q && !dut.cached_q));  // LOOK
     if (walk_grant && !walk_drop_i) begin
       a_walk: assert (walk_q.on);
       if (walk_q.allow) begin
@@ -294,6 +317,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       a_put: assert (put_q.valid && store && (store_addr[63:3] == {8'd0, put_q.addr}) &&
                      (store_bytes == put_q.bytes) && (store_data == put_q.data));
       a_between: assert (!(walk_q.on && (walk_q.op == DOP_STORE)));
+      a_between_amo: assert (!(head_q.on && head_q.second));
     end else if (store) begin
       a_store: assert (now.on && !now.done && now.allow && (now.op == DOP_STORE) &&
                        (store_addr == {55'd0, now.addr}) && (store_bytes == now.bytes) &&
@@ -303,6 +327,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (bus_valid && one) begin
       a_device_once: assert (now.on && !now.done && now.allow && (now.op != DOP_CLEAN) &&
                              !(cache_en && now.addr[8]));
+      a_device_early: assert (walks || (!early_q && !put_q.valid));
       a_device_same: assert ((bus_addr == {55'd0, now.addr}) && (bus_be == now.bytes) &&
                              (bus_write == (now.op == DOP_STORE)) && (!bus_write || (bus_wdata == now.data)));
     end
@@ -498,11 +523,11 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (line == SCAN) h_scan: assert (dut.cleans_q);
 
     // Stores on their way into the RAMs
-    if (dut.w_q) h_w: assert (w_right && ready[dut.w_at_q[1]] && !(side inside {LOOK, DATA, DEVICE, ANSWER, CLEAN}));
+    if (dut.w_q) h_w: assert (w_right && ready[dut.w_at_q[1]] && !(side inside {DATA, DEVICE, ANSWER, CLEAN}) &&
+                              ((side != LOOK) || !walks));
     if (dut.wrote_q) h_wrote: assert (wrote_right && ready[dut.wrote_at_q[1]]);
-    if ((put_q.valid && !busy && !dut.tags_move) || ((side == LOOK) && dut.cached_q && !dut.tags_move))
+    if (dut.put_looks || ((side == LOOK) && dut.cached_q && !dut.tags_move))
       h_looked: assert (looked);
-    if (dut.ahead_q) h_no_put: assert (!put_q.valid);
     if (dut.ready_q) h_ready: assert (dut.ahead_q && (dut.tags_move || busy || ahead));
     if (dut.read_q) h_read: assert (dut.m1_lost_q || !m1_q.valid);
     if (dut.ready_q && dut.read_q && !dut.stale && !dut.tags_move && (dut.ahead_at_q == {set, word}))
@@ -525,7 +550,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     // Head and walker
     if (put_q.valid) h_put: assert (cache_en && (put_q.addr[55:8] == 48'd1));
     // The word of then_i
-    if (dut.guess1_q) h_guess1: assert (!put_q.valid && !dut.ahead_q && !dut.ready_q && guessed && (side != LOOK) &&
+    if (dut.guess1_q) h_guess1: assert (dut.then_q && !dut.ahead_q && !dut.ready_q && guessed && (side != LOOK) &&
                                         !(line inside {INIT, SWAP, POST}));
     if (dut.guess1_q && !dut.w_q && (dut.guess_at_q == {set, word}))
       h_guess1_read: assert ((holds == '0) || (read1[holds[1] ^ word] == arch_q));
@@ -533,7 +558,16 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
         (dut.side_pick_q == (dut.ahead_at_q[0] ? {dut.w_way_q[0], dut.w_way_q[1]} : dut.w_way_q)));
     if (dut.guess2_q && !dut.tags_move && (dut.ahead_at_q == {set, word}))
       h_guess2_read: assert ((holds == '0) || (read2[holds[1] ^ word] == arch_q));
-    if (head_q.on) h_head: assert (!put_q.valid && (head_q.op != 2'd3) && head_q.allow);
+    if (head_q.on) h_head: assert ((head_q.op != 2'd3) && head_q.allow &&
+                                   (!put_q.valid || (early_q && (put_q.addr[8:3] != head_q.addr[8:3]))) &&
+                                   (!head_q.amo || (head_q.op == DOP_LOAD)) &&
+                                   (!head_q.second || ((head_q.op == DOP_STORE) && dut.asked_q &&
+                                                       (!early_q || (cache_en && head_q.addr[8])))));
+    if (early_q) h_early: assert (head_q.on && (head_q.op != DOP_CLEAN));
+    if (tried_q) h_tried: assert (head_q.on && !(cache_en && head_q.addr[8]));
+    if (busy && !walks && !dut.early_q) h_not_early: assert (!early_q);
+    if (busy && !walks) h_only_look: assert (!dut.early_q || (side == LOOK) || dut.cached_q);
+    if (busy && walks) h_walk_early: assert (!dut.early_q);
     h_walks: assert ((!walk_q.on || ((walk_q.op inside {DOP_LOAD, DOP_STORE}) && (walk_q.bytes == 8'hFF))) &&
                      (!gone_q.on || ((gone_q.op inside {DOP_LOAD, DOP_STORE}) && (gone_q.bytes == 8'hFF))));
     if (busy) begin
@@ -613,6 +647,11 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     c_refused:    cover (walk_grant && !walk_q.allow);
     c_no_write:   cover (walk_grant && !walk_q.allow && (walk_q.op == DOP_STORE));
     c_paused:     cover (head_q.on && !head_req);
+    c_amo:        cover (head_rsp && head_q.second && back_q);
+    c_beside:     cover (put_ready && head_req);
+    c_early:      cover (put_ready && head_q.on && head_q.op == DOP_LOAD);
+    c_early_load: cover (put_q.valid && head_rsp && (head_q.op == DOP_LOAD) && (head_q.addr[8:3] == watch) && cache_en && head_q.addr[8]);
+    c_early_waits: cover (early_q && tried_q && put_ready);
   end
 endmodule
 `default_nettype wire

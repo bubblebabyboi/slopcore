@@ -130,6 +130,8 @@ module slop_ooo_core
   mem_left_t                     mem_left;
   hold_t                         hold;
   lock_t     [NUM_LOCKS-1:0]     locks;
+  before_t                       before_head;
+  logic                          none_before;
   store_t                        store_left;
   // Head
   head_runs_t                    head_runs, head_over;
@@ -272,11 +274,11 @@ module slop_ooo_core
   // ------------------------------------------------------------
   // MMU: fetch, and data. That is the head, or a page for the load pipe
   // ------------------------------------------------------------
-  // Only an instruction that is certain asks for a page, and the head waits for
-  // older loads and stores, so never both.
+  // Only an instruction that is certain asks for a page, and the head waits until older
+  // loads have their data and older stores their page, so never both.
   logic [63:0] fetch_va, head_va, data_va;
   logic        fetch_mmu_fault, fetch_mmu_page, data_fault, data_fault_page, data_ok;
-  logic        head_access, head_soon, head_write, head_wide, asks;
+  logic        head_access, head_soon, head_write, head_wide, head_early, head_cached, asks;
   logic        head_asks, head_ask_write, head_pa_ok, head_allow, head_fault, head_fault_page;
   logic [63:0] head_ask_va, head_pa;
   logic [63:0] sfence_va;
@@ -294,6 +296,8 @@ module slop_ooo_core
       .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
       .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page),
       .d_va_i(data_va), .d_write_i(data_write), .d_priv_i(data_priv), .d_valid_i(data_on),
+      // A walk may write a D bit: not before older stores, which may write the same entry.
+      .d_walk_i(!(head_asks && head_early)),
       .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
       .d_fault_o(data_fault), .d_fault_page_o(data_fault_page),
       // With FPGA_TIMING the translation comes from a register. It is loaded
@@ -332,6 +336,7 @@ module slop_ooo_core
   end
   assign page_good = data_ok && pmp_data && pmp_data_page && !(|data_pa[63:56]) &&
                      pma_cacheable(data_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
+  assign head_cached = pma_cacheable(head_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) page_valid_q <= 1'b0;
     else         page_valid_q <= asks && !head_asks && (data_ok || data_fault);
@@ -426,7 +431,7 @@ module slop_ooo_core
       .page_i(page), .left_o(load_left));
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit),
-      .flush_i(flush), .lock_i(locks), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
+      .flush_i(flush), .lock_i(locks), .before_i(before_head), .none_o(none_before), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
       .report_o(store_report), .put_o(store_put), .next_o(store_next), .left_o(store_left));
 
   // ------------------------------------------------------------
@@ -444,6 +449,7 @@ module slop_ooo_core
       .pause_o(head_pause), .go_o(head_go), .gone_o(head_gone), .opnd_i(opnd[1:0]), .book_o(head_book),
       .book_taken_i(slow_book.valid),
       .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .hold_o(hold), .lock_o(locks),
+      .before_o(before_head), .none_before_i(none_before), .pa_cached_i(head_cached), .early_o(head_early),
       .report_o(head_report),
       .next_o(head_next),
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata), .mstatus_i(mstatus),
@@ -512,7 +518,7 @@ module slop_ooo_core
       .clk_i, .rst_ni, .cache_en_i,
       .ask_i(cache_ask), .page_i(cache_page), .tell_o(cache_tell),
       .put_i(store_put), .next_i(store_next), .put_ready_o(store_put_ready),
-      .head_req_i(head_req), .head_addr_i(head_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
+      .head_req_i(head_req), .head_early_i(head_early), .head_addr_i(head_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
       .head_data_i(head_data), .head_rsp_o(head_rsp), .head_pre_i(head_pre), .head_pre_addr_i(head_va[11:3]),
       .head_then_i(head_then), .head_then_addr_i(head_then_addr),
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
@@ -627,6 +633,17 @@ module slop_ooo_core
           $error("slop_ooo_core: %h is translated to %h", head_va, head_pa);
       end
     end
+
+  // An atomic that starts before all older stores are written.
+  logic chk_atomic_live_q;
+  initial chk_atomic_live_q = 1'b0;
+  always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) chk_atomic_live_q <= 1'b1;
+    else if (chk_atomic_live_q && head_req && head_early)
+      for (int i = 0; i < int'(NUM_STORES); i++)
+        if (u_sq.known_q[i] && (u_sq.offset_q[i] == head_pa[11:3]) &&
+            ((u_sq.lap_q[i] == u_head.run_q.store[STORE_W]) == (i < int'(u_head.run_q.store[STORE_W-1:0]))))
+          $error("slop_ooo_core: an atomic reaches memory before an older store of the same bytes");
 
   // ------------------------------------------------------------
   // Commit trace (simulation only), the same as that of slop_core
