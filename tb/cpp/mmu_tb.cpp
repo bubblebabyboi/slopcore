@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
   // waits for its translation (dl_mem_i); the capture before MEM's
   // access is valid stands for the core's EX capture.
   auto mirror_dl = [&]() {
-    d->dl_mem_i = d->d_valid_i;
+    d->dl_mem_i = d->d_must_i = d->d_valid_i;
     d->dl_va_i = d->d_va_i;
     d->dl_write_i = d->d_write_i;
     d->dl_ld_i = 1;
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
     // core presents a new MEM access with its EX lookup).
     tick();
 #endif
-    d->d_valid_i = 1;
+    d->d_valid_i = d->d_must_i = 1;
     int rc = 3;
     for (int i = 0; i < 120; ++i) {
       d->eval();
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
       }
       tick();
     }
-    d->d_valid_i = 0;
+    d->d_valid_i = d->d_must_i = 0;
     d->eval();
     if (rc == 1 || rc == 2) consume_fault();
     return rc;
@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
   d->flush_one_i = 0; d->flush_va_i = 0;
   d->if_va_i = 0; d->if_priv_i = 3;
   d->d_va_i = 0; d->d_write_i = 0; d->d_priv_i = 3;
-  d->d_valid_i = 0;
+  d->d_valid_i = d->d_must_i = 0;
   d->walk_grant_i = 1; d->walk_rdata_i = 0; d->walk_pmp_allow_i = 1;
   tick(); tick();
   d->rst_ni = 1;
@@ -188,18 +188,18 @@ int main(int argc, char** argv) {
   d->d_va_i = 0x401000ull;
   d->d_write_i = 0;
   d->d_priv_i = 1;
-  d->d_valid_i = 1;
+  d->d_valid_i = d->d_must_i = 1;
   d->eval();
   for (int i = 0; i < 120 && !d->d_fault_o; ++i) tick();
   CHECK(d->d_fault_o);
-  d->d_valid_i = 0;
+  d->d_valid_i = d->d_must_i = 0;
   tick();  // EX's capture (dl_mem_i = 0)
-  d->d_valid_i = 1;
+  d->d_valid_i = d->d_must_i = 1;
   d->eval();
   CHECK(!d->d_fault_o && !d->d_ok_o);
   tick();  // MEM's replay
   CHECK(d->d_fault_o && d->d_fault_page_o);
-  d->d_valid_i = 0;
+  d->d_valid_i = d->d_must_i = 0;
   d->eval();
   consume_fault();
 #endif
@@ -298,12 +298,12 @@ int main(int argc, char** argv) {
   CHECK(xlate_d(0x400000ull, false, 1, &pa) == 2);
   d->walk_pmp_allow_i = 1;
   d->walk_grant_i = 0;
-  d->d_va_i = 0x400000ull; d->d_write_i = 0; d->d_priv_i = 1; d->d_valid_i = 1;
+  d->d_va_i = 0x400000ull; d->d_write_i = 0; d->d_priv_i = 1; d->d_valid_i = d->d_must_i = 1;
   for (int i = 0; i < 3; ++i) tick();
   d->eval();
   CHECK(!d->d_ok_o && !d->d_fault_o);
   d->walk_grant_i = 1;
-  d->d_valid_i = 0;
+  d->d_valid_i = d->d_must_i = 0;
   CHECK(xlate_d(0x400000ull, false, 1, &pa) == 0 && pa == 0x20000ull);
 
   // PMP denial on the A/D writeback itself is an access fault
@@ -340,14 +340,14 @@ int main(int argc, char** argv) {
   d->d_write_i = 0;
   d->d_priv_i = 1;
   tick();  // walker latches the fetch request, holds in W_READ
-  d->d_valid_i = 1;
+  d->d_valid_i = d->d_must_i = 1;
   tick();  // data preempts the fetch walk
   d->walk_grant_i = 1;
   pa = 0;
   for (int i = 0; i < 40 && !d->d_ok_o; ++i) tick();
   d->eval();
   CHECK(d->d_ok_o && d->d_pa_o == 0x2a000ull);
-  d->d_valid_i = 0;
+  d->d_valid_i = d->d_must_i = 0;
   CHECK(xlate_if(0x408000ull, 1, &pa) == 0 && pa == 0x29000ull);
 
   // The privilege or satp changes while the fetch VA stays (#231: an

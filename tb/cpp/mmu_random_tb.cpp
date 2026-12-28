@@ -263,6 +263,7 @@ void Cycle(Bench* b) {
   d->dl_ld_i = 1;
   d->dl_vld_i = b->data_state != 0;
   d->d_look_i = b->data.look;
+  d->d_must_i = d->d_valid_i && !b->data.look;
   d->d_done_i = 0;
   d->satp_i = UINT64_C(8) << 60 | uint64_t(kAsids[b->space]) << 44 | b->root[b->space] >> 12;
   d->sum_i = b->sum;
@@ -432,7 +433,7 @@ int main(int argc, char** argv) {
   b.fetch = NewAccess(&b, true);
   b.data = NewAccess(&b, false);
   dut.clk_i = 0;
-  dut.flush_i = dut.abort_i = dut.d_valid_i = dut.d_walk_i = dut.walk_grant_i = 0;
+  dut.flush_i = dut.abort_i = dut.d_valid_i = dut.d_must_i = dut.d_walk_i = dut.walk_grant_i = 0;
   dut.if_va_i = dut.d_va_i = dut.dl_va_i = dut.satp_i = 0;
   dut.if_priv_i = dut.d_priv_i = 3;
   dut.rst_ni = 0;

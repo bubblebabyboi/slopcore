@@ -392,8 +392,8 @@ stores. In M2 it gets one of three answers, always after the same time:
   loads could try again in every cycle. Loads whose line is on its way get hints of their
   own. The first try that finds the page keeps it, so the others cannot fault.
 - **A page** that the small TLB does not have: the load or store asks the MMU from M2. If it
-  is certain, the walker may read the page tables and sets A and D bits at once, as today,
-  and no flush comes before the answer. If it is not certain, only the two levels of the
+  is certain, the walker may read the page tables from the next cycle on and sets A and D
+  bits at once, as today, and no flush comes before the answer. If it is not certain, only the two levels of the
   TLB are asked. They answer with the page, if it is allowed, or with "none". What a page
   refuses counts only for one that is certain. There is one question at a time. One that
   got "none" waits until its instruction is certain, or until another one asks.
