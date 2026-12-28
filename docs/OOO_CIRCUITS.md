@@ -424,7 +424,8 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   in a register, and a load gets its word from there as soon as it has come, as if from
   one more way. The first hint that it may try again comes with the first word, or
   later if its word is one of the last three. So the load that missed has its data 8 cycles
-  after its miss instead of 13, for these three 9 to 11 (memory after 1 cycle).
+  after its miss instead of 13, for these three 9 to 11 (memory after 1 cycle). If a line with
+  the same eight bits is in the set, it waits until the new one is in, and no hint comes before.
 - **The old line is read while the last three words of the new one come,** so it is on
   its way to memory right behind them. When that began some cycles later, a program with
   many written lines was 1.7% slower than with today's D$ (hash table, memory after 38

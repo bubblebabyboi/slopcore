@@ -32,8 +32,8 @@
 // as it is in fill_q (m1_comes), again as if there were one more way. The load pipe hears of
 // the line early enough for that: a hint takes three cycles until the load is in X again, and
 // one more until M1. So it comes with the first word, or for the last words of a line
-// as many words later as the load that asked for the line has to wait (hint_q). Not if a line
-// with the same PART bits is still in the set.
+// as many words later as the load that asked for the line has to wait (hint_q). Neither
+// the words nor this hint come early if a line with the same PART bits is still in the set.
 //
 // Head and walker: one access at a time, in the state side_q. LOOK compares the
 // tags, DATA picks the word and answers the head, DONE answers in all other cases. They
@@ -792,7 +792,8 @@ module slop_ooo_dcache
   logic happens, owed_q;
   assign happens = enters || put_ready_o ||
                    ((line_q == FILL) && bus_rsp_valid_i &&
-                    (last_word || (32'(count_q) + 3 == WAYS) || (count_q == hint_q))) || (m2_load_q && m2_lost_q);
+                    (last_word || (32'(count_q) + 3 == WAYS) || ((count_q == hint_q) && (same_q == '0)))) ||
+                   (m2_load_q && m2_lost_q);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       again_q <= 1'b0;

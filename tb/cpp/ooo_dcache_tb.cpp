@@ -797,24 +797,28 @@ void Fill(const MbusConfig& config, int most) {
 }
 
 // A load alone, for each word of a line that is not there: it does not wait for the words
-// behind its own.
+// behind its own. But it does if a line with the same PART bits is in the set. Then it hears
+// nothing before that: a try that is too early only takes time.
 void Early(const MbusConfig& config) {
   pool = {kCached};
   Reset(config);
   for (int i = 0; i < 2 * SETS; i++) Cycle({0, 0, 0, 0});
   one_by_one = true;
   wake_after = 2;                          // as in the load pipe
-  for (int i = 0; i < 2 * WAYS; i++) {
+  for (int i = 0; i < 4 * WAYS; i++) {
+    const u64 line = i < 2 * WAYS ? i : i % 2 << PART;
+    const bool same = i > 2 * WAYS;        // the PART bits of the last line
     Load l;
     l.valid = l.certain = true;
-    l.addr = kCached + u64(i) * SETS * kLine + 8 * (i % WAYS);
+    l.addr = kCached + line * SETS * kLine + 8 * (i % WAYS);
     l.since = cycle;
     resting.push_back(l);
-    const long before = n.hits_early;
+    const long before = n.hits_early, tries = n.no_line;
     const u64 since = cycle;
     while ((!resting.empty() || x.valid || m1.valid || m2.valid) && cycle - since < 1000) Cycle({0, 0, 0, 0});
-    Check("cycles until it has its word", 0, cycle - since <= u64(12 + std::max(i % WAYS - 4, 0)), 1);
-    Check("it has its word before the line is there", 0, n.hits_early - before, 1);
+    Check("cycles until it has its word", 0, cycle - since <= u64(same ? 17 : 12 + std::max(i % WAYS - 4, 0)), 1);
+    Check("it has its word before the line is there", 0, n.hits_early - before, !same);
+    Check("tries that find nothing", 0, n.no_line - tries, 1);
     Drain();
   }
   wake_after = 0;
