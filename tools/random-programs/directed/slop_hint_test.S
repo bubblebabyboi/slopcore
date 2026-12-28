@@ -1,9 +1,8 @@
-# Directed program for the riscv-dv flow (issue #8): HINT encodings, which
-# riscv-dv's riscv_hint_instr_test should generate but pygen cannot (its
-# HINT constraint fails to solve). Each of N_ITER iterations writes a
+# HINT encodings (`make -C sim random-directed`, #8).
+# Each of N_ITER iterations writes a
 # block of N_INSN random HINTs (and FENCEs with random ignored fields)
 # into a code buffer, then FENCE.I and a call into it; the block ends
-# with c.jr ra. Seeded with RDV_SEED (-DRDV_SEED=<gen_seed>). Every
+# with c.jr ra. Seeded with SEED. Every
 # register holds PRNG data while the block runs, so a HINT decoded as
 # something that writes a register, traps or jumps diverges from Spike.
 # M-mode, no translation.
@@ -17,8 +16,8 @@
 # 16-bit HINTs: C.NOP with nzimm != 0, C.ADDI with imm 0, C.LI and
 # C.LUI with rd = x0, C.MV and C.ADD with rd = x0, C.SLLI with rd = x0
 # or shamt 0, C.SRLI and C.SRAI with shamt 0.
-#ifndef RDV_SEED
-#define RDV_SEED 0
+#ifndef SEED
+#define SEED 0
 #endif
 #define N_ITER 200
 #define N_INSN 24
@@ -40,7 +39,7 @@ _start:
         li      a0, 0
         li      a1, 0
         li      s0, 0x9e3779b97f4a7c15
-        li      t0, RDV_SEED
+        li      t0, SEED
         xor     s0, s0, t0
         li      s1, N_ITER
         li      s9, 0

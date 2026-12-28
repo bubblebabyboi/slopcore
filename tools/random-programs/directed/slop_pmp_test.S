@@ -1,5 +1,4 @@
-# Directed program for the riscv-dv flow (issue #8): PMP matching against
-# Spike. The privileged spec ("Priority and Matching Logic") makes the
+# PMP matching against Spike (`make -C sim random-directed`, #8). The privileged spec ("Priority and Matching Logic") makes the
 # lowest-numbered entry that matches any byte of an access decide, and an
 # entry that matches only part of the access fails it, whatever the
 # privilege mode (M included, L=0 included) and L/R/W/X. With 16 entries
@@ -42,8 +41,8 @@
 # returns to ra.
 #
 # Whole-register loads with EEW=64 (vl1re64.v/vl2re64.v) are left out
-# unless assembled with -DPMP_WHOLE64 (testlist entry
-# slop_pmp_whole64_test): Spike, like Sail, performs them as 8-byte
+# unless assembled with -DPMP_WHOLE64 (the program
+# pmp_whole64): Spike, like Sail, performs them as 8-byte
 # element accesses, so an entry splitting an element fails it. The
 # core's sequencer transfers whole registers byte by byte; it checks
 # the first byte of each such element as the whole element.
@@ -53,8 +52,8 @@
 # misaligned there), LR is always followed by its SC in the same slot,
 # FS and VS are Dirty from the start, no interrupts, sfence.vma after
 # every PMP change in the walker phase.
-#ifndef RDV_SEED
-#define RDV_SEED 0
+#ifndef SEED
+#define SEED 0
 #endif
 #define N_ITER    24
 #define K_OPS     16
@@ -147,7 +146,7 @@ _start:
         li      a0, 0
         li      a1, 0
         li      s0, 0x9e3779b97f4a7c15
-        li      t0, RDV_SEED
+        li      t0, SEED
         xor     s0, s0, t0
         RAND    t0
         la      t0, mtrap
@@ -361,7 +360,7 @@ rand_iter:
         call    readback
         addi    s1, s1, -1
         bnez    s1, rand_iter
-#if (RDV_SEED & 1)
+#if (SEED & 1)
         # Odd seeds: one iteration with randomly locked entries.
         li      a7, 1
         call    gen_pmp
