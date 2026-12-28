@@ -555,8 +555,10 @@ other, as today:
   operands as soon as they are there, while the one before it still works. If it is
   removed later, nothing has happened. When a `vset*` starts, the one behind it reads.
 - **No cycle in between.** The next one starts in the last cycle of the one before. A
-  load or store goes straight to its first access; only behind a `vset*` it is judged one
-  cycle later, with the new `vtype`.
+  load or store goes straight to its first access; only behind a `vset*` one cycle later,
+  because `vl` is new then.
+- **Legal or not** is judged in the cycle in which an instruction starts, and kept in a
+  register. If a `vset*` runs in that cycle, its new `vtype` counts.
 - **`vset*` cannot fail** (`safe` in `dec_t`): decode knows all that could stop it. So
   what is behind it does not wait for it.
 - **Arithmetic cannot fail** once it has started, and says so then.

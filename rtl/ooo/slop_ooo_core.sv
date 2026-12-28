@@ -194,7 +194,7 @@ module slop_ooo_core
   vec_access_t vec_tell;
   logic [63:0] vtype, vl, vstart, new_avl, new_vtype;
   logic [1:0]  vxrm;
-  logic        new_vtype_we, keep_vl, max_vl, vec_dirty, vstart_we, vl_we, vec_sat, vec_flags_we;
+  logic        new_vtype_we, new_vill, keep_vl, max_vl, vec_dirty, vstart_we, vl_we, vec_sat, vec_flags_we;
   logic [8:0]  new_vstart;
   logic [9:0]  new_vl;
   logic [4:0]  vec_flags;
@@ -262,6 +262,7 @@ module slop_ooo_core
       .vset_keep_vl_i(keep_vl), .vset_vlmax_i(max_vl), .vec_dirty_i(vec_dirty),
       .vstart_we_i(vstart_we), .vstart_wdata_i(new_vstart), .vl_we_i(vl_we), .vl_wdata_i(new_vl),
       .vxsat_set_i(vec_sat), .vtype_o(vtype), .vl_o(vl), .vstart_o(vstart), .vset_vl_o(vec_vl),
+      .vset_vill_o(new_vill),
       .vxrm_o(vxrm),
       /* verilator lint_off PINCONNECTEMPTY */
       .trap_priv_o(),
@@ -509,10 +510,11 @@ module slop_ooo_core
   slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
       .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
       .scalar_i(vec_held ? head_opnd[0] : opnd[0]), .opnd_i(head_opnd), .next_i(vec_next),
-      .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_imm_i(next_konst), .illegal_o(vec_illegal), .vset_i(vec_set),
+      .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_imm_i(next_konst), .next_starts_i(head_gone),
+      .illegal_o(vec_illegal), .vset_i(vec_set),
       .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
       .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
-      .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype),
+      .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype), .vset_vill_i(new_vill),
       .vset_keep_o(keep_vl), .vset_max_o(max_vl), .dirty_o(vec_dirty), .vstart_we_o(vstart_we),
       .vstart_o(new_vstart), .vl_we_o(vl_we), .vl_o(new_vl), .sat_o(vec_sat), .fflags_we_o(vec_flags_we),
       .fflags_o(vec_flags),

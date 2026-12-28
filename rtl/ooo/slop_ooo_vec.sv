@@ -29,12 +29,13 @@ module slop_ooo_vec
     input  wire [63:0]   imm_i,
     input  wire [63:0]   scalar_i,       // rs1, or f register rs1: with start_i
     input  wire [1:0][63:0] opnd_i,      // rs1, rs2: with vset_i, and as long as access_i
-    // Is it legal? Or, with next_i, the one behind the instruction that runs
+    output logic         illegal_o,
+    // The one behind it. With next_i none is left that changes vl or vtype before that starts
     input  wire          next_i,
     input  wire ctrl_t   next_ctrl_i,
     input  wire [31:0]   next_insn_i,
     input  wire [7:0]    next_imm_i,
-    output wire          illegal_o,
+    input  wire          next_starts_i,  // it is the one at the head from the next cycle on
     input  wire          vset_i,
     input  wire          start_i,
     input  wire          access_i,
@@ -56,6 +57,7 @@ module slop_ooo_vec
     output wire          vset_o,
     output wire [63:0]   vset_avl_o,
     output wire [63:0]   vset_vtype_o,
+    input  wire          vset_vill_i,    // that vtype is not supported
     output wire          vset_keep_o,    // vl stays, as far as it fits
     output wire          vset_max_o,     // vl becomes VLMAX
     output wire          dirty_o,        // VS
@@ -102,20 +104,28 @@ module slop_ooo_vec
   logic [2:0] sew, lmul;
   assign sew = vtype_i[5:3];
   assign lmul = vtype_i[2:0];
-  ctrl_t       judged;
-  logic [31:0] judged_insn;
-  logic [63:0] judged_vstart;            // what runs leaves 0
-  assign judged = next_i ? next_ctrl_i : ctrl_i;
-  assign judged_insn = next_i ? next_insn_i : insn_i;
-  assign judged_vstart = next_i ? 64'd0 : vstart_i;
+  /* verilator lint_off UNUSEDSIGNAL */  // only what vls_ctl looks at
+  ctrl_t       begins;                   // the load or store that may begin in the next cycle
+  logic [31:0] begins_insn;
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign begins = next_i ? next_ctrl_i : ctrl_i;
+  assign begins_insn = next_i ? next_insn_i : insn_i;
+  // Whether an instruction is legal is known when it starts, one cycle before it can do
+  // anything. In that cycle a vset* may still run: then its vtype counts. Every vector
+  // instruction leaves vstart 0.
+  logic next_illegal;
   slop_vlegal u_vlegal (
-      .ctrl_i(judged), .instr_i(judged_insn), .imm_i(next_i ? next_imm_i : imm_i[7:0]),
-      .rd_i(judged_insn[11:7]), .vill_i(vtype_i[63]), .sew_i(sew), .lmul_i(lmul),
-      .vstart_i(judged_vstart), .vs_i, .fs_i, .frm_i, .illegal_o,
+      .ctrl_i(next_ctrl_i), .instr_i(next_insn_i), .imm_i(next_imm_i), .rd_i(next_insn_i[11:7]),
+      .vill_i(next_i ? vtype_i[63] : vset_vill_i), .sew_i(next_i ? sew : vset_vtype_o[5:3]),
+      .lmul_i(next_i ? lmul : vset_vtype_o[2:0]),
+      .vstart_i((next_i && !access_i && !busy_o) ? vstart_i : 64'd0), .vs_i, .fs_i, .frm_i,
+      .illegal_o(next_illegal),
       // The head has run all older instructions, so vstart is what it is.
       /* verilator lint_off PINCONNECTEMPTY */
       .vstart0_o());
       /* verilator lint_on PINCONNECTEMPTY */
+
+  always_ff @(posedge clk_i) if (next_starts_i) illegal_o <= next_illegal;
 
   // ---- vset* ----
   logic has_x0;                          // the forms with x0 as rs1
@@ -212,11 +222,11 @@ module slop_ooo_vec
   assign access_req_o = xlate && pa_ok_i && !refused && !unpack;
   // The table of the head's pages is read one cycle before the access, so the address has
   // to be known by then. What the instruction does with each element is decoded one cycle
-  // before it begins: judged is that instruction already. What runs leaves vstart 0,
-  // but a fault-only-first load may leave a shorter vl.
+  // before it begins. What runs leaves vstart 0, but a fault-only-first load may leave a
+  // shorter vl.
   slop_vec_pkg::vls_ctl_t ls_ctl, ls_ctl_q;
-  assign ls_ctl = slop_vec_pkg::vls_ctl(judged.mem_read, judged.bext_op, judged.funct3, judged_insn[25],
-                                        judged_insn[31:29], sew, lmul, trim ? {54'd0, vl_o} : vl_i,
+  assign ls_ctl = slop_vec_pkg::vls_ctl(begins.mem_read, begins.bext_op, begins.funct3, begins_insn[25],
+                                        begins_insn[31:29], sew, lmul, trim ? {54'd0, vl_o} : vl_i,
                                         (access_i || busy_o) ? 64'd0 : vstart_i);
   always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= ls_ctl;
   slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE),
@@ -255,7 +265,8 @@ module slop_ooo_vec
 `ifndef SYNTHESIS
   // What this block relies on.
   logic chk_live_q;
-  logic chk_illegal;                     // what runs, not the one behind it as illegal_o may be
+  logic chk_new_q;                       // the one at the head has just started
+  logic chk_illegal;                     // judged now
   slop_vlegal u_chk_vlegal (
       .ctrl_i, .instr_i(insn_i), .imm_i(imm_i[7:0]), .rd_i(insn_i[11:7]), .vill_i(vtype_i[63]),
       .sew_i(sew), .lmul_i(lmul), .vstart_i, .vs_i, .fs_i, .frm_i, .illegal_o(chk_illegal),
@@ -264,12 +275,17 @@ module slop_ooo_vec
       /* verilator lint_on PINCONNECTEMPTY */
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) chk_new_q <= 1'b0;
+    else chk_new_q <= next_starts_i;
+  always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q) begin
       if ((vset_i && (start_i || busy_o || access_i)) || (start_i && (busy_o || access_i)) || (busy_o && access_i))
         $error("slop_ooo_vec: two vector instructions at a time");
       if ((vset_i || start_i || access_i) && chk_illegal)
         $error("slop_ooo_vec: an illegal instruction runs");
+      if (chk_new_q && (illegal_o != chk_illegal))
+        $error("slop_ooo_vec: judged with another vtype or vstart");
       if (access_i && (ls_ctl_q != slop_vec_pkg::vls_ctl(ctrl_i.mem_read, ctrl_i.bext_op, ctrl_i.funct3, insn_i[25],
                                                          insn_i[31:29], sew, lmul, vl_i, vstart_i)))
         $error("slop_ooo_vec: decoded for another instruction");

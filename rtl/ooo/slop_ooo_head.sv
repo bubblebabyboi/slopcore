@@ -148,11 +148,11 @@ module slop_ooo_head
     output wire                                 vec_held_o,    // from opnd_o, not from the registers
     output wire                                 vec_wait_o,    // arithmetic: stay in the last cycle
     output wire                                 vec_access_o,  // load or store, until it is over
-    output wire                                 vec_next_o,    // vec_illegal_i is about the next one:
+    output wire                                 vec_next_o,    // only the next one can start now:
     output slop_pkg::ctrl_t                     next_ctrl_o,
     output wire               [31:0]            next_insn_o,
     output wire                [7:0]            next_konst_o,
-    input  wire                                 vec_illegal_i,
+    input  wire                                 vec_illegal_i, // the one that runs
     input  wire                                 vec_done_i,    // arithmetic
     input  wire               [63:0]            vec_scalar_i,
     input  wire               [63:0]            vec_vl_i,      // the result of vset*
@@ -312,8 +312,7 @@ module slop_ooo_head
   assign first_ls = first.c.mem_read || first.c.mem_write;
   assign starts_in = direct ? EXEC : (ahead_q == NOT_YET) ? READ : (ahead_q == IN_G) ? OPND
                    : (first.c.vset || first.atomic || first.c.csr) ? EXEC
-                   : (!first_ls || (state_q == EXEC)) ? HELD   // behind a vset* it is judged one cycle later
-                   : vec_illegal_i ? EXEC : VLS;
+                   : (!first_ls || (state_q == EXEC)) ? HELD : VLS;   // behind a vset* vl is new one cycle later
 
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -654,8 +653,7 @@ module slop_ooo_head
   assign insn_o = run_q.insn;
   assign konst_o = run_q.konst;
   assign opnd_o = {b_q, a_q};
-  // The next one is asked about before it starts. vtype, VS, FS and frm stay as
-  // they are while a vector instruction runs, and it leaves vstart 0.
+  // The next one is looked at before it starts. Behind a vset* that is too early for a load or store.
   assign vec_next_o = !(state_q inside {OPND, HELD, EXEC});
   assign {next_ctrl_o, next_insn_o, next_konst_o} = {first.c, first.insn, first.konst[7:0]};
   assign vec_held_o = state_q == HELD;
@@ -666,7 +664,7 @@ module slop_ooo_head
   assign vec_set_o = (state_q == EXEC) && c.vset && !vec_illegal_i && !waits;
   assign vset_last = vec_set_o && !(run_q.writes && book_taken_i);
   assign vec_start_o = (state_q inside {OPND, HELD}) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
-  assign vec_access_o = state_q == VLS;
+  assign vec_access_o = (state_q == VLS) && !vec_illegal_i;
   assign vec_last = (state_q == VEC) ? vec_done_i && !run_q.writes : vec_access_o && vec_over_i && !removes;
 
   // ---- What becomes of it ----
@@ -770,7 +768,9 @@ module slop_ooo_head
             {report_o.valid, report_o.done} <= {2{!run_q.writes}};
           end
         VLS:
-          if (vec_fault_i)
+          if (vec_illegal_i)
+            state_q <= EXEC;          // to trap
+          else if (vec_fault_i)
             state_q <= TRAP;
           else if (vec_over_i) begin
             state_q <= removes ? FAIL : start ? starts_in : IDLE;
