@@ -56,6 +56,7 @@ struct Load {
   bool certain = true;        // may fetch its line
   u64 x = 0, since = 0;       // the cycle in which it was in X, and of its first try
   bool early = false;         // its word was there in M1, but not the line
+  bool comes = false;         // the cache said that its line is on its way
   bool may_miss = false;      // even if the line is there,
   bool lent = false;          // or because the head or the walker has waited for long,
   long near = 0;              // or because the old line is read while the last three words of this one come
@@ -125,6 +126,8 @@ struct {
 bool steady = false;                      // the store queue always has the next one
 int wake_after = 0;                       // cycles from a hint to the next try. 0: some tries come without one, too
 unsigned wakes = 0;                       // bit i: in i cycles
+unsigned wakes_own = 0;                   // the same for those with `comes`
+u64 own_at = 0;                           // the last hint for them
 u64 leaves = 0;                           // the line that is written back before that
 u64 patience = 100000;                    // so many cycles may the head or the walker wait
 long read_for = 0, back_for = 0;          // the last fetch for which a load lost its turn; which wrote a line back
@@ -144,7 +147,7 @@ u64 lost_until = 0;                       // a word may be read until then for a
 int misses = 0;                           // counted since the last line was fetched
 std::deque<u64> news;                     // what the load pipe has to hear of
 struct {
-  long joined, whole, partly, back_joined, hits, no_page, two_loads, hits_early, hits_filling, hits_writing,
+  long own, lost_early, joined, whole, partly, back_joined, hits, no_page, two_loads, hits_early, hits_filling, hits_writing,
       no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
       quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, gone, dropped, device_reads,
@@ -159,6 +162,8 @@ void Comes(u64 line) {
   Check("a load loses its turn only for a line that is written back", 0, read_for != n.fetches || back_for == read_for, 1);
   Check("each line that comes is counted once", 0, misses, 1);
   if (gathered) Check("the next line is the one that has taken stores", 0, line, gathers);
+  for (const Load& l : resting)
+    if (!l.awake && l.comes) Check("a load that was told that its line comes: it is this one", 0, LineOf(l.addr), line);
   misses = 0;
   n.fetches++;
   coming = line;
@@ -284,7 +289,10 @@ Load AnyLoad() {
 }
 
 void Inputs(const Mix& mix) {
-  if (arrives && cycle == came_at + 3) Arrive();
+  if (arrives && cycle == came_at + 3) {
+    Check("a hint that the line is there", 0, own_at > came_at, 1);
+    Arrive();
+  }
 
   // Loads: X, then M1 with the search in the queue, then M2
   m2 = m1;
@@ -485,6 +493,10 @@ void CheckLoad() {
     if (!read) lent_at = m2.x, n.lent++;
     if (!lent && read) read_for = m2.near, n.read_out++;
   }
+  if (filling && !m2.early) Check("a load hears whether its line is on its way", 0, dut->comes_o, LineOf(m2.addr) == coming);
+  n.lost_early += filling && m2.early && !dut->comes_o;
+  if (dut->comes_o) Check("a line that comes is not there", 0, is == IN, 0);
+  m2.comes = dut->comes_o;
   n.no_line += is != IN;
   n.no_right += is == OUT && !m2.certain;
   if (is == IN) news.push_back(cycle);
@@ -499,9 +511,17 @@ void CheckHint() {
     wakes |= 1u << wake_after;
   }
   pulse = dut->again_o;
-  if ((wakes & 1) || (!wake_after && cycle % 16 == 0))
-    for (Load& l : resting) l.awake = true;
+  if (dut->again_own_o) {
+    Check("a hint for loads of the line that comes: only behind a word of it", 0, filling ? words > 0 : arrives, 1);
+    own_at = cycle;
+    wakes_own |= 1u << wake_after;
+    n.own++;
+  }
+  if (dut->idle_o) wakes_own = 0;          // they were for the last line
+  const bool timer = !wake_after && cycle % 16 == 0;
+  for (Load& l : resting) l.awake |= timer || ((l.comes ? wakes_own : wakes) & 1);
   wakes >>= 1;
+  wakes_own >>= 1;
   for (; !news.empty() && news.front() + 3 == cycle; news.pop_front())
     Check("a hint that a load may try again", 0, pulse_at > news.front(), 1);
 }
@@ -821,6 +841,23 @@ void Early(const MbusConfig& config) {
     Check("tries that find nothing", 0, n.no_line - tries, 1);
     Drain();
   }
+  // Behind it one for the next word and one for another line. The hint with the first word is
+  // for the first two only. The third one asks for its line as soon as the first line is in.
+  for (int i = 0; i < 2 * WAYS; i++) {
+    const long tries = n.no_line;
+    for (int k = 0; k < 3; k++) {
+      Load l;
+      l.valid = l.certain = true;
+      l.addr = kCached + ((4 * WAYS + 2 * i + k / 2) * SETS + k / 2) * kLine + 8 * k;
+      l.since = cycle;
+      resting.push_back(l);
+    }
+    const u64 since = cycle;
+    while (!resting.empty() || x.valid || m1.valid || m2.valid) Cycle({0, 0, 0, 0});
+    Check("cycles for three loads and two lines", 0, cycle - since, 24);
+    Check("tries that find nothing", 0, n.no_line - tries, 4);
+    Drain();
+  }
   wake_after = 0;
   one_by_one = false;
 }
@@ -915,6 +952,8 @@ int main(int argc, char** argv) {
   Happened("loads hit", n.hits);
   Happened("of them for a line that was on its way", n.hits_early);
   Happened("while a line was on its way", n.hits_filling);
+  Happened("hints for loads of a line that was on its way", n.own);
+  Happened("loads whose word had come, but the RAMs were not read", n.lost_early);
   Happened("while a line was written back", n.hits_writing);
   Happened("loads without their line", n.no_line);
   Happened("of them not allowed to fetch it", n.no_right);

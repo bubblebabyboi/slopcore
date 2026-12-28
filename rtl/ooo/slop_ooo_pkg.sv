@@ -501,6 +501,9 @@ package slop_ooo_pkg;
     logic        again;           // a line has come, a store was written, ...: a load that starts in the next cycle may
                                   // find what was missing. It counts when it becomes 1. Only a hint: if it comes too
                                   // early, the answer is M_LATER again, and without it a load tries after 16 cycles
+    logic        comes;           // in M2: the line of this load is on its way, or it asks for it now. Then
+    logic        again_own;       // this hint is for it in place of `again`. It counts in every cycle
+    logic        idle;            // no line is on its way: what again_own has said so far is not about the next one
   } cache_tell_t;
 
   // Store queue to the data cache: the oldest store that is final, until the
