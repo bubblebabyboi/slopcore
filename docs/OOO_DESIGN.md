@@ -558,7 +558,8 @@ other, as today:
   load or store goes straight to its first access; only behind a `vset*` one cycle later,
   because `vl` is new then.
 - **Legal or not** is judged in the cycle in which an instruction starts, and kept in a
-  register. If a `vset*` runs in that cycle, its new `vtype` counts.
+  register. If a `vset*` runs in that cycle, its new `vtype` counts. That comes late, so an
+  instruction brings the answer for each LMUL, SEW and LMUL/SEW along in the queue.
 - **`vset*` cannot fail** (`safe` in `dec_t`): decode knows all that could stop it. So
   what is behind it does not wait for it.
 - **Arithmetic cannot fail** once it has started, and says so then.
