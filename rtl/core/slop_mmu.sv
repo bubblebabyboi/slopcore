@@ -133,13 +133,16 @@ module slop_mmu #(
   /* verilator lint_off UNUSEDSIGNAL */  // low VA bits pass through PA muxes
   // (Expression form, no early returns: Verilator attributes no
   // coverage to return statements in inlined functions.)
+  // Are both page numbers in one page of size big?
+  function automatic logic same_page(
+      input logic [26:0] a, input logic [26:0] b, input logic [2:0] big);
+    same_page = (a[26:18] == b[26:18]) && (big[2] || (a[17:9] == b[17:9])) &&
+        (big[1] || (a[8:4] == b[8:4])) && (big[0] || (a[3:0] == b[3:0]));
+  endfunction
+
   function automatic logic entry_match(
       input tlb_entry_t e, input logic [63:0] va, input logic [15:0] asid);
-    logic [26:0] vpn;
-    vpn = va[38:12];
-    entry_match = e.valid && (e.g || (e.asid == asid)) &&
-        (vpn[26:18] == e.vpn[26:18]) && (e.big[2] || (vpn[17:9] == e.vpn[17:9])) &&
-        (e.big[1] || (vpn[8:4] == e.vpn[8:4])) && (e.big[0] || (vpn[3:0] == e.vpn[3:0]));
+    entry_match = e.valid && (e.g || (e.asid == asid)) && same_page(va[38:12], e.vpn, e.big);
   endfunction
 
   function automatic logic [63:0] entry_pa(
@@ -207,30 +210,29 @@ module slop_mmu #(
   endfunction
 
   // One-hot form of lookup_idx (FPGA_TIMING, #53), same result on a
-  // hit: the match bits, the highest matching index kept by a mask
-  // (no match above it: find_entry's rule), and an AND-OR select of
-  // the entry and of per-entry verdicts computed beside the match,
-  // instead of a priority encoder feeding a 32:1 entry mux and the
-  // verdicts. Written as vector reductions: an accumulating loop
-  // synthesizes back into a chain.
+  // hit: the match bits, and an AND-OR select of the entry and of
+  // per-entry verdicts computed beside the match, instead of a
+  // priority encoder feeding a 32:1 entry mux and the verdicts. No
+  // two entries match one address: the fill sees to that. Written as
+  // vector reductions: an accumulating loop synthesizes back into a
+  // chain.
   function automatic lookup_t lookup_1h(
       input logic [63:0] va, input logic [15:0] asid,
       input logic [1:0] priv, input logic [1:0] acc,
       input logic sum, input logic mxr);
-    logic [31:0] m, sel, perm_v, ad_v, col;
+    logic [31:0] sel, perm_v, ad_v, col;
     logic [$bits(tlb_entry_t)-1:0] e;
     lookup_t     r;
     for (int i = 0; i < 32; i++) begin
-      m[i] = entry_match(tlb_q[i], va, asid);
+      sel[i] = entry_match(tlb_q[i], va, asid);
       perm_v[i] = perm_ok(tlb_q[i], priv, acc, sum, mxr);
       ad_v[i] = tlb_q[i].a && ((acc != 2'd1) || tlb_q[i].d);
     end
-    for (int i = 0; i < 32; i++) sel[i] = m[i] && ((m >> (i + 1)) == 32'd0);
     for (int b = 0; b < $bits(tlb_entry_t); b++) begin
       for (int i = 0; i < 32; i++) col[i] = tlb_q[i][b];
       e[b] = |(sel & col);
     end
-    r.hit = |m;
+    r.hit = |sel;
     r.perm = |(sel & perm_v);
     r.ad_ok = |(sel & ad_v);
     r.e = e;
@@ -650,10 +652,18 @@ module slop_mmu #(
     assign must_d = miss_d && d_must_i;
   end
 
-  // Fill target: reuse an existing (A/D-stale) entry for this VA
-  // so a re-walk never leaves a duplicate for lookups to find.
+  // A page comes in: from the second level, or at the end of a walk (walk_fills). It
+  // takes the place of an existing (A/D-stale) entry for this VA, if there is one.
   logic [5:0] exist_f;
   logic [4:0] fill_idx;
+  logic       walk_fills;
+  logic [63:0] walk_pte;
+  tlb_entry_t new_entry;
+  assign walk_pte = walk_we_o ? walk_wdata_o : walk_rdata_i;
+  assign walk_fills = walk_grant_i && walk_pmp_allow_i &&
+                      ((state_q == W_UPD) || ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
+                                              !pte_fault && !pte_needs_upd));
+  assign new_entry = looking ? leaf_entry(l2_pte, l2_level) : leaf_entry(walk_pte, level_q);
   assign exist_f = find_entry(req_va_q, req_asid_q);
   assign fill_idx = exist_f[5] ? exist_f[4:0] : fill_ptr_q;
 
@@ -677,17 +687,14 @@ module slop_mmu #(
     assign stop = flush_i || abort_i;
     assign look = !stop && (walk_abandon_o ||
                             ((state_q == W_IDLE) && !l2_busy && (starts_d || miss_f)));
-    assign put = !stop && walk_grant_i && walk_pmp_allow_i &&
-                 ((state_q == W_UPD) ||
-                  ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
-                   !pte_fault && !pte_needs_upd));
+    assign put = !stop && walk_fills;
     slop_tlb2 #(.SETS(TLB2_SETS)) u_tlb2 (
         .clk_i, .rst_ni,
         .look_i(look), .look_vpn_i(starts_d ? d_va_i[38:12] : if_va_i[38:12]),
         .busy_o(l2_busy), .vpn_i(req_va_q[38:12]), .asid_i(req_asid_q),
         .write_i(req_acc_q == 2'd1), .done_o(l2_done), .hit_o(l2_hit),
         .pte_o(l2_pte), .level_o(l2_level), .stop_i(stop), .put_i(put),
-        .put_pte_i(walk_we_o ? walk_wdata_o : walk_rdata_i), .put_level_i(level_q),
+        .put_pte_i(walk_pte), .put_level_i(level_q),
         .flush_i, .flush_one_i, .flush_vpn_i(flush_va_i[38:12]));
   end else begin : g_tlb2_off
     assign l2_busy = 1'b0;
@@ -783,8 +790,6 @@ module slop_mmu #(
               state_q <= W_UPD;
             end else begin
               state_q <= W_IDLE;
-              tlb_q[fill_idx] <= fill_entry;
-              if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
             end
           end
         end
@@ -794,9 +799,6 @@ module slop_mmu #(
             if (!walk_pmp_allow_i) begin
               wf_valid_q <= 1'b1;
               wf_page_q <= 1'b0;
-            end else begin
-              tlb_q[fill_idx] <= leaf_entry(walk_wdata_o, level_q);
-              if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
             end
           end
         end
@@ -805,10 +807,6 @@ module slop_mmu #(
             state_q <= W_IDLE;  // unused encodings recover
           end else if (l2_hit) begin
             state_q <= W_IDLE;
-            if (l2_fill) begin
-              tlb_q[fill_idx] <= leaf_entry(l2_pte, l2_level);
-              if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
-            end
           end else if (l2_done) begin
             // An older data miss goes before the walk for a fetch.
             // Who may only look does not walk, unless he may by now.
@@ -821,6 +819,17 @@ module slop_mmu #(
           end
         end
       endcase
+      // Whatever overlaps the new page goes, or a lookup would mix the two. An old one may still
+      // be here when a page got another size and no SFENCE.VMA has followed yet, or when one
+      // address space calls it global and another one does not.
+      if (walk_fills || (looking && l2_fill)) begin
+        for (int i = 0; i < 32; i++)
+          if ((tlb_q[i].g || new_entry.g || (tlb_q[i].asid == new_entry.asid)) &&
+              same_page(tlb_q[i].vpn, new_entry.vpn, tlb_q[i].big | new_entry.big))
+            tlb_q[i].valid <= 1'b0;
+        tlb_q[fill_idx] <= new_entry;
+        if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
+      end
     end
   end
 endmodule

@@ -824,6 +824,11 @@ page is not here, either.
 and only they answer the pipeline. So all checks at each use (address space,
 global, U, SUM, MXR, R, W, X, A and D) are the ones from before, at the same place.
 
+No two of the 32 match one address: a page that comes in removes all that overlap it. That
+happens only when a page got another size and no SFENCE.VMA has followed yet, or when one
+address space calls it global and another one does not. So with `FPGA_TIMING` the lookup joins
+all entries that match, and need not pick one.
+
 **Table.** 512 sets of 4 pages (`TLB2_SETS` in `slop_cache_pkg.sv`), in 12 block
 RAMs of 18 Kb; 256 sets would take as many. An entry is the leaf PTE with its page
 number, size and address space. Pages of 4 KiB, 64 KiB and 2 MiB each pick the set
