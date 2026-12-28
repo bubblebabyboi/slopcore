@@ -278,6 +278,7 @@ module slop_ooo_core
   // loads have their data and older stores their page, so never both.
   logic [63:0] fetch_va, head_va, data_va;
   logic        fetch_mmu_fault, fetch_mmu_page, data_fault, data_fault_page, data_ok;
+  logic        needs_sum, needs_mxr;
   logic        head_access, head_soon, head_write, head_wide, head_early, head_cached, asks;
   logic        head_asks, head_ask_write, head_pa_ok, head_allow, head_fault, head_fault_page;
   logic [63:0] head_ask_va, head_pa;
@@ -299,7 +300,8 @@ module slop_ooo_core
       // A walk may write a D bit: not before older stores, which may write the same entry.
       .d_walk_i(!(head_asks && head_early)),
       .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
-      .d_fault_o(data_fault), .d_fault_page_o(data_fault_page),
+      .d_fault_o(data_fault), .d_fault_page_o(data_fault_page), .d_needs_sum_o(needs_sum),
+      .d_needs_mxr_o(needs_mxr),
       // With FPGA_TIMING the translation comes from a register. It is loaded
       // until it has what is needed.
       .dl_va_i(data_va), .dl_write_i(data_write), .dl_mem_i(data_on),
@@ -347,6 +349,8 @@ module slop_ooo_core
     page_q.load_ok  <= page_good;
     page_q.store_ok <= page_good && page_ask.is_store && !walk_wrote_q;
     page_q.store_no <= !(page_good && !walk_wrote_q) && page_ask.is_store;
+    page_q.any_sum  <= data_ok && !needs_sum;
+    page_q.any_mxr  <= data_ok && !needs_mxr;
   end
   always_comb begin
     page = page_q;

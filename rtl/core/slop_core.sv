@@ -1988,6 +1988,10 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .d_ok_o           (mmu_d_xl),
       .d_fault_o        (mmu_d_fault),
       .d_fault_page_o   (mmu_d_fault_page),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .d_needs_sum_o    (),
+      .d_needs_mxr_o    (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .dl_va_i          (dl_va),
       .dl_write_i       (dl_write),
       .dl_mem_i         (dl_mem),

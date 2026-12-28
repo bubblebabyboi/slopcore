@@ -65,6 +65,10 @@ module slop_mmu #(
     output logic       d_ok_o,
     output logic       d_fault_o,
     output logic       d_fault_page_o,
+    // With d_ok_o, what else it needs: SUM, for a page of the user in S mode; MXR,
+    // for one that can only be executed. Without them the answer is a fault.
+    output logic       d_needs_sum_o,
+    output logic       d_needs_mxr_o,
     // Registered data translation (FPGA_TIMING only, #53). The d_*
     // inputs above stay MEM's access (walk requests, A/D class) and
     // d_valid_i its data_access, but the d_* outputs become a
@@ -517,7 +521,7 @@ module slop_mmu #(
   // main applies the record to MEM's access only while MEM presents
   // its VA, so MEM replays its own lookup then (+1 cycle).
   if (FPGA_TIMING) begin : g_dreg
-    logic  dl_wf, chg_d, chg_q, mt_valid_q, mt_live;
+    logic  dl_wf, chg_d, chg_q, mt_valid_q, mt_live, needs_sum_q, needs_mxr_q;
     logic [1:0] dl_acc;
     dres_t dl_res, mt_q;
     /* verilator lint_off UNUSEDSIGNAL */  // only the PA fields of .e are read
@@ -536,10 +540,14 @@ module slop_mmu #(
         mt_q <= '0;
         mt_valid_q <= 1'b0;
         chg_q <= 1'b0;
+        needs_sum_q <= 1'b0;
+        needs_mxr_q <= 1'b0;
       end else begin
         chg_q <= chg_d;
         if (dl_ld_i) begin
           mt_q <= dl_res;
+          needs_sum_q <= d_trans && d_lk.e.u && (d_priv_i != 2'b00);
+          needs_mxr_q <= d_trans && !d_lk.e.r;
           mt_valid_q <= dl_vld_i && (dl_mem_i || !dl_wf);
         end
       end
@@ -549,6 +557,8 @@ module slop_mmu #(
     assign d_ok_o = mt_live && mt_q.ok;
     assign d_fault_o = d_valid_i && mt_live && mt_q.fault;
     assign d_fault_page_o = mt_q.page;
+    assign d_needs_sum_o = needs_sum_q;
+    assign d_needs_mxr_o = needs_mxr_q;
     assign miss_d = d_valid_i && d_walk_i && mt_live && !mt_q.ok && !mt_q.fault;
 `ifndef SYNTHESIS
     // Every cycle: the one-hot D lookup equals find_entry, and
@@ -577,6 +587,8 @@ module slop_mmu #(
           !(mt_wf_q && mt_mem_q && !wf_mem) &&
           ((mt_q.ok != s_res.ok) || (mt_q.fault != s_res.fault) ||
            (mt_q.ok && (mt_q.pa != s_res.pa)) ||
+           (mt_q.ok && d_trans && (needs_sum_q != (s_lk.e.u && (d_priv_i != 2'b00)))) ||
+           (mt_q.ok && d_trans && (needs_mxr_q == s_lk.e.r)) ||
            (mt_q.fault && (mt_q.page != s_res.page))))
         $error("slop_mmu: registered data translation differs from MEM's lookup");
     end
@@ -591,6 +603,8 @@ module slop_mmu #(
       d_fault_page_o = 1'b1;
       f = find_entry(d_va_i, satp_asid);
       e = tlb_q[f[4:0]];
+      d_needs_sum_o = d_trans && e.u && (d_priv_i != 2'b00);
+      d_needs_mxr_o = d_trans && !e.r;
       if (!d_trans) begin
         d_ok_o = 1'b1;
       end else if (!canonical(d_va_i)) begin
