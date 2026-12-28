@@ -653,15 +653,15 @@ in-order core with `-DSLOP_INORDER`):
 
 | | LUTs + as RAM | Registers | Block RAMs of 18 Kb | Levels |
 |---|---:|---:|---:|---:|
-| New core | 62,310 + 5,344 | 28,942 | 80 | 16 |
+| New core | 62,516 + 5,344 | 28,983 | 80 | 17 |
 | In-order core | 54,042 + 1,416 | 19,863 | 64 | 23 |
 
 Without vector unit, FPU, slow units, decoders, CSRs, MMU and fetch the early wakeup takes
 the core from 22,460 LUTs and 8,773 registers to 24,986 and 9,403.
 
 The tool makes every path of the whole core as long as the longest one may be, because that
-saves LUTs. So 16 says little about a single path. Mapped alone, none of the 45 registers with
-the longest ways in front of them needs more than 13:
+saves LUTs. So 17 says little about a single path. Mapped alone, that register (the next
+address of a vector load) needs 12, and the longest path of all that were looked at has 13:
 
 | Longest path | Levels | Way out if it does not fit |
 |---|---|---|
@@ -675,9 +675,9 @@ the longest ways in front of them needs more than 13:
 | Pick, clear, ready | 5 | |
 | Divider as it is; the other slow units | 10; 8 | two cycles per step |
 | FPU: rounding, and its result into the head or the vector unit | 13 | one more stage, so one more cycle per FP operation; or half the clock (#158): step 12 |
-| The head: may the next instruction start, is it legal, where does it go | 13 | judge it one cycle earlier, while it waits |
-| Vector unit: next element, its place in the registers, is that word being written | 13 | the place comes from a register |
-| Vector loads and stores: next address; memory queue; next translation; the divider's dividend | 12 | |
+| The head: may the next instruction start, and where does it go; is it legal | 8; 9 | |
+| Vector unit: next element, its place in the registers, is that word being written | 10 | |
+| Vector loads and stores: next address; next translation; the divider's dividend | 12 | |
 
 ## Build order
 
