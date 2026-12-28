@@ -39,7 +39,8 @@
     return {n, 4'(n16 >> {~n, 2'd0})};
   endfunction
 
-  // Shifts, too. low: is there a one in the lower half of the result?
+  // Shifts, too. low: is there a one in the lower half of the result? One of its two bits says
+  // so: whoever takes it can put them together one cycle later.
   function automatic fp_norm128_t norm128(input logic [127:0] v);
     fp_norm128_t r;
     logic [31:0]  s4;                  // which 4 bits, 16 bits have a one
@@ -74,7 +75,7 @@
     x = v << {n, 5'd0};
     x = x << {m[4:3], 3'd0};
     // At most 7 bits still move into the upper half.
-    r.low = (!n[1] && 1'(below >> {n[0], m[4:3]})) || (|(x[63:56] & (8'hff >> m[2:0])));
+    r.low = {!n[1] && 1'(below >> {n[0], m[4:3]}), |(x[63:56] & (8'hff >> m[2:0]))};
     x = x << {m[2:1], 1'b0};
     r.v = x << m[0];
     return r;
@@ -502,7 +503,7 @@
     r.exp = u.exp;
     r.below = fp_below(u.exp, d);
     r.sig = {u.sig, 11'd0};
-    r.sticky = 1'b0;
+    r.sticky = 2'b00;
     r.zero = u.is_zero;
     return r;
   endfunction
@@ -631,7 +632,7 @@
     sig = d ? (s.q << (64 - FPU_DS_N_D)) : (s.q << (64 - FPU_DS_N_S));
     r.sign = s.sign;
     r.zero = 1'b0;
-    r.sticky = (s.rem != 64'd0) || (s.rad != 112'd0);
+    r.sticky = {s.rem != 64'd0, s.rad != 112'd0};
     if (sig[63]) begin
       r.sig = sig;
       r.exp = s.exp;
@@ -668,7 +669,7 @@
     x = !sub ? ri.sig : far ? 64'd0 : {1'b0, ri.sig[63:1]} >> ri.below[5:0];
     // The bits that are below the guard bit already, and those that move there. This
     // does not wait for the shift.
-    rest0 = ri.sticky | (d ? (|ri.sig[9:0]) : (|ri.sig[38:0]));
+    rest0 = (|ri.sticky) | (d ? (|ri.sig[9:0]) : (|ri.sig[38:0]));
     for (int i = 0; i < 64; i++) moves[i] = (i == 0) || (ri.below[5:0] >= 6'(i));
     lost = sub && (far || (d ? (|(ri.sig[63:10] & moves[53:0])) : (|(ri.sig[63:39] & moves[24:0]))));
     rest = rest0 | lost;
