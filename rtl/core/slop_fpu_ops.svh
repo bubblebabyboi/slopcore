@@ -590,12 +590,12 @@
     if (sig[63]) begin
       r.sig = sig;
       r.exp = s.exp;
-      r.below = fp_below(s.exp, d);
     end else begin
       r.sig = {sig[62:0], 1'b0};   // quotient < 1
       r.exp = s.exp - 16'sd1;
-      r.below = fp_below(s.exp, d) + 16'sd1;
     end
+    // Not in the branches above: Verilator 5.020 makes it 0 there.
+    r.below = (d ? -16'sd1023 : -16'sd127) - s.exp + $signed({15'd0, !sig[63]});
     return r;
   endfunction
 
