@@ -12,7 +12,7 @@ name: In-house core regression
 #     the pull request's jobs do not run again: its branch was up to date with
 #     main, so it had tested the same files.
 #   Weekly and by hand: ACT I+M.
-# Full ACT, random programs against Spike (riscv-dv.yml, nightly) and the Linux boot
+# Full ACT, random programs against Spike (random-programs.yml, nightly) and the Linux boot
 # stay outside pull requests.
 
 "on":
@@ -132,7 +132,7 @@ jobs:
           key: ccache-core-random-${{ github.sha }}
           restore-keys: ccache-core-
 
-      # The nightly run (riscv-dv.yml) takes new programs and adds Spike.
+      # The nightly run (random-programs.yml) takes new programs and adds Spike.
       - name: Run the programs
         shell: bash
         run: |
