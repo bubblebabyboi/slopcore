@@ -26,7 +26,8 @@ version, random programs, the directed programs on the reference core, and a ris
 subset. The job `Plan` in
 [`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
 change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. The proofs of a unit run when it changes. If only documents change, no
+the reference core. The proofs of a unit run when it changes, and all of them when the
+proof flow does. If only documents change, no
 core is built.
 
 **Every night** everything runs on `main`: all of the above, the large sizes of the proofs,
@@ -586,7 +587,7 @@ Every pull request runs seeds 1-10 on the out-of-order core (`ooo-random`), and 
 1-20 on these three builds if it changes the reference core or the generator, both
 without Spike. The nightly run
 (`random-programs.yml`) takes seeds 1-100 and 100 new ones, and the twelve
-[programs written by hand](#programs-written-by-hand) with two seeds, on these
+[programs written by hand](#programs-written-by-hand) with three seeds, on these
 three builds, on the out-of-order core and its FPGA version, and on Spike. So
 after a change of the generator, run
 `make -C sim random-programs SEEDS=1-100 BUILDS=core_tb` once: a program that

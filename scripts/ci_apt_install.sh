@@ -8,7 +8,7 @@
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: $0 PACKAGE..." >&2; exit 2; }
 get='apt-get install -y --download-only "$@"'
-for seconds in 60 180 300; do
+for seconds in 60 240 480; do
   if sudo timeout "$seconds" sh -c "$get" sh "$@"; then
     exec sudo apt-get install -y "$@"
   fi

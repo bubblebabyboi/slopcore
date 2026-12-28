@@ -65,22 +65,30 @@ jobs:
       - name: What does this change concern?
         id: changed
         run: |
-          files=.github/workflows/core-regression.yml
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then files=$(git diff --name-only HEAD^1); fi
+          set -o pipefail
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            printf '%s=true\n' code reference examples crypto l2 | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # sim/Makefile has the recipes of all jobs, so its changed lines count, too.
+          files=$(git diff --no-renames --name-only HEAD^1
+            git diff --no-renames -U0 HEAD^1 -- sim/Makefile | sed -n 's/^[-+]/sim\/Makefile:/p')
           echo "$files"
           concerns() {
-            if grep -qE "^(\.github/workflows/(core-regression|directed)\.yml|$2)" <<< "$files"; then
-              echo "$1=true"
-            else
-              echo "$1=false"
-            fi
+            local status=0
+            grep -qE "^(\.github/workflows/(core-regression|directed)\.yml|$2)" <<< "$files" || status=$?
+            case $status in
+              0) echo "$1=true" ;;
+              1) echo "$1=false" ;;
+              *) exit 1 ;;  # a mistake in the pattern
+            esac
           }
           {
             if grep -qvE '^docs/|\.md$' <<< "$files"; then echo code=true; else echo code=false; fi
             concerns reference 'rtl/core/slop_(core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
-            concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|tb/cpp/soc_'
-            concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top'
-            concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)'
+            concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_'
+            concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile:.*(crypto|CRYPTO|aes)'
+            concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
           } | tee -a "$GITHUB_OUTPUT"
 
   unit-tbs:
@@ -101,7 +109,7 @@ jobs:
           path: third_party/berkeley-softfloat-3
 
       - name: Install Verilator
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache build-essential
           verilator --version
@@ -156,7 +164,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Verilator and RISC-V toolchain
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf build-essential
 
@@ -214,7 +222,7 @@ jobs:
           submodules: recursive
 
       - name: Install Verilator and RISC-V toolchain
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf build-essential
 
@@ -261,7 +269,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Verilator, RISC-V toolchains and QEMU
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             g++-14-riscv64-linux-gnu qemu-user build-essential
@@ -339,7 +347,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Verilator, RISC-V toolchains and QEMU
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             gcc-14-riscv64-linux-gnu qemu-user build-essential \
@@ -414,7 +422,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Verilator and RISC-V toolchain
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             build-essential
@@ -460,7 +468,11 @@ jobs:
           bad=0
           check() {  # job, result, whether the plan has it
             echo "$1: $2"
-            if [ "$3" = true ]; then want=success; else want=skipped; fi
+            case "$3" in
+              true) want=success ;;
+              false) want=skipped ;;
+              *) want="an answer of the plan" ;;
+            esac
             [ "$2" = "$want" ] || bad=1
           }
           check "plan" "${{ needs.plan.result }}" true
@@ -492,7 +504,7 @@ jobs:
           submodules: recursive
 
       - name: Install Verilator and RISC-V toolchain
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
             build-essential
@@ -543,7 +555,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install host tools
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator build-essential ccache
           verilator --version

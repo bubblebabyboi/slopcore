@@ -16,7 +16,7 @@ name: Random programs against Spike
         default: "1-200"
         type: string
   schedule:
-    - cron: "41 3 * * *"
+    - cron: "47 1 * * *"
 
 permissions:
   contents: read

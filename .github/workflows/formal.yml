@@ -62,7 +62,7 @@ jobs:
       - name: Prove
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git diff --name-only HEAD^1 > changed.txt
+            git diff --no-renames --name-only HEAD^1 > changed.txt
             make -C sim formal JOBS=4 CHANGED="$PWD/changed.txt"
           else
             make -C sim formal JOBS=4 LARGE=1
