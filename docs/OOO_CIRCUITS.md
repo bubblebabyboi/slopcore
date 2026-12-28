@@ -551,9 +551,10 @@ with eight elements of 64 bits that all hit, from
 
 A load still loses a cycle for its first word, and one with an index up to one for each
 element: nobody knows the address before the index is read. The vector registers give
-eight bytes at a time. If the next index is in the same eight, its address is right
-already, and the head names it. If not, as always with 64 bits, the head says nothing.
-Else the cache would look in the wrong place first and lose one more cycle, for stores, too.
+eight bytes at a time. For the numbers above, the head named an address one cycle after the
+last one if the next index was in the same eight. Now every build waits a cycle for the
+translation of such an element, as the F2 build did, and the head names its address in
+that cycle, not before.
 
 In the F2 build strided and segment loads gain the same. `vluxei8`, `vluxei64` and `vsuxei64`
 take 49 cycles there, before and after, and 41 on today's core: an address from an index

@@ -78,8 +78,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     output wire         unpack_o,     // no access: its elements come again one by one
     output wire         next_o,       // no access yet, but addr_o is the next one,
     output wire         late_o,       // or its index is still being read
-    output wire         blind_o,      // with late_o: the VRF still gives another word than that of the
-                                      // index, so addr_o is wrong. Else it is mostly right
     output wire [11:3]  then_o,       // not with next_o: where the one after it goes. Not if it has an
                                       // index, or if elements are skipped
     // What became of it
@@ -242,8 +240,6 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign next_o = valid_i && (((vls_ph == VLS_RD) && vls_in_range) || (vls_ph == VLS_RW) ||
                               ((vls_ph == VLS_ACC) && !acc_o));
   assign late_o = ctl_i.indexed && (vls_ph != VLS_ACC);
-  assign blind_o = (ctl_i.idx_eew == 3'd3) ||
-                   ((vls_i != 10'd0) && (vls_el_off(vls_i, ctl_i.idx_eew) == 3'd0));
   // From an access until the next one is announced: all is in registers by then.
   logic [11:0] vls_hop;
   assign vls_hop = (ctl_i.strided && vls_last_field) ? stride_i[11:0]
