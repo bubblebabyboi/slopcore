@@ -1,7 +1,7 @@
 # ACT4 DUT config: Slopcore in-house core
 
 DUT configuration for running riscv-arch-test (ACT4) against
-the in-house RV64 core in `rtl/core/` (issue #18 stage 3d).
+the in-house RV64 core in `rtl/ooo/` and `rtl/core/` (issue #18 stage 3d).
 `scripts/build_act4_core.sh` builds the tests for it, and
 `sim/run_act_core_par.sh` executes them on the core through
 `tb/cpp/core_tb.cpp` (ELF/HTIF mode).
@@ -48,8 +48,8 @@ bash sim/run_act_core_par.sh build/sim/core_tb act.csv \
   third_party/riscv-arch-test/work/slop-core/elfs 4
 ```
 
-The `full-regression.yml` workflow does this for every shard on both
-cores ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
+The `full-regression.yml` workflow does this for every shard on the core
+and on the reference core of the tests ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
 
 ## How the tests are built
 

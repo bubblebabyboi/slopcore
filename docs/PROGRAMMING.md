@@ -9,10 +9,10 @@ serve as regression tests (`make -C sim examples`).
 
 Everything below matches the code in this repository. Every cycle count
 quoted here comes from running the examples on `soc_rtl_tb`, the
-cycle-accurate Verilator model of the real SoC RTL with the default,
-out-of-order core, unless it says something else. The F2 image has the
-in-order core, which mostly takes more cycles; the results are the same. For Linux (Debian with gcc and glibc) on
-the same hardware, see [`LINUX.md`](LINUX.md).
+cycle-accurate Verilator model of the real SoC RTL, unless it says something
+else. The F2 image contains an earlier core, which mostly takes more cycles;
+the results are the same. For Linux (Debian with gcc and glibc) on the same
+hardware, see [`LINUX.md`](LINUX.md).
 
 ## Contents
 
@@ -311,7 +311,7 @@ the real DDR timing and clock.
 | `make -C sim fpgatop-examples` | every example on `fpga_top_tb` (DDR-like AXI timing) | ~22 s with `-j4` |
 | `make -C sim fpgatop-f2-examples` | the F2-map examples (`hbm_touch`) on `fpga_top_tb_f2` (the F2's 80 GiB window over a sparse memory model) | 19 s run on the Linux build instance |
 | `make core-test` | includes `examples`, `crypto-lib`, `fpgatop-example-hello` / `-timer_irq` and `fpgatop-f2-examples`. Needs OpenSSL's C library (`libssl-dev` and `zlib1g-dev`, on a Mac `openssl@3`) | adds ~30 s, the time of `crypto-lib` and the `hbm_touch` run to a ~34 min suite |
-| `make -C sim crypto-lib` | the crypto library ([section 9.1](#security)): 1,592 cases against published answers and OpenSSL, then the checks with different secrets, on both cores. Needs OpenSSL's C library (`libssl-dev` and `zlib1g-dev`, on a Mac `openssl@3`) | about 11 min of CPU time (estimated from its 65M cycles), in eleven parts that run side by side with `-j4` |
+| `make -C sim crypto-lib` | the crypto library ([section 9.1](#security)): 1,592 cases against published answers and OpenSSL, then the checks with different secrets, on the core and on the [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core). Needs OpenSSL's C library (`libssl-dev` and `zlib1g-dev`, on a Mac `openssl@3`) | about 11 min of CPU time (estimated from its 65M cycles), in eleven parts that run side by side with `-j4` |
 
 CI runs `examples` on every pull request, and `crypto-lib` on `main` and on
 pull requests that change the SDK or the crypto units.
@@ -749,13 +749,13 @@ The SHA-256 functions take and return `uint32_t`, everything else is
 curves, use `unsigned __int128` products: the compiler turns them into `mul`
 and `mulhu`.
 
-The CPU can start one of these instructions every cycle. On the in-order core an
-instruction that uses the result waits 1 cycle for it, or 2 for AES. A carry-less
-multiply is slower: everything behind it waits 4 cycles, and an instruction
-that uses the result 5. Interleaving two or more AES blocks fills their
-wait: 2 KB of AES-128-CTR took 8,383 cycles one block at a time and 6,087
-cycles two at a time. GCC does not know about the wait and undoes the
-interleaving, so compile such code with
+The CPU can start one of these instructions every cycle. An instruction that uses
+the result starts 4 cycles after it (behind `slop_brev8` 1), and others go on
+meanwhile. A carry-less multiply is slower: the next one starts 5 cycles after it,
+and an instruction that uses its result 7. Interleaving two or more AES blocks fills
+their wait: on an earlier core (commit `21be4975`, December 2026) 2 KB of AES-128-CTR
+took 8,383 cycles one block at a time and 6,087 cycles two at a time. GCC does not
+know about the wait and undoes the interleaving, so compile such code with
 `-fno-schedule-insns -fno-schedule-insns2`.
 
 Measured with `make -C sim socrtl` (`sw/soc-tests/cpu_soc_test.c`, GCC 16.2,
@@ -811,8 +811,7 @@ How the trap vector behaves:
   `docs/CORE.md`).
 
 Measured in `timer_irq`: from the deadline to the handler's first
-instruction takes up to 212 cycles (84 on the in-order core), mostly the
-register save and the CSR reads. For
+instruction takes up to 212 cycles, mostly the register save and the CSR reads. For
 software interrupts, write 1 to `SLOP_CLINT_MSIP` and enable
 `SLOP_MIE_MSIE`.
 

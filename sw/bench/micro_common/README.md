@@ -45,7 +45,7 @@ harness's own `report.md` has the same counters as percentages.
 
 To run one benchmark outside the harness: `make -C sw/bench/micro_pipe
 run`. Each region also prints its hardware-counter view, which is what a
-run on F2 reports:
+run on F2 reports (here on an earlier core, October 2026):
 
 ```text
 MICRO region=8 br_taken ops=4096 cycles=16529 instret=4143 cycles/op=4.035
@@ -59,9 +59,9 @@ a leaf function: `a0` = loop trips, its operands in `a1..`/`fa0..`, its
 result in `a0`/`fa0`. It uses only caller-saved registers and no stack.
 Each kernel starts on a 64-byte (I$ line) boundary. Kernels are
 assembled with 32-bit encodings (`.option norvc`), so every instruction
-starts on a fetch word. The exceptions are `alu16_dep` (`c.add`) and
+starts on a 4-byte boundary. The exceptions are `alu16_dep` (`c.add`) and
 `alu32_straddle`, which is shifted by a `c.nop` so that every 32-bit
-instruction straddles two fetch words. The loop body unrolls U
+instruction straddles two 4-byte words. The loop body unrolls U
 operations: 256 in `micro_pipe`, 64 in `micro_units` and `micro_dmem`,
 32 in `micro_vec`. In `micro_imem` the body is one pass over the
 footprint.
@@ -84,7 +84,7 @@ regions=<r>` (the `bench.json` `expect` line) only after every region
 ran and every check matched.
 
 **What a raw number includes.** Besides the operation itself, a raw
-number includes:
+number includes (the cycles here were measured on an earlier core, October 2026):
 
 - the **window overhead**: the marker CSR writes, the counter reads and
   the kernel call and return: 66 to 131 cycles per region in the
@@ -98,7 +98,7 @@ number includes:
   `micro_pipe`'s `loop` region measures that trip at 6 cycles, which is
   at most 6/U cycles per operation (0.023 in `micro_pipe`). A
   multi-cycle operation hides most of it, because the loop instructions
-  are fetched while the unit holds EX.
+  are fetched while the unit works.
 
 The bounds are small next to every cost measured here, so the tables
 quote the raw and the net-of-window values and subtract nothing else.
@@ -112,9 +112,9 @@ quote the raw and the net-of-window values and subtract nothing else.
   every dirty line), so no victim in the region is dirty. Then the
   chain is walked: 8 passes for working sets up to 32 KiB, 1 pass above.
   The region therefore sees the steady state of a cache that is full of
-  valid lines. That matters because the replacement pointer is
-  round-robin and shared by all sets.
-- **Streams.** They run over 64 KiB buffers, four times the default D$.
+  valid lines. That matters because which line a miss replaces depends
+  on the misses before it.
+- **Streams.** They run over 64 KiB buffers, twice the default D$.
   One warm-up pass runs first, then the region reads or writes `ops`
   doublewords from the start of the buffer:
   - `stream_ld`: 8 independent loads per line, no consumer;

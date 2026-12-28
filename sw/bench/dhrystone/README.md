@@ -67,8 +67,8 @@ the ground rules require. The SDK's `slop_perf_*` helpers are
 - **`sdk`** uses the SDK default `-march` (with V). GCC's RISC-V
   backend expands the 56-byte record assignment in `Proc_1`
   (`structassign`) into a `vsetvli/vle8.v/vse8.v` loop, and SLP
-  vectorizes two stores in `Proc_8`. On this core's element-serial
-  vector load/store unit that costs about 19% of the cycles (see the
-  evidence). It is kept as a measured case, not as the headline.
+  vectorizes two stores in `Proc_8`. On the element-serial
+  vector load/store unit that cost about 19% of the cycles of an earlier core
+  (October 2026, see the evidence). It is kept as a measured case, not as the headline.
 
 DMIPS/MHz = runs / cycles × 10^6 / 1757 (the VAX 11/780 rate).

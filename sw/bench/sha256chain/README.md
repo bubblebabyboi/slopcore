@@ -58,7 +58,7 @@ The build needs a C++ compiler for the host (see *Validation*).
     The padding block is shared: every lane reads it with stride 0.
   - Plain strided loads (`vlse32`, one per word) would be a poor fit. The
     segments sit 4 KiB apart at 64 KiB, so the 16 lanes' lines of a
-    block all fall in the same 4-way D$ set. One strided load per word
+    block all fall in the same D$ set, which has 8 ways. One strided load per word
     would cycle 16 lines through that set 16 times per block and thrash
     it. Each segment load reads 8 consecutive words of one line per
     lane.
@@ -74,8 +74,9 @@ Both benchmarks use the SDK flags (`sw/sdk/sdk.mk`: `-O2 -mstrict-align
 image holds every implementation. The variant is `sdk`. The Makefiles add
 `-falign-functions=64`, which starts every function on an I$ line:
 
-- The front end fetches 4-byte words, so shifting a function by 2 bytes
-  changes which of its 32-bit instructions straddle two words.
+- The front end of the core of October 2026, an earlier one, fetched 4-byte words, so
+  shifting a function by 2 bytes changed which of its 32-bit instructions straddled two
+  words.
 - With identical instructions, the Zknh chain measured 7,212 cycles per
   hash at offset 2 mod 4 and 6,753 at offset 0. Before the flag was
   added, the code linked before the function decided the offset, and
