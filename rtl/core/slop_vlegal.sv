@@ -194,9 +194,14 @@ module slop_vjudge import slop_vec_pkg::*; (
     input  wire [2:0]        frm_i,
     output wire              illegal_o
 );
+  // LMUL/SEW is not calculated: the table is chosen from by vtype, which can come late.
+  logic [63:0] by_type;
+  for (genvar t = 0; t < 64; t++) begin : g_type
+    assign by_type[t] = rule_i.ratio[vls_ratio(3'(t / 8), 3'(t % 8))];
+  end
   // With vill the tables do not matter: an instruction that is legal then has no 1 in them, or all.
   assign illegal_o = (rule_i.vec && (vs_i == 2'b00)) || (rule_i.typed && vill_i) ||
-                     rule_i.lmul[lmul_i] || rule_i.sew[sew_i[1:0]] || rule_i.ratio[vls_ratio(sew_i, lmul_i)] ||
+                     rule_i.lmul[lmul_i] || rule_i.sew[sew_i[1:0]] || by_type[{sew_i, lmul_i}] ||
                      (rule_i.fp && (fs_i == 2'b00)) || (rule_i.rounds && (frm_i > 3'd4)) ||
                      (rule_i.vstart0 && (vstart_i != 64'd0));
 endmodule
