@@ -23,21 +23,21 @@
     fp_norm64_t r;
     logic [3:0]       s16;             // which 16 bits, 4 bits have a one
     logic [15:0]      s4;
-    logic [15:0][1:0] n4;              // zeros in front, in every 4 bits,
-    logic [3:0][3:0]  n16;             // in every 16 bits
+    logic [31:0]      n4;              // zeros in front, in every 4 bits,
+    logic [15:0]      n16;             // in every 16 bits
     logic [1:0]       n;
     logic [63:0]      x;
     for (int i = 0; i < 16; i++) begin
       s4[i] = |v[4*i +: 4];
-      n4[i] = first4(v[4*i +: 4]);
+      n4[2*i +: 2] = first4(v[4*i +: 4]);
     end
     for (int i = 0; i < 4; i++) begin
       s16[i] = |v[16*i +: 16];
       n = first4(s4[4*i +: 4]);
-      n16[i] = {n, n4[{2'(i), ~n}]};
+      n16[4*i +: 4] = {n, 2'(n4[8*i +: 8] >> {~n, 1'b0})};
     end
     n = first4(s16);
-    r.lz = {n, n16[~n]};
+    r.lz = {n, 4'(n16 >> {~n, 2'd0})};
     x = v << {r.lz[5:4], 4'd0};
     x = x << {r.lz[3:2], 2'd0};
     r.v = x << r.lz[1:0];
@@ -82,14 +82,11 @@
   function automatic logic signed [15:0] exp_sub(input logic [5:0] lz,
                                                  input logic d);
     logic [6:0] t;
-    logic       c;
-    t[1:0] = {lz[1] ^ lz[0] ^ 1'b1, lz[0]};
+    logic       c;                      // carry into bit 2
     c = !(lz[1] && lz[0]);
-    for (int i = 2; i < 6; i++) begin
-      t[i] = c ^ !lz[i];
-      c = c && !lz[i];
-    end
-    t[6] = !c;                          // the sign
+    t = {!(c && (lz[5:2] == '0)),       // the sign
+         ~lz[5:2] ^ {c && (lz[4:2] == '0), c && (lz[3:2] == '0), c && !lz[2], c},
+         !(lz[1] ^ lz[0]), lz[0]};
     return d ? {5'h1F, !t[6], {3{t[6]}}, t} : {8'hFF, !t[6], t};
   endfunction
 
