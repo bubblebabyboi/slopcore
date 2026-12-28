@@ -7,16 +7,16 @@ and `docs/evidence/`.
 ## Environment
 
 - First-time setup in the main checkout: `./scripts/install_deps.sh --gcc15`
-  (builds pinned Verilator into `deps/`, fetches SoftFloat and
-  riscv-tests), plus `./scripts/setup.sh --fetch-act` for ACT/Sail.
-- In every shell: `source deps/env.sh` (bash or zsh; puts `deps/`
-  Verilator and the GCC 15+ RISC-V toolchain first on `PATH`, sets
-  `RISCV_TESTS_DIR`). With `--gcc15` that toolchain also builds the
-  core tests, unlike CI (Ubuntu's GCC 13); all gates pass with both.
+  (packages, a pinned GCC 15+ in `deps/`, SoftFloat and riscv-tests),
+  plus `./scripts/setup.sh --fetch-act` for ACT/Sail.
+- In every shell: `source deps/env.sh` (bash or zsh; puts the GCC 15+
+  RISC-V toolchain first on `PATH`, sets `RISCV_TESTS_DIR`). With
+  `--gcc15` that toolchain also builds the core tests, unlike CI
+  (Ubuntu's GCC 13); all gates pass with both.
 - The `regression.yml` and `core-regression.yml` CI workflows
   `apt-get install verilator` on `ubuntu-24.04`, which gives 5.020
-  (this changes if the runner image is bumped), not the pinned `deps/`
-  build. 5.020 rejects some constructs 5.048 accepts (e.g.
+  (this changes if the runner image is bumped). It rejects some
+  constructs that newer ones accept, such as Homebrew's (e.g.
   `%Error-IMPURE` on a variable-index write to a local inside a
   package function). Before opening a PR that touches RTL or
   testbenches, also lint and build with the CI version, e.g.
@@ -32,13 +32,16 @@ and `docs/evidence/`.
   on the reference core: label the PR `full-regression`, or
   `gh workflow run full-regression.yml --ref <branch>`.
 
-## No new Python
+## No Python
 
-Python leaves this repository (#247). Do not add `.py` files, calls of
-Python, or tools that need it, such as SymbiYosys. Write new tools in C++,
-like `regs/gen_regs.cpp` and `tools/core-model`, or in a few lines of
-shell. CI fails a pull request that adds a `.py` file. Small changes to
-the files that are still there are fine until their ticket replaces them.
+Building, testing and measuring work without Python (#247), all but
+riscv-dv, which leaves with the last `.py` files (#254). Do not add
+`.py` files, calls of Python, or tools that need it, such as SymbiYosys.
+Write new tools in C++, like `regs/gen_regs.cpp` and `tools/core-model`, or
+in a few lines of shell. CI fails a pull request that adds a `.py` file,
+and its jobs replace `python3` by a script that fails
+(`.github/actions/no-python`): a new job does that, too, right after it
+has installed its packages.
 
 ## Long-running commands
 
