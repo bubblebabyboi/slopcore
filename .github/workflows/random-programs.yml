@@ -55,8 +55,7 @@ jobs:
 
       - name: Install host tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator build-essential gcc-riscv64-unknown-elf \
+          scripts/ci_apt_install.sh verilator build-essential gcc-riscv64-unknown-elf \
             device-tree-compiler libboost-regex-dev libboost-system-dev
 
       - name: Replace python3 by a script that fails

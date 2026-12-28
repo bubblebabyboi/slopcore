@@ -51,8 +51,7 @@ jobs:
       - name: Install simulators and synthesis tools
         timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y verilator yosys ccache
+          scripts/ci_apt_install.sh verilator yosys ccache
           verilator --version
           yosys --version
 
