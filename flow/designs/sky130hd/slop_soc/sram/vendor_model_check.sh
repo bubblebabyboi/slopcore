@@ -56,7 +56,7 @@ CPU="$R/slop_pkg.sv $R/slop_cache_pkg.sv $R/slop_regfile.sv $R/slop_fpregfile.sv
 # sky130 SoC cache geometry (SLOP_SOC_PARAMS_SKY130 in rtl/slop_soc_files.mk).
 GEO=$(sed -n 's/^SLOP_SOC_PARAMS_SKY130 *= *//p' rtl/slop_soc_files.mk | sed 's/[^ ][^ ]*/-G&/g')
 # shellcheck disable=SC2086
-verilator $VFL --Mdir "$OUT/obj_core" --top-module slop_cpu "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" $GEO \
+verilator $VFL --Mdir "$OUT/obj_core" --top-module slop_cpu +define+SLOP_INORDER "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" $GEO \
   -CFLAGS "-I$(pwd)/tb/cpp" -o "$(pwd)/$OUT/core_tb_vendor" $V $CPU "$(pwd)/tb/cpp/core_tb.cpp" \
   > "$OUT/build_core.log" 2>&1 || { tail -20 "$OUT/build_core.log"; exit 1; }
 make -s -C sim directed-bins >/dev/null || exit 1

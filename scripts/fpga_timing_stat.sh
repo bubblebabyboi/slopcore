@@ -36,11 +36,12 @@ git archive "$REF" rtl flow/designs | tar x -C "$O/ref"
 rc=0
 
 side_run() { # side(ref|head) root cfg top
-  local root=$2 cfg=$3 top=$4 o=$O/$1-$3 srcs libs="" l s
+  local root=$2 cfg=$3 top=$4 o=$O/$1-$3 srcs core libs="" l s
   srcs=$(sed -n '/^SLOP_SOC_RTL/,/^$/p' "$root/rtl/slop_soc_files.mk" |
          grep -oE '[a-z_0-9]+/[a-z_0-9]+\.sv' | sed "s|^|$root/rtl/|")
+  core=$(sed -n 's/^SLOP_SOC_DEFINES = /-D/p' "$root/rtl/slop_soc_files.mk")
   # shellcheck disable=SC2086
-  "$SV2V" -DSYNTHESIS ${defs[@]+"${defs[@]}"} -I"$root/rtl/core" $srcs > "$o.v"
+  "$SV2V" -DSYNTHESIS $core ${defs[@]+"${defs[@]}"} -I"$root/rtl/core" $srcs > "$o.v"
   # Yosys rejects the unpacked arrays sv2v lists in sensitivity lists.
   perl -pi -e 's/always \@\((?!posedge|negedge)[^)]*\)/always \@*/' "$o.v"
   for l in ${macros[@]+"${macros[@]}"}; do libs="$libs $root/flow/designs/$l"; done

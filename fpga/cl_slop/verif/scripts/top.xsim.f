@@ -4,6 +4,8 @@
 -define CL_NAME=cl_slop
 -define DISABLE_VJTAG_DEBUG
 -define SLOP_CORE_CLK_KHZ=62500
+# The core of the F2 image (rtl/slop_soc_files.mk).
+-define SLOP_INORDER
 # XSIM cannot simulate the HBM IP (the HDK needs VCS/Questa for it): a
 # behavioural memory stands in for cl_slop_hbm's HBM stack.
 -define SLOP_HBM_BFM

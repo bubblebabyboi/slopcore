@@ -46,6 +46,9 @@ print "Reading Slopcore SoC RTL from ${rtl_dir}"
 set fh [open ${rtl_dir}/slop_soc_files.mk r]; set mk [read $fh]; close $fh
 set soc_files {}
 foreach tok [regexp -all -inline {[A-Za-z0-9_/]+\.sv} $mk] { lappend soc_files ${rtl_dir}/$tok }
+# The in-order core (the file says why).
+regexp -line {^SLOP_SOC_DEFINES = (.*)$} $mk -> soc_defines
+foreach d $soc_defines { lappend slop_define_args -verilog_define $d }
 lappend soc_files \
   ${rtl_dir}/fpga/slop_fifo.sv \
   ${rtl_dir}/fpga/slop_mbus_axi4.sv \

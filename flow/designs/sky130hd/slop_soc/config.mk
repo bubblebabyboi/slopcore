@@ -16,6 +16,7 @@ export PLATFORM    = sky130hd
 export SYNTH_HDL_FRONTEND = slang
 # -DSYNTHESIS: see nangate45/slop_soc/config.mk (ORFS also passes it).
 export SYNTH_SLANG_ARGS = --unroll-limit=200000 -DSYNTHESIS -DSLOP_SRAM_SKY130 \
+  $(addprefix -D,$(SLOP_SOC_DEFINES)) \
   $(foreach p,$(SLOP_SOC_PARAMS_SKY130),-G $(p))
 SKY130_RAM = $(FLOW_HOME)/platforms/sky130ram
 SKY130_MACROS = sky130_sram_1rw1r_64x256_8 sky130_sram_1rw1r_128x256_8 \

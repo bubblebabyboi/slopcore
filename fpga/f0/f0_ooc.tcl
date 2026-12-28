@@ -29,6 +29,8 @@ set_param general.maxThreads 8
 set fh [open rtl/slop_soc_files.mk r]; set mk [read $fh]; close $fh
 set files {}
 foreach tok [regexp -all -inline {[A-Za-z0-9_/]+\.sv} $mk] { lappend files rtl/$tok }
+regexp -line {^SLOP_SOC_DEFINES = (.*)$} $mk -> soc_defines
+lappend defines {*}$soc_defines
 read_verilog -sv $files
 
 if {$strategy eq "base"} {

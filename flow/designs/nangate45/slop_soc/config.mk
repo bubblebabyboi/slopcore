@@ -12,6 +12,7 @@ export SYNTH_HDL_FRONTEND = slang
 # match scripts/synth_block_orfs.sh.
 # SLOP_SOC_PARAMS_NANGATE45 (rtl/slop_soc_files.mk): the L1 sizes of this layout.
 export SYNTH_SLANG_ARGS = --unroll-limit=200000 -DSYNTHESIS -DSLOP_SRAM_FAKERAM45 \
+  $(addprefix -D,$(SLOP_SOC_DEFINES)) \
   $(foreach p,$(SLOP_SOC_PARAMS_NANGATE45),-G $(p))
 # SRAM macros (SLOP_SRAM_FAKERAM45; see docs/SOC_AREA.md):
 #   VRF banks, 3x 256x64 1R1W byte-write: fakeram45_256x64_1r1w,

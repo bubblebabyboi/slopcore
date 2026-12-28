@@ -1,14 +1,14 @@
 name: In-house core regression
 
 # Issue #28: exercise the in-house core in CI.
-#   Pull requests: unit tests, every directed test program (interrupt
-#     sweeps thinned to six offsets), 60 random programs compared between
-#     three builds of the core, what the out-of-order core passes so far
-#     (make -C sim ooo-core), the SDK examples and a riscv-tests subset.
-#     Minutes.
+#   Pull requests: unit tests; on the in-order core every directed test
+#     program (interrupt sweeps thinned to six offsets), 60 random programs
+#     compared between three builds, and a riscv-tests subset; on the
+#     out-of-order core what it passes so far (make -C sim ooo-core), the SDK
+#     examples, the crypto library and the second-level cache. Minutes.
 #   Every merge to main, weekly and by hand: the whole directed suite, with
 #     random memory timing and with the caches off, on both versions of the
-#     core, and the out-of-order core with every instruction alone. The rest of
+#     in-order core, and the other one with every instruction alone. The rest of
 #     the pull request's jobs do not run again: its branch was up to date with
 #     main, so it had tested the same files.
 #   Weekly and by hand: ACT I+M.
@@ -247,13 +247,13 @@ jobs:
             2>&1 | tee build-ci-sdk.log
           grep -E "EXAMPLE|SOC RTL TB PASS" build-ci-sdk.log >> "$GITHUB_STEP_SUMMARY"
 
-      # Two short benchmarks, each twice: every run must be valid and give the
-      # same counts. Then the other reports, from the same results.
+      # Two short benchmarks on each core, each twice: every run must be valid and
+      # give the same counts. Then the other reports, from the same results.
       - name: Benchmark runner and its reports (make perf)
         shell: bash
         run: |
           set -o pipefail
-          make -C sim perf BENCHES="dhrystone micro_vec" MEM=soc ITER=16 REPEAT=2 | grep -v " PASS$"
+          make -C sim perf BENCHES="dhrystone micro_vec" CONFIG="default inorder" MEM=soc ITER=16 REPEAT=2 | grep -v " PASS$"
           grep "dhrystone.*DMIPS/MHz" build/perf/run/report.md
           build/sim/benchmarks micro build/perf/run | grep "^| vadd_e8_vl512 "
           build/sim/benchmarks diff build/perf/run build/perf/run | grep "vadd_e8_vl512.*no change"
@@ -302,7 +302,7 @@ jobs:
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             files=$(git diff --name-only HEAD^1)
-            grep -E '^(sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/fpga/slop_fpga_top|sim/Makefile|\.github/workflows/core-regression)' \
+            grep -E '^(sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile|\.github/workflows/core-regression)' \
               <<< "$files" || run=false
           fi
           echo "run=$run" | tee -a "$GITHUB_OUTPUT"
@@ -332,7 +332,7 @@ jobs:
             ccache-sdk-
 
       # answers: published ones and OpenSSL's. timing: the same time for
-      # different secrets, and AES after resets on the FPGA top.
+      # different secrets, and AES after resets on the F2 build.
       - name: Crypto library on the RTL SoC
         if: steps.changed.outputs.run == 'true'
         shell: bash
@@ -370,14 +370,20 @@ jobs:
   # a pull request runs this only if it changes something near the cache;
   # the weekly run always does.
   l2-cache:
-    name: SoC with a second-level cache (${{ matrix.kib }} KiB)
+    name: SoC with a second-level cache (${{ matrix.size }})
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        kib: [16, 1024]
+        include:
+          - size: 16 KiB
+            target: fpgatop-l2-16
+          - size: 1024 KiB
+            target: fpgatop-l2-1024
+          - size: 1024 KiB, F2 build
+            target: fpgatop-l2-f2
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -390,7 +396,7 @@ jobs:
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             files=$(git diff --name-only HEAD^1)
-            grep -E '^(rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile|\.github/workflows/core-regression)' \
+            grep -E '^(rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile|\.github/workflows/core-regression)' \
               <<< "$files" || run=false
           fi
           echo "run=$run" | tee -a "$GITHUB_OUTPUT"
@@ -412,15 +418,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-l2-${{ matrix.kib }}-${{ github.sha }}
-          restore-keys: ccache-l2-${{ matrix.kib }}-
+          key: ccache-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.target }}-
 
       - name: Resets, reboots, the F2 memory map and the SDK examples
         if: steps.changed.outputs.run == 'true'
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j3 --output-sync=target BJOBS=2 fpgatop-l2-${{ matrix.kib }} \
+          make -C sim -j3 --output-sync=target BJOBS=2 ${{ matrix.target }} \
             2>&1 | tee build-ci-l2.log
           grep -E "TB PASS|EXAMPLE PASS|^L2: " build-ci-l2.log >> "$GITHUB_STEP_SUMMARY"
 
@@ -428,7 +434,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: l2-cache-${{ matrix.kib }}-${{ github.sha }}
+          name: ${{ matrix.target }}-${{ github.sha }}
           path: build-ci-l2.log
           if-no-files-found: warn
           retention-days: 30

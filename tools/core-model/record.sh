@@ -17,7 +17,7 @@ SCALAR=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh
 OUT=build/core-model
 TRACES=$OUT/traces
 MODEL=$OUT/core-model
-SIM=build/sim/soc_trace_tb
+SIM=build/sim/soc_rtl_tb_inorder  # the core of the preset `today`
 
 # build BENCH DIR [make variables]: builds a benchmark, sets $image
 build() {
