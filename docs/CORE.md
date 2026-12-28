@@ -879,7 +879,7 @@ path and the stack:
   of the caches.
 - The design wants entries that count only for the privilege level that made them, and
   tables that a write to `satp` empties ([OOO_DESIGN.md](OOO_DESIGN.md#rules)).
-  **That is not built yet:** `slop_jpred` knows neither the privilege level nor `satp`.
+  **That is not built yet (#400):** `slop_jpred` knows neither the privilege level nor `satp`.
 
 **What it brought** on an earlier core (#182, December 2026; `soc` memory, before and
 after; wrong are the returns and other indirect jumps that were guessed wrong or not at all):
