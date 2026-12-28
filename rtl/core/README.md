@@ -40,7 +40,8 @@ same predictor in C++.
 
 Jump predictor: `slop_jpred.sv` guesses where returns go, with a stack of 8
 entries, and where other indirect jumps go, with three tables in block RAM
-(#182, `docs/CORE.md`, "Jump predictor"). `tools/core-model/jpred.h` is the
+(#182, `docs/CORE.md`, "Jump predictor"). Each privilege level gets only guesses
+that it made itself since `satp` was written (#400). `tools/core-model/jpred.h` is the
 same predictor in C++.
 
 Both predictors have 16 branches on their way that may turn out wrong in any

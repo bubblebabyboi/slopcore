@@ -162,11 +162,10 @@ page says which have one.
   or FENCE.I ([Commit](#commit)): it starts when nothing before it can fail any
   more, and nothing behind it runs before it is over. `csrr` of `sscratch`, `sstatus`
   or `time` does not.
-  All programs and the kernel share the [jump predictor](CORE.md#jump-predictor) and
-  the return stack, and with loads on wrong paths one could steer the other (Spectre
-  variant 2). The plan is that a jump entry counts only for the privilege level that
-  made it, and that a write to `satp` clears all entries and the return stack. **That is
-  not built yet.**
+  Where an indirect jump or a return is guessed to go depends only on what the same
+  privilege level did since `satp` was written ([whose guesses count](CORE.md#whose-guesses-count),
+  #400). So user mode cannot send the wrong path of the kernel to an address of its choice
+  (Spectre variant 2), nor can another process. The guessed directions of branches are shared.
 
 ## Front end
 
@@ -196,8 +195,10 @@ for one doubleword at a time. So every cycle makes one step:
 
 **D1 checks everything a table said** against the bytes. An entry that is wrong, old or
 made by another program with the same address bits costs cycles, never a wrong
-instruction. So nothing ever empties the tables, not even a reset: they have no valid
-bit, and the testbench starts with random contents.
+instruction. So nothing ever empties these tables, not even a reset: they have no valid
+bit, and the testbench starts with random contents. Indirect jumps and returns are different.
+Only the register says where they go, long after D1, so their guesses
+[have an owner](CORE.md#whose-guesses-count).
 
 | Who knows the jump | Cycles that F1 loses |
 |---|---|
