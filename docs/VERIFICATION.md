@@ -407,8 +407,8 @@ The October runs of riscv-dv and these programs, with every root cause:
   that enables them.
 - Not covered: debug mode (the core has none), PMP entry 0 in TOR mode.
 - A fetch that fails in M-mode needs a locked PMP entry. The generated programs
-  lock none; `pmp` and `pmp_whole64` do, with some seeds, and so does the
-  directed test `pmp_modes_directed`.
+  lock none; `pmp` and `pmp_whole64` do, with some seeds (one of them, 871849687,
+  runs every night), and so does the directed test `pmp_modes_directed`.
 - The DUT trace does not log load addresses or implicit CSR updates
   other than `fflags` (trap entry, xRET, `vl`/`vtype`/`vstart`,
   `vxsat`, hardware A/D updates); a wrong implicit update shows up only

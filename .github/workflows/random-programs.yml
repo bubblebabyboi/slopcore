@@ -4,7 +4,7 @@ name: Random programs against Spike
 # builds of the core and on Spike, every retired instruction compared. Every
 # night seeds 1-100, the same programs every night, so a red run after a change
 # is a regression, and 100 new ones; and the programs written by hand with
-# seed 1 and a new one. By hand: any range of seeds. Pull requests run seeds
+# seed 1, 871849687 and a new one. By hand: any range of seeds. Pull requests run seeds
 # 1-20 without Spike (core-regression.yml).
 
 "on":
@@ -107,7 +107,8 @@ jobs:
         run: |
           set -o pipefail
           failed=0
-          for seed in 1 $((1100 + GITHUB_RUN_NUMBER)); do
+          # 871849687: here the PMP programs have fetches that fail in M-mode.
+          for seed in 1 871849687 $((1100 + GITHUB_RUN_NUMBER)); do
             make -C sim random-directed COV=0 JOBS=4 SEEDS=$seed SPIKE="$HOME/opt/spike/bin/spike" \
               2>&1 | tee -a build-ci-directed.log || failed=1
           done
