@@ -133,7 +133,9 @@ struct Generator : Writer {
   void set_vector() {
     sew = size_code();
     const string rd = chance(50) ? "x0" : reg();
-    const string type = "e" + to_string(8 << sew) + one({", m1", ", m1", ", m2", ", m4", ", mf2"}) +
+    // Not e64, mf2: the core has it, Spike and Sail do not.
+    const string group = one({", m1", ", m1", ", m2", ", m4", sew < 3 ? ", mf2" : ", m1"});
+    const string type = "e" + to_string(8 << sew) + group +
                         one({", ta", ", tu"}) + one({", ma", ", mu"});
     if (chance(80)) put({"vsetivli", rd, number(0, 18), type});
     else put({"vsetvli", rd, reg(), type});
@@ -142,6 +144,7 @@ struct Generator : Writer {
   void vector_access() {
     const bool write = chance(50);
     const int kind = from(0, 10);
+    if (kind == 9) set_vector();  // a jump may have left out the last one, and the indices need this width
     const string name = write ? "vs" : "vl", e = to_string(8 << sew) + ".v", vd = vreg();
     const string base = "(" + address(1 << sew, chance(15)) + ")";
     if (kind < 5) {
@@ -590,7 +593,7 @@ string GenerateWindow(uint64_t seed, bool device) {
     g.put({"ld", "t0", at(8 * i, "s1")});
     g.put({i % 2 ? "fmv.d.x" : "fcvt.d.l", "f" + to_string(i), "t0"});
   }
-  g.put({"vsetvli", "x0", "x0", "e8, m8, ta, ma"});
+  g.put({"vsetvli", "t0", "x0", "e8, m8, ta, ma"});  // as many as possible: x0, x0 would keep vl
   g.put({"vle8.v", "v8", "(s1)"});
   for (const char* rd : {"v0", "v16", "v24"}) g.put({"vadd.vv", rd, "v8", rd[1] == '0' ? "v8" : "v0"});
   if (device) g.out += "\tli t0, 0x80\n\tcsrs mie, t0\n";  // the timer
