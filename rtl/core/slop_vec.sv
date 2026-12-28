@@ -880,7 +880,7 @@ module slop_vec
     end
   end
   always_ff @(posedge clk_i) begin
-    if (sf_push) sf_q[sf_wp_q] <= {el_addr(vd_q, s2_i_q, dw_q), el_off(s2_i_q, dw_q)};
+    if (sf_push) sf_q[sf_wp_q] <= {s2_crow_q, el_off(s2_i_q, dw_q)};
     if (mul_req_o) sa_q[sf_wp_q] <= ((op_q == VOP_MADD) || (op_q == VOP_NMSUB)) ? a : old_el;
   end
   assign fp_wait = fp_need && !fr_v_q;
@@ -1003,7 +1003,6 @@ module slop_vec
 `endif
   always_comb begin
     s2_we = 1'b0;
-    s2_waddr = 8'd0;
     s2_wfull = 1'b0;
     s2_wfbe = 8'hff;
     s2_ww = dw_q;
@@ -1019,14 +1018,12 @@ module slop_vec
         K_FIN: begin
           if (vl10_q != 10'd0) begin
             s2_we = 1'b1;
-            s2_waddr = {vd_q, 3'b000};
             s2_ww = (op_q == VOP_FWRED) ? 3'd3 : dw_q;
           end
         end
         default: begin  // K_ELEM
           if (is_mvr) begin
             s2_we = 1'b1;
-            s2_waddr = {vd_q, 3'b000} + 8'(s2_i_q);
             s2_wfull = 1'b1;
             s2_wfbe = s2_first_q ? mvr_be0_q : 8'hff;
           end else if (is_scalar_op || is_red) begin
@@ -1044,7 +1041,6 @@ module slop_vec
             if (bit_wr) mword[s2_i_q[5:0]] = bit_v;
             if (s2_done && (s2_last_q || (s2_i_q[5:0] == 6'd63))) begin
               s2_we = 1'b1;
-              s2_waddr = bit_addr(vd_q, s2_i_q);
               s2_wfull = 1'b1;
             end
           end else begin
@@ -1057,7 +1053,6 @@ module slop_vec
             end
             if (active && s2_done && !is_strm && !is_mul) begin
               s2_we = 1'b1;
-              s2_waddr = el_addr(vd_q, wi, dw_q);
               s2_woff = el_off(wi, dw_q);
             end
           end
@@ -1067,9 +1062,29 @@ module slop_vec
     // A streamed result (nothing else in the instruction writes).
     if (sf_pop) begin
       s2_we = 1'b1;
-      {s2_waddr, s2_woff} = sf_q[sf_rp_q];
+      s2_woff = sf_q[sf_rp_q][2:0];
     end
   end
+  // The word an element goes to is the one that S0 read the old vd from, and its address
+  // came along. Only whole registers and vcompress count in another way. It does not
+  // matter here whether anything is written.
+  logic [7:0] count_addr;
+  assign count_addr = {vd_q, 3'b000} + (is_mvr ? s2_i_q[7:0] : el_row(cnt_q, dw_q));
+  assign s2_waddr = sf_pop ? sf_q[sf_rp_q][10:3]
+                  : (s2_kind_q == K_FIN) ? {vd_q, 3'b000}
+                  : (is_mvr || (op_q == VOP_COMPRESS)) ? count_addr : s2_crow_q;
+`ifndef SYNTHESIS
+  logic [7:0] chk_waddr;
+  assign chk_waddr = sf_pop ? sf_q[sf_rp_q][10:3]
+                   : (s2_kind_q == K_FIN) ? {vd_q, 3'b000}
+                   : is_mvr ? {vd_q, 3'b000} + 8'(s2_i_q)
+                   : is_mask_dest ? bit_addr(vd_q, s2_i_q) : el_addr(vd_q, wi, dw_q);
+  always @(posedge clk_i)
+    if (chk_armed && !kill_i && ((s2_we && (s2_waddr != chk_waddr)) ||
+                                 (sf_push && (s2_crow_q != el_addr(vd_q, s2_i_q, dw_q)))))
+      $error("slop_vec: element %0d of op %0d goes to word %0d or %0d, not to %0d", s2_i_q, op_q,
+             s2_waddr, s2_crow_q, chk_waddr);
+`endif
   // Where the result comes from is the same for all elements of an instruction. One that
   // does not fit is replaced in S3.
   logic s2_clip, s2_neg;
