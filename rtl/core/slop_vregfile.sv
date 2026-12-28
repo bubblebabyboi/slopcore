@@ -158,6 +158,9 @@ module slop_vregfile import slop_cache_pkg::VRF_OREG; (
     input  wire        ld_c_i,
     output logic [511:0] v0_o,      // mask register shadow
 
+    // The word read by C, B, A is the one written, if there are a read and a write. Whoever
+    // makes the addresses knows it earlier than a comparison of them would, and checks it.
+    input  wire [2:0]  same_i,
     input  wire        we_i,
     input  wire [7:0]  waddr_i,
     input  wire [7:0]  wbe_i,       // byte enables
@@ -179,7 +182,7 @@ module slop_vregfile import slop_cache_pkg::VRF_OREG; (
   logic [63:0] byp_data_q [3];
 
   for (genvar p = 0; p < 3; p++) begin : g_port
-    assign coll[p] = re[p] && we_i && (waddr_i == raddr[p]);
+    assign coll[p] = re[p] && we_i && same_i[p];
     slop_vrf_bank u_bank (
         .clk_i   (clk_i),
         .re_i    (re[p] && !coll[p]),

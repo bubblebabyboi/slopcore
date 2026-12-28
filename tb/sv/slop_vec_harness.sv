@@ -49,6 +49,7 @@ module slop_vec_harness (
   logic [511:0] v0;
   logic        u_re_c, u_we, u_ld_a, u_ld_b, u_ld_c;
   logic [7:0]  u_ra_c, u_wa, u_wbe;
+  logic [2:0]  u_same;
   logic [63:0] u_wd;
   logic        tb_own;
   logic        f_req, f_d, f_done;
@@ -85,6 +86,7 @@ module slop_vec_harness (
       .ld_a_i    (u_ld_a),
       .ld_b_i    (u_ld_b),
       .ld_c_i    (tb_own || u_ld_c),
+      .same_i    (tb_own ? {wa == ra_c, 2'b00} : u_same),
       .v0_o      (v0),
       .we_i      (we),
       .waddr_i   (wa),
@@ -127,6 +129,7 @@ module slop_vec_harness (
       .re_c_o    (u_re_c),
       .raddr_c_o (u_ra_c),
       .rdata_c_i (rd_c),
+      .same_o    (u_same),
       .v0_i      (v0),
       .we_o      (u_we),
       .waddr_o   (u_wa),

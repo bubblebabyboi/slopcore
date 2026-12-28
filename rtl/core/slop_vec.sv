@@ -86,6 +86,7 @@ module slop_vec
     output logic         re_c_o,
     output logic [7:0]   raddr_c_o,
     input  wire  [63:0]  rdata_c_i,
+    output logic [2:0]   same_o,     // the address read by C, B, A is waddr_o
     input  wire  [511:0] v0_i,
     output logic         we_o,
     output logic [7:0]   waddr_o,
@@ -141,13 +142,16 @@ module slop_vec
     endcase
   endfunction
   /* verilator lint_off UNUSEDSIGNAL */
-  // VRF word address of element idx (width code w) in the
-  // group starting at register r; groups wrap mod 32 regs.
-  function automatic logic [7:0] el_addr(
-      input logic [4:0] r, input logic [9:0] idx, input logic [2:0] w);
+  // VRF word of element idx (width code w) in its group, and the address
+  // if that starts at register r; groups wrap mod 32 regs.
+  function automatic logic [7:0] el_row(input logic [9:0] idx, input logic [2:0] w);
     logic [12:0] bo;
     bo = 13'(idx) << w;
-    el_addr = {r, 3'b000} + bo[10:3];
+    el_row = bo[10:3];
+  endfunction
+  function automatic logic [7:0] el_addr(
+      input logic [4:0] r, input logic [9:0] idx, input logic [2:0] w);
+    el_addr = {r, 3'b000} + el_row(idx, w);
   endfunction
   // Byte offset of element idx inside its word.
   function automatic logic [2:0] el_off(
@@ -156,10 +160,13 @@ module slop_vec
     bo = 13'(idx) << w;
     el_off = bo[2:0];
   endfunction
-  // Word address holding mask bit idx of register r.
+  // Word that holds mask bit idx, and its address in register r.
+  function automatic logic [7:0] bit_row(input logic [9:0] idx);
+    bit_row = {5'd0, idx[8:6]};
+  endfunction
   function automatic logic [7:0] bit_addr(
       input logic [4:0] r, input logic [9:0] idx);
-    bit_addr = {r, 3'b000} + {5'd0, idx[8:6]};
+    bit_addr = {r, 3'b000} + bit_row(idx);
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
   function automatic logic [63:0] ext_el(
@@ -1120,46 +1127,60 @@ module slop_vec
   // are driven to the VRF only when issued, i.e. without a collision.
   // Each of the two is compared with the write by itself: whether S0 wants to
   // read at all is known late.
+  // An address is the first word of a group and a row. The rows are compared: the group
+  // is taken off the address of the write, which is in a register. So nothing waits for
+  // the addresses to be ready, and the VRF does not compare them again.
   logic       s0_re_a, s0_re_b, s0_re_c, w_part;
-  logic [7:0] s0_ra_a, s0_ra_b, s0_ra_c, g_ra;
-  assign g_ra = el_addr(vs2_q, g_idx[9:0], sew_q);
+  logic [7:0] s0_row_a, c_row_a, s0_row_b, s0_row_c, g_row;
+  logic       hit_a, hit_b, hit_c, hit_g;
+  logic [9:0] c_ai_q;                    // s0_ai. Wrong in the first cycle, when S3 is empty
+  function automatic logic same_row(input logic [7:0] row, input logic [4:0] r, input logic [7:0] addr);
+    same_row = row == {addr[7:3] - r, addr[2:0]};
+  endfunction
+  always_ff @(posedge clk_i)
+    c_ai_q <= (s0_issue && (s0_ph_q == PH_ELEM) && !fixed_q) ? s0_ai + 10'd1 : s0_ai;
+  assign g_row = el_row(g_idx[9:0], sew_q);
   always_comb begin
-    s0_re_a = 1'b0;
-    s0_re_b = 1'b0;
-    s0_re_c = 1'b0;
-    s0_ra_a = 8'd0;
-    s0_ra_b = 8'd0;
-    s0_ra_c = 8'd0;
-    if (s0_kind == K_SEED) begin
-      s0_re_b = 1'b1;
-      s0_ra_b = {vs1_q, 3'b000};
-    end else if (s0_kind == K_ELEM) begin
-      s0_re_a = !is_gvv;
-      s0_re_b = 1'b1;
-      s0_re_c = 1'b1;
-      if (is_mvr) s0_ra_a = {vs2_q, 3'b000} + 8'(i0_q);
-      else if (is_mask_src) s0_ra_a = bit_addr(vs2_q, i0_q);
-      else s0_ra_a = el_addr(vs2_q, s0_ai, aw_q);
-      if ((op_q == VOP_COMPRESS) || (op_q == VOP_MLOG))
-        s0_ra_b = bit_addr(vs1_q, i0_q);
-      else if (op_q == VOP_GATHEREI16)
-        s0_ra_b = el_addr(vs1_q, i0_q, 3'd1);
-      else
-        s0_ra_b = el_addr(vs1_q, i0_q, sew_q);
-      s0_ra_c = is_mask_dest ? bit_addr(vd_q, i0_q)
-                               : el_addr(vd_q, i0_q, dw_q);
-    end
+    s0_re_a = (s0_kind == K_ELEM) && !is_gvv;
+    s0_re_b = (s0_kind == K_ELEM) || (s0_kind == K_SEED);
+    s0_re_c = s0_kind == K_ELEM;
+    s0_row_a = el_row(s0_ai, aw_q);
+    c_row_a = el_row(c_ai_q, aw_q);
+    if (is_mask_src) {s0_row_a, c_row_a} = {2{bit_row(i0_q)}};
+    if (is_mvr) {s0_row_a, c_row_a} = {2{i0_q[7:0]}};
+    s0_row_b = (s0_kind == K_SEED) ? 8'd0
+             : ((op_q == VOP_COMPRESS) || (op_q == VOP_MLOG)) ? bit_row(i0_q)
+             : el_row(i0_q, (op_q == VOP_GATHEREI16) ? 3'd1 : sew_q);
+    s0_row_c = is_mask_dest ? bit_row(i0_q) : el_row(i0_q, dw_q);
   end
+  assign hit_g = same_row(g_row, vs2_q, w_addr_q);
+  assign hit_a = same_row(c_row_a, vs2_q, w_addr_q);
+  assign hit_b = same_row(s0_row_b, vs1_q, w_addr_q);
+  assign hit_c = same_row(s0_row_c, vd_q, w_addr_q);
   assign w_part = w_v_q && (wbe_o != 8'hff);
-  assign coll_g = w_part && (g_ra == w_addr_q);
-  assign coll_s0 = w_part && ((s0_re_a && (s0_ra_a == w_addr_q)) || (s0_re_b && (s0_ra_b == w_addr_q)) ||
-                              (s0_re_c && (s0_ra_c == w_addr_q)));
+  assign coll_g = w_part && hit_g;
+  assign coll_s0 = w_part && ((s0_re_a && hit_a) || (s0_re_b && hit_b) || (s0_re_c && hit_c));
   assign re_a_o = s1_gissue || (s0_issue && s0_re_a);
   assign re_b_o = s0_issue && s0_re_b;
   assign re_c_o = s0_issue && s0_re_c;
-  assign raddr_a_o = s1_gwant ? g_ra : s0_ra_a;
-  assign raddr_b_o = s0_ra_b;
-  assign raddr_c_o = s0_ra_c;
+  assign raddr_a_o = {vs2_q, 3'b000} + (s1_gwant ? g_row : s0_row_a);
+  assign raddr_b_o = {vs1_q, 3'b000} + s0_row_b;
+  assign raddr_c_o = {vd_q, 3'b000} + s0_row_c;
+  assign same_o = {hit_c, hit_b, s1_gwant ? hit_g : hit_a};
+`ifndef SYNTHESIS
+  // The register that is compared holds the source element of this cycle, and same_o is
+  // what a comparison of the addresses gives.
+  always @(posedge clk_i)
+    if (chk_armed && run_q && w_v_q) begin
+      if ((s0_ph_q == PH_ELEM) && (c_ai_q != s0_ai))
+        $error("slop_vec: compares source element %0d, reads %0d (op %0d)", c_ai_q, s0_ai, op_q);
+      if ((re_a_o && (same_o[0] != (raddr_a_o == w_addr_q))) ||
+          (re_b_o && (same_o[1] != (raddr_b_o == w_addr_q))) ||
+          (re_c_o && (same_o[2] != (raddr_c_o == w_addr_q))))
+        $error("slop_vec: same_o is %b, reads %0d %0d %0d, writes %0d (op %0d)",
+               same_o, raddr_c_o, raddr_b_o, raddr_a_o, w_addr_q, op_q);
+    end
+`endif
 
   // S1 operand extraction.
   logic [63:0] x_a, x_b, x_old, x_seed;
@@ -1236,13 +1257,13 @@ module slop_vec
   assign s2_crow_hit = w_v_q && (w_addr_q == s2_crow_q);
   always_ff @(posedge clk_i) begin
     if (s0_issue) begin
-      r_crow_q <= s0_ra_c;
+      r_crow_q <= raddr_c_o;
       r_cok_q <= s0_re_c;
     end else if (r_crow_hit) begin
       r_cok_q <= 1'b0;
     end
     if (s1_load) begin
-      s1_crow_q <= VRF_OREG ? r_crow_q : s0_ra_c;
+      s1_crow_q <= VRF_OREG ? r_crow_q : raddr_c_o;
       s1_cok_q <= VRF_OREG ? (r_cok_q && !r_crow_hit) : s0_re_c;
     end else if (s1_crow_hit) begin
       s1_cok_q <= 1'b0;

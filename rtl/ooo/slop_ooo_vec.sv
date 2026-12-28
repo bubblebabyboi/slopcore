@@ -141,6 +141,7 @@ module slop_ooo_vec
   // They belong to the load or store at the head, else to the vector unit.
   logic         vec_done, vec_sat, runs_fp_q, writes_q;
   logic         vu_ld_a, vu_ld_b, vu_ld_c, vu_re_a, vu_re_b, vu_re_c, vu_we;
+  logic [2:0]   vu_same;
   logic         ls_re_a, ls_re_c, ls_we, ls_we_q, ls_hold;
   logic         vrf_we;
   logic [7:0]   vu_ra_a, vu_ra_b, vu_ra_c, vu_wa, vu_wbe, ls_ra_a, ls_ra_c, ls_wa, ls_wbe, ls_wa_q, ls_wbe_q;
@@ -171,6 +172,8 @@ module slop_ooo_vec
       .re_c_i(access_i ? ls_re_c : vu_re_c), .raddr_c_i(access_i ? ls_ra_c : vu_ra_c), .rdata_c_o(word[2]),
       // A load or store never makes a word wait that is on its way.
       .ld_a_i(access_i || vu_ld_a), .ld_b_i(access_i || vu_ld_b), .ld_c_i(access_i || vu_ld_c),
+      // Nor does it read the word that is written: ls_hold.
+      .same_i(access_i ? 3'd0 : vu_same),
       .v0_o(v0), .we_i(vrf_we), .waddr_i(vrf_wa), .wbe_i(vrf_wbe), .wdata_i(vrf_wd));
 
   // ---- Arithmetic ----
@@ -206,7 +209,7 @@ module slop_ooo_vec
       .re_a_o(vu_re_a), .raddr_a_o(vu_ra_a), .rdata_a_i(word[0]),
       .re_b_o(vu_re_b), .raddr_b_o(vu_ra_b), .rdata_b_i(word[1]),
       .re_c_o(vu_re_c), .raddr_c_o(vu_ra_c), .rdata_c_i(word[2]),
-      .v0_i(v0), .we_o(vu_we), .waddr_o(vu_wa), .wbe_o(vu_wbe), .wdata_o(vu_wd),
+      .same_o(vu_same), .v0_i(v0), .we_o(vu_we), .waddr_o(vu_wa), .wbe_o(vu_wbe), .wdata_o(vu_wd),
       .busy_o, .done_o(vec_done), .scalar_o, .sat_o(vec_sat), .fflags_o,
       .fpu_req_o, .fpu_strm_o, .fpu_sdone_i, .mul_req_o, .mul_sgn_o, .mul_a_o, .mul_b_o, .mul_prod_i,
       .fpu_op_o, .fpu_fmt_d_o, .fpu_rm_o, .fpu_a_o(fpu_opnd_o[0]), .fpu_b_o(fpu_opnd_o[1]),
@@ -281,6 +284,8 @@ module slop_ooo_vec
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q) begin
+      if (access_i && vrf_we && ((ls_re_a && !ls_hold && (ls_ra_a == vrf_wa)) || (ls_re_c && (ls_ra_c == vrf_wa))))
+        $error("slop_ooo_vec: a load or store reads word %0d while it is written", vrf_wa);
       if ((vset_i && (start_i || busy_o || access_i)) || (start_i && (busy_o || access_i)) || (busy_o && access_i))
         $error("slop_ooo_vec: two vector instructions at a time");
       if ((vset_i || start_i || access_i) && chk_illegal)
