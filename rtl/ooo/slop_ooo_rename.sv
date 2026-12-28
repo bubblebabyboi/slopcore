@@ -11,8 +11,8 @@
 //   places_i  what leaves the ALU queues, up to two of each; its place is free.
 //             *_gone_i: one instruction leaves this queue
 //   left_i    store: the oldest place in the store queue that is not free
-//   over_i    the head has finished the access, or the CSR, of the instruction in
-//             this place, and there will be no flush
+//   over_i    the head has finished the CSR of the instruction in this place, and
+//             there will be no flush
 //   empty_o   in the last cycle nothing was left between here and commit, and
 //             nothing waited in dec_i
 //
@@ -21,7 +21,6 @@
 //   - behind a wrong branch, until the flush
 //   - behind a stop instruction, until it is over: it has read and written its
 //     CSR, but its result may still be on its way. Or until its flush
-//   - for loads, as long as an access of the head before them is not over
 `default_nettype none
 
 // 32 names with W bits each, in LUT RAM. With two write ports each port has a
@@ -352,9 +351,8 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
   logic  [QUEUES-1:0] gone_q;                          // and one more in the next cycle,
   logic  [LANES-1:0]  gone2_q;                         // or two
   logic               wrong_q;                         // closed until the flush
-  logic               stop_q;                          // closed until the last stop instruction is over
-  logic               bar_q;                           // closed for loads until the last access of the head is over
-  rob_t               bar_rob_q;
+  logic               stop_q;                          // closed until this stop instruction is over
+  rob_t               stop_rob_q;
   logic               first_q;                         // the next instruction is done again: flush_t.to_head
   logic [5:0]         fill_q;                          // after the reset: fills the tables
 
@@ -452,8 +450,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
         store_full |= store[l] == {!left_i.store[STORE_W], left_i.store[STORE_W-1:0]};
         store[l+1] = store_t'(plus1(rob_t'(store[l])));
       end
-      go[l] = d[l].valid && !closed && !rob_full && !store_full &&
-              !((d[l].unit == U_LOAD) && bar_q) && !(for_alu[l] && (to[l] == '0));
+      go[l] = d[l].valid && !closed && !rob_full && !store_full && !(for_alu[l] && (to[l] == '0));
       for (int q = 0; q < QUEUES; q++) begin
         free_t left;
         left = free_q[q];
@@ -461,7 +458,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
         if (to[l][q] && (left == '0)) go[l] = 1'b0;
       end
       for (int m = 0; m < l; m++)
-        if (!go[m] || (d[m].unit == U_STOP) || (d[m].bars && (d[l].unit == U_LOAD)) ||
+        if (!go[m] || (d[m].unit == U_STOP) ||
             (d[m].writes && d[m].fpd && d[l].writes && d[l].fpd))  // one f register per cycle
           go[l] = 1'b0;
     end
@@ -558,7 +555,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
     end
   end
   always_ff @(posedge clk_i)
-    for (int l = 0; l < LANES; l++) if (go[l] && (d[l].bars || (d[l].unit == U_STOP))) bar_rob_q <= rob[l];
+    for (int l = 0; l < LANES; l++) if (go[l] && (d[l].unit == U_STOP)) stop_rob_q <= rob[l];
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       fill_q <= '0;
@@ -571,7 +568,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       gone_q <= '0;
       gone2_q <= '0;
       for (int q = 0; q < QUEUES; q++) free_q[q] <= size_of(q);
-      {wrong_q, stop_q, bar_q, first_q} <= '0;
+      {wrong_q, stop_q, first_q} <= '0;
     end else begin
       if (!fill_q[5]) fill_q <= fill_q + 6'd1;
       valid_q <= go;
@@ -582,14 +579,13 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
       gone2_q <= gone2;
       free_q <= free;
       if (resolve_i.valid && resolve_i.redirect) wrong_q <= 1'b1;
-      if (over_i.valid && (over_i.rob == bar_rob_q)) {stop_q, bar_q} <= '0;
+      if (over_i.valid && !(|(over_i.rob ^ stop_rob_q))) stop_q <= 1'b0;
       for (int l = 0; l < LANES; l++)
         if (go[l]) begin
           rob_give_q <= rob[l+1];
           store_give_q <= store[l+1];
           first_q <= 1'b0;
           if (d[l].unit == U_STOP) stop_q <= 1'b1;
-          if (d[l].bars) bar_q <= 1'b1;
         end
       // The window is empty from now on. Of all that was said in this cycle
       // only the commits count.
@@ -599,7 +595,7 @@ module slop_ooo_rename import slop_ooo_pkg::*; #(
         gone_q <= '0;
         gone2_q <= '0;
         for (int q = 0; q < QUEUES; q++) free_q[q] <= size_of(q);
-        {wrong_q, stop_q, bar_q} <= '0;
+        {wrong_q, stop_q} <= '0;
         first_q <= flush_i.steer && flush_i.to_head;
       end
     end

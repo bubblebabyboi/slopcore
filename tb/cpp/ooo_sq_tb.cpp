@@ -39,12 +39,15 @@ struct Store {
 };
 struct Insn {
   bool is_store = false;
+  int rob = 0;                    // counts to 63, as rob_t
   uint64_t n = 0;                 // number of the store; of a load, of the first store behind it
   Address from;                   // of a load
   bool done = false;
   uint64_t asked = 0;             // cycle in which it was sent to M1
 };
+struct Lock { bool valid = false; int rob = 0, word = 0; };  // lock_t
 struct Inputs {
+  Lock locks[2];
   bool search = false, is_store = false, leave = false, go = false, flush = false, ready = false;
   bool data = false;              // data_i counts
   uint64_t n = 0, go_n = 0, data_n = 0, leave_n = 0;
@@ -58,6 +61,7 @@ struct Inputs {
 struct Outputs {
   bool found = false;             // a load is in M2
   bool overlap = false, covers = false;
+  bool locked = false;            // an atomic before it may write these 8 bytes
   Store by;                       // the store that decides
   Address address;
   uint64_t ram = 0, want = 0;     // from the cache; what the program must read
@@ -82,11 +86,12 @@ static bool wrote = false;
 static long forwarded = 0, cached = 0, just_there = 0, just_written = 0, old_ram = 0, part = 0,
             other_page = 0, no_page = 0, no_data = 0, two_ready = 0, two_final = 0,
             flushes = 0, flush_commit = 0, flush_put = 0, late = 0, full = 0, all_final = 0,
-            waited = 0, data_first = 0, back_to_back = 0, again = 0, redone = 0;
+            waited = 0, data_first = 0, back_to_back = 0, again = 0, redone = 0, locked = 0, beside_lock = 0;
 
 static uint64_t Place(uint64_t n) { return n % PLACES | (n / PLACES % 2) << kStoreBits; }
 static Store& At(uint64_t n) { return stores[n - first]; }
 static uint64_t Next() { return first + stores.size(); }
+static bool Before(int a, int b) { return a != b && ((b - a) & 63) < 32; }  // places in the reorder buffer
 static uint64_t Key(const Address& a) { return a.page << 9 | uint64_t(a.Word()); }
 static uint64_t Word(uint64_t key) {
   const auto it = memory.find(key);
@@ -167,6 +172,14 @@ static Outputs Step(const Outputs& now, const Inputs& in) {
     next.covers = !(in.address.bytes & ~next.by.to.bytes) && next.by.Whole();
     just_there += next.covers && !was_whole;
   }
+  if (next.found) {
+    bool behind = false;
+    for (const Lock& l : in.locks)
+      if (l.valid && l.word == in.address.Word())
+        (Before(l.rob, window[in.load].rob) ? next.locked : behind) = true;
+    beside_lock += behind && !next.locked;
+    if (next.locked) next.overlap = true, next.covers = false;
+  }
 
   int finals = 0;
   for (int i = 0; i < in.commits; i++) {
@@ -230,7 +243,8 @@ static void Compare(const Outputs& want) {
     }
     forwarded += done && dut->overlap_o;
     cached += done && !dut->overlap_o;
-    if (want.overlap) {
+    locked += want.locked;
+    if (want.overlap && !want.locked) {
       part += (want.address.bytes & ~want.by.to.bytes) != 0;
       other_page += want.covers && !same_page;
       no_page += !want.by.page;
@@ -276,11 +290,12 @@ static void Rename(const Mix& mix) {
   for (int l = 0; l < kLanes && Percent(mix.busy) && window.size() < 24; l++) {
     Insn x;
     x.is_store = Percent(mix.stores);
+    x.rob = rob;
     x.n = Next();
     if (x.is_store) {
       if (Next() - left == PLACES) { full++; break; }
       Store s;
-      s.rob = rob;
+      s.rob = rob % 32;
       s.to = NewAddress(mix);
       s.data = rng();
       s.redo = Percent(3);
@@ -289,7 +304,7 @@ static void Rename(const Mix& mix) {
     } else {
       x.from = NewAddress(mix);
     }
-    rob = (rob + 1) % 32;
+    rob = (rob + 1) % 64;
     window.push_back(x);
   }
 }
@@ -354,6 +369,12 @@ static Inputs NextInputs(const Mix& mix, const Inputs& last) {
       // The cache read its RAM one cycle before M1, just before a write.
       const uint64_t key = Key(in.address);
       in.ram = wrote && key == old_key ? old_word : Word(key);
+      // Atomics before and behind it, some for the same word.
+      for (Lock& l : in.locks) {
+        l.valid = Percent(20);
+        l.rob = window[Rnd(window.size())].rob;
+        l.word = Rnd(2) ? in.address.Word() : NewAddress(mix).Word();
+      }
     }
   }
 
@@ -369,7 +390,13 @@ static void Drive(const Inputs& in) {
   dut->search_valid_i = in.search;
   dut->search_is_store_i = in.search ? in.is_store : Rnd(2);
   dut->search_store_i = in.search ? CData(Place(in.n)) : CData(Rnd(16));
-  dut->search_rob_i = in.search && in.is_store ? CData(At(in.n).rob | int(Rnd(2)) << 5) : CData(Rnd(64));
+  dut->search_rob_i = in.search && in.is_store ? CData(At(in.n).rob | int(Rnd(2)) << 5)
+                    : in.search ? CData(window[in.load].rob) : CData(Rnd(64));
+  for (int k = 0; k < 2; k++) {
+    const Lock& l = in.locks[k];
+    Put(dut->lock_i, 16 * k, 16, uint64_t(l.valid) << 15 | uint64_t(l.valid ? l.rob : int(Rnd(64))) << 9 |
+                                     uint64_t(l.valid ? l.word : int(Rnd(512))));
+  }
   dut->search_offset_i = in.search ? SData(in.address.offset) : SData(Rnd(4096));
   dut->search_bytes_i = in.search ? CData(in.address.bytes) : CData(Rnd(256));
   dut->leave_valid_i = in.leave;
@@ -436,6 +463,8 @@ int main(int argc, char** argv) {
   Happened("  the store is in another page", other_page);
   Happened("  the store has no page yet", no_page);
   Happened("  the store has no data yet", no_data);
+  Happened("loads of 8 bytes that an atomic before them may write", locked);
+  Happened("the same, but the atomic is behind them", beside_lock);
   Happened("stores whose data came before the address", data_first);
   Happened("stores that asked for their page again", again);
   Happened("times two stores were complete in the same cycle", two_ready);

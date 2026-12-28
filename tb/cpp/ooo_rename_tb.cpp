@@ -51,7 +51,7 @@ struct InFlight {
   Insn d;
   Reg dst;
   int rob = 0, queue = -1;
-  bool over = false;                  // its access or CSR, if others wait for it
+  bool over = false;                  // its access or CSR, for a stop and for those that keep loads waiting
   uint64_t since = 0;
 };
 struct Inputs {
@@ -71,13 +71,13 @@ static Reg now[2][32], done[2][32];   // the register of each name: after the ne
 static int next_rob = 0, next_store = 0;
 static std::deque<int> unwritten;     // stores that have committed but are not in the cache
 static std::vector<uint64_t> freed[kQueues];  // cycles in which an instruction left
-static bool wrong = false, stopped = false, first = false, barred = false, filling = true;
-static int bar_rob = 0;                // the newest one whose access or CSR has to be over
+static bool wrong = false, stopped = false, first = false, filling = true;
+static int stop_rob = 0;               // the stop instruction whose CSR has to be over
 
 static struct {
   long renamed = 0, pairs = 0, one_of_two = 0, markers = 0, redone = 0, flushes = 0, flushed_full = 0,
        with_commit = 0, right_away = 0, wrong = 0, wrong_twice = 0, stops = 0, stop_left = 0, bars = 0,
-       bar_waits = 0, window_full = 0, no_store = 0, queue_full[kQueues] = {}, two_leave = 0, second_alu = 0,
+       behind_bar = 0, other_over = 0, window_full = 0, no_store = 0, queue_full[kQueues] = {}, two_leave = 0, second_alu = 0,
        both_f = 0, same_name = 0, in_group = 0, com_same = 0, all_x = 0, all_f = 0, empties = 0,
        noise = 0, no_redo = 0;
 } seen;
@@ -107,7 +107,7 @@ static Expect Rename(const Inputs& in) {
   int places[kQueues];
   for (int q = 0; q < kQueues; q++) places[q] = Places(q);
   int stores = kStores - ((next_store - OldestStore()) & 15);
-  bool alu_taken[2] = {false, false}, f_taken = false, bar = barred;
+  bool alu_taken[2] = {false, false}, f_taken = false;
   const bool marker = in.irq && !first;
   for (int l = 0; l < (marker ? 1 : shown); l++) {
     InFlight x;
@@ -127,10 +127,6 @@ static Expect Rename(const Inputs& in) {
     const bool f = x.d.writes(1);
     if (f && f_taken) {
       seen.both_f++;
-      break;
-    }
-    if (x.d.unit() == kLoad && bar) {
-      seen.bar_waits++;
       break;
     }
     if (x.d.unit() == kStore && stores-- == 0) {
@@ -159,7 +155,6 @@ static Expect Rename(const Inputs& in) {
       break;
     }
     f_taken |= f;
-    bar |= x.d.f[dBars] != 0;
     seen.markers += marker;
     seen.redone += x.d.unit() == kHead && program[size_t(l)].unit() != kHead;
     e.out.push_back(x);
@@ -222,12 +217,13 @@ static void CheckUops(Expect* e) {
       writers[1] = fp;
     }
     x.since = cycle;
-    if (x.d.has_over()) bar_rob = x.rob;
-    if (x.d.f[dBars]) {
-      barred = true;
-      seen.bars++;
+    seen.bars += x.d.f[dBars];
+    if (x.d.unit() == kLoad)           // that is the memory queue's business
+      for (const InFlight& y : window) seen.behind_bar += y.d.f[dBars] && !y.over;
+    if (x.d.unit() == kStop) {
+      stopped = true;
+      stop_rob = x.rob;
     }
-    if (x.d.unit() == kStop) stopped = true;
     seen.stops += x.d.unit() == kStop;
     window.push_back(x);
     int given[2] = {0, 0};
@@ -291,7 +287,8 @@ static void Cycle(const Inputs& in) {
   Check("empty", 0, dut->empty_o, nothing_left);
   seen.empties += nothing_left;
 
-  if (in.over && in.over_rob == bar_rob) stopped = barred = false;
+  seen.other_over += in.over && stopped && in.over_rob != stop_rob;
+  if (in.over && in.over_rob == stop_rob) stopped = false;
   if (!e.out.empty())
     for (const InFlight& x : window) seen.stop_left += x.d.unit() == kStop;
   if (!e.out.empty()) first = false;
@@ -345,7 +342,7 @@ static void Cycle(const Inputs& in) {
     std::copy(&done[0][0], &done[0][0] + 64, &now[0][0]);
     window.clear();
     for (auto& f : freed) f.clear();
-    wrong = stopped = barred = false;
+    wrong = stopped = false;
     first = in.steer && in.to_head;
     seen.no_redo += !in.steer && in.to_head;
     if (in.steer) program.clear();
@@ -434,7 +431,7 @@ static void Reset() {
   unwritten.clear();
   for (auto& f : freed) f.clear();
   shown = next_rob = next_store = 0;
-  wrong = stopped = first = barred = false;
+  wrong = stopped = first = false;
   filling = true;
   for (int fp = 0; fp < 2; fp++)
     for (int r = 0; r < 32; r++) now[fp][r] = done[fp][r] = {fp, fp ? kBankPipe : 0, r};
@@ -511,9 +508,10 @@ int main(int argc, char** argv) {
   Happened("interrupt markers", seen.markers);
   Happened("loads and stores done again at the head", seen.redone);
   Happened("flushes by a wrong branch that say to_head", seen.no_redo);
-  Happened("accesses of the head that hold loads", seen.bars);
+  Happened("accesses of the head that hold loads, but not here", seen.bars);
   Happened("such accesses over at once", seen.right_away);
-  Happened("loads that waited for one", seen.bar_waits);
+  Happened("loads that went in behind one that is not over", seen.behind_bar);
+  Happened("accesses over while a stop instruction waits behind them", seen.other_over);
   Happened("waits for the window", seen.window_full);
   Happened("waits for the store queue", seen.no_store);
   Happened("waits for the other ALU queue", seen.second_alu);

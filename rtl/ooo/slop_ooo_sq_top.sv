@@ -24,6 +24,7 @@ module slop_ooo_sq_top
     input  wire  [NUM_LANES-1:0]        com_valid_i,
     input  wire  [NUM_LANES-1:0]        com_is_store_i,
     input  wire                         flush_i,
+    input  wire lock_t [NUM_LOCKS-1:0]  lock_i,
     input  wire                         put_ready_i,
     output wire                         overlap_o,
     output wire                         covers_o,
@@ -48,6 +49,7 @@ module slop_ooo_sq_top
   flush_t                  flush_q;
   logic    [63:0]          data_q;
   logic                    put_ready_q;
+  lock_t   [NUM_LOCKS-1:0] lock_q;
   found_t                  found;
   report_t                 report;
   store_put_t              put;
@@ -68,10 +70,11 @@ module slop_ooo_sq_top
     commit_q    <= commit;
     flush_q     <= '{valid: flush_i, steer: 1'b0, pc: '0, to_head: 1'b0};
     put_ready_q <= put_ready_i;
+    lock_q      <= lock_i;
   end
   slop_ooo_sq #(.PLACES(PLACES)) u_sq (
       .clk_i, .rst_ni, .search_i(search_q), .found_o(found), .leave_i(leave_q),
-      .data_go_i(data_go_q), .commit_i(commit_q), .flush_i(flush_q), .data_i(data_q),
+      .data_go_i(data_go_q), .commit_i(commit_q), .flush_i(flush_q), .lock_i(lock_q), .data_i(data_q),
       .report_o(report), .put_o(put), .put_ready_i(put_ready_q), .next_o,
       .left_o);
   assign overlap_o   = found.overlap;

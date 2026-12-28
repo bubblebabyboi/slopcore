@@ -18,6 +18,8 @@ module slop_ooo_pair
     input  wire places_t                      places_i,
     input  wire won_t                         won_i,
     input  wire pause_t                       pause_i,
+    input  wire hold_t                        hold_i,
+    input  wire                               unlock_i,
     input  wire book_t   [1:0]                book_i,
     input  wire                               no_bets_i,
     output mem_go_t                           go_o,
@@ -41,6 +43,7 @@ module slop_ooo_pair
     output mem_left_t                         left_o,
     // As in slop_ooo_sq
     input  wire commit_t [NUM_LANES-1:0]      commit_i,
+    input  wire lock_t   [NUM_LOCKS-1:0]      lock_i,
     input  wire  [63:0]                       data_i,
     input  wire                               put_ready_i,
     output found_t                            found_o,

@@ -669,7 +669,7 @@ static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   w.unit = w.is->unit;
   w.op = w.is->op;
   w.writes = w.is->Has("D") || (w.is->Has("d") && Field(insn, 11, 7) != 0);
-  w.bars = w.unit == kHead && w.is->Has("m");
+  w.bars = w.unit == kHead && w.is->Has("m") && (insn & 0xF800007F) != 0x1000002F;  // LR
   w.safe = w.unit == kHead && (insn & 0x707F) == 0x7057;  // vset*
   if ((w.unit == kAlu || w.unit == kSlow) && !w.writes) w.unit = kNone;
   if ((insn & 0x707f) == 0x000f) {                          // FENCE fm, pred, succ

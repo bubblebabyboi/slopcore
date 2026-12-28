@@ -169,7 +169,8 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
       unit = U_NONE;
     else
       unit = slow ? U_SLOW : U_ALU;
-    bars = (unit == U_HEAD) && (scalar_mem || (opcode == AMO) || orders || (vec_mem && opcode[3]));
+    bars = (unit == U_HEAD) && (scalar_mem || ((opcode == AMO) && (insn[31:27] != 5'b00010)) || orders ||
+                                (vec_mem && opcode[3]));  // 00010: LR
     unique case (unit)
       U_ALU, U_NONE: alone = slower_i.alu;
       U_BRANCH:      alone = slower_i.branch;

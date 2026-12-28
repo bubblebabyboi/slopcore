@@ -23,6 +23,7 @@ same rv64i_directed.bin
 same rv64m_directed.bin
 same amo_directed.bin
 same amo_cache_directed.bin
+same amo_window_directed.bin
 same walk_denied_directed.bin 2000000
 same bext_directed.bin
 same fp_directed.bin
