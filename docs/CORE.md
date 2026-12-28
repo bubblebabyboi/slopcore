@@ -785,8 +785,8 @@ core, where they turn out wrong one after the other.)
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers |
 |---|---:|---:|---:|
-| `slop_bpred` | 6 | 298 | 138 |
-| `slop_jpred` | 6 | 423 | 192 |
+| `slop_bpred` | 5 | 386 | 143 |
+| `slop_jpred` | 6 | 599 | 250 |
 
 So the predictors stay within the 8 levels of the design. The front end gives them 16 more
 marks, for jumps that have no number.
@@ -827,7 +827,8 @@ Nair, "Dynamic path-based branch correlation", 1995; for indirect jumps:
 Chang, Hao and Patt, "Target prediction for indirect jumps", 1997).
 
 **Tables.** Three tables of 512 entries in block RAM, each entry with an 8-bit
-tag and 38 bits of the target (all that Sv39 needs). The block picks the
+tag, 38 bits of the target (all that Sv39 needs) and 6 bits that say
+[whose it is](#whose-guesses-count). The block picks the
 entry in table 0; the block and the path together pick one in tables 1 and 2.
 If one of these two knows the jump, its target wins. A jump first gets an
 entry in table 0. Only when that one was wrong, so the jump has several
@@ -858,30 +859,55 @@ depends on it:
   permission. A fault counts only if the instruction becomes the oldest one.
 - A device is never read on a guess: an uncached fetch waits until all older
   instructions are certain (#131).
-- So FENCE.I, SFENCE.VMA and writes to `satp` or the PMP do not empty the
-  tables or the stack. An old target can then name a page that is gone, or a
+- So FENCE.I, SFENCE.VMA and writes to the PMP do not empty the tables or the
+  stack. An old target can then name a page that is gone, or a
   device; the rules above cover both (`spec_fetch_io_directed.S`, case 8).
   The tables hold addresses, no instructions, so changed code cannot make
   them wrong.
-- Random contents after power-on, or after a reset that damaged a block RAM
-  (#233), cost time and nothing else.
 
-**Not isolated.** All programs, the kernel and M-mode share the tables, the
-path and the stack:
+### Whose guesses count
 
-- A program can plant a target, so that the kernel or another program starts
-  to fetch at an address that the attacker picks, among those that the victim
-  itself may execute. This is how Spectre variant 2 begins, and nothing ends it
-  early here: until the jump has been compared, the instructions at that address
-  run, loads too. They change no result, but wrong paths leave traces in the caches
-  ([what they may do](OOO_DESIGN.md#rules)).
-- A program can time its own jumps and find out that another one has replaced
-  an entry, so something about the jumps the other one made. Code with secrets
-  must not jump to addresses that depend on them; that was already so because
-  of the caches.
-- The design wants entries that count only for the privilege level that made them, and
-  tables that a write to `satp` empties ([OOO_DESIGN.md](OOO_DESIGN.md#rules)).
-  **That is not built yet (#400):** `slop_jpred` knows neither the privilege level nor `satp`.
+Until a jump has been compared, the core runs the instructions at the guessed address. They
+change no result, but [what they read](OOO_DESIGN.md#rules) can decide which lines come into
+the I$, and another program can measure that. So nobody may choose this address for somebody
+else, which is how Spectre variant 2 begins (#400):
+
+- **Tables.** An entry counts only for the privilege level that made it, and only until
+  `satp` is written. It holds the level and the number of writes to `satp` before it, modulo
+  16. These 6 bits are compared together with the tag.
+- **Return stack.** Each level has 8 entries of its own and keeps its place in them. A write
+  to `satp` empties all of them. If the stack is empty, a return is not guessed.
+- **Path.** It begins again when the level changes. Otherwise user mode could choose which of
+  the kernel's own targets the kernel gets.
+
+| What happens | Tables | Return stack |
+|---|---|---|
+| User mode calls the kernel or the firmware, and comes back | everyone finds their own entries | the same. A call of the last few cycles before the trap may be lost |
+| The kernel changes to another process: it writes `satp` | nobody has any | empty |
+| SFENCE.VMA, FENCE.I | stay | stays |
+
+SFENCE.VMA changes which page lies at an address. The addresses are still those that the same
+level in the same address space went to.
+
+Block RAM cannot be emptied at once. So every 16th write to `satp`, when the numbers begin
+again, clears all rows, one per cycle, and so does a reset. For these 512 cycles the tables
+say nothing and learn nothing. An unknown jump lets fetch go on with the code behind it.
+
+**What is still shared:**
+
+- Programs in one address space at the same level, for instance threads, and all of M-mode.
+- The rows of the tables. An entry does not count for another level, but it can take the
+  place of one. A program can time its own jumps and find out that this has happened, so
+  something about the jumps of the kernel. After a write to `satp` there is nothing left to
+  find. Code with secrets must not jump to addresses that depend on them; that was already so
+  because of the caches.
+- The direction predictor. A program can make the kernel guess the other side of one of the
+  kernel's own branches, but not another address. Software has to protect such places, for
+  instance with `csrr` of `cycle` ([rules](OOO_DESIGN.md#rules)).
+- The [table of targets](OOO_DESIGN.md#front-end) in front of the I$. It says where direct
+  jumps and branches lead. The bytes themselves say that, too, and are compared before an
+  instruction leaves fetch. So a wrong entry can bring a line into the I$ that the kernel may
+  execute, but nothing there runs.
 
 **What it brought** on an earlier core (#182, December 2026; `soc` memory, before and
 after; wrong are the returns and other indirect jumps that were guessed wrong or not at all):
@@ -911,7 +937,11 @@ Tests: `jpred_tb.cpp`; `return_stack_directed.S` (calls 8 deep without one
 wrong guess, deeper calls, functions left without a return) and
 `jpred_directed.S` (an interpreter and a switch), both with traps, interrupts
 and FENCE.I in between; `spec_fetch_io_directed.S`. `make -C sim core-xinit`
-starts the tables with random entries.
+starts the tables with random entries. In `jump_level_directed.S` one level or address space
+trains a jump or a return, and another one runs into the same guess: 12 pairs, and
+`core_tb` counts the bus reads at the trained address, which must be 0. Without the rules
+above the core fetches and runs the code there in all 12, on the same address bits and path.
+A [proof](VERIFICATION.md#formal-proofs) covers every order of events in the unit, with small tables.
 
 ## Crypto, byte lookup and bit counting: `slop_crypto_pipe`
 
