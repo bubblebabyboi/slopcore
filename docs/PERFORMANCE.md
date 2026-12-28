@@ -15,6 +15,11 @@ This document covers Slopcore's performance (issue
 - **§14.** Upgrade candidates, ranked on the evidence.
 - **§15.** The evidence sets.
 
+**Which core.** Since #370 the out-of-order core is the default (`default`), and
+the in-order core is `inorder` (§4). Everything on this page that does not name
+the out-of-order core is about the in-order one, which was `default` until then.
+So are the results of §11 to §14.
+
 Every number in §11–14 comes from [`docs/evidence/`](evidence/README.md)
 (§15), which records the commit, configuration, tool versions and date
 of each run. Figures come in three kinds:
@@ -257,7 +262,24 @@ What to know when building the rest:
 ## CoreMark over time
 
 One row per merged core change: 20 iterations in simulation, `soc`
-memory, same binary throughout. Release notes quote this table.
+memory, same binary throughout. Release notes quote these tables.
+
+The out-of-order core, the default since #370:
+
+| Change | Cycles | CoreMark/MHz | Step | Against the in-order core |
+|---|---:|---:|---:|---:|
+| The core with fetch and data cache of the in-order one (#316, #334, #339) | 4,426,984 | 4.52 |  | 1.14x |
+| Users of a load start before its data are there (#343) | 4,048,757 | 4.94 | 1.093x | 1.25x |
+| New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x | 1.39x |
+| Lines that stores write as a whole are not fetched (#368) | 3,652,351 | 5.48 | unchanged | 1.39x |
+
+It retires 1.44 instructions per cycle there, the in-order core 1.04. To run it on both:
+
+```sh
+make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc CONFIG="default inorder"
+```
+
+The in-order core:
 
 | Change | Cycles | CoreMark/MHz | Step | Total |
 |---|---:|---:|---:|---:|
@@ -280,26 +302,6 @@ memory, same binary throughout. Release notes quote this table.
 | Fetch reads on behind a jump that lies across two doublewords (#330) | 5,060,066 | 3.95 | 1.005x | 2.83x |
 | 2,048 more pages in a second level of the TLB (#331) | 5,060,078 | 3.95 | unchanged | 2.83x |
 | New tables for the memory protection (#333) | 5,060,078 | 3.95 | unchanged | 2.83x |
-
-The out-of-order core (`+define+SLOP_OOO`), with the same binary and memory:
-
-| Change | Cycles | CoreMark/MHz | Step | Against the in-order core |
-|---|---:|---:|---:|---:|
-| The core with today's fetch and data cache (#316, #334, #339) | 4,426,984 | 4.52 |  | 1.14x |
-| Users of a load start before its data are there (#343) | 4,048,757 | 4.94 | 1.093x | 1.25x |
-| New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x | 1.39x |
-
-It retires 1.44 instructions per cycle there, the in-order core 1.04.
-
-To run it on both cores (`make perf` cannot do the second yet, #346):
-
-```sh
-make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc
-make -C sim ../build/sim/soc_rtl_tb_ooo
-build/sim/soc_rtl_tb_ooo 200000000 --mem-lat 1:1 --mem-gap 0 --mem-ready 100 \
-  --load 0x80000000=build/perf/run/bin/coremark-scalar/coremark.bin \
-  --exit-string "SLOP TEST PASS coremark" | grep COREMARK
-```
 
 #207 and #209 are losses, accepted for a smaller core. GCC 16 computes
 CoreMark's checksum with `clmul`. Since #207 the next instruction waits one
@@ -329,7 +331,7 @@ cycle for the result (all 18,800 cycles of that row), and since #209 every
 ```sh
 source deps/env.sh
 make -C sim perf                                  # every bench, default config, both memory models
-make -C sim perf BENCHES=dhrystone CONFIG="default sky130 fpga" JOBS=8
+make -C sim perf BENCHES=dhrystone CONFIG="default inorder fpga" JOBS=8
 make -C sim perf BENCHES=dhrystone MEM=soc REPEAT=2   # determinism check
 make -C sim perf ITER=1                           # quick smoke: every bench, 1 iteration (not a result)
 make -C sim perf BENCHES=kernels VARIANTS=scalar CLOCK_MHZ="62.5 100"
@@ -339,7 +341,7 @@ make -C sim perf BENCHES=coremark VARIANTS=scalar ITER=1000 MAX_CYCLES=150000000
 | Variable | Default | Meaning |
 |---|---|---|
 | `BENCHES` | all of `sw/bench/*/` | benchmarks to run |
-| `CONFIG` | `default` | RTL builds: any of `default sky130 oreg fpga` (§4) |
+| `CONFIG` | `default` | RTL builds: any of `default inorder sky130 oreg fpga` (§4) |
 | `MEM` | `soc axi` | testbench and memory model: `soc`, `axi` (§4) |
 | `JOBS` | 4 | simulations run in parallel |
 | `REPEAT` | 1 | runs of each simulation; >1 checks determinism (§6) |
@@ -356,7 +358,7 @@ make -C sim perf BENCHES=coremark VARIANTS=scalar ITER=1000 MAX_CYCLES=150000000
 benchmark and writes `results.json`, `results.csv` and `report.md` to
 `PERF_OUT`. The target fails if any run fails validation.
 
-To compare a design change against the baseline of §11, run it the
+To compare a design change against the baseline of §11 (of the in-order core), run it the
 same way and diff it run by run (§8). The raw results of the baseline are
 in the history of git only:
 
@@ -417,7 +419,8 @@ shows it as `HW-counter cycles` next to `cycles`.
 
 [`rtl/core/slop_perf.svh`](../rtl/core/slop_perf.svh) is textually
 included at the end of `slop_cpu` (core + L1s + bus arbiter) inside
-`` `ifndef SYNTHESIS``:
+`` `ifndef SYNTHESIS``. This is the one of the in-order core, and so are the tables
+below; the out-of-order core has [its own](#the-out-of-order-core).
 
 - **No effect on any netlist.** Every synthesis flow defines
   `SYNTHESIS` (ORFS/slang `-DSYNTHESIS`, `synth_*.sh`, Vivado
@@ -458,8 +461,8 @@ line bytes, `cfg_cache_en`) and `stk_sum`.
 
 Every cycle in the region is charged to exactly one category, so the
 categories sum to `cycles`. A simulation `$error` fires if they do not,
-and the same holds if `stk_retire` differs from `instret`. The core is
-single-issue and in order, so the slot is read at WB:
+and the same holds if `stk_retire` differs from `instret`. The core works
+in order, so the slot is read at WB:
 
 1. **WB traps** (an excepting instruction is in WB) → `stk_trap`.
 2. **The whole pipeline is frozen by MEM** (`mem_stall`). The cycle is
@@ -532,6 +535,25 @@ Two items of the #56 counter list have no counter of their own:
   serializing flushes by `xret_flush`, `fencei_flush` and
   `sfence_flush`, and traps by `trap_exc` and `trap_irq`.
 
+### The out-of-order core
+
+[`rtl/core/slop_perf_ooo.svh`](../rtl/core/slop_perf_ooo.svh) takes the place of
+`slop_perf.svh` there, with the same markers and the same kind of line. A counter with the
+name of one above counts the same thing. In the reports `-` stands for one that this core
+does not have. Its cycles are divided by what the oldest instruction in the window does:
+
+| Category | The cycle |
+|---|---|
+| `stk_retire` | at least one instruction retires. So `stk_retire + ret_lane1` is `instret` |
+| `stk_trap` | a trap or an interrupt is taken |
+| `stk_load`, `stk_muldiv`, `stk_fpu`, `stk_vec` | the oldest one is not over, and is a load, a multiply or divide, an FP or a vector instruction |
+| `stk_oldest` | the oldest one is not over, and is something else |
+| `stk_flush` | the window is empty since it was emptied: a wrong guess, a CSR, FENCE.I |
+| `stk_fetch` | the window is empty because fetch had nothing |
+
+`flush` counts how often the window was emptied. `ret_jump` are all jumps, `ret_muldiv` all
+multiplies and divides.
+
 ## 4. Configurations and memory models
 
 `CONFIG` selects the RTL build. All of them are the same RTL as the
@@ -539,7 +561,8 @@ synthesized design, with the same defines and parameters:
 
 | `CONFIG` | Build | L1 geometry | SRAM read latency |
 |---|---|---|---|
-| `default` | default SoC | I$ and D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
+| `default` | default SoC, out-of-order core | I$ and D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
+| `inorder` | the same with the in-order core (`SLOP_INORDER`), as all the following | default | 1 cycle |
 | `sky130` | sky130hd chip configuration: `SLOP_SRAM_SKY130`, the OpenRAM macro behavioural models, `SLOP_SOC_PARAMS_SKY130` (srammacro family `sky130`) | I$ and D$ 4 KiB direct-mapped | 2 cycles (`SRAM_OREG`: caches and VRF) |
 | `oreg` | `SLOP_SRAM_OREG` on the default arrays (family `oreg`) | default | 2 cycles |
 | `fpga` | the F2 build: `SLOP_VRF_OREG` and `SLOP_FPGA_TIMING` (family `fpga`, #53) | default | VRF 2 cycles, caches 1 |
@@ -555,8 +578,8 @@ so every run of the same image gives identical counts (§6).
   one 8-byte beat per cycle, and requests are always accepted. A 64-byte
   line refill therefore takes 1 + 8 bus cycles after the request is
   accepted. This is an ideal on-chip SRAM.
-- **`axi`**: `fpga_top_tb` (`slop_fpga_top`, the design that runs on
-  F2). RAM sits behind the real `slop_mbus_axi4` bridge, a 64-bit AXI4
+- **`axi`**: `fpga_top_tb` (`slop_fpga_top`, the top of the design on the
+  F2, which is the configuration `fpga`). RAM sits behind the real `slop_mbus_axi4` bridge, a 64-bit AXI4
   port, in the AXI DDR model (`tb/cpp/axi4_slave_model.h`). The default
   `PERF_AXI_ARGS` is `--axi-lat 24:24 --axi-gap 0 --axi-ready 100
   --uart-pop 100`. The first R beat comes 24 cycles after AR acceptance
@@ -575,9 +598,9 @@ The effective miss penalty is `ic_miss_cyc / ic_miss` and
 **F2 hardware** is the third memory system: the CL's real DDR4 path
 (§10). Two simulation configurations matter for it:
 
-- **`default`.** The public AFI `agfi-035116450e0a0d093` was built from
-  `4058108`, before `VRF_OREG` existed, so it runs the `default`
-  configuration. Compare it with `default`/`axi`.
+- **`inorder`.** The public AFI `agfi-035116450e0a0d093` was built from
+  `4058108`, before `VRF_OREG` existed, so it runs this configuration (called
+  `default` then). Compare it with `inorder`/`axi`.
 - **`fpga`.** The next AFI will be built with `VRF_OREG`; `fpga`
   predicts that one.
 

@@ -52,7 +52,8 @@ Both predictors also fit the out-of-order core, with 16
 branches on their way that may turn out wrong in any order (`ANY_ORDER = 1`, #295;
 `docs/CORE.md`, "With 16 branches in any order").
 
-`slop_core.sv` is the pipeline. Four parts of it have files of their own:
+`slop_core.sv` is the pipeline of the in-order core (`+define+SLOP_INORDER`); the
+default, the out-of-order core, is in [`rtl/ooo`](../ooo). Four parts of it have files of their own:
 `slop_fetch.sv` (PC, fetch buffer, target buffer, predictors, up to two expanded
 instructions per cycle), and three that the out-of-order core (#185) uses
 too (#274): `slop_vlegal.sv` (which vector instructions are
@@ -64,7 +65,8 @@ request/response (one request in flight per port, response no
 earlier than the next cycle). The integration top is
 `slop_cpu` = `slop_core` + `slop_icache` (32 KiB,
 8-way) + `slop_dcache` (32 KiB, 8-way, write-back +
-write-allocate) + `slop_bus_arb`, exposing one memory-bus
+write-allocate) + `slop_bus_arb`, or `slop_ooo_core`, which has its data
+cache inside, + `slop_icache` + `slop_bus_arb`, exposing one memory-bus
 master port; the arrays are `slop_sram_sp` single-port
 synchronous SRAMs (macro/BRAM friendly) and
 `slop_cache_pkg` holds the data-port opcodes, the

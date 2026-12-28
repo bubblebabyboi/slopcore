@@ -64,16 +64,18 @@ the drivers for hardware Slopcore does not have: on the all-RTL SoC model
 before it, `docs/evidence/linux-debian-73-2026-10-22/soc-rtl-linux-6.12-boot.log`).
 On 2026-12-26 the faster core took 113,212,299 cycles, and its FPGA
 version 116,552,296, with the kernel of release `slop-linux-f2-2026-12-26`
-([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52010507922)):
+([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52010507922)).
+On 2026-12-27 the out-of-order core, the default since then, took 79,488,636
+cycles with the same kernel, and the in-order one 81,987,140:
 
 ```bash
-make -C sim COV=0 ../build/sim/soc_rtl_tb    # or soc_rtl_tb_fpga
+make -C sim COV=0 ../build/sim/soc_rtl_tb    # or soc_rtl_tb_inorder, or soc_rtl_tb_fpga: the F2 build
 bash sim/run_linux_boot.sh build/sim/soc_rtl_tb build/linux build/linux/linux-boot-uart.log
 ```
 
 The script also fails if the log shows a kernel oops, a warning or a failed
-driver. The `full-regression.yml` workflow runs it on both versions of the
-core with the released kernel ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
+driver. The `full-regression.yml` workflow runs it on both cores and
+their FPGA versions with the released kernel ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).
 
 Since the L1-cache stage `soc_tb` simulates `slop_cpu` (core + L1
 I$/D$) behind a memory-bus model: only DRAM is cacheable, the boot
