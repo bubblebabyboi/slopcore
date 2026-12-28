@@ -26,26 +26,25 @@ As of 2026-12-28.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark** | **5.48 per MHz** in simulation, 3.95 with the in-order core | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
-| **riscv-tests** | 123 of 123 on both cores, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| **RISC-V ACT** (official architecture tests) | 2,720 of 2,729 on both cores, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| **Own core tests** | on the in-order core 132 programs, 815 of 815 runs pass in each of six settings; on the out-of-order core 1,014 of 1,014 runs, with the normal and with the F2 settings, compared with the in-order core | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
-| **Linux 6.12 in simulation** | boots without kernel errors in 74.2 million cycles, 74.6 million with the F2 settings; on the in-order core in 82.0 and 83.5 million | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`sw/linux`](sw/linux/README.md) |
+| **CoreMark** | **5.48 per MHz** in simulation | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
+| **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
+| **RISC-V ACT** (official architecture tests) | 2,720 of 2,729, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
+| **Own core tests** | 1,014 of 1,014 runs pass, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
+| **Linux 6.12 in simulation** | boots without kernel errors in 74.2 million cycles, 74.6 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`sw/linux`](sw/linux/README.md) |
 | **Debian 13 on AWS F2** | login prompt after 3 min 58 s, 25 of 25 checks, files on the disk survive a power-off | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 | **FPGA image for AWS F2** | 100 MHz measured, 64 GiB of DDR4 and 16 GiB of HBM tested without an error, 131,424 LUTs (10.1% of the chip) | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 | **Chip layout** (nangate45) | 100 MHz met (up to 107.9 MHz), 0 routing errors in OpenROAD's check; KLayout's rules mark 179 places | [log](docs/evidence/README.md) |
 
-Everything in simulation is the out-of-order core, the default, where nothing else is said.
-**The FPGA image and the chip layout have the in-order core**, and they are older than the
-code on `main`:
+**The FPGA image and the chip layout contain an earlier core**, not the one that was
+simulated here:
 
 - **FPGA image:** published 2026-12-26.
 - **Chip layout:** 2026-10-21. nangate45 is an open research process, and nothing
   has been made as a real chip.
-- Both have an earlier version of it: one instruction per cycle, no branch prediction,
+- That core runs one instruction per cycle, without branch prediction, with
   caches of 8 and 16 KiB, address translation without the 2,048 pages in block
-  RAM, no event counters and no block timer. The CoreMark above is not theirs:
-  the core of that time started at 1.39 per MHz in simulation.
+  RAM, no event counters and no block timer. **The CoreMark above is not theirs:**
+  the core of that time started at 1.39 per MHz in simulation (commit `eeaa332`).
 - Both still contain the hash engine and the hypervisor extension, which were
   removed on 2026-12-26.
 
@@ -54,8 +53,7 @@ code on `main`:
 | Part | |
 |---|---|
 | Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*), RVV 1.0 vectors (Zve64d) |
-| Out-of-order core | The default. Up to two instructions per cycle from a window of 32, loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Tested in simulation |
-| In-order core | 5 stages, up to two instructions per cycle. Build option `+define+SLOP_INORDER`. The FPGA image and the chip layouts have it, and the tests of the other core compare with it |
+| Core | Out of order: up to two instructions per cycle from a window of 32. Loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Tested in simulation |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
 | First-level caches | 32 KiB for code, 32 KiB for data |
 | Second-level cache | optional, off by default |
@@ -89,7 +87,7 @@ code on `main`:
 ```
 
 Key files: [`rtl/ooo/slop_ooo_core.sv`](rtl/ooo/slop_ooo_core.sv),
-[`rtl/core/slop_core.sv`](rtl/core/slop_core.sv) (in-order),
+[`rtl/core/slop_cpu.sv`](rtl/core/slop_cpu.sv),
 [`rtl/soc/slop_soc_top.sv`](rtl/soc/slop_soc_top.sv),
 [`rtl/fpga/slop_fpga_top.sv`](rtl/fpga/slop_fpga_top.sv),
 [`fpga/cl_slop/`](fpga/cl_slop/). Design records:
@@ -237,8 +235,8 @@ and status register is listed in [`docs/CSRS.md`](docs/CSRS.md).
 ## Repository layout
 
 ```text
-rtl/ooo/       Out-of-order RV64GCV core, the default
-rtl/core/      In-order core (+define+SLOP_INORDER), and what both use: FPU, vector unit, MMU, L1 caches
+rtl/ooo/       The RV64GCV core: out of order, two instructions per cycle
+rtl/core/      Its units: FPU, vector unit, MMU, instruction cache, predictors, and more
 rtl/soc/       SoC top, fabric, CLINT, PLIC, UART, boot ROM
 rtl/fpga/      FPGA top, memory-bus -> AXI4 bridge, OCL registers
 fpga/          AWS F2 Custom Logic (cl_slop), build scripts, host runtime (slop_host)

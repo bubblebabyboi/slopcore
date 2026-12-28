@@ -28,7 +28,7 @@ and `docs/evidence/`.
 - Units with a formal proof (`tb/formal`): `make -C sim formal` after a
   change to one of them ([docs/VERIFICATION.md](docs/VERIFICATION.md#formal-proofs)).
 - Linux boot, full ACT and the full directed suites (caches on and off), on
-  both cores and on their FPGA versions: label the PR `full-regression`,
+  the core, on the reference core of the tests and on their FPGA versions: label the PR `full-regression`,
   or `gh workflow run full-regression.yml --ref <branch>`.
 
 ## No new Python
