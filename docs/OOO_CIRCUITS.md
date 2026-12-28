@@ -409,11 +409,11 @@ whether the cache is free. In front of today's D$ that question took 12 levels.
   three cycles in its place.
 - **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
   store that hits is answered in the cycle of its request, a load one cycle later.
-- **While a load of the head is answered, the cache reads what a vector load wants next:**
-  the same word if its last byte was not asked for yet, else the next one. If the head
-  comes for that, it gets its answer at once. If not, or if a load of the window needed
-  the RAMs, it takes one cycle more. A guess counts only if the tags, read again, say
-  that its way was right and no line and no store has gone in since.
+- **A vector load says two cycles ahead where it goes** (`head_then_i`), and the cache reads
+  that word when it can. If the head comes for it, it gets its answer at once. If not, or
+  if a load of the window needed the RAMs, it takes one cycle more. What was read counts
+  only if the tags, read again, say that its way was right and no line and no store has
+  gone in since.
 
 It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of an
 address that a page leaves alone, so more memory means more ways. A second miss at once
@@ -458,24 +458,29 @@ Measured in #353. The cycles that were still lost between two vector instruction
 [the head's](OOO_DESIGN.md), and #354 saves most of them. The scalar versions of these
 loops do not change.
 
-All these loops go from one word to the next. Loads that do not are slower than today,
-also when every access hits. Cycles for one instruction with eight elements of 64 bits, in
-a row of 32 equal ones, with #354 and memory after 1 cycle:
+All these loops go from one word to the next. Others do not. Cycles for one instruction
+with eight elements of 64 bits that all hit, from
+[`micro_vec`](../sw/bench/micro_common/README.md) with memory after 1 cycle:
 
-| | Today's core | New core |
-|---|---:|---:|
-| `vle64` | 17.2 | 18.2 |
-| `vse64` | 17.1 | 17.3 |
-| `vsse64`, every other word | 17.1 | 17.3 |
-| `vlse64`, every other word | 17.1 | 25.3 |
-| `vlseg2e64`, eight segments of two | 49.1 | 57.3 |
-| `vluxei8` | 17.1 | 25.2 |
-| `vluxei64`, `vsuxei64` | 25.1 | 41.3 |
+| | Today's core | Cache guesses the next word | Vector load says where it goes |
+|---|---:|---:|---:|
+| `vle64` | 17.2 | 18.2 | 18.2 |
+| `vse64` | 17.1 | 17.3 | 17.3 |
+| `vsse64`, every other word | 17.1 | 17.3 | 17.3 |
+| `vlse64`, every other word | 17.1 | 25.3 | 18.3 |
+| `vlseg2e64`, eight segments of two | 49.1 | 57.3 | 50.3 |
+| `vluxei8` | 17.1 | 25.2 | 23.2 |
+| `vluxei64`, `vsuxei64` | 25.1 | 41.3 | 33.3 |
 
-A load loses one cycle whenever the cache has not read its word ahead: `vle64` for its
-first word, `vlseg2e64` for each segment, the others for each element. Indices of 64
-bits cost a second one, for stores, too. The head names the address before the index is
-there, so the cache looks in the wrong place first.
+A load still loses a cycle for its first word, and one with an index up to one for each
+element: nobody knows the address before the index is read. The vector registers give
+eight bytes at a time. If the next index is in the same eight, its address is right
+already, and the head names it. If not, as always with 64 bits, the head says nothing.
+Else the cache would look in the wrong place first and lose one more cycle, for stores, too.
+
+In the F2 build strided and segment loads gain the same. `vluxei8`, `vluxei64` and `vsuxei64`
+take 49 cycles there, before and after, and 41 on today's core: an address from an index
+waits a cycle for its translation, and the head does not tell the cache about it meanwhile.
 
 ## Run it
 
