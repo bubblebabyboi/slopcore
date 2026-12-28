@@ -1093,8 +1093,11 @@ fpgatop-aes-reset: $(BUILD)/fpga_top_tb_fpga$(L2X) example-bin-aes
 F2_TB     ?= fpga_top_tb_f2
 F2_RTC_NS := 1761091200000000000
 F2_MAILBOX := 0x80080000
-fpgatop-f2-quick: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin $(SOCFW)/cpu_soc_test.bin \
-		$(SOCFW)/f2_memtest.bin $(SOCFW)/ram_range_test.bin
+# Two parts of about the same length, which -j runs side by side.
+.PHONY: fpgatop-f2-platform fpgatop-f2-memtest
+fpgatop-f2-quick: fpgatop-f2-platform fpgatop-f2-memtest
+fpgatop-f2-platform: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin $(SOCFW)/cpu_soc_test.bin \
+		$(SOCFW)/ram_range_test.bin
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 20000000 $(FPGA_AXI_ARGS) --engine-test --rtc-ns $(F2_RTC_NS) \
 	  --uart-pop 3 --check-bursts 64 --finisher \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
@@ -1116,12 +1119,13 @@ fpgatop-f2-quick: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin $(SOCFW)
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 50000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS"
-	cd $(BUILD) && ./$(F2_TB)$(L2X) 200000000 $(FPGA_AXI_ARGS) --finisher --poke $(F2_MAILBOX)=0x0618 \
-	  --load 0x80000000=$(SOCFW)/f2_memtest.bin --fail-string "F2 MEMTEST FAIL"
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
 	  --poke $(F2_MAILBOX)=0x1480000001
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
 	  --poke $(F2_MAILBOX)=0x1480000000 --expect-err 0x1480000000
+fpgatop-f2-memtest: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_memtest.bin
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 200000000 $(FPGA_AXI_ARGS) --finisher --poke $(F2_MAILBOX)=0x0618 \
+	  --load 0x80000000=$(SOCFW)/f2_memtest.bin --fail-string "F2 MEMTEST FAIL"
 # SDK examples through the FPGA top (64-bit AXI, DDR-like latency):
 # the same binaries and pass/fail strings as `examples`.
 FPGATOP_EXAMPLES ?= $(EXAMPLES)
