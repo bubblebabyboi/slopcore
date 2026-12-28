@@ -85,6 +85,7 @@ module slop_icache import slop_cache_pkg::*; #(
 
   logic [63:0] r_addr_q;
   logic [SETS-1:0] valid_q [WAYS];
+  logic [WAYS-1:0] lk_valid_q;    // those of the set of r_addr_q, read with the tags
   logic [WAYS-1:0]  used_q [SETS];  // small RAMs without a reset
   logic [WAY_W-1:0] victim_q;
   logic [BW-1:0]    cnt_q;
@@ -131,7 +132,7 @@ module slop_icache import slop_cache_pkg::*; #(
     );
   end
 
-  logic [WAYS-1:0]  lk_valid, lk_used, hit_vec, pick;
+  logic [WAYS-1:0]  lk_used, hit_vec, pick;
   logic             hit, all_used;
   logic [WAY_W-1:0] victim;
   logic [63:0]      hit_rdata;
@@ -139,17 +140,16 @@ module slop_icache import slop_cache_pkg::*; #(
     lk_used = used_q[r_idx];
     hit_rdata = '0;
     for (int w = 0; w < int'(WAYS); w++) begin
-      lk_valid[w] = valid_q[w][r_idx];
-      hit_vec[w] = lk_valid[w] && (tag_rdata[w] == f_tag(r_addr_q));
+      hit_vec[w] = lk_valid_q[w] && (tag_rdata[w] == f_tag(r_addr_q));
       hit_rdata |= hit_vec[w] ? data_rdata[w] : 64'd0;
     end
     // An empty way, else one not used lately, else way 0.
-    pick = (&lk_valid) ? ~lk_used : ~lk_valid;
+    pick = (&lk_valid_q) ? ~lk_used : ~lk_valid_q;
     victim = '0;
     for (int w = int'(WAYS) - 1; w >= 0; w--) if (pick[w]) victim = WAY_W'(w);
   end
   assign hit = |hit_vec;
-  assign all_used = &(lk_valid & lk_used);
+  assign all_used = &(lk_valid_q & lk_used);
 
   logic req_cacheable;
   assign req_cacheable = pma_cacheable(req_addr_i, cache_en_i,
@@ -235,6 +235,7 @@ module slop_icache import slop_cache_pkg::*; #(
       state_q <= S_IDLE;
       r_addr_q <= 64'd0;
       for (int w = 0; w < int'(WAYS); w++) valid_q[w] <= '0;
+      lk_valid_q <= '0;
       victim_q <= '0;
       cnt_q <= '0;
       fill_kill_q <= 1'b0;
@@ -243,12 +244,18 @@ module slop_icache import slop_cache_pkg::*; #(
       unique case (state_q)
         S_IDLE: begin
           // FPGA_TIMING (#53): r_addr_q loads in every idle cycle.
-          if (FPGA_TIMING || req_valid_i) r_addr_q <= req_addr_i;
+          if (FPGA_TIMING || req_valid_i) begin
+            r_addr_q <= req_addr_i;
+            for (int w = 0; w < int'(WAYS); w++) lk_valid_q[w] <= valid_q[w][f_idx(req_addr_i)];
+          end
           if (req_valid_i && req_ready_o) state_q <= req_cacheable ? S_RD_NEXT : S_UNC_REQ;
         end
         S_LOOKUP: begin
           if (hit) begin
-            if (FPGA_TIMING || req_valid_i) r_addr_q <= req_addr_i;
+            if (FPGA_TIMING || req_valid_i) begin
+              r_addr_q <= req_addr_i;
+              for (int w = 0; w < int'(WAYS); w++) lk_valid_q[w] <= valid_q[w][f_idx(req_addr_i)];
+            end
             state_q <= (req_valid_i && req_ready_o) ? S_RD_NEXT : S_IDLE;
           end else begin
             victim_q <= victim;
@@ -259,6 +266,7 @@ module slop_icache import slop_cache_pkg::*; #(
         end
         S_FILL_REQ: begin
           valid_q[victim_q][r_idx] <= 1'b0;
+          lk_valid_q[victim_q] <= 1'b0;
           if (bus_req_ready_i) state_q <= S_FILL;
         end
         S_FILL: begin
@@ -266,6 +274,7 @@ module slop_icache import slop_cache_pkg::*; #(
             cnt_q <= cnt_q + 1'b1;
             if (cnt_q == BW'(BEATS - 1)) begin
               valid_q[victim_q][r_idx] <= !fill_kill_q && !inval_i;
+              lk_valid_q[victim_q] <= !fill_kill_q && !inval_i;
               state_q <= S_REPLAY;
             end
           end
@@ -289,6 +298,7 @@ module slop_icache import slop_cache_pkg::*; #(
       // FENCE.I invalidation (overrides the fill update above).
       if (inval_i) begin
         for (int w = 0; w < int'(WAYS); w++) valid_q[w] <= '0;
+        lk_valid_q <= '0;
         if ((state_q == S_FILL_REQ) || (state_q == S_FILL)) fill_kill_q <= 1'b1;
       end
     end
@@ -311,6 +321,10 @@ module slop_icache import slop_cache_pkg::*; #(
     if (!rst_ni) chk_live_q <= 1'b0;
     else chk_live_q <= 1'b1;
   end
+  logic [WAYS-1:0] chk_valid;
+  always_comb for (int w = 0; w < int'(WAYS); w++) chk_valid[w] = valid_q[w][r_idx];
+  a_valid: assert property (@(posedge clk_i) disable iff (!chk_live_q) lk_valid_q == chk_valid)
+    else $error("icache: the valid bits of another set");
   a_fill_last: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (bus_rsp_valid_i && (state_q == S_FILL)) |->
       (bus_rsp_last_i == (cnt_q == BW'(BEATS - 1))))
