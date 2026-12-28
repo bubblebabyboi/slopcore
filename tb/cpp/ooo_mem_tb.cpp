@@ -155,6 +155,7 @@ struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool
 struct Question {                    // for a page
   bool valid = false, waits = false, certain = false;
   bool behind = false;               // some older load has no data yet
+  bool first = false;                // a store: all older ones were written in the last cycle
   long id = 0;                       // who asked
   bool is_store = false;
   uint64_t vpage = 0;
@@ -1167,7 +1168,7 @@ struct World {
            Read<page_ahead::T>(dut->page_ahead_o, page_ahead::is_store);
   }
   // A store: only when all older stores are written, and all older loads have their data.
-  bool MayWalk(const Inst& i) { return ask.certain && (i.unit != kStore || (i.store == in_cache && !ask.behind)); }
+  bool MayWalk(const Inst& i) { return ask.certain && (i.unit != kStore || (ask.first && !ask.behind)); }
   void CheckQuestion() {
     using T = page_ask::T;
     const Inst* i = m2.booked ? nullptr : In(m2);
@@ -1224,7 +1225,7 @@ struct World {
     blocks = (blocks && !goes) || kept;
     if (done && certain) keeps = true, keeps_for = asker, keeps_place = asked >> 3 & (kPages - 1);
     else if (goes) keeps = false;
-    if (asks) ask = {true, false, false, false, i->id, i->unit == kStore, i->address >> 12};
+    if (asks) ask = {true, false, false, false, false, i->id, i->unit == kStore, i->address >> 12};
     ask.waits |= none;
     seen.in_vain += flushing && ask.valid;
     if (flushing || done || (passes && mine)) ask.valid = false;
@@ -1237,6 +1238,7 @@ struct World {
     }
     if (ask.valid) ask.certain = ToldCertain(*Find(ask.id));
     ask.behind = ask.valid && left_due && left_rob < Find(ask.id)->rob;
+    ask.first = ask.valid && Find(ask.id)->store == in_cache;    // before in_cache moves on
     came_2 = came_1 && !asks;
     came_1 = done;
     page_comes = done;
