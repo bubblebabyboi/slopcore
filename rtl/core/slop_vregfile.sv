@@ -39,6 +39,8 @@
 // data, provided no new read is issued on the port while the
 // in-flight word waits at the replica output. Consumers that never
 // stall tie ld high. ld_*_i is ignored without VRF_OREG.
+// With A_OREG = 0 the output register of port A is outside: rdata_a_o
+// is what goes into it, valid at T+1 in every build.
 //
 // Consumer contract: read data is valid at the latency above
 // and is then held while re stays low, but a held word does
@@ -138,7 +140,9 @@ module slop_vrf_bank (
 `undef SLOP_SRAM_MACRO
 endmodule
 
-module slop_vregfile import slop_cache_pkg::VRF_OREG; (
+module slop_vregfile import slop_cache_pkg::VRF_OREG; #(
+    parameter bit A_OREG = 1'b1
+) (
     input  wire        clk_i,
     // rst is unnecessary: vector registers are uninitialized
     // architecturally (tests write before reading).
@@ -219,13 +223,13 @@ module slop_vregfile import slop_cache_pkg::VRF_OREG; (
   if (VRF_OREG) begin : g_oreg
     logic [2:0]  ld;
     logic [63:0] out_q [3];
-    assign ld = {ld_c_i, ld_b_i, ld_a_i};
+    assign ld = {ld_c_i, ld_b_i, ld_a_i || !A_OREG};
     always_ff @(posedge clk_i) begin
       for (int p = 0; p < 3; p++) begin
         if (ld[p]) out_q[p] <= rd1[p];
       end
     end
-    assign rdata_a_o = out_q[0];
+    assign rdata_a_o = A_OREG ? out_q[0] : rd1[0];
     assign rdata_b_o = out_q[1];
     assign rdata_c_o = out_q[2];
   end else begin : g_noreg
