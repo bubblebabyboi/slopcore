@@ -81,6 +81,7 @@ same viota_overlap_directed.bin 4000000
 same vstart_illegal_directed.bin
 same vls_io_once_directed.bin 2000000
 same vls_pack_directed.bin 20000000
+same vls_mask_fault_directed.bin 4000000
 same vec_follow_directed.bin
 same vseg_legal_directed.bin
 same vec_vm_directed.bin 4000000

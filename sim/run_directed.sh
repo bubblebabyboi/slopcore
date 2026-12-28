@@ -295,3 +295,5 @@ run fp_flags fp_flags_directed.bin
 run spec_fetch_io spec_fetch_io_directed.bin
 # Shifts and rotates in both lanes, every amount (#211).
 run shift shift_directed.bin
+# Masked vector stores that trap inside a word with inactive first elements (#149).
+run vls_mask_fault vls_mask_fault_directed.bin 4000000

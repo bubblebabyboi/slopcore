@@ -778,6 +778,11 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   `vstart`, `frm`) changes right before them, in both directions.
 - **Segment loads and stores** (#387): `vseg_legal_directed`, each number of fields with
   each LMUL. More than 8 registers trap, and so do registers past v31.
+- **Masked stores that trap inside a word** (#149): `vls_mask_fault_directed`. The elements of
+  a 64-bit word move together, and here the first ones are inactive. The PMP denies half of the
+  word, or its page is not mapped: `tval` and `vstart` must be those of the first active
+  element that faults, nothing behind it is written before the handler has repaired it, and
+  then all is.
 - **The front end** (#155) has three programs for what its tables may get wrong: a page
   that goes away (`judge_directed`) or moves to a place with other permissions
   (`verdict_directed`) in the very cycle in which fetch asks for it, both without
