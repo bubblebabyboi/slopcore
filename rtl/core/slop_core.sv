@@ -966,6 +966,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic [511:0]  vec_v0;
   logic          vu_re_a, vu_re_b, vu_re_c, vu_we;
   logic          vu_ld_a, vu_ld_b, vu_ld_c;
+  logic [2:0]    vu_same;
   logic [7:0]    vu_ra_a, vu_ra_b, vu_ra_c, vu_wa, vu_wbe;
   logic [63:0]   vu_wd;
   logic          vls_re_a, vls_re_c, vls_vrf_we;
@@ -1000,6 +1001,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .ld_b_i    (vls_is || vu_ld_b),
       .ld_c_i    (vls_is || vu_ld_c),
       .v0_o      (vec_v0),
+      .same_i    (vls_is ? 3'd0 : vu_same),  // slop_vls never reads and writes in one cycle
       .we_i      (vrf_we),
       .waddr_i   (vrf_wa),
       .wbe_i     (vrf_wbe),
@@ -1044,6 +1046,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .re_c_o    (vu_re_c),
       .raddr_c_o (vu_ra_c),
       .rdata_c_i (vrf_rd_c),
+      .same_o    (vu_same),
       .v0_i      (vec_v0),
       .we_o      (vu_we),
       .waddr_o   (vu_wa),
