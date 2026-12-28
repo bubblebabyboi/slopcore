@@ -155,5 +155,45 @@ package slop_vec_pkg;
     sat_s = !sat ? v[63:0] : (v[127] ? lo : hi);
   endfunction
 
+  // What a vector load or store does with each element (slop_vls).
+  typedef struct packed {
+    logic       load, whole, strided, indexed;
+    logic       ff;                    // fault-only-first
+    logic       unmasked, seg;
+    logic [2:0] eew;                   // log2 of the bytes of an element,
+    logic [2:0] idx_eew;               // and of an index
+    logic [3:0] nfields, field_stride; // the next field is so many registers further
+    logic [9:0] vl, start;             // elements; bytes of whole registers
+  } vls_ctl_t;
+  function automatic vls_ctl_t vls_ctl(
+      input logic load, input logic [6:0] op, input logic [2:0] width, input logic vm, input logic [2:0] nf,
+      input logic [2:0] sew, input logic [2:0] lmul, input logic [63:0] vl, input logic [63:0] vstart);
+    vls_ctl_t d;
+    logic mask;
+    logic signed [3:0] lmul_log2, emul_log2;
+    logic [63:0] len, first;
+    mask = op == VLS_MASK;
+    d.load = load;
+    d.whole = op == VLS_WHOLE;
+    d.strided = op == VLS_STRIDED;
+    d.indexed = op == VLS_INDEXED;
+    d.ff = op == VLS_FF;
+    d.unmasked = d.whole || mask || vm;
+    d.seg = !d.whole && (nf != 3'd0);
+    d.idx_eew = (width == 3'b000) ? 3'd0 : (width == 3'b101) ? 3'd1 : (width == 3'b110) ? 3'd2 : 3'd3;
+    // Whole registers go byte by byte, indexed elements have SEW.
+    d.eew = d.whole ? 3'd0 : d.indexed ? sew : d.idx_eew;
+    d.nfields = d.seg ? {1'b0, nf} + 4'd1 : 4'd1;
+    // EMUL = (EEW/SEW)*LMUL
+    lmul_log2 = {lmul[2], lmul};
+    emul_log2 = mask ? 4'sd0 : 4'(signed'({1'b0, d.eew})) - 4'(signed'({1'b0, sew})) + lmul_log2;
+    d.field_stride = 4'd1 << ((emul_log2 < 0) ? 3'd0 : emul_log2[2:0]);
+    // vstart of whole registers counts elements of the width in the instruction.
+    len = d.whole ? {54'd0, {1'b0, nf} + 4'd1, 6'd0} : mask ? (vl + 64'd7) >> 3 : vl;
+    first = d.whole ? vstart << d.idx_eew : vstart;
+    d.vl = (len > 64'd512) ? 10'd512 : len[9:0];
+    d.start = (first > 64'd512) ? 10'd512 : first[9:0];
+    return d;
+  endfunction
 endpackage
 `default_nettype wire

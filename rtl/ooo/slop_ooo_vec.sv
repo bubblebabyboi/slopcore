@@ -204,19 +204,25 @@ module slop_ooo_vec
   assign done_o = busy_o && vec_done && !wait_i;
 
   // ---- Loads and stores ----
-  logic trim, acc, unpack, refused, misalign, xlate, next, late, blind, wide;
+  logic trim, acc, unpack, refused, misalign, xlate, next, late, blind, wide, ls_over;
   logic [7:0]  bytes;
   logic [63:0] va, data;
   assign access_o = '{misalign: misalign, xlate: xlate, next: next && !(late && blind), late: late,
                       wide: wide, bytes: bytes, va: va, data: data};
   assign access_req_o = xlate && pa_ok_i && !refused && !unpack;
   // The table of the head's pages is read one cycle before the access, so the address has
-  // to be known by then.
+  // to be known by then. What the instruction does with each element is decoded one cycle
+  // before it begins: judged is that instruction already. What runs leaves vstart 0,
+  // but a fault-only-first load may leave a shorter vl.
+  slop_vec_pkg::vls_ctl_t ls_ctl, ls_ctl_q;
+  assign ls_ctl = slop_vec_pkg::vls_ctl(judged.mem_read, judged.bext_op, judged.funct3, judged_insn[25],
+                                        judged_insn[31:29], sew, lmul, trim ? {54'd0, vl_o} : vl_i,
+                                        (access_i || busy_o) ? 64'd0 : vstart_i);
+  always_ff @(posedge clk_i) if (!access_i || ls_over) ls_ctl_q <= ls_ctl;
   slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE),
              .ADDR_REG(1'b1)) u_vls (
-      .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctrl_i, .vm_i(insn_i[25]),
-      .vs2_i(insn_i[24:20]), .vd_i(insn_i[11:7]), .nf_i(insn_i[31:29]), .base_i(opnd_i[0]), .stride_i(opnd_i[1]),
-      .sew_i(sew), .lmul_i(lmul), .vl_i, .vstart_i, .v0_i(v0),
+      .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctl_i(ls_ctl_q),
+      .vs2_i(insn_i[24:20]), .vd_i(insn_i[11:7]), .base_i(opnd_i[0]), .stride_i(opnd_i[1]), .v0_i(v0),
       .done_o(access_done_o), .trim_o(trim), .fault_o(access_fault_o), .elem_o(vl_o), .vstart_o,
       .re_a_o(ls_re_a), .raddr_a_o(ls_ra_a), .rdata_a_i(word[0]),
       .hold_i(ls_hold), .re_c_o(ls_re_c), .raddr_c_o(ls_ra_c), .rdata_c_i(word[2]),
@@ -233,7 +239,6 @@ module slop_ooo_vec
 
   // ---- What changes in the CSRs ----
   // With the last cycle of an instruction: it can neither fail nor be removed.
-  logic ls_over;
   assign ls_over = access_done_o || access_fault_o;
   assign dirty_o = (done_o && (writes_q || (vstart_i != 64'd0))) ||
                    access_fault_o || (access_done_o && (ctrl_i.mem_read || (vstart_i != 64'd0)));
@@ -265,6 +270,9 @@ module slop_ooo_vec
         $error("slop_ooo_vec: two vector instructions at a time");
       if ((vset_i || start_i || access_i) && chk_illegal)
         $error("slop_ooo_vec: an illegal instruction runs");
+      if (access_i && (ls_ctl_q != slop_vec_pkg::vls_ctl(ctrl_i.mem_read, ctrl_i.bext_op, ctrl_i.funct3, insn_i[25],
+                                                         insn_i[31:29], sew, lmul, vl_i, vstart_i)))
+        $error("slop_ooo_vec: decoded for another instruction");
     end
 `endif
 endmodule
