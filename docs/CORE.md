@@ -1299,7 +1299,7 @@ position takes 3 cycles, a full 64-bit quotient 35 (the unit's
 builds the unit with `MUL=0`; its own three-cycle multiplier remains for
 the unit test. Divider: radix-4 restoring recurrence on
 magnitudes (compare against d, 2d, 3d in parallel), normalized by
-leading-zero counts so only significant quotient digits iterate;
+leading-zero counts (taken in the issue cycle) so only significant quotient digits iterate;
 FIX applies signs and the W sign extension. `COMB=1` keeps the legacy
 single-cycle behaviour behind the same handshake (`done_o = req_i`);
 the core selects it with `+define+SLOP_MULDIV_COMB`
