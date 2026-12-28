@@ -7,13 +7,14 @@ permissions:
   contents: read
 jobs:
   regs:
-    name: Registers (${{ matrix.ref }})
+    name: Registers (${{ matrix.ref }}, ${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        ref: [cut-next]
+        ref: [main, cut-div, cut-next]
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,15 +45,16 @@ jobs:
           files=$(make -s --eval 'print-cpu: ; @echo $(CPU_RTL)' print-cpu)
           sv2v -DSYNTHESIS -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG -I../rtl/core $files > /tmp/core.v
           perl -pi -e 's/always \@\((?!posedge|negedge)[^)]*\)/always \@*/' /tmp/core.v
-          time yosys -q -p "read_verilog /tmp/core.v; synth_xilinx -family xcup -noiopad -noclkbuf -top slop_cpu -flatten -run begin:map_luts; rename -wire t:FD*; write_rtlil /tmp/core.il"
       - name: Each register alone
         shell: bash
         working-directory: core
         run: |
-          time xargs -P 4 -L 1 ../list/measure/reg.sh < ../list/measure/regs.txt | tee /tmp/all.txt
-          sort -rn /tmp/all.txt > /tmp/regs.txt; head -40 /tmp/regs.txt
+          awk "NR % 6 == ${{ matrix.part }}" ../list/measure/regs.txt > /tmp/list0
+          awk "NR % 6 == ${{ matrix.part }} + 3" ../list/measure/regs.txt > /tmp/list1
+          for i in 0 1; do ../list/measure/regs.sh /tmp/core.v /tmp/list$i /tmp/out$i & done; wait
+          sort -rn /tmp/out0 /tmp/out1 | tee /tmp/regs.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: regs-${{ matrix.ref }}
+          name: regs-${{ matrix.ref }}-${{ matrix.part }}
           path: /tmp/regs.txt
