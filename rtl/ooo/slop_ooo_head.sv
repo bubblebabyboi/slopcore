@@ -104,6 +104,7 @@ module slop_ooo_head
     input  wire                                 pa_fault_i,    // the translation failed:
     input  wire                                 pa_fault_page_i, // with a page fault, not an access fault
     input  wire                                 pa_allow_i,    // the PMP allows it
+    input  wire                                 pte_written_i, // the walk for this access writes a PTE
     // Data port. The request stays until its answer
     output wire                                 req_o,
     output wire                [1:0]            req_op_o,      // of slop_cache_pkg
@@ -455,6 +456,13 @@ module slop_ooo_head
   assign refused = pa_ok_i && (!pa_allow_i || (|pa_i[63:56]));
   assign traps = accesses && (pa_fault_i || refused);
   assign uses_port = accesses && pa_ok_i && !refused && !(c.sc && !sc_ok);
+  // The program sees the D bit change with the instruction, not later (privileged
+  // architecture: "in program order"). Loads do not wait for an AMO or SC, unless they
+  // read the same 8 bytes, so one of them may have read the PTE already. So if the walk
+  // has written one, all that is younger goes. Behind other stores of the head loads wait.
+  logic wrote_q, removes;
+  always_ff @(posedge clk_i) wrote_q <= !start && (wrote_q || pte_written_i);
+  assign removes = wrote_q && run_q.atomic && run_q.bars;
   assign done = (state_q == MEM) &&
                 ((fence_i || uses_port) ? port_done
                                         : pa_ok_i && !refused);  // an SC that fails writes nothing
@@ -661,12 +669,12 @@ module slop_ooo_head
           if (traps)
             state_q <= TRAP;
           else if (done) begin
-            state_q <= run_q.writes ? BOOK : fence_i ? FAIL : IDLE;
-            report_o.valid <= 1'b1;
+            state_q <= run_q.writes ? BOOK : (fence_i || removes) ? FAIL : IDLE;
+            report_o.valid <= !(run_q.writes && removes);  // BOOK
             report_o.done <= !run_q.writes;
-            report_o.shut <= !fence_i;
-            report_o.fail <= fence_i;
-            over_o.valid <= !fence_i;
+            report_o.shut <= !fence_i && !removes;
+            report_o.fail <= fence_i || removes;
+            over_o.valid <= !fence_i && !removes;
           end
         FPU:
           if (fpu_done_i) begin
@@ -696,7 +704,7 @@ module slop_ooo_head
           end
         BOOK:                         // the load pipe says done. A CSR has not said shut yet
           if (!book_taken_i) begin
-            state_q <= (c.csr && csr_steers) ? TOLD : IDLE;
+            state_q <= ((c.csr && csr_steers) || removes) ? TOLD : IDLE;
             if (c.csr && !csr_steers) {report_o.valid, report_o.shut} <= '1;
           end
         TOLD:                         // fail must not come before the done
