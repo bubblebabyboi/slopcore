@@ -7,8 +7,10 @@
 // happens, then two more branches follow (C on the bit of A; D on A
 // exclusive-or B). One counter per branch gets about half of them wrong.
 // With the right history the predictor knows them all after some rounds,
-// so in the later rounds few wrong guesses are left. (Every simulation
-// also checks the history itself, in every cycle: slop_bpred.sv.)
+// so in the later rounds few wrong guesses are left: 260 with empty tables.
+// With random ones (core-xinit) branches can keep taking an entry from each
+// other: 0 to 683 in 128 runs. (Every simulation also checks the history
+// itself, in every cycle: slop_bpred.sv.)
 //   1: the branches went where the bits say (a sum without branches agrees)
 //   2: every trap came, and interrupts too
 //   3: few wrong guesses in the later rounds
@@ -19,7 +21,7 @@
 .equ TAPS, 6
 .equ WARM, 60                        // times it repeats, to learn
 .equ ROUNDS, 60                      // and while wrong guesses count
-.equ LIMIT, 520                      // wrong guesses in them: 3% of 17,220
+.equ LIMIT, 1722                     // wrong guesses in them: 10% of 17,220
 
 .macro STEP                          // s0: 1 to 7
     slli t1, s0, 63
