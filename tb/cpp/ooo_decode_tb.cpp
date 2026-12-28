@@ -674,8 +674,8 @@ static Want Means(const Fetched& x, bool fs, bool vs, unsigned slower) {
   if ((w.unit == kAlu || w.unit == kSlow) && !w.writes) w.unit = kNone;
   if ((insn & 0x707f) == 0x000f) {                          // FENCE fm, pred, succ
     const bool store_before_load = Field(insn, 24, 24) && Field(insn, 21, 21);
-    const bool tso = Field(insn, 31, 28) == 8 && Field(insn, 27, 24) == 3 && Field(insn, 23, 20) == 3;
-    if (store_before_load && !tso) {
+    const bool devices = Field(insn, 27, 26) || Field(insn, 23, 22);  // FENCE.TSO has none
+    if (store_before_load && devices) {
       w.unit = kHead;
       w.bars = true;
     }
