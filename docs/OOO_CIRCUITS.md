@@ -403,6 +403,10 @@ What keeps it fast:
 - D1 says whether a step was right after everything else has gone on. The verdict goes
   into a register, and the next cycle puts the pointers back. The first version waited
   for it and had 17 levels.
+- D1 begins with registers. Its step and the bytes are read one cycle before, for this step
+  and for the next one, and what is written in that cycle goes past the RAMs.
+- All four parcels are expanded at once, beside the search for where the instructions
+  begin. So the queue holds expanded instructions.
 - Whether a branch leads where the table said needs no adder: if it does, the carry into
   each bit follows from the bits below it (Cortadella and Llabería, 1992).
 - A `+ 1` that comes late is written without a carry chain, which costs three levels here
