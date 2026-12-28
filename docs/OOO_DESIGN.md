@@ -414,6 +414,9 @@ stores. In M2 it gets one of three answers, always after the same time:
   head has read the address of that: from then on the store queue knows the offset
   (`lock_t`) and sends back the loads of the same 8 bytes, as for a store whose
   data are missing. All others go on. Nobody waits for an LR or a vector load.
+  If the walk for an AMO or SC sets a D bit, all that is younger is removed when the
+  instruction is over (#367): a load of that page table entry must see the bit, and it
+  may have read before.
 - **Where they go** is in a table of their own (`slop_ooo_pages.sv`), 16 pages for loads and
   16 for stores that the PMP allows as a whole. It is read in the cycle before the access,
   so that this starts from registers and not behind MMU and PMP. A page that is not there

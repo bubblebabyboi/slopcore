@@ -135,6 +135,8 @@ same ptw_preempt_twoload_directed.bin
 same vm_directed.bin
 same vm_ctx_directed.bin
 same vm_mode_directed.bin
+same page_ask_directed.bin
+same dbit_directed.bin
 same vm_ctx_switch_directed.bin
 same vm_fetch_directed.bin
 same vm_fetch_fill_directed.bin

@@ -456,6 +456,7 @@ module slop_ooo_core
       .access_o(head_access), .access_soon_o(head_soon), .va_o(head_va), .write_o(head_write),
       .wide_o(head_wide), .pa_ok_i(head_pa_ok), .pa_i(head_pa), .pa_fault_i(head_fault),
       .pa_fault_page_i(head_fault_page), .pa_allow_i(head_allow),
+      .pte_written_i(head_asks && walk_we),
       .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
       .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(side_data), .pre_o(head_pre),
       .put_i(store_put), .put_ready_i(store_put_ready),
