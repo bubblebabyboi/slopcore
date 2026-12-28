@@ -32,7 +32,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 
 | Circuit | Sizes for 2 / 3 / 4 lanes | 2 lanes | 3 lanes | 4 lanes | 4 lanes as 2 pairs |
 |---|---|---:|---:|---:|---:|
-| Wake and pick | 2 queues of 6 | 5 / 3,514 | | | |
+| Wake and pick | 2 queues of 6 | 5 / 3,518 | | | |
 | the same, before the early wakeup | 2 queues of 6 | 5 / 2,391 | | | |
 | before #190: one queue | 12 / 16 / 16 entries, pairs 8 each | 7 / 3,802 | 8 / 9,279 | 8 / 12,193 | 7 / 7,922 |
 | the same, smaller | 8 / 12 / 12 entries, pairs 6 each | 7 / 2,468 | 7 / 6,874 | 8 / 9,139 | 7 / 6,537 |
@@ -40,18 +40,18 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | before #189: x only | 64 / 80 / 96 registers, 8 / 12 / 12 snapshots | 7 / 2,196 | 7 / 4,357 | 7 / 4,858 | |
 | Load against stores | 8 stores, 1 load per cycle | 6 / 880 | | | |
 | before #191 | 8 / 12 / 16 stores, 1 / 2 / 2 loads per cycle | 7 / 1,334 | 7 / 5,731 | 8 / 8,201 | |
-| Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,558 | **9** / 14,904 | **9** / 21,629 | |
+| Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,535 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
-| Reorder buffer | 32 places | 6 / 1,497 | | | |
-| Slow units, the queue with today's units | queue of 3 | **10** / 6,923 | | | |
-| Memory queue and load pipe | 8 places, 64 pages | 7 / 2,603 | | | |
+| Reorder buffer | 32 places | 6 / 1,496 | | | |
+| Slow units, the queue with today's units | queue of 3 | **10** / 6,929 | | | |
+| Memory queue and load pipe | 8 places, 64 pages | 7 / 2,630 | | | |
 | Decode | two groups of two decoded instructions wait | 8 / 2,699 | | | |
 | Head | 4 places | 7 / 4,458 | | | |
-| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 5,387 | | | |
+| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | **9** / 5,246 | | | |
+| Data cache | 32 KiB, 8 ways | 8 / 5,396 | | | |
 
 Until the script behind the command changed, the same files gave one level less for
-Rename and Decode.
+Rename, Decode and the front end.
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -63,8 +63,8 @@ The one queue handed through 16 bits per instruction, the new queues also the co
 mapped with a simpler script, because the usual one fails on it. That script gave one
 level more for the queue of 16 for four lanes, so 8 may be one too many here.
 
-**What this says.** With two lanes every circuit but the slow units, measured
-alone, stays within the 7 to 8 levels that 300 MHz allows. Joined, the ALU loop keeps
+**What this says.** With two lanes every circuit but the slow units and the front end,
+measured alone, stays within the 7 to 8 levels that 300 MHz allows. Joined, the ALU loop keeps
 its 8, but [the way of a load has 9](#registers-alus-and-branches). With three
 or four lanes the ALU loop has 9 by itself. Two things brought the first version with
 four lanes to 8. One was to build the four lanes as two pairs, which also made the one
@@ -393,7 +393,7 @@ It has no testbench of its own. The whole core tests it, with
 [`slop_ooo_fetch.sv`](../rtl/ooo/slop_ooo_fetch.sv) (#155, #181) makes the path of the
 program from tables and checks it against the bytes two cycles later.
 [OOO_DESIGN.md](OOO_DESIGN.md#front-end) explains it with an example. Today's fetch,
-with the same predictors, has 17 levels and 4,411 LUTs.
+with the same predictors, has 17 levels and 3,632 LUTs.
 
 What keeps it fast:
 
