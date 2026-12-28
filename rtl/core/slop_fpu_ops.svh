@@ -7,27 +7,25 @@
 // arithmetic, which it does not collect for package functions.
 // Types and op codes come from slop_fpu_pkg.
   // ---------------------------------------------------------
-  // Leading-zero normalisers. The count comes from the input alone,
-  // two bits of it at a time, the highest first (four groups, then
-  // the four parts of the first group that is not zero), and each
-  // pair shifts as soon as it is known. The lower pairs of every
-  // group are ready before the group is known, so nothing is counted
-  // behind a shift. lz = shift applied; an all-zero input returns
-  // lz = width-1 and v = 0.
+  // The zeros in front of the first one, and normalising with their
+  // number. It comes from the input alone, two bits at a time, the
+  // highest first (four groups, then the four parts of the first
+  // group that is not zero), and each pair shifts as soon as it is
+  // known. The lower pairs of every group are ready before the group
+  // is known, so nothing is counted behind a shift. Of zero it is
+  // the width less one.
   // ---------------------------------------------------------
   // The first of four parts that is not zero; 3 if there is none.
   function automatic logic [1:0] first4(input logic [3:0] some);
     return some[3] ? 2'd0 : some[2] ? 2'd1 : some[1] ? 2'd2 : 2'd3;
   endfunction
 
-  function automatic fp_norm64_t norm64(input logic [63:0] v);
-    fp_norm64_t r;
+  function automatic logic [5:0] zeros64(input logic [63:0] v);
     logic [3:0]       s16;             // which 16 bits, 4 bits have a one
     logic [15:0]      s4;
     logic [31:0]      n4;              // zeros in front, in every 4 bits,
     logic [15:0]      n16;             // in every 16 bits
     logic [1:0]       n;
-    logic [63:0]      x;
     for (int i = 0; i < 16; i++) begin
       s4[i] = |v[4*i +: 4];
       n4[2*i +: 2] = first4(v[4*i +: 4]);
@@ -38,15 +36,10 @@
       n16[4*i +: 4] = {n, 2'(n4[8*i +: 8] >> {~n, 1'b0})};
     end
     n = first4(s16);
-    r.lz = {n, 4'(n16 >> {~n, 2'd0})};
-    x = v << {r.lz[5:4], 4'd0};
-    x = x << {r.lz[3:2], 2'd0};
-    r.v = x << r.lz[1:0];
-    return r;
+    return {n, 4'(n16 >> {~n, 2'd0})};
   endfunction
 
-
-  // Also: is there a one in the lower half of v?
+  // Shifts, too. low: is there a one in the lower half of the result?
   function automatic fp_norm128_t norm128(input logic [127:0] v);
     fp_norm128_t r;
     logic [31:0]  s4;                  // which 4 bits, 16 bits have a one
@@ -89,7 +82,7 @@
 
   // ---------------------------------------------------------
   // Unpack (NaN-box check, classification, subnormal
-  // normalisation through norm64).
+  // normalisation).
   // ---------------------------------------------------------
   function automatic logic [63:0] fp_box_check(input logic [63:0] v,
                                                input logic d);
@@ -117,7 +110,9 @@
     logic [51:0] frac;
     logic        boxed, emax_f, e_zero, f_zero;
     logic signed [15:0] normal;
-    fp_norm64_t  n;
+    logic        sub_d, sub_s;         // the exponent is 0, as a double, as a single
+    logic [5:0]  lz;
+    logic [63:0] x;
     boxed = d || (&v[63:32]);
     u.raw = fp_box_check(v, d);
     if (d) begin
@@ -127,7 +122,9 @@
       frac = {v[22:0], 29'b0};
     end
     emax_f = d ? (&v[62:52]) : (&v[30:23]);
-    e_zero = d ? !(|v[62:52]) : !(|v[30:23]);
+    sub_d = d && !(|v[62:52]);
+    sub_s = !d && !(|v[30:23]);
+    e_zero = sub_d || sub_s;
     f_zero = !(|v[22:0]) && (!d || !(|v[51:23]));
     u.is_zero = e_zero && f_zero;
     u.is_sub  = e_zero && !f_zero;
@@ -137,11 +134,16 @@
     // Subnormal: value = {0,frac} * 2^(emin-52); shift the
     // leading one up to bit 52 and lower the exponent to match.
     // A normal number has its one there, so it does not move, and
-    // of a zero nothing is left.
-    n = norm64({!e_zero, frac, 11'b0});
-    u.sig = n.v[63:11];
+    // of a zero nothing is left. The zeros are counted before it is
+    // known which of these it is, in both formats.
+    lz = (zeros64({1'b0, v[51:0], 11'b0}) & {6{sub_d}}) |
+         (zeros64({1'b0, v[22:0], 40'b0}) & {6{sub_s}});
+    x = {!e_zero, frac, 11'b0} << {lz[5:4], 4'd0};
+    x = x << {lz[3:2], 2'd0};
+    x = x << lz[1:0];
+    u.sig = x[63:11];
     normal = ({5'b0, efield}) - (d ? 16'sd1023 : 16'sd127);
-    u.exp = u.is_sub ? exp_sub(n.lz, d) : u.is_zero ? FPU_ZERO_EXP : normal;
+    u.exp = u.is_sub ? exp_sub(lz, d) : u.is_zero ? FPU_ZERO_EXP : normal;
     // A single that is not NaN-boxed counts as the canonical NaN.
     if (!boxed) begin
       {u.sign, u.is_zero, u.is_sub, u.is_inf, u.is_snan} = 5'd0;
