@@ -666,6 +666,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        near_hit, stored;            // stored: near or the registers for a step made again know it
   meets_t      info, meets;                 // what is known; and does it count?
   logic        fits, known, word, taken, ends;
+  logic        runs;                        // F1 makes steps, if it knows the page
   logic        can_go, meets_one;           // the step can be made; it is, and has a branch or jump
   guess_t      f1_guess, late_guess;
   logic [63:3] at, after;                   // the doubleword of the step, and the next one
@@ -699,7 +700,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
 
   // Steps on their way: put_q is the place of the next one, take_q that of the one in D1.
   step_no_t    put_q, take_q;
-  logic        room, runs, hold;
+  logic        room, hold;
   logic        commit_waits_q;              // the last wrong guess has not committed
   // The last branch or jump before that step: what F1 goes back to
   number_t     sure_no_q;                   // the next number,
