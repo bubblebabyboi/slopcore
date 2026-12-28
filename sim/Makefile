@@ -90,7 +90,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             ptw_preempt_directed ptw_preempt_cached_directed ptw_preempt_pmp_directed ptw_preempt_twoload_directed \
             ptw_preempt_b2b_directed ptw_preempt_trapdrop_directed ptw_preempt_sled_directed \
             ptw_ad_store_race_directed ptw_svadu_race_directed ptw_lock_fencei_directed \
-            vm_ctx_directed vm_fetch_directed vm_vec_directed vm_satp_fetch_directed \
+            vm_ctx_directed vm_mode_directed vm_fetch_directed vm_vec_directed vm_satp_fetch_directed \
             vm_irq_directed vm_fetch_fill_directed \
             mem53_wf_sum_directed mem53_wf_ctx_directed mem53_ifault_kind_directed \
             mem53_itlb_remap_directed mem53_ctx_directed mem53_walk_contend_directed \
@@ -625,7 +625,7 @@ ooo: ooo_chain
 # of the FPGA build.
 OOO_CPU_RTL := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv \
                $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
-                 sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv dcache.sv core.sv) \
+                 sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv pages.sv dcache.sv core.sv) \
                $(filter-out $(addprefix $(RTL)/slop_,pkg.sv bext_pkg.sv cache_pkg.sv core.sv),$(CPU_RTL))
 OOO_CPU_ooo      = +define+SLOP_OOO
 OOO_CPU_ooo_fpga = $(OOO_CPU_ooo) $(SRAM_DEF_fpga)

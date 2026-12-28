@@ -157,6 +157,7 @@ run ptw_lock_fencei ptw_lock_fencei_directed.bin 4000000
 # contention, CSR write intent (FPGA_TIMING registers the data
 # translation and the fetch page).
 run vm_ctx vm_ctx_directed.bin
+run vm_mode vm_mode_directed.bin
 run vm_fetch vm_fetch_directed.bin
 run vm_fetch_fill vm_fetch_fill_directed.bin
 run vm_vec vm_vec_directed.bin 4000000

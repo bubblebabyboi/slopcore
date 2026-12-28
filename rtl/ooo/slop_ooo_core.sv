@@ -245,7 +245,7 @@ module slop_ooo_core
       .pmp_addr_a_i(fetch_pa), .pmp_acc_a_i(2'd2), .pmp_priv_a_i(priv), .pmp_allow_a_o(pmp_fetch),
       .pmp_page_d_i(fetch_pa[55:12]), .pmp_allow_d_o(pmp_fetch_page),
       .pmp_addr_b_i(data_pa), .pmp_acc_b_i(data_write ? 2'd1 : 2'd0), .pmp_priv_b_i(data_priv),
-      .pmp_wide_b_i(head_wide || !head_access), .pmp_allow_b_o(pmp_data), .pmp_page_b_o(pmp_data_page),
+      .pmp_wide_b_i(head_wide || !head_asks), .pmp_allow_b_o(pmp_data), .pmp_page_b_o(pmp_data_page),
       .pmp_addr_c_i(walk_addr), .pmp_acc_c_i(walk_acc), .pmp_priv_c_i(2'b01), .pmp_wide_c_i(1'b1),
       .pmp_allow_c_o(pmp_walk));
 
@@ -257,14 +257,16 @@ module slop_ooo_core
   logic [63:0] fetch_va, head_va, data_va;
   logic        fetch_mmu_fault, fetch_mmu_page, data_fault, data_fault_page, data_ok;
   logic        head_access, head_soon, head_write, head_wide, asks;
+  logic        head_asks, head_ask_write, head_pa_ok, head_allow, head_fault, head_fault_page;
+  logic [63:0] head_ask_va, head_pa;
   logic [63:0] sfence_va;
   logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
   logic        tlb2_hit;
   assign asks = page_ask.valid && !page.valid &&
                 (!page_ask.is_store || (page_ask.store == mem_left.store));
-  assign data_on = head_access || asks;
-  assign data_va = (head_access || head_soon) ? head_va : {page_ask.vpage, 12'd0};
-  assign data_write = (head_access || head_soon) ? head_write : page_ask.is_store;
+  assign data_on = head_asks ? head_access : asks;
+  assign data_va = head_asks ? head_ask_va : {page_ask.vpage, 12'd0};
+  assign data_write = head_asks ? head_ask_write : page_ask.is_store;
   assign data_ok = data_xlate && pmp_ready[1];
   slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
       .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit),
@@ -275,14 +277,22 @@ module slop_ooo_core
       .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
       .d_fault_o(data_fault), .d_fault_page_o(data_fault_page),
       // With FPGA_TIMING the translation comes from a register. It is loaded
-      // one cycle ahead for the head, and again until it has what is needed.
+      // until it has what is needed.
       .dl_va_i(data_va), .dl_write_i(data_write), .dl_mem_i(data_on),
-      .dl_ld_i(!data_on || (!data_ok && !data_fault)), .dl_vld_i(data_on || head_soon),
+      .dl_ld_i(!data_on || (!data_ok && !data_fault)), .dl_vld_i(data_on),
       .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
       .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
       .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
       // A read that comes back was allowed when it was sent.
       .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
+
+  slop_ooo_pages u_pages (
+      .clk_i, .rst_ni, .empty_i(sfence || context_changes), .mode_i({data_priv, sum, mxr}),
+      .soon_i(head_soon), .access_i(head_access), .va_i(head_va), .write_i(head_write),
+      .ok_o(head_pa_ok), .pa_o(head_pa), .allow_o(head_allow), .fault_o(head_fault), .fault_page_o(head_fault_page),
+      .ask_o(head_asks), .va_o(head_ask_va), .write_o(head_ask_write), .pa_ok_i(data_ok), .pa_i(data_pa[63:12]),
+      .allow_i(pmp_data), .page_allow_i(pmp_data_page), .fault_i(data_fault),
+      .fault_page_i(data_fault_page));
 
   // The answer to the load pipe. Not for a device, and only for whole pages.
   // Who may write a page may read it, too, in the page table and in the PMP.
@@ -304,7 +314,7 @@ module slop_ooo_core
                      pma_cacheable(data_pa, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) page_valid_q <= 1'b0;
-    else         page_valid_q <= asks && !head_access && (data_ok || data_fault);
+    else         page_valid_q <= asks && !head_asks && (data_ok || data_fault);
   always_ff @(posedge clk_i) begin
     page_q.valid    <= 1'b1;
     page_q.vpage    <= page_ask.vpage;
@@ -424,8 +434,8 @@ module slop_ooo_core
       .trap_target_i(trap_target), .trap_halt_i, .trap_halted_o(trap_halted),
       .sfence_o(sfence), .sfence_one_o(sfence_one), .sfence_va_o(sfence_va), .context_o(context_changes),
       .access_o(head_access), .access_soon_o(head_soon), .va_o(head_va), .write_o(head_write),
-      .wide_o(head_wide), .pa_ok_i(data_ok), .pa_i(data_pa), .pa_fault_i(data_fault),
-      .pa_fault_page_i(data_fault_page), .pa_allow_i(pmp_data),
+      .wide_o(head_wide), .pa_ok_i(head_pa_ok), .pa_i(head_pa), .pa_fault_i(head_fault),
+      .pa_fault_page_i(head_fault_page), .pa_allow_i(head_allow),
       .req_o(head_req), .req_op_o(head_op), .req_bytes_o(head_bytes),
       .req_data_o(head_data), .rsp_i(head_rsp), .rsp_data_i(side_data), .pre_o(head_pre),
       .put_i(store_put), .put_ready_i(store_put_ready),
@@ -467,8 +477,8 @@ module slop_ooo_core
       .mul_prod_i(vec_mul_prod),
       .access_o(vec_tell), .access_req_o(vec_req), .access_done_o(vec_over), .access_fault_o(vec_fault),
       .then_o(head_then), .then_addr_o(head_then_addr),
-      .pa_ok_i(data_ok), .pa_i(data_pa), .pa_allow_i(pmp_data),
-      .pa_fault_i(data_fault), .rsp_i(head_rsp), .rsp_data_i(side_data));
+      .pa_ok_i(head_pa_ok), .pa_i(head_pa), .pa_allow_i(head_allow),
+      .pa_fault_i(head_fault), .rsp_i(head_rsp), .rsp_data_i(side_data));
 
   // ------------------------------------------------------------
   // Data cache, commit
@@ -481,7 +491,7 @@ module slop_ooo_core
       .clk_i, .rst_ni, .cache_en_i,
       .ask_i(cache_ask), .page_i(cache_page), .tell_o(cache_tell),
       .put_i(store_put), .next_i(store_next), .put_ready_o(store_put_ready),
-      .head_req_i(head_req), .head_addr_i(data_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
+      .head_req_i(head_req), .head_addr_i(head_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
       .head_data_i(head_data), .head_rsp_o(head_rsp), .head_pre_i(head_pre), .head_pre_addr_i(head_va[11:3]),
       .head_then_i(head_then), .head_then_addr_i(head_then_addr),
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
@@ -577,13 +587,25 @@ module slop_ooo_core
   assign events = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss) << 20);
 
 `ifndef SYNTHESIS
-  // Loads and the instructions of the head that they wait for.
-  logic chk_live_q;
+  logic chk_live_q, chk_bare;
+  assign chk_bare = (satp[63:60] != 4'd8) || (data_priv == 2'b11);
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
-    else if (chk_live_q && search.valid && !search.is_store && !flush.valid && u_head.chk_waits(search.rob))
-      $error("slop_ooo_core: a load does not wait for an access of the head before it");
+    else if (chk_live_q) begin
+      // Loads and the instructions of the head that they wait for.
+      if (search.valid && !search.is_store && !flush.valid && u_head.chk_waits(search.rob))
+        $error("slop_ooo_core: a load does not wait for an access of the head before it");
+      // What the table of pages says is what the PMP says now, and where nothing is translated,
+      // the address itself.
+      if (head_access && head_pa_ok) begin
+        if (head_allow != (u_csr.pmp_check(head_pa, {1'b0, head_write}, data_priv, head_wide) &&
+                           !(chk_bare && (|head_va[63:56]))))
+          $error("slop_ooo_core: the table of pages differs from the PMP at %h", head_pa);
+        if (chk_bare && (head_pa[55:0] != head_va[55:0]))
+          $error("slop_ooo_core: %h is translated to %h", head_va, head_pa);
+      end
+    end
 
   // ------------------------------------------------------------
   // Commit trace (simulation only), the same as that of slop_core
