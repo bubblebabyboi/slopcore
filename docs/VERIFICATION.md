@@ -12,11 +12,11 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-` on the core, random bus timing | `make riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
-| **Full regression** | Linux boot and all of ACT, each on both cores and their FPGA versions; the whole directed suites with the caches on and off, on the in-order core and its FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
+| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
 | **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml` when one of them changes |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
 | **riscv-dv vs Spike** | random programs; every retired instruction compared with Spike | `make -C sim riscv-dv` (this page); nightly/manual CI `.github/workflows/riscv-dv.yml` |
-| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on three builds of the core, on the out-of-order core and on Spike | `make -C sim random-programs` (this page); every pull request, and nightly with Spike |
+| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` (this page); every pull request, and nightly with Spike |
 
 ## Full regression
 
@@ -32,9 +32,9 @@ Its summary page lists the jobs with their times.
 
 | Job | Fails when |
 |---|---|
-| `Linux boot` (default: the out-of-order core; inorder; fpga: the F2 build, which has the in-order core; ooo-fpga) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
-| `ACT` (two jobs per shard) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the in-order core and its FPGA version, and on the out-of-order core and its FPGA version |
-| `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the in-order core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
+| `Linux boot` (default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the F2 build, which has the reference core) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
+| `ACT` (two jobs per shard) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the core and its FPGA version, and on the reference core and its FPGA version |
+| `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the reference core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
 
 `sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
 one more extension, add it there. The ELFs are cached until the list, the
@@ -64,12 +64,12 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 |---|---|
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | transactions of the two caches never mix; every answer goes to the cache that asked |
-| `slop_dcache` | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
-| `slop_bpred` | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch |
-| `slop_bpred` with 16 branches | the same when they turn out wrong in any order, one inside the other; a branch that commits trains with its real direction and its own address ([what is assumed](#the-direction-predictor-in-both-cores)) |
+| `slop_dcache`, of the reference core | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
+| `slop_bpred` in the reference core | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch |
+| `slop_bpred` in the core, with 16 branches | the same when they turn out wrong in any order, one inside the other; a branch that commits trains with its real direction and its own address ([what is assumed](#the-direction-predictor-with-16-branches)) |
 | `slop_tlb2` | a hit is what the last walk of this page found, and no SFENCE.VMA for the page came since, whatever comes in between in whatever cycle; a store never gets a page without D; an answer takes at most 4 cycles |
 | `slop_ooo_iq` | every instruction that goes in leaves once, started or removed by a flush; the ALUs get what has started and nothing else; not before its operands are there; in each queue the oldest ready one first; whoever waits for what the queues name is ready exactly when the register is there. An instruction that starts on a bet leaves only if its operands came, and starts again if not |
-| `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the in-order core |
+| `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the reference core |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
 | `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; no load or store while a CSR instruction before it may still change how it is translated; each try gets one answer; who has to wait can start again after 16 cycles at the latest, one that waits for a page also after every event that may help, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove may start a page walk or, as set now, ask for a line, and a store starts a walk only when all older stores are written and all older loads have their data; such a one gets its question for a page through, and nobody takes its page out of the small TLB before it was there; one whose walk wrote an A or D bit goes to the head, behind a flush |
 | `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write, nor between the two halves of an AMO, also while older stores wait; an answer that the head asked for ahead of time is the newest; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it; a line comes only for an access that is certain; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
@@ -108,21 +108,20 @@ may be one the unit never reaches: then a fact is missing. What stands behind
 for this step; the first one there is the hard one.
 
 What the proofs do not say: they hold for the sizes in `run.cpp` (the cache
-has 2 sets, 2 ways and 16-byte lines there, and so has the new one of the
-out-of-order core, with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
+has 2 sets, 2 ways and 16-byte lines there, that of the reference core and that of the
+core, the latter with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
 rename has a window of 8 places and 40 registers of each kind in a pull request,
-and its real size, 32 and 64, only on main; all others, those of the out-of-order
-core too, have their real size, but the small TLB of the memory queue has only 2
+and its real size, 32 and 64, only on main; all others have their real size, but the small TLB of the memory queue has only 2
 pages there), and only simulation checks that the neighbours keep to the
 assumptions. The cache variant with registered
 SRAM outputs (`SLOP_SRAM_OREG`) has no proof.
 
-### The direction predictor in both cores
+### The direction predictor with 16 branches
 
-`fv_bpred.sv` proves `slop_bpred` for the in-order core, `fv_bpred_16.sv` for the
-out-of-order one (#295). What the first one assumes does not all hold there:
+`fv_bpred_16.sv` proves `slop_bpred` as the core uses it, `fv_bpred.sv` for the reference
+core (#295). What the second one assumes does not all hold in the core:
 
-| Assumed for the in-order core | In the out-of-order core | In `fv_bpred_16.sv` |
+| Assumed for the reference core | In the core | In `fv_bpred_16.sv` |
 |---|---|---|
 | at most two branches wait in ID, one is in EX, one in MEM | no: up to 16 branches and JALR | up to 16 |
 | they go in order | no: they run in any order, and commit in order | any of the 16 turns out wrong, the oldest commits |
@@ -393,8 +392,8 @@ budget is 2,000,000 (`--max-instr`); a trap-heavy test sets its own with
 
 ### DUT trace (simulation only)
 
-`rtl/core/slop_core.sv` ends with a block under `` `ifndef SYNTHESIS ``
-that writes the trace when the simulation is built with
+`rtl/core/slop_core.sv`, the [reference core](#the-tests-of-the-out-of-order-core), ends
+with a block under `` `ifndef SYNTHESIS `` that writes the trace when the simulation is built with
 `+define+SLOP_COMMIT_TRACE` (as `core_tb` and `soc_rtl_tb` are) and run with
 `+slop_trace=<file>`. Synthesis never sees it, nothing in it feeds back
 into the design, and without the plusarg it writes nothing. (The define
@@ -722,18 +721,18 @@ Findings:
 
 ## The tests of the out-of-order core
 
-The out-of-order core (#185) is what `slop_cpu` holds by default (#370). With
-`+define+SLOP_INORDER` it holds the in-order core, with the same ports and the same retire
-trace. That one stays the reference: it has the directed suites, interrupt sweeps, ACT,
-riscv-dv and the random programs of its own, and most programs of the
-out-of-order core run on both and are compared (below). The simulators say in their names
-what they hold:
+The out-of-order core (#185) is what `slop_cpu` holds (#370). The tests compare it with
+**the reference core**: `rtl/core/slop_core.sv`, the simpler core that came before it. It
+runs the instructions in program order, and `+define+SLOP_INORDER` puts it into `slop_cpu`, with the same ports and the same retire trace. The F2 image build still uses it.
+It has the directed suites, interrupt sweeps, ACT, riscv-dv and random programs of its own,
+and most programs of the out-of-order core run on both and are compared (below). The
+simulators say in their names what they hold:
 
 | Simulator | Core |
 |---|---|
-| `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | the default, out-of-order |
-| `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder`, `slop_host_tb_inorder` | in-order |
-| `..._fpga`, `..._sky130`, `..._fakeram45` | in-order, as the F2 image and the chips; also `..._oreg` |
+| `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | out-of-order |
+| `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder`, `slop_host_tb_inorder` | reference |
+| `..._fpga`, `..._sky130`, `..._fakeram45` | reference, as for the F2 image and the chips; also `..._oreg` |
 | `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga` | out-of-order, the last two with the structures of the F2 build |
 
 SDK examples, crypto library, second-level cache, Linux and benchmarks run on the first row.
@@ -766,7 +765,7 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
 - **A failing SC right behind the FPU**: `sc_fp_directed`, 256 cases with multiplies and
   empty cycles between them. The SC ends in one cycle and must not touch a result that
   still has to be read.
-- **Interrupts after a number of cycles** hit the in-order core and this one at different
+- **Interrupts after a number of cycles** hit the reference core and this one at different
   places. So the list says in which part of a program they have to come, in per cent of
   the cycles that it takes without one.
 - **Random programs** ([below](#our-own-random-programs)), on five builds and settings.
@@ -841,7 +840,7 @@ Each seed gives three programs:
   the trap left behind and go on behind the instruction.
 
 All builds must retire the same instructions with the same results, stores
-and traps: the in-order core, the same with a single lane and its FPGA version.
+and traps: the reference core, the same with a single lane and its FPGA version.
 A mistake that all three share shows only against Spike, with one exception:
 [`reserved.cpp`](../tools/random-programs/reserved.cpp) lists what exists in
 each opcode, from the ISA manual, and no build may retire anything else.
@@ -909,7 +908,7 @@ queue have theirs already, the rest comes with each ticket.
 | Two instructions whose pages have one place in the small TLB do not push each other out for ever | load pipe (#350) | done, `fv_ooo_mem.sv` |
 | A page in the small TLB counts with the other value of SUM or MXR only if it is allowed there, too | MMU (#350): simulated, `mmu-random`, `ooo_mem`, `page_ask_directed`, `vm_mode_directed` | no |
 | No two lines of a set have the same 8 tag bits that pick the way | new data cache (#191) | done, `fv_ooo_dcache.sv` |
-| A device sees an access only from an instruction that nothing older can remove any more, exactly once, in program order. Fetch and the page walks for fetch obey the same rule | head: done, `slop_ooo_head.sv` (#188). Fetch: done, `ireq_spec_o`. A page walk for fetch does not wait yet, as in today's core (#191) | no |
+| A device sees an access only from an instruction that nothing older can remove any more, exactly once, in program order. Fetch and the page walks for fetch obey the same rule | head: done, `slop_ooo_head.sv` (#188). Fetch: done, `ireq_spec_o`. A page walk for fetch does not wait yet, as in the reference core (#191) | no |
 | CSRs, `fflags`, `instret`, the LR reservation and the D bits of page tables change only for instructions that retire: at the head, when nothing older can fail any more. A bits may also change for a page walk of fetch | CSRs, `instret`, reservation: done, `slop_ooo_head.sv`. D bits: done, for the head `slop_ooo_core.sv`, for the load pipe `slop_ooo_mem.sv`. That a load behind the instruction sees them, that a load before a store does not, and A bits behind a FENCE: done for the load pipe, `fv_ooo_mem.sv` (#350); `dbit_directed` and `page_ask_directed` (#367). That a removed store sets none, because its look never becomes a walk: `mmu-random` and `page_ask_directed`. `fflags`: done, the FPU starts only for an instruction that nothing older can remove, `slop_ooo_head.sv` (#192) | no |
 | The load pipe reads the result of the head: it is there in time, also when the FPU has booked before it was done, and it stays, also when a slow unit took its cycle | head: done, `slop_ooo_head.sv` (#188, #192) | no |
 | Something retires at least every 100,000 cycles, not counting those in which memory has not answered. WFI does not sleep | `slop_cpu.sv` (#188, #370) | no |
