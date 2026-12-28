@@ -248,12 +248,19 @@ jobs:
           grep -E "EXAMPLE|SOC RTL TB PASS" build-ci-sdk.log >> "$GITHUB_STEP_SUMMARY"
 
       # Two short benchmarks on each core, each twice: every run must be valid and
-      # give the same counts. Then the other reports, from the same results.
+      # give the same counts, and both cores must count the same vector instructions in
+      # each class. Then the other reports, from the same results.
       - name: Benchmark runner and its reports (make perf)
         shell: bash
         run: |
           set -o pipefail
           make -C sim perf BENCHES="dhrystone micro_vec" CONFIG="default inorder" MEM=soc ITER=16 REPEAT=2 | grep -v " PASS$"
+          awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) at[$i] = i; next }
+            { run = $at["bench"] " " $at["variant"] " " $at["region"] " " $at["rep"]
+              counts = $at["ret_vec"] " " $at["ret_vls"] " " $at["ret_vset"] }
+            run in seen { both++; if (counts != seen[run]) { print run ": " counts " and " seen[run]; bad = 1 } }
+            { seen[run] = counts }
+            END { exit bad || !both }' build/perf/run/results.csv
           grep "dhrystone.*DMIPS/MHz" build/perf/run/report.md
           build/sim/benchmarks micro build/perf/run | grep "^| vadd_e8_vl512 "
           build/sim/benchmarks diff build/perf/run build/perf/run | grep "vadd_e8_vl512.*no change"

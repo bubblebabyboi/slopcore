@@ -539,9 +539,10 @@ Two items of the #56 counter list have no counter of their own:
 ### The out-of-order core
 
 [`rtl/core/slop_perf_ooo.svh`](../rtl/core/slop_perf_ooo.svh) takes the place of
-`slop_perf.svh` there, with the same markers and the same kind of line. A counter with the
-name of one above counts the same thing. In the reports `-` stands for one that this core
-does not have. Its cycles are divided by what the oldest instruction in the window does:
+`slop_perf.svh` there, with the same markers and the same kind of line. An event
+counter with the name of one above counts the same thing; in the reports `-` stands for one
+that this core does not have. The accounting (`stk_*`) is its own: the cycles are divided by
+what the oldest instruction in the window does:
 
 | Category | The cycle |
 |---|---|
