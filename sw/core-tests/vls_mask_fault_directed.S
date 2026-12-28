@@ -194,10 +194,10 @@ trap:
     la t0, seen
     addi t2, s1, 64
     mv t1, s1
-1:  ld t3, 0(t1)
-    sd t3, 0(t0)
-    addi t0, t0, 8
-    addi t1, t1, 8
+1:  lw t3, 0(t1)                  // 8 bytes would lie only in part in entry 0: that is
+    sw t3, 0(t0)                  // denied to M, too
+    addi t0, t0, 4
+    addi t1, t1, 4
     blt t1, t2, 1b
     li t1, OPEN
     csrw pmpcfg0, t1
