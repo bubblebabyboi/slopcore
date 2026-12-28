@@ -392,7 +392,8 @@ module slop_vec
   logic [9:0]  vl10_q, vlmax10_q, beg_q, end_q;
   logic [9:0]  off10_q, lim_q;     // slide offset / slidedown limit
   logic        off_ok_q;           // slideup offset < 512 / slidedown ok
-  logic [9:0]  gidx10_q;           // vrgather .vx/.vi index
+  logic [9:0]  step_q;             // the source element is so far behind the one of vd
+  logic        fixed_q;            // or always this one: vrgather .vx/.vi
   logic        gidx_ok_q;
 
   // Start-time decode of the incoming instruction.
@@ -531,9 +532,9 @@ module slop_vec
   logic [7:0]  comb_addr_q;
   logic [63:0] comb_q;
 
-  logic s2_free, s1_ready, s1_adv, s1_free, s0_issue, s0_want;
+  logic s2_free, s1_ready, s1_adv, s1_free, s0_issue, s0_want, s1_gissue, s1_gwant;
+  logic coll_g, coll_s0;     // that read would hit a partial write of S3
   logic r_adv, r_free, s1_load;
-  logic vrf_coll;  // a read this cycle would hit a partial S3 write
   assign s2_free = !s2_v_q || s2_done;
   assign s1_ready = !(is_gvv && (s1_kind_q == K_ELEM) && (s1_ph_q != 2'd2));
   assign s1_adv = s1_v_q && s1_ready && s2_free;
@@ -561,7 +562,8 @@ module slop_vec
   //  * a read that would collide with a partial write is not issued
   //    and retried the next cycle. The write is older and always
   //    proceeds, so the retry cannot deadlock (S3 drains).
-  assign s0_issue = s0_want && !vrf_coll;
+  // A gather in S1 needs the ports for itself.
+  assign s0_issue = s0_want && !s1_gwant && !coll_s0;
 
   // ---- Element operands in S2 ----
   logic [63:0] a, b, a_s, b_s, old_el, ones_s, ones_v;
@@ -1077,31 +1079,20 @@ module slop_vec
     s0_kind = (s0_ph_q == PH_SEED) ? K_SEED :
               (s0_ph_q == PH_FIN) ? K_FIN : K_ELEM;
     s0_last = (i0_q == (end_q - 10'd1));
-    s0_ai = i0_q;
+    s0_ai = (fixed_q ? 10'd0 : i0_q) + step_q;
     s0_scal = 1'b0;
     s0_skip = 1'b0;
     unique case (op_q)
       VOP_SLIDEUP: begin
         // Elements below the offset keep the old vd.
         s0_skip = !off_ok_q || (i0_q < off10_q);
-        s0_ai = i0_q - off10_q;
       end
       VOP_SLIDEDOWN: begin
         s0_skip = !off_ok_q || (i0_q >= lim_q);  // reads zero
-        s0_ai = i0_q + off10_q;
       end
-      VOP_SLIDE1UP: begin
-        s0_scal = (i0_q == 10'd0);
-        s0_ai = i0_q - 10'd1;
-      end
-      VOP_SLIDE1DOWN: begin
-        s0_scal = ((i0_q + 10'd1) >= vl10_q);
-        s0_ai = i0_q + 10'd1;
-      end
-      VOP_GATHER: begin
-        s0_skip = !gidx_ok_q;   // .vx/.vi; .vv resolves in S1
-        s0_ai = gidx10_q;
-      end
+      VOP_SLIDE1UP: s0_scal = (i0_q == 10'd0);
+      VOP_SLIDE1DOWN: s0_scal = ((i0_q + 10'd1) >= vl10_q);
+      VOP_GATHER: s0_skip = !gidx_ok_q;   // .vx/.vi; .vv resolves in S1
       default: ;
     endcase
     s0_skip = s0_skip || s0_scal;
@@ -1114,7 +1105,6 @@ module slop_vec
                  ? ext_el(rdata_b_i, s1_i_q, 3'd1)
                  : ext_el(rdata_b_i, s1_i_q, sew_q);
   assign g_ok = g_idx < {54'd0, vlmax10_q};
-  logic s1_gissue, s1_gwant;
   assign s1_gwant = s1_v_q && is_gvv && (s1_kind_q == K_ELEM) && (s1_ph_q == 2'd0);
   assign s1_gissue = s1_gwant && !coll_g;
 
@@ -1122,7 +1112,7 @@ module slop_vec
   // are driven to the VRF only when issued, i.e. without a collision.
   // Each of the two is compared with the write by itself: whether S0 wants to
   // read at all is known late.
-  logic       s0_re_a, s0_re_b, s0_re_c, w_part, coll_g, coll_s0;
+  logic       s0_re_a, s0_re_b, s0_re_c, w_part;
   logic [7:0] s0_ra_a, s0_ra_b, s0_ra_c, g_ra;
   assign g_ra = el_addr(vs2_q, g_idx[9:0], sew_q);
   always_comb begin
@@ -1156,10 +1146,9 @@ module slop_vec
   assign coll_g = w_part && (g_ra == w_addr_q);
   assign coll_s0 = w_part && ((s0_re_a && (s0_ra_a == w_addr_q)) || (s0_re_b && (s0_ra_b == w_addr_q)) ||
                               (s0_re_c && (s0_ra_c == w_addr_q)));
-  assign vrf_coll = s1_gwant ? coll_g : coll_s0;
-  assign re_a_o = (s1_gwant || (s0_want && s0_re_a)) && !vrf_coll;
-  assign re_b_o = !s1_gwant && s0_want && s0_re_b && !vrf_coll;
-  assign re_c_o = !s1_gwant && s0_want && s0_re_c && !vrf_coll;
+  assign re_a_o = s1_gissue || (s0_issue && s0_re_a);
+  assign re_b_o = s0_issue && s0_re_b;
+  assign re_c_o = s0_issue && s0_re_c;
   assign raddr_a_o = s1_gwant ? g_ra : s0_ra_a;
   assign raddr_b_o = s0_ra_b;
   assign raddr_c_o = s0_ra_c;
@@ -1240,13 +1229,13 @@ module slop_vec
   always_ff @(posedge clk_i) begin
     if (s0_issue) begin
       r_crow_q <= s0_ra_c;
-      r_cok_q <= s0_re_c && !s1_gwant;
+      r_cok_q <= s0_re_c;
     end else if (r_crow_hit) begin
       r_cok_q <= 1'b0;
     end
     if (s1_load) begin
       s1_crow_q <= VRF_OREG ? r_crow_q : s0_ra_c;
-      s1_cok_q <= VRF_OREG ? (r_cok_q && !r_crow_hit) : (s0_re_c && !s1_gwant);
+      s1_cok_q <= VRF_OREG ? (r_cok_q && !r_crow_hit) : s0_re_c;
     end else if (s1_crow_hit) begin
       s1_cok_q <= 1'b0;
     end
@@ -1380,7 +1369,14 @@ module slop_vec
         lim_q <= 10'd0;
       end
       off10_q <= off64_i[9:0];
-      gidx10_q <= gidx64_i[9:0];
+      fixed_q <= op_i == VOP_GATHER;
+      unique case (op_i)
+        VOP_SLIDEUP:                step_q <= 10'd0 - off64_i[9:0];
+        VOP_SLIDEDOWN, VOP_GATHER:  step_q <= off64_i[9:0];   // the index of vrgather comes the same way
+        VOP_SLIDE1UP:               step_q <= -10'd1;
+        VOP_SLIDE1DOWN:             step_q <= 10'd1;
+        default:                    step_q <= 10'd0;
+      endcase
       gidx_ok_q <= gidx64_i < vlmax_i;
       // Op-level accumulators.
       cnt_q <= (op_i == VOP_COMPRESS) ? vstart10_i : 10'd0;
