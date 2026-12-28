@@ -811,7 +811,9 @@ Each seed gives three programs:
   situation each: long chains of dependent instructions, wrong guesses inside
   wrong guesses, loads and stores of all sizes in the same 64 bytes, divides
   next to short instructions, traps, interrupts, CSR writes and FENCE.I with
-  a lot of unfinished work before them, and code that a store changes. Vector
+  a lot of unfinished work before them, and code that a store changes. FP,
+  SC, AMO, CSR and `vset*` instructions follow each other with multiplies in
+  between, so that results wait for their turn to be written. Vector
   instructions are among all of these in some blocks, and in one kind of block
   their loads and stores overlap with scalar ones. The
   second one also reads and writes a test device that counts accesses, and

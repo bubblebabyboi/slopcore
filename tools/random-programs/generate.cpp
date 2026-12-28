@@ -8,8 +8,8 @@
 //
 // The ISA defines everything a program does: Spike and every build of the
 // core must retire the same instructions. With `device` a program needs the
-// test device of core_tb and has no LR/SC, so that interrupts from outside
-// change nothing.
+// test device of core_tb and has no LR, so that interrupts from outside change
+// nothing: SC always fails.
 #include <algorithm>
 #include <utility>
 
@@ -289,6 +289,35 @@ struct Generator : Writer {
       }
     }
   }
+  // One of the instructions that run alone, one after the other. Nothing is reserved here
+  // (memory() ends each LR with an SC), so SC fails, and is over sooner than all others.
+  void lone() {
+    const int kind = from(0, 20);
+    if (kind < 6) put({one(kFp), freg(), freg(), freg()});
+    else if (kind < 8) put({"fmadd.d", freg(), freg(), freg(), freg()});
+    else if (kind < 9) put({"fcvt.l.d", reg(), freg()});
+    else if (kind < 10) put({"feq.d", reg(), freg(), freg()});
+    else if (kind < 15) put({"sc.d", reg(), reg(), at(0, "s0")});
+    else if (kind < 17) write_csr();
+    else if (kind < 18) atomic();
+    else if (kind < 19) set_vector();
+    else put({"vmv.x.s", reg(), vreg()});
+  }
+  // Two or three of them close behind each other, and all that they need was there long
+  // before. Multiplies take their turns on the way into the registers, so that a result
+  // has to wait. The next one must not overwrite it.
+  void results() {
+    for (int n = from(6, 12); n > 0; n--) {
+      for (int i = 0; i < 16; i++) quick();
+      lone();
+      for (int next = from(1, 3); next > 0; next--) {
+        for (int i = from(0, 4); i > 0; i--) quick();
+        for (int i = from(0, 8); i > 0; i--) put({one(kMul), reg(), reg(), reg()});
+        if (chance(50)) quick();
+        lone();
+      }
+    }
+  }
   // Vector loads and stores among scalar ones, all in the same 64 bytes, and
   // results that go from one kind of register to the other.
   void vectors() {
@@ -452,12 +481,13 @@ struct Generator : Writer {
     // that the window would never fill.
     with_fp = chance(30);
     with_vector = chance(15);
-    int kind = from(0, device ? 134 : 124);
+    int kind = from(0, device ? 142 : 132);
     if ((kind -= 10) < 0) chain();
     else if ((kind -= 14) < 0) slow();
     else if ((kind -= 34) < 0) tree(from(2, 5));
     else if ((kind -= 20) < 0) memory();
     else if ((kind -= 12) < 0) vectors();
+    else if ((kind -= 8) < 0) results();
     else if ((kind -= 10) < 0) trap();
     else if ((kind -= 5) < 0) interrupt();
     else if ((kind -= 3) < 0) user();
