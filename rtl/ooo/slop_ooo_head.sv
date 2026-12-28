@@ -869,7 +869,7 @@ module slop_ooo_head
           (progress_i.oldest != run_q.rob))
         $error("slop_ooo_head: a CSR or the TLB changes, but older instructions are left");
       if ((state_q == EXEC) && csr_writes && run_q.status && left_i.load && rob_before(left_i.load_rob, run_q.rob) &&
-          (((mstatus_i ^ csr_wdata_o) & MODE) != '0))
+          (((mstatus_i ^ csr_wdata_o) & (run_q.konst[9] ? MODE : 64'h000C_0000)) != '0))  // sstatus has no MPP and no MPRV
         $error("slop_ooo_head: mstatus changes, but an older load is not over");
       if ((state_q == EXEC) && run_q.status && (progress_i.oldest != run_q.rob) && gets_dirty)
         $error("slop_ooo_head: FS and VS are read, but an older instruction may make them Dirty");
