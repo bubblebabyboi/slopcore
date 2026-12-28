@@ -172,7 +172,10 @@ module slop_fpu import slop_fpu_pkg::*; (
     for (int k = 0; k < FPU_DS_BITS; k++) ds_next = ds_step(ds_next);
   end
 
-  // Completion and result select.
+  // Completion and result select. Rounding is the longest way to a result, so its
+  // result comes in last, and what else there may be is chosen before.
+  logic rounded;
+  assign rounded = sv_round_q ? !sx_round_q.hit : (state_q == S_ROUND);
   always_comb begin
     done_o = 1'b0;
     result_o = res_q;
@@ -183,28 +186,17 @@ module slop_fpu import slop_fpu_pkg::*; (
         result_o = fp_fastop(op_i, fmt_d_i, a_i, b_i, aux_i);
         flags_o = 5'd0;
       end
-      S_EX1: if (sp.hit) begin
-        done_o = 1'b1;
-        result_o = sp.result;
-        flags_o = sp.flags;
-      end
+      S_EX1: {done_o, result_o, flags_o} = sp;
       S_F2I2: begin
         done_o = 1'b1;
         result_o = f2i_out.result;
         flags_o = f2i_out.flags;
       end
-      S_ROUND: begin
-        done_o = 1'b1;
-        result_o = rnd_out.result;
-        flags_o = rnd_out.flags;
-      end
-      S_HOLD: done_o = 1'b1;
+      S_ROUND, S_HOLD: done_o = 1'b1;
       default: ;
     endcase
-    if (sv_round_q) begin
-      result_o = sx_round_q.hit ? sx_round_q.result : rnd_out.result;
-      flags_o = sx_round_q.hit ? sx_round_q.flags : rnd_out.flags;
-    end
+    if (sv_round_q) {result_o, flags_o} = {sx_round_q.result, sx_round_q.flags};
+    if (rounded) {result_o, flags_o} = rnd_out;
   end
 
   always_comb begin
