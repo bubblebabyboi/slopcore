@@ -459,13 +459,16 @@ module fv_ooo_mem
       // tables are only for one that nothing older can remove, with all older stores written.
       if (page_ask.valid && (asker == number[w]) && !flushed_q) begin
         a_ask:     assert (in_q[w] && tried_q[w] && !known_q[w] && (page_ask.is_store == what_q[w].is_store));
-        a_walk:    assert ((page_ask.walk == (certain_q[w] && (!what_q[w].is_store || (what_q[w].store == store_left_i)))) &&
-                           (!page_ask.walk || sure_now[w]));
+        a_walk:    assert ((page_ask.walk == (certain_q[w] && !dut.asks &&
+                                              (!what_q[w].is_store || (what_q[w].store == store_left_i)))) &&
+                           (!page_ask.walk || (sure_now[w] && (page_ask.walk_ahead == page_ask.ahead))));
       end
       // Such a one is never turned away, and its walk is not given up unless it has its page.
       if (m2_q[w] && certain_q[w] && !leave.known && (leave.answer == M_LATER))
         a_ask_now: assert (dut.asks || (dut.ask_q.valid && (dut.ask_q.rob == number[w])));
-      if (asked_q.valid && asked_q.walk && (asker_q == number[w]) && !ended_q && in_q[w] && !known_q[w])
+      // The first time it only looks; if that is no answer, it walks in the next cycle.
+      if (asked_q.valid && (asker_q == number[w]) && !ended_q && in_q[w] && !known_q[w] && certain_q[w] &&
+          (!what_q[w].is_store || (what_q[w].store == store_left_i)))
         a_ask_stays: assert (page_ask.valid && page_ask.walk && (asker == number[w]) &&
                              (page_ask.vpage == asked_q.vpage) && (page_ask.is_store == asked_q.is_store));
       // Then nobody else asks for a page with the same place, until it has passed.
@@ -661,7 +664,7 @@ module fv_ooo_mem
                     !in_tlb(52'(address[w][12+:VPN_W]), what_q[w].is_store) &&
                     !(m2_q[w] && dut.allowed_q) &&
                     (!what_q[w].is_store || (what_q[w].store == store_left_q)) &&
-                    (!asked_q.valid || (asker_q != number[w]) || asked_q.walk);
+                    (!asked_q.valid || (asker_q != number[w]) || dut.sure_q);
       if (owed_q[w]) entry[w] &= (place_q[w] == address[w][12]) &&
                                  (!asked_q.valid || (asker_q == number[w]) || (asked_q.vpage[0] != place_q[w]));
       if (what_q[w].is_store)
@@ -700,7 +703,7 @@ module fv_ooo_mem
     room = used_q == CW'($countones(dut.u_queue.valid_q));
     clock = (dut.u_queue.timer_q == clock_q) && (dut.again_q == again_last_q) && (!dut.data_won_q || sent_q) &&
             !(dut.m2_q.booked && dut.allowed_q) && (dut.wrote_q == wrote_q) &&
-            (!asked_q.valid || (dut.walked_q == asked_q.walk)) && (!ended_q || asked_q.valid);
+            (!asked_q.valid || !asked_q.walk || dut.sure_q) && (!ended_q || asked_q.valid);
     // Whoever asks is in the queue, and so is the one for whom a place is kept.
     asks = (dut.page_event_q == page_news_q) && (dut.soon_q == asked_new_q);
     asker_here = !dut.ask_q.valid;

@@ -612,15 +612,13 @@ module slop_ooo_mem
   // of the PTE is before the access in the order of memory (privileged architecture), and
   // for D in program order. But loads behind it may have read the PTE already. So if the
   // walk writes one, the head has to do this load or store, behind a flush, and the small
-  // TLB forgets the answer with it. Until then nobody else may walk.
-  logic wrote_q, walked_q, again;
+  // TLB forgets the answer with it. Until then nobody else may walk. It may ask a second
+  // time, if it was in M1 when the answer came: that answer does not count either.
+  logic wrote_q, sure_q, again;              // sure_q: page_i is for one that is certain
   always_ff @(posedge clk_i or negedge rst_ni)
-    if (!rst_ni) {wrote_q, walked_q} <= '0;
-    else begin
-      wrote_q  <= !flush_i.valid && (wrote_q || page_end_i.wrote);
-      walked_q <= page_ask_o.walk;
-    end
-  assign again = wrote_q && walked_q;
+    if (!rst_ni) wrote_q <= 1'b0;
+    else         wrote_q <= !flush_i.valid && (wrote_q || page_end_i.wrote);
+  assign again = wrote_q && sure_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) tlb_valid_q <= '0;
     else if (flush_i.valid && flush_i.steer && (!flush_i.to_head || wrote_q))
@@ -746,10 +744,15 @@ module slop_ooo_mem
     // The one that is certain goes first, or the others could take turns for ever.
     asks = misses && !mine &&
            (m2_certain_q || (!busy && !kept && !(same && (ask_q.valid || (came_q != '0)))));
-    page_ask_o = asks ? '{valid: 1'b1, walk: may_walk(m2_certain_q, m2_q.is_store, m2_q.store, store_left_i),
-                          is_store: m2_q.is_store, ahead: ahead_m1_q, vpage: extend(vpage_q)}
-                      : '{valid: busy, walk: walk, is_store: ask_q.is_store, ahead: ahead_ask_q,
-                          vpage: extend(ask_q.vpage)};
+    // In its first cycle it only looks, also if it is certain: whether it may walk goes a
+    // long way through the MMU, so that comes from a register. Who walks is certain, so
+    // nobody asks from M2 in that cycle.
+    page_ask_o = asks ? '{valid: 1'b1, walk: 1'b0, is_store: m2_q.is_store, ahead: ahead_m1_q,
+                          walk_ahead: 1'b0, vpage: extend(vpage_q)}
+                      : '{valid: busy, walk: 1'b0, is_store: ask_q.is_store, ahead: ahead_ask_q,
+                          walk_ahead: 1'b0, vpage: extend(ask_q.vpage)};
+    page_ask_o.walk = ask_q.valid && walk;
+    page_ask_o.walk_ahead = ahead_ask_q;
     page_ahead_o = busy ? '{waits: 1'b1, is_store: ask_q.is_store, vpage: extend(ask_q.vpage)}
                         : '{waits: 1'b0, is_store: m1_q.is_store, vpage: extend(addr_q[12+:VPN_W])};
   end
@@ -758,7 +761,7 @@ module slop_ooo_mem
       ask_q  <= '0;
       keep_q <= '0;
       came_q <= '0;
-      {page_event_q, soon_q, blocks_q, ahead_m1_q, ahead_ask_q} <= '0;
+      {page_event_q, soon_q, blocks_q, ahead_m1_q, ahead_ask_q, sure_q} <= '0;
     end else begin
       if (asks)
         ask_q <= '{valid: 1'b1, waits: 1'b0, certain: 1'b0, rob: m2_q.rob, is_store: m2_q.is_store,
@@ -780,6 +783,7 @@ module slop_ooo_mem
       came_q       <= {came_q[0] && !asks, page_end_i.done};
       ahead_m1_q   <= !busy;
       ahead_ask_q  <= busy && !asks;
+      sure_q       <= asks ? m2_certain_q : walk;
     end
 
 `ifndef SYNTHESIS

@@ -73,6 +73,9 @@ module slop_mmu #(
     // be asked: no page tables, no A and D bits. d_none_o: it is not there, or the
     // second level is busy.
     input  wire        d_look_i,
+    // The same as d_valid_i && !d_look_i, but not later than from a register: it decides
+    // whether a walk for fetch is given up, and that goes far.
+    input  wire        d_must_i,
     output logic       d_none_o,
     // Registered data translation (FPGA_TIMING only, #53). The d_*
     // inputs above stay MEM's access (walk requests, A/D class) and
@@ -283,7 +286,7 @@ module slop_mmu #(
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
-  logic miss_f, miss_d;
+  logic miss_f, miss_d, must_d;            // must_d: miss_d, and may walk
   logic [1:0]  d_acc;
   assign d_acc = d_write_i ? 2'd1 : 2'd0;
 
@@ -322,7 +325,7 @@ module slop_mmu #(
   // So a page for fetch that is found just then does not count, and fetch
   // asks again.
   logic        l2_busy, l2_done, l2_hit, l2_fill;
-  assign l2_fill = l2_hit && ((req_is_data_q && !req_look_q) || !(d_valid_i && !d_look_i && d_ok_o));
+  assign l2_fill = l2_hit && ((req_is_data_q && !req_look_q) || !(d_must_i && d_ok_o));
   assign tlb2_hit_o = l2_fill;
   logic [63:0] l2_pte;
   logic [1:0]  l2_level;
@@ -381,7 +384,12 @@ module slop_mmu #(
   // would otherwise be taken as the next walk's PTE (issue #73: the
   // preempting data walk took the fetch walk's root entry).
   // walk_abandon_o makes the core drop that response.
-  assign walk_abandon_o = (state_q == W_READ) && !req_is_data_q && miss_d && !d_look_i;
+  assign walk_abandon_o = (state_q == W_READ) && !req_is_data_q && must_d;
+
+`ifndef SYNTHESIS
+  always @(posedge clk_i or negedge rst_ni)
+    if (rst_ni && (d_must_i != (d_valid_i && !d_look_i))) $error("slop_mmu: d_must_i differs from d_valid_i and d_look_i");
+`endif
 
   // An access that may only look gets a clear answer: the second level looks for it,
   // or it has the page, or d_none_o.
@@ -574,6 +582,7 @@ module slop_mmu #(
     assign d_needs_sum_o = needs_sum_q;
     assign d_needs_mxr_o = needs_mxr_q;
     assign miss_d = d_valid_i && d_walk_i && mt_live && !mt_q.ok && !mt_q.fault;
+    assign must_d = d_must_i && d_walk_i && mt_live && !mt_q.ok && !mt_q.fault;
 `ifndef SYNTHESIS
     // Every cycle: the one-hot D lookup equals find_entry, and
     // whenever MEM uses mt_q it equals the lookup of MEM's own access
@@ -636,6 +645,7 @@ module slop_mmu #(
       end
     end
     assign miss_d = d_valid_i && d_walk_i && d_trans && !d_ok_o && !d_fault_o;
+    assign must_d = miss_d && d_must_i;
   end
 
   // Fill target: reuse an existing (A/D-stale) entry for this VA
@@ -801,10 +811,10 @@ module slop_mmu #(
             // An older data miss goes before the walk for a fetch.
             // Who may only look does not walk, unless he may by now.
             if (req_is_data_q && req_look_q) begin
-              state_q <= (miss_d && look_here && !d_look_i) ? W_READ : W_IDLE;
+              state_q <= (must_d && look_here) ? W_READ : W_IDLE;
               req_look_q <= 1'b0;
             end else begin
-              state_q <= (miss_d && !d_look_i && !req_is_data_q) ? W_IDLE : W_READ;
+              state_q <= (must_d && !req_is_data_q) ? W_IDLE : W_READ;
             end
           end
         end

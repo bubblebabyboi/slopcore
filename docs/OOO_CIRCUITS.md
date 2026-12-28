@@ -309,7 +309,9 @@ instruction: it is done, it tries again later, or the head has to do it.
 - A page that the small TLB does not have is asked for in M2, from registers. The answer
   goes only into registers, so the way of a load to its data does not get longer. One
   question waits in a register of its own. Whether it may walk is an equality of two
-  numbers of stores and one bit that says "certain", a cycle old.
+  numbers of stores and one bit that says "certain", a cycle old. That has a wire of its
+  own to the MMU and counts only for a question in that register: it decides whether a
+  walk for fetch is given up, and from there the way goes on into the TLB.
 - Whether an entry counts with another SUM or MXR is two bits of the entry that switch
   off two bits of the compare.
 - Who has to try again remembers what it waits for: a page, the cache, a store, or its

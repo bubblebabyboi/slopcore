@@ -418,6 +418,7 @@ package slop_ooo_pkg;
     logic        walk;            // it is certain, and all stores before a store are in the cache
     logic        is_store;        // the walker sets D too
     logic        ahead;           // page_ahead_t was this question one cycle ago
+    logic        walk_ahead;      // the same if `walk` is set, but known early
     logic [51:0] vpage;           // address bits 63 to 12 of the program
   } page_ask_t;
 

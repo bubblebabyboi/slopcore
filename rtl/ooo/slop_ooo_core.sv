@@ -298,8 +298,12 @@ module slop_ooo_core
       head_asks_q  <= head_asks;
       head_ahead_q <= head_asks && head_access;
     end
+  logic data_on_head, data_must;
+  assign data_on_head = head_access && (!FPGA_TIMING || head_ahead_q);
   assign asks = page_ask.valid && !head_asks && (!FPGA_TIMING || (page_ask.ahead && !head_asks_q));
-  assign data_on = head_asks ? head_access && (!FPGA_TIMING || head_ahead_q) : asks;
+  assign data_on = head_asks ? data_on_head : asks;
+  // Whether it may walk is known early: only a question that waits already may.
+  assign data_must = head_asks ? data_on_head : page_ask.walk && (!FPGA_TIMING || (page_ask.walk_ahead && !head_asks_q));
   assign data_va = head_asks ? head_ask_va : {page_ask.vpage, 12'd0};
   assign data_write = head_asks ? head_ask_write : page_ask.is_store;
   assign data_ok = data_xlate && pmp_ready[1];
@@ -314,7 +318,7 @@ module slop_ooo_core
       .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
       .d_fault_o(data_fault), .d_fault_page_o(data_fault_page), .d_needs_sum_o(needs_sum),
       .d_needs_mxr_o(needs_mxr),
-      .d_look_i(asks && !page_ask.walk), .d_none_o(data_none),
+      .d_look_i(!head_asks && !page_ask.walk), .d_must_i(data_must), .d_none_o(data_none),
       .dl_va_i(head_asks ? head_ask_va : {page_ahead.vpage, 12'd0}),
       .dl_write_i(head_asks ? head_ask_write : page_ahead.is_store),
       .dl_mem_i(head_asks ? head_access : page_ahead.waits), .dl_ld_i(1'b1), .dl_vld_i(1'b1),

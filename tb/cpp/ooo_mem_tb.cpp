@@ -82,7 +82,7 @@ namespace wake { enum { bet, bet_won, bet_fp, bet_tag, m2_fp, m2_tag, sure, sure
                  using T = Packed<1, 1, 1, 6, 1, 6, 1, 1, 6>; }
 namespace writes_ { enum { valid, fp, tag, data }; using T = Packed<1, 1, 6, 64>; }
 namespace report { enum { valid, at, done, shut, fail }; using T = Packed<1, 5, 1, 1, 1>; }
-namespace page_ask { enum { valid, walk, is_store, ahead, vpage }; using T = Packed<1, 1, 1, 1, 52>; }
+namespace page_ask { enum { valid, walk, is_store, ahead, walk_ahead, vpage }; using T = Packed<1, 1, 1, 1, 1, 52>; }
 namespace page_ahead { enum { waits, is_store, vpage }; using T = Packed<1, 1, 52>; }
 namespace page_end { enum { done, none, wrote }; using T = Packed<1, 1, 1>; }
 namespace page { enum { valid, vpage, page, load_ok, store_ok, store_no, any_sum, any_mxr };
@@ -252,7 +252,7 @@ struct World {
   bool done = false, none = false, writes = false;    // page_end_t
   bool wrote = false;                // the walk wrote an A or D bit, and there was no flush since:
   long wrote_for = 0;                // the head has to do this one, and nothing behind it counts
-  bool page_comes = false, page_store = false, page_walk = false;
+  bool page_comes = false, page_store = false, page_sure = false;    // of one that may walk
   uint64_t page_vpage = 0;
   std::map<uint64_t, uint8_t> memory;
   std::map<uint64_t, bool> lines;    // those that were asked for: whether they are there
@@ -731,7 +731,7 @@ struct World {
       // In the cycle of a flush that takes pages out only the bits of the old one count.
       const bool there = !(flushing && flush_steer && (!flush_to_head || wrote)) || (e.valid && Good(e));
       e = {there, mode, page_vpage, table[{mode, page_vpage}], page_store};
-      if (wrote && page_walk) e.e.load_ok = e.e.store_ok = false, e.for_store = true;
+      if (wrote && page_sure) e.e.load_ok = e.e.store_ok = false, e.for_store = true;
     }
     EndOfQuestion(flushing);
     // A load beside it may have read the cache just before, so the store is found
@@ -1184,12 +1184,13 @@ struct World {
     const Inst* const who = asks ? i : busy ? old : nullptr;
     Check("question", 0, Read<T>(dut->page_ask_o, page_ask::valid), who != nullptr);
     if (who) {
-      const bool walk = asks ? MayWalk(*i, look.certain) : old_walks;
+      const bool walk = !asks && old_walks;    // from M2 it only looks
       Check("question: page", 0, Read<T>(dut->page_ask_o, page_ask::vpage), who->address >> 12);
       Check("question: is_store", 0, Read<T>(dut->page_ask_o, page_ask::is_store), who->unit == kStore);
       Check("question: may walk", 0, Read<T>(dut->page_ask_o, page_ask::walk), walk);
       Check("question: ahead", 0, Read<T>(dut->page_ask_o, page_ask::ahead), asks ? ahead_m1 : ahead_ask);
       if (Read<T>(dut->page_ask_o, page_ask::walk)) {
+        Check("question: a walk, ahead", 0, Read<T>(dut->page_ask_o, page_ask::walk_ahead), ahead_ask);
         Check("question: no walk for one that can be removed", 0, Certain(*who), 1);
         Check("question: no flush before the end of a walk", 0, now == flush_at, 0);
         if (who->unit == kStore) Check("question: no walk before older stores are written", 0, who->store, in_cache);
@@ -1208,6 +1209,7 @@ struct World {
     const bool kept = page_missed && keeps && keeps_place == (i->address >> 12) % kPages;
     const long asker = asks ? i->id : ask.id;
     const bool certain = asks ? look.certain : ask.certain && !(passes && mine);
+    page_sure = asks ? look.certain : ask.valid && MayWalk(*Find(ask.id), ask.certain);
     page_event = none || soon || (goes && blocks);
     soon = asks && !done && !none;
     blocks = (blocks && !goes) || kept;
@@ -1230,7 +1232,6 @@ struct World {
     page_comes = done;
     page_vpage = asked >> 3;
     page_store = asked >> 2 & 1;
-    page_walk = asked >> 1 & 1;
   }
   void CheckLeft() {
     Check("loads left", 0, Read<left::T>(dut->left_o, left::load), left_due);

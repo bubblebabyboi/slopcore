@@ -294,6 +294,7 @@ const vector<Proof> kProofs = {
       {"nobody hears that a place is free again", "soon_q || (lets_go && blocks_q);", "soon_q;", true},
       {"a load goes on although its walk wrote the A bit", "load_ok: page_i.load_ok && !again,", "load_ok: page_i.load_ok,", true},
       {"a store goes on although its walk wrote the D bit", "store_ok: page_i.store_ok && !again,", "store_ok: page_i.store_ok,", true},
+      {"the second question of a load whose walk wrote a bit gets the page", "sure_q       <= asks ? m2_certain_q : walk;", "sure_q       <= !asks && walk;", true},
       {"a question stays after a flush", "if (flush_i.valid || page_end_i.done ||", "if (page_end_i.done ||"},
       {"the MMU is told the page of M1 while another question waits", "page_ahead_o = busy ? ", "page_ahead_o = 1'b0 ? "},
       {"it reports its page with every try", "shut: allowed_q && !m2_q.known, fail", "shut: allowed_q, fail", true},
