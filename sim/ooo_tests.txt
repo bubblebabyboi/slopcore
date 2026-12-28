@@ -84,6 +84,8 @@ same vls_io_once_directed.bin 2000000
 same vls_pack_directed.bin 20000000
 same vls_mask_fault_directed.bin 4000000
 same vec_follow_directed.bin
+same vset_results_directed.bin
+own  vset_directed.bin 1000000 +slop_slower=00
 same vseg_legal_directed.bin
 same vreserved_directed.bin
 same vec_vm_directed.bin 4000000
@@ -168,6 +170,8 @@ own  vec_vm_directed.bin 4000000 --irq-timer-after 1%..97%/4
 own  pipe53_page_hazard_directed.bin 3000000 --irq-timer-after 1%..97%/4
 # It waits for its interrupt in a loop of long vector instructions
 own  vec_trap_directed.bin 4000000 --irq-timer-after 8%..90%/12
+own  vset_results_directed.bin 4000000 --irq-timer-every 200
+own  vset_results_directed.bin 4000000 --irq-timer-every 401
 own  priv_directed.bin 6000000 --irq-timer-after 2000
 # Page tables in uncached memory. The in-order core walks on a wrong path, too, and reads the
 # device of the first one.

@@ -176,6 +176,7 @@ run fetch_queue fetch_queue_directed.bin
 run judge judge_directed.bin 4000000
 run verdict verdict_directed.bin 4000000
 run vec_follow vec_follow_directed.bin
+run vset vset_results_directed.bin
 run vec_vm vec_vm_directed.bin 4000000
 run vec_vm_irq vec_vm_directed.bin 4000000 --irq-timer-after 150000
 run vm_walk_overlap vm_walk_overlap_directed.bin 3000000
