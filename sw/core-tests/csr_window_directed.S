@@ -320,10 +320,30 @@ _start:
     .rept 700
     any_window
     .endr
+    // 3: with MPRV and MPP = S, SIE alone changes behind a load that is not over. FS and VS
+    //    are Dirty, so that nobody waits for them.
+    li t0, 3
+    li t4, 1 << 18 | 1 << 17 | 1 << 11 | 3 << 13 | 3 << 9   // SUM, too: the pages are those of U-mode
+    csrs mstatus, t4
+    li a7, 3                                 // from the second time on all of it is in the I$
+2:
+    .irp op, "csrsi sstatus, 2", "csrrci a4, sstatus, 2", "csrs sstatus, a6", "csrrc a4, sstatus, a6"
+    li a6, 2
+    addi t1, t1, 64                          // a miss each time
+    .rept 12
+    nop
+    .endr
+    ld a0, 0(t1)
+    \op
+    add a0, a0, a4
+    fence
+    .endr
+    addi a7, a7, -1
+    bnez a7, 2b
     csrc mstatus, s1
     csrci mstatus, 8
     // What the traps have counted.
-    li t0, 3
+    li t0, 4
     beqz ra, fail
     beqz sp, fail
     li t0, 0
