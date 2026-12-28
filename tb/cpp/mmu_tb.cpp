@@ -158,6 +158,7 @@ int main(int argc, char** argv) {
   d->d_va_i = 0; d->d_write_i = 0; d->d_priv_i = 3;
   d->d_valid_i = d->d_must_i = 0;
   d->walk_grant_i = 1; d->walk_rdata_i = 0; d->walk_pmp_allow_i = 1;
+  d->if_first_i = 1; d->walk_later_i = 0;
   tick(); tick();
   d->rst_ni = 1;
   d->eval();

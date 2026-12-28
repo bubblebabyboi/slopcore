@@ -117,6 +117,7 @@ module slop_ooo_fetch_pages #(
     input  wire  [63:1] look_i,
     output wire         look_ok_o,
     output wire  [43:0] look_page_o,
+    output wire         asks_o,         // the MMU is asked for va_o
     // MMU and PMP, as in slop_fetch
     output wire  [63:0] va_o,
     input  wire         pa_ok_i,
@@ -150,6 +151,7 @@ module slop_ooo_fetch_pages #(
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;
   assign va_o = {va_q, 2'b00};
+  assign asks_o = ask_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       valid_q <= '0;
@@ -576,6 +578,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     input  wire         fault_page_i,       // with a page fault, not an access fault
     input  wire         allow_i,            // the PMP allows the word
     input  wire         page_allow_i,       // and all of its page, both in the cycle of pa_i
+    output wire         page_first_o,       // va_o is asked for, and nothing older waits in here
     // I$
     input  wire         block_i,            // no requests
     output wire         ireq_valid_o,
@@ -648,7 +651,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic [18:1] went_q;                      // where the code went on after the last branch or jump:
                                             // only right in the cycle after that one
   // Pages
-  logic        page_ok, page_split, page_fault, page_fault_page, look_ok;
+  logic        page_ok, page_split, page_fault, page_fault_page, page_asks, look_ok;
   logic [43:0] page, look_page;
   // What D1 found in the last cycle
   logic        bad_q;                       // F1 was wrong
@@ -789,7 +792,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       .moves_i(clear || undo || late_moves || known_far || boot_q), .step_i(goes),
       .empty_i(steer && !flush_i.to_head), .next_i(flush_i.pc[63:1]), .ok_o(page_ok), .page_o(page),
       .split_o(page_split), .fault_o(page_fault), .fault_page_o(page_fault_page),
-      .look_i(resolve_i.pc[63:1]), .look_ok_o(look_ok), .look_page_o(look_page), .va_o, .pa_ok_i, .pa_i,
+      .look_i(resolve_i.pc[63:1]), .look_ok_o(look_ok), .look_page_o(look_page), .asks_o(page_asks), .va_o,
+      .pa_ok_i, .pa_i,
       .fault_i, .fault_page_i, .allow_i, .page_allow_i);
 
   // ------------------------------------------------------------
@@ -1198,6 +1202,9 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     else room_q <= clear || (32'(used) + 4 * 32'(step_no_t'(put_q - take_q)) + 8 <= PLACES);
   assign room = room_q && !full;
   assign ireq_first_o = queue_idle && (ask_q == take_q) && !clear;
+  // All steps before pc_q have left D1, and it found nothing wrong with the last one. (A wrong
+  // target is found one cycle later. Then the jump itself is still in the queue or in decode.)
+  assign page_first_o = page_asks && queue_idle && (put_q == take_q) && !bad_q;
 
 `ifndef SYNTHESIS
   // The steps in D1 lie behind each other, as F1 said.

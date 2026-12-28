@@ -136,6 +136,7 @@ struct Bench {
   uint64_t pc = 0;
   bool faulted = false;         // the last one could not be fetched
   bool asked = false, asked_wide = false;   // the I$ owes an answer
+  bool first_before = false;                // the oldest instruction has asked for its page, without an answer
   uint64_t asked_data = 0;
   std::map<uint64_t, bool> read_once;       // uncached words since the last instruction that came out
   int silent = 0;               // cycles without an instruction, with nothing left in the core
@@ -146,7 +147,7 @@ struct Bench {
   bool ideal = false;           // no waits, and everything runs at once
   bool closed = false;          // but decode takes nothing
   bool dry = false;             // or the I$ is silent
-  long given = 0, pairs = 0, numbered = 0, faults = 0, second_half = 0, uncached = 0, over_pages = 0;
+  long given = 0, pairs = 0, numbered = 0, faults = 0, second_half = 0, uncached = 0, far_tables = 0, over_pages = 0;
   long moves = 0, moves_at_once = 0, taken_back = 0, returns = 0, returns_right = 0, branches = 0, branches_right = 0, indirect_guessed = 0, split_words = 0;
 
   // ---- memory ----
@@ -400,7 +401,20 @@ struct Bench {
       moves_at_once += p == answered;
       Change(va);
     }
-    const bool ready = !Percent(unsigned(slow)), here = p && p->state != kNoPage && p->state != kNoAccess;
+    // The tables of some pages are not cached. The MMU reads them only if the oldest instruction
+    // needs this very word, and then it does so until the answer.
+    const bool first = dut->page_first_o && window.items.empty();
+    if (first) {
+      const auto here_is = [&](uint64_t at) { return at >> 2 == va >> 2; };
+      Check("asks for a page that nobody needs yet", 0,
+            !faulted && (here_is(pc) || (At(pc).length == 4 && here_is(pc + 2))), 1);
+    }
+    Check("a page that is not needed any more, without an answer", 0, first_before && !first, 0);
+    const bool far = !calm && ((va >> 12) * 0x9e37 >> 4 & 3) == 0;
+    const bool ready = !Percent(unsigned(slow)) && (first || !far);
+    first_before = first && !ready && !trap;
+    far_tables += far && ready;
+    const bool here = p && p->state != kNoPage && p->state != kNoAccess;
     dut->fault_i = ready && !here;
     dut->fault_page_i = ready && !here ? !p || p->state == kNoPage : Rnd(2);
     dut->pa_ok_i = ready && here;
@@ -670,6 +684,7 @@ int main(int argc, char** argv) {
   Happened("faults in the second half of an instruction", b.second_half);
   Happened("instructions across two pages", b.over_pages);
   Happened("uncached words", b.uncached);
+  Happened("pages whose table is not cached", b.far_tables);
   Happened("words in pages that the PMP splits", b.split_words);
   Happened("indirect jumps with a guess", b.indirect_guessed);
   std::printf("  guessed right: %ld of %ld branches, %ld of %ld returns\n", b.branches_right, b.branches,

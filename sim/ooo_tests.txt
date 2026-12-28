@@ -167,3 +167,7 @@ own  pipe53_page_hazard_directed.bin 3000000 --irq-timer-after 1%..97%/4
 # It waits for its interrupt in a loop of long vector instructions
 own  vec_trap_directed.bin 4000000 --irq-timer-after 8%..90%/12
 own  priv_directed.bin 6000000 --irq-timer-after 2000
+# Page tables in uncached memory. The in-order core walks on a wrong path, too, and reads the
+# device of the first one.
+own  spec_walk_io_directed.bin
+same walk_uncached_directed.bin

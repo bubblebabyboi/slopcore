@@ -289,6 +289,7 @@ module slop_ooo_core
   logic [63:0] head_ask_va, head_pa;
   logic [63:0] sfence_va;
   logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
+  logic        walk_guess, walk_later, nothing_older, page_first;    // see ireq_spec_o
   logic        tlb2_hit, data_miss;
   // With FPGA_TIMING the translation comes from a register, which has what the port of the
   // MMU was asked for one cycle ago: head_ahead_q or page_ask.ahead say for whom.
@@ -312,7 +313,7 @@ module slop_ooo_core
       .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit), .d_miss_o(data_miss),
       .flush_i(sfence), .flush_one_i(sfence_one), .flush_va_i(sfence_va), .abort_i(trap || context_changes),
       .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
-      .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page),
+      .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page), .if_first_i(nothing_older && page_first),
       .d_va_i(data_va), .d_write_i(data_write), .d_priv_i(data_priv), .d_valid_i(data_on),
       // A walk may write a D bit: not before older stores, which may write the same entry.
       .d_walk_i(!(head_asks && head_early)),
@@ -325,7 +326,7 @@ module slop_ooo_core
       .dl_mem_i(head_asks ? head_access : page_ahead.waits), .dl_ld_i(1'b1), .dl_vld_i(1'b1),
       .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
       .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
-      .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
+      .walk_guess_o(walk_guess), .walk_later_i(walk_later), .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
       // A read that comes back was allowed when it was sent.
       .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
 
@@ -390,10 +391,12 @@ module slop_ooo_core
       .calls_i(calls), .va_o(fetch_va), .pa_ok_i(fetch_xlate && pmp_ready[0]), .pa_i(fetch_pa),
       .fault_i(fetch_mmu_fault), .fault_page_i(fetch_mmu_page), .allow_i(pmp_fetch),
       .page_allow_i(pmp_fetch_page), .block_i(clean), .ireq_valid_o, .ireq_ready_i, .ireq_addr_o,
-      .ireq_first_o(fetch_first), .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
+      .ireq_first_o(fetch_first), .page_first_o(page_first), .irsp_valid_i, .irsp_rdata_i, .irsp_wide_i);
   assign fetch_stall = room && !give1;
-  // An uncached fetch may have side effects, so it waits for all older instructions.
-  assign ireq_spec_o = !(rename_empty && decode_empty && fetch_first);
+  // An uncached fetch may have side effects, so it waits for all older instructions. So does a
+  // page walk for fetch that would read an uncached table: the walk is given up until then.
+  assign nothing_older = rename_empty && decode_empty;
+  assign ireq_spec_o = !(nothing_older && fetch_first);
 
   slop_ooo_decode u_decode (
       .clk_i, .rst_ni, .room_o(room),
@@ -547,7 +550,8 @@ module slop_ooo_core
       .head_then_i(head_then), .head_then_addr_i(head_then_addr),
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
       .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
-      .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_grant_o(walk_grant), .side_data_o(side_data),
+      .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_guess_i(walk_guess), .walk_grant_o(walk_grant),
+      .walk_later_o(walk_later), .side_data_o(side_data),
       .load_o(ev_load), .store_o, .store_addr_o, .store_bytes_o, .store_data_o, .miss_o(ev_dmiss),
       .bus_req_valid_o(dbus_req_valid_o), .bus_req_ready_i(dbus_req_ready_i),
       .bus_req_addr_o(dbus_req_addr_o), .bus_req_write_o(dbus_req_write_o),

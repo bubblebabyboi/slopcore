@@ -120,6 +120,7 @@ TESTS    += load_chain_directed store_starved_directed
 TESTS    += write_lines_directed
 TESTS    += fetch_queue_directed judge_directed verdict_directed
 TESTS    += vls_mask_fault_directed
+TESTS    += spec_walk_io_directed walk_uncached_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.

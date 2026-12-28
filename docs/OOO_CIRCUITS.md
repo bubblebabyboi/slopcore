@@ -473,7 +473,10 @@ core, that question took 12 levels.
   cycles without one.
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place. Stores are written meanwhile, but not between the two halves
-  of an AMO, and not between the walker's look at an entry and its write.
+  of an AMO, and not between the walker's look at an entry and its write. A walk for
+  fetch that may be for a wrong guess ends after the look, if its table is not cached. The
+  bit that says so is sampled as the walk starts, in the register that says for the head that
+  older stores are not written yet.
 - **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
   store that hits is answered in the cycle of its request, a load one cycle later.
 - **A vector load says two cycles ahead where it goes** (`head_then_i`), and the cache reads

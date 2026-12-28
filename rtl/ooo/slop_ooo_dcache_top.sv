@@ -34,10 +34,12 @@ module slop_ooo_dcache_top
     input  wire                walk_allow_i,
     input  wire                walk_lock_i,
     input  wire                walk_drop_i,
+    input  wire                walk_guess_i,
     input  wire         [63:0] walk_addr_i,
     input  wire                walk_we_i,
     input  wire         [63:0] walk_data_i,
     output logic               walk_grant_o,
+    output logic               walk_later_o,
     output logic        [63:0] side_data_o,
     output logic               load_o,
     output logic               store_o,
@@ -65,12 +67,12 @@ module slop_ooo_dcache_top
   logic        head_pre_q, head_then_q;
   logic [11:3] head_pre_addr_q, head_then_addr_q;
   logic        head_early_q;
-  logic        head_req_q, walk_req_q, walk_ok_q, walk_allow_q, walk_lock_q, walk_drop_q, walk_we_q;
+  logic        head_req_q, walk_req_q, walk_ok_q, walk_allow_q, walk_lock_q, walk_drop_q, walk_guess_q, walk_we_q;
   logic [63:0] head_addr_q, head_data_q, walk_addr_q, walk_data_q, bus_rdata_q;
   logic  [1:0] head_op_q;
   logic  [7:0] head_bytes_q;
   logic        bus_ready_q, bus_rsp_q, bus_last_q;
-  logic        put_ready, head_rsp, walk_grant, loads, stores;
+  logic        put_ready, head_rsp, walk_grant, walk_later, loads, stores;
   logic        bus_valid, bus_write, bus_last;
   logic [63:0] side_data, bus_addr, bus_wdata;
   logic  [7:0] bus_len, bus_be;
@@ -94,6 +96,7 @@ module slop_ooo_dcache_top
     walk_allow_q <= walk_allow_i;
     walk_lock_q  <= walk_lock_i;
     walk_drop_q  <= walk_drop_i;
+    walk_guess_q <= walk_guess_i;
     walk_addr_q  <= walk_addr_i;
     walk_we_q    <= walk_we_i;
     walk_data_q  <= walk_data_i;
@@ -105,6 +108,7 @@ module slop_ooo_dcache_top
     put_ready_o  <= put_ready;
     head_rsp_o   <= head_rsp;
     walk_grant_o <= walk_grant;
+    walk_later_o <= walk_later;
     side_data_o  <= side_data;
     load_o       <= loads;
     store_o      <= stores;
@@ -122,9 +126,9 @@ module slop_ooo_dcache_top
       .head_op_i(head_op_q), .head_bytes_i(head_bytes_q), .head_data_i(head_data_q),
       .head_rsp_o(head_rsp), .head_pre_i(head_pre_q), .head_pre_addr_i(head_pre_addr_q),
       .head_then_i(head_then_q), .head_then_addr_i(head_then_addr_q), .walk_req_i(walk_req_q), .walk_ok_i(walk_ok_q),
-      .walk_allow_i(walk_allow_q), .walk_lock_i(walk_lock_q), .walk_drop_i(walk_drop_q),
+      .walk_allow_i(walk_allow_q), .walk_lock_i(walk_lock_q), .walk_drop_i(walk_drop_q), .walk_guess_i(walk_guess_q),
       .walk_addr_i(walk_addr_q), .walk_we_i(walk_we_q), .walk_data_i(walk_data_q),
-      .walk_grant_o(walk_grant), .side_data_o(side_data), .load_o(loads), .store_o(stores),
+      .walk_grant_o(walk_grant), .walk_later_o(walk_later), .side_data_o(side_data), .load_o(loads), .store_o(stores),
       .store_addr_o, .store_bytes_o, .store_data_o, .miss_o, .bus_req_valid_o(bus_valid),
       .bus_req_ready_i(bus_ready_q), .bus_req_addr_o(bus_addr), .bus_req_write_o(bus_write),
       .bus_req_len_o(bus_len), .bus_req_wdata_o(bus_wdata), .bus_req_be_o(bus_be),

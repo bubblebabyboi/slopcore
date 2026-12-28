@@ -451,8 +451,11 @@ stores. In M2 it gets one of three answers, always after the same time:
   says for which mode it is, like those of the small TLB, and the same events empty it.
 - **Page walks.** The walker serves one at a time. A question for data stops a walk for
   fetch, and so do a trap, SFENCE.VMA and a write to `satp` or the PMP. A walk
-  for fetch that finds its table in uncached memory waits until nothing older is left in
-  the core. Else a wrong path could read a device through a wrong table entry.
+  for fetch reads a table in uncached memory only when nothing older is left in the core and
+  fetch still wants to go to this very address. Else a wrong path could read a device
+  through a wrong table entry (#345). It does not wait in the walker: the D$ says that the
+  table is not cached, the walk is given up, and fetch asks again from the start. So the
+  walker is free for a page that data need, and nothing is left of a walk for a wrong guess.
 - **The D$** ([circuit](OOO_CIRCUITS.md#data-cache); against `slop_dcache`, in the model: +1.6%,
   real programs 3.2%) goes on with loads and stores that hit while it fetches one line and
   writes one back. For a load that may not ask for its line yet nothing is fetched. A
@@ -597,7 +600,7 @@ holds the wires between them and the modules of `rtl/core`.
 
 | File in `rtl/ooo` | Gets | Gives |
 |---|---|---|
-| `slop_ooo_fetch.sv`: front end, with its predictors | `resolve_t`, `flush_t`, which branches and direct calls commit, "room for two" from decode | two instructions, PC, guess, branch number, fault; "what I gave in the last cycle was wrong" |
+| `slop_ooo_fetch.sv`: front end, with its predictors | `resolve_t`, `flush_t`, which branches and direct calls commit, "room for two" from decode | two instructions, PC, guess, branch number, fault; "what I gave in the last cycle was wrong"; "nothing older waits in here" for the I$ and the walker |
 | `slop_ooo_decode.sv` around two `slop_decoder` | two instructions; `resolve_t`, FS and VS, `slower_t`, how many instructions rename took, "nothing is left" from rename | `dec_t` x2, and the `ctrl_t` of `slop_decoder` for the head; "room for two" and "nothing waits here" for fetch |
 | `slop_ooo_rename.sv` | `dec_t` x2, `commit_t` x2, `resolve_t`, `places_t`, `mem_left_t`, one bit from each other queue ("one has left"), "the stop instruction is over" from the head (`head_runs_t`), interrupt | `uop_t` x2; "nothing is left" for fetch and walker |
 | `slop_ooo_iq.sv`: ALU queues | `uop_t` x2, `wake_t`, `pause_t`, `came_t` | `alu_go_t` x2; `wait_t`, `places_t` and `won_t` for all queues |
@@ -619,7 +622,7 @@ holds the wires between them and the modules of `rtl/core`.
 | `slop_crypto_pipe` | all but the carry-less multiply one cycle later (`LATE`), in the cycle in which the result only waited |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data |
-| `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
+| `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and gives up a walk for fetch that would read uncached memory for a guess |
 | `slop_bpred`, `slop_jpred` | 16 numbers, and 16 more marks for jumps without a number; learn at commit |
 | `slop_mul_pipe` | more registers inside (#154). `slop_vec`, which expects the product after two cycles, learns the number |
 | `slop_fetch`, `slop_dcache`, `slop_alu`, `slop_bext`, `slop_regfile`, `slop_fpregfile` | replaced; only the reference core has them |

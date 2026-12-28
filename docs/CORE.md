@@ -203,7 +203,9 @@ What the units and caches do:
   is high while any older instruction is in the core, and the I$
   does not accept an uncached fetch until it is low. So a wrong path,
   or the instructions behind one that will trap, cannot reach a device
-  mapped as executable. Cached fetches ignore it.
+  mapped as executable. Cached fetches ignore it. A page walk for fetch
+  waits in the same way before it reads a page table in uncached memory
+  (#345). In the reference core it does not.
 - **Atomics** (`slop_amo`). An AMO is a load and then a store of the combined
   value, and the D$ takes no store between the two. A failing SC makes no access.
   The reservation of LR and SC goes by physical address, and an eviction from

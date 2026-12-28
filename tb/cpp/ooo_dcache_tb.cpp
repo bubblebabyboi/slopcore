@@ -77,6 +77,8 @@ struct Access {               // of the head or the walker
   bool amo = false;           // this read is the first half of an AMO, or
   bool second = false;        // this write the second one
   bool asked = false;         // it has asked at least once
+  bool guess = false;         // a walk that may be for a wrong guess, now
+  bool guessed = false;       // and in the last cycle
 };
 struct Mix {                  // how often, in percent
   int load, store, head, walk;
@@ -95,6 +97,8 @@ std::deque<Store> queue;      // of stores. The front one is on the port, if put
 bool put_valid = false, took = false;     // took: in the last cycle, this one:
 Store last_put{};
 Access head, walk, left;      // left: a walk that was dropped. It may still write
+u64 later_at = 0;             // the table that the last walk was not given, because it was a guess
+u64 dropped_at = 0;           // the address of the last walk that was dropped: it may still be read
 Access soon;                  // what the head asks for next. It says so while it waits
 u64 then_at = 0;              // where it goes behind that, most times
 int stream = -1;              // the head does only this, one word after the other,
@@ -150,7 +154,7 @@ struct {
   long own, lost_early, joined, whole, partly, back_joined, hits, no_page, two_loads, hits_early, hits_filling, hits_writing,
       no_line, no_right, swap, read_out, clash, taken_over, lent, puts,
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
-      quick_writes, all_used, cleans, walk_reads, walk_writes, refused, refused_writes, paused, gone, dropped, device_reads,
+      quick_writes, all_used, cleans, walk_reads, walk_writes, later, guess_reads, refused, refused_writes, paused, gone, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached,
       amos, early_reads, early_writes, early_devices, puts_beside, puts_between;
 } n;
@@ -427,15 +431,24 @@ void Inputs(const Mix& mix) {
   // The walker. After a drop it asks for something else, or for nothing
   if (dropping) {
     if (walk.op == STORE) left = walk;
+    dropped_at = walk.addr;
     walk = Access();
   }
   if (!walk.on && Percent(dropping ? 50 : mix.walk)) {
     walk.on = true;
     walk.addr = Percent(5) ? kTable + 8 * Rnd(512) : AnyWord();
+    if (later_at && Percent(50)) walk.addr = later_at;    // the same page again
+    later_at = 0;
     walk.refused = Percent(10);
     walk.since = cycle;
+    // A guess gets no table that is not cached. It may turn out to be right meanwhile.
+    walk.guess = Percent(40) && walk.addr != dropped_at;
+    if (walk.guess && walk.addr < kCached) asked.erase(walk.addr);
   }
-  if (walk.on && !walk.refused) asked.insert(walk.addr < kCached ? walk.addr : LineOf(walk.addr));
+  walk.guessed = walk.guess;
+  if (walk.guess && walk.op == LOAD && Percent(1)) walk.guess = false;
+  if (walk.on && !walk.refused && !(walk.guess && !(cached && walk.addr >= kCached)))
+    asked.insert(walk.addr < kCached ? walk.addr : LineOf(walk.addr));
   dropping = walk.on && Percent(2);
   n.dropped += dropping;
   dut->walk_req_i = walk.on;
@@ -443,6 +456,7 @@ void Inputs(const Mix& mix) {
   dut->walk_allow_i = !walk.refused;
   dut->walk_lock_i = walk.lock;
   dut->walk_drop_i = dropping;
+  dut->walk_guess_i = walk.on ? walk.guess : Rnd(2);
   dut->walk_addr_i = walk.addr;
   dut->walk_we_i = walk.op == STORE;
   dut->walk_data_i = walk.data;
@@ -629,10 +643,18 @@ void CheckAnswers() {
     }
   }
   answered = dut->walk_grant_o;
+  if (dut->walk_later_o && !dropping) {
+    Check("only a guess is told to come again, and only for a table that is not cached", 0,
+          walk.on && walk.guessed && walk.op == LOAD && !walk.refused && !(cached && walk.addr >= kCached), 1);
+    Check("it does not get an answer, too", 0, dut->walk_grant_o, 0);
+    n.later++;
+    later_at = walk.addr;
+    walk = Access();
+  }
   if (dut->walk_grant_o && !dropping) {
     left = Access();                       // one at a time: that one is over
     Check("an answer that the walker waits for", 0, walk.on, 1);
-    const bool again = walk.op == LOAD && !walk.refused && Percent(40);
+    const bool again = walk.op == LOAD && !walk.refused && Percent(40), guess = walk.guess;
     const u64 data = dut->side_data_o;
     if (walk.refused) {
       Check("the PMP's no comes when the head does not ask, or cannot", 0, dut->head_req_i && !walk.lock, 0);
@@ -640,6 +662,7 @@ void CheckAnswers() {
     } else if (walk.op == LOAD) {
       Check("data for the walker", 0, data, now.Read(walk.addr));
       n.walk_reads++;
+      n.guess_reads += walk.guess;
     } else {
       Check("the store of the walker is done", 0, walk.wrote, 1);
       n.walk_writes++;
@@ -651,6 +674,7 @@ void CheckAnswers() {
       walk.op = STORE;
       walk.addr = addr;
       walk.data = data ^ 0x40;
+      walk.guess = guess;
       walk.refused = Percent(5);           // it may read the table and not write it
       walk.since = cycle;
     }
@@ -708,7 +732,7 @@ void Reset(const MbusConfig& config) {
   news.clear();
   x = m1 = m2 = Load();
   head = walk = left = soon = Access();
-  lent_at = leaves = gathers = 0;
+  lent_at = leaves = gathers = later_at = dropped_at = 0;
   gathered = 0;
   whole_at = 0;
   run = {};
@@ -986,6 +1010,8 @@ int main(int argc, char** argv) {
   Happened("CLEANs", n.cleans);
   Happened("loads of the walker", n.walk_reads);
   Happened("stores of the walker", n.walk_writes);
+  Happened("walks that may be a guess and read the cache", n.guess_reads);
+  Happened("that are given up: their table is not cached", n.later);
   Happened("walks that the PMP refuses", n.refused);
   Happened("writes of the walker that it refuses", n.refused_writes);
   Happened("requests of the head that go away for a cycle", n.paused);
