@@ -9,7 +9,7 @@
 // Assumptions, all on inputs and built in by gating them:
 //   - the lanes of dec_i have no gap, nobody writes x0, and no ALU an f register
 //   - instructions commit in order, with at most one f register per cycle, and
-//     not as long as their access, for which loads wait, is not over
+//     not as long as their CSR, or their access for which loads wait, is not over
 //   - such accesses come to an end in program order
 //   - only what is in a queue can leave it, and only stores that have
 //     committed free their places
@@ -233,7 +233,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   } who_t;
   who_t [PLACES-1:0]        who;
   logic [PLACES-1:0]        in_window_q;         // who counts
-  logic [PLACES-1:0]        waits_q;             // an access or CSR that is not over: loads wait, or all
+  logic [PLACES-1:0]        waits_q;             // an access or CSR that is not over: nothing goes in behind a CSR
   place_t                     give_q, take_q, count;
   store_t                   s_give_q, s_take_q, s_left_q;  // stores: given out, committed, written
   count_t [QUEUES-1:0]      in_q;                // how many are in each queue
@@ -470,9 +470,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   logic room_ok, wait_ok, group_ok;
   logic [LANES-1:0] can_go;                      // has all it needs, and so have those before it
   always_comb begin
-    logic   any_waits;
     count_t n;
-    any_waits = waits_q != '0;
     room_ok = 1'b1;
     wait_ok = 1'b1;
     group_ok = 1'b1;
@@ -482,8 +480,6 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         if (place_t'(at[l] - take_q) >= place_t'(PLACES)) room_ok = 1'b0;
         if ((d[l].unit == U_STORE) && (store_t'(s_at[l] - s_left_q) >= store_t'(NUM_STORES))) room_ok = 1'b0;
         if (flush_i || wrong_q || stop_q || !dec[l].valid) wait_ok = 1'b0;
-        if ((d[l].unit == U_LOAD) && any_waits) wait_ok = 1'b0;
-        any_waits |= d[l].bars;
         for (int m = 0; m < l; m++)
           if (!go[m] || (d[m].unit == U_STOP) || ((to[m] & to[l] & {{(QUEUES-LANES){1'b0}}, {LANES{1'b1}}}) != '0) ||
               (in_f[m] && in_f[l]) || marker) group_ok = 1'b0;
@@ -499,8 +495,6 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
   // Nobody waits without a reason. An ALU queue takes one per cycle, and only
   // one f register is given out.
   always_comb begin
-    logic bars;                                  // loads wait
-    bars = waits_q != '0;
     for (int l = 0; l < LANES; l++) begin
       logic room;                                // in its queue
       room = 1'b1;
@@ -525,12 +519,10 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
       end
       can_go[l] = dec[l].valid && dut.fill_q[5] && room && !flush_i && !wrong_q &&
                   !stop_q && (place_t'(count + place_t'(l)) < place_t'(PLACES)) &&
-                  !((d[l].unit == U_STORE) && (store_t'(s_at[l] - s_left_q) == store_t'(NUM_STORES))) &&
-                  !((d[l].unit == U_LOAD) && bars);
+                  !((d[l].unit == U_STORE) && (store_t'(s_at[l] - s_left_q) == store_t'(NUM_STORES)));
       for (int m = 0; m < l; m++)
         if (!can_go[m] || marker || (d[m].unit == U_STOP) ||
             (d[m].writes && d[m].fpd && d[l].writes && d[l].fpd)) can_go[l] = 1'b0;
-      bars |= d[l].bars;
     end
   end
   // At the outputs.
@@ -603,11 +595,12 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     c_redo:   cover (first_q && go[0] && (dec[0].unit == U_LOAD) && dec[1].valid && (dec[1].unit == U_LOAD));
     c_queue:  cover ((in_q[0] == count_t'(ALUQ)) && (in_q[1] == count_t'(ALUQ)) && dec[0].valid);
     c_stop:   cover (stop_over_q && (count != '0) && (go == '1));
+    c_other:  cover (stop_q && over && (over_at != stop_at_q));
   end
 
   // ---- How the unit keeps it, for the induction ----
   // Not promises to the outside: they are proven like the rest.
-  logic who_ok, x_ok, f_ok, store_ok, bar_ok, queue_ok;
+  logic who_ok, x_ok, f_ok, store_ok, stop_ok, queue_ok;
   logic x_few, f_few, store_few;                 // not more writers, or stores, than instructions
   always_comb begin
     who_ok = 1'b1;
@@ -617,10 +610,10 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     store_few = 1'b1;
     f_ok = 1'b1;
     store_ok = 1'b1;
-    // The newest of them counts for both, and behind a stop instruction there is none.
-    bar_ok = (dut.bar_q || dut.stop_q) == (waits_q != '0);
-    if (stop_q) bar_ok &= dut.bar_rob_q[AT_W-1:0] == stop_at_q;
-    if (dut.bar_q || dut.stop_q) bar_ok &= waits_q[dut.bar_rob_q[AT_W-1:0]] && (rob_of(who[dut.bar_rob_q[AT_W-1:0]].rob) == dut.bar_rob_q);
+    // Nothing is behind a stop instruction that is not over.
+    stop_ok = !stop_q || ((dut.stop_rob_q[AT_W-1:0] == stop_at_q) && waits_q[stop_at_q] &&
+                          (rob_of(who[stop_at_q].rob) == dut.stop_rob_q) &&
+                          (place_t'(who[stop_at_q].rob + place_t'(1)) == give_q));
     for (int i = 0; i < PLACES; i++) begin
       who_t w, next;
       w = who[i];
@@ -641,7 +634,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
         store_few &= (store_t'(w.store - s_left_q) <= store_t'(s_give_q - s_left_q));
       end
       if (waits_q[i])
-        bar_ok &= in_window_q[i] && (place_t'(w.rob - take_q) <= place_t'({dut.bar_rob_q[ROB_W], dut.bar_rob_q[AT_W-1:0]} - take_q));
+        stop_ok &= in_window_q[i];
     end
     if (count == '0) begin
       x_ok &= x_give == x_take;
@@ -673,7 +666,7 @@ module fv_ooo_rename import slop_ooo_pkg::*; #(
     h_few_f: assert (f_few);
     h_store: assert (store_ok);
     h_few_s: assert (store_few);
-    h_bar:   assert (bar_ok);
+    h_stop:  assert (stop_ok);
     h_queue: assert (queue_ok);
     h_list:  assert (list_ok == '1);
     h_once:  assert (once_ok == '1);

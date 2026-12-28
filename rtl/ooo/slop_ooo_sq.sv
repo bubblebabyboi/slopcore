@@ -22,6 +22,8 @@
 //   put_o      the oldest final store, until put_ready_i
 //   next_o     where put_o will be in the next cycle, if it is valid then
 //   left_o     mem_left_t.store. A place is free one cycle after the write
+//   lock_i     bytes that an atomic at the head may write. To a younger load they
+//              look like those of a store that has no data yet
 //
 // A store that the cache takes in cycle t is found until t + 1. The load in M1
 // then has read the RAM of the cache in t, maybe just before the write. So
@@ -42,6 +44,7 @@ module slop_ooo_sq
     input  wire commit_t [NUM_LANES-1:0]  commit_i,
     input  wire flush_t                   flush_i,
     /* verilator lint_on UNUSEDSIGNAL */
+    input  wire lock_t   [NUM_LOCKS-1:0]  lock_i,
     input  wire          [63:0]           data_i,
     input  wire                           put_ready_i,
     output found_t                        found_o,
@@ -105,11 +108,16 @@ module slop_ooo_sq
   logic [2*PLACES-1:0] over;
   at_t                 at;
   logic                all, whole;       // it writes all bytes; has its page and its data
+  logic                locked;
   assign below = ~({PLACES{1'b1}} << at_t'(search_i.store));
   always_comb begin
     at = '0;
     all = 1'b0;
     whole = 1'b0;
+    locked = 1'b0;
+    for (int k = 0; k < int'(NUM_LOCKS); k++)
+      locked |= lock_i[k].valid && !(|(lock_i[k].offset ^ search_i.offset[11:3])) &&
+                rob_before(lock_i[k].rob, search_i.rob);
     for (int i = 0; i < int'(PLACES); i++) begin
       same[i] = known_q[i] && !(|(offset_q[i] ^ search_i.offset[11:3])) &&
                 (|(bytes_q[i] & search_i.bytes));
@@ -128,8 +136,8 @@ module slop_ooo_sq
   logic any_q, all_q, whole_q;
   at_t  at_q;
   always_ff @(posedge clk_i) begin
-    any_q   <= |over;
-    all_q   <= all;
+    any_q   <= (|over) || locked;
+    all_q   <= all && !locked;
     whole_q <= whole;                    // still true if it has gone to the cache since
     at_q    <= at;
   end

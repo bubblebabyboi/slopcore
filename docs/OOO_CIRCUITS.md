@@ -36,17 +36,17 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | the same, before the early wakeup | 2 queues of 6 | 5 / 2,391 | | | |
 | before #190: one queue | 12 / 16 / 16 entries, pairs 8 each | 7 / 3,802 | 8 / 9,279 | 8 / 12,193 | 7 / 7,922 |
 | the same, smaller | 8 / 12 / 12 entries, pairs 6 each | 7 / 2,468 | 7 / 6,874 | 8 / 9,139 | 7 / 6,537 |
-| Rename, for x and f, and all places (#189) | 64 + 64 registers | 7 / 1,114 | | | |
+| Rename, for x and f, and all places (#189) | 64 + 64 registers | 6 / 1,279 | | | |
 | before #189: x only | 64 / 80 / 96 registers, 8 / 12 / 12 snapshots | 7 / 2,196 | 7 / 4,357 | 7 / 4,858 | |
-| Load against stores | 8 stores, 1 load per cycle | 6 / 817 | | | |
+| Load against stores | 8 stores, 1 load per cycle | 6 / 847 | | | |
 | before #191 | 8 / 12 / 16 stores, 1 / 2 / 2 loads per cycle | 7 / 1,334 | 7 / 5,731 | 8 / 8,201 | |
 | Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,558 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,497 | | | |
 | Slow units, the queue with today's units | queue of 3 | **10** / 6,923 | | | |
-| Memory queue and load pipe | 8 places, 64 pages | 7 / 2,336 | | | |
+| Memory queue and load pipe | 8 places, 64 pages | 6 / 2,506 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,618 | | | |
-| Head | 4 places | 7 / 3,210 | | | |
+| Head | 4 places | 8 / 4,625 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
 | Data cache | 32 KiB, 8 ways | 8 / 5,078 | | | |
 
@@ -171,6 +171,8 @@ What keeps it small:
 - All older stores have left their address before a load searches. So no answer
   depends on an unknown address.
 - Bytes of several stores are never put together. Before #191 they were.
+- An AMO or SC at the head is one more thing to wait for. It is compared by address
+  bits 11 to 3, too, and by its age in the reorder buffer.
 - Page, data and all that is read by place only are in LUT RAM.
 - The data are kept as they were in the register, and shifted when they are
   read. So they may come before or after the address.
@@ -296,14 +298,16 @@ it adds the address, finds the page and says in M2 what becomes of the
 instruction: it is done, it tries again later, or the head has to do it.
 [Memory](OOO_DESIGN.md#memory) has the rules.
 
-- The first level of the pick is an AND of four things: not on its way, not
-  resting, operand there, all older stores tried. The age matrix has one bit
-  for each pair of places.
+- The first level of the pick is an AND of five things: not on its way, not
+  resting, operand there, all older stores tried, not held by the head. The age
+  matrix has one bit for each pair of places.
 - Who has to try again remembers what it waits for: a page, the cache, or a
   store. Only that wakes it, or the clock that comes by every 16 cycles, or
   that nothing older can fail any more. What happened while it was in the
   pipe counts, too. Nobody comes back without a reason: loads that try in every
   cycle would leave none for the store that they wait for.
+- One more flip-flop per place says that the load waits for an access of the head. The
+  comparison of ages that sets and clears it is not in the way of the pick.
 - An instruction that starts on a bet is on its way like the others. If its operand
   does not come it is not, one cycle later, and it has not been tried either.
 - A place is free as soon as the answer is known, straight from the hit. That
@@ -357,7 +361,9 @@ instructions that need the result.
 - An interrupt is an instruction of its own that rename puts in. The head asks again when
   it is the oldest one. So an interrupt can come in any cycle, also in one in which the
   program switches it off.
-- 1,951 of its bits are registers, most of them the four places of its queue. They could
+- A result moves along in a delay line until the load pipe reads it. So the next atomic
+  can be done while the result of the one before it is still on its way.
+- 2,297 of its bits are registers, most of them the four places of its queue. They could
   go into LUT RAM. It adds an address of 64 bits, and has the arithmetic of the atomics
   and the shifter for its loads, as MEM of today's core.
 

@@ -405,10 +405,14 @@ stores. In M2 it gets one of three answers, always after the same time:
   writes to `satp` or the PMP empty it. Every flush from the head but a redo removes the
   entries that refuse something, because a trap handler may have allowed it since.
 - **The head's accesses** (AMO, LR, SC, vector, devices, redone ones) wait until
-  older loads have their data and older stores are written. Rename holds younger loads
-  back until such an access is over, except behind a vector load. They have a port of
-  their own at the D$, with today's checks of every byte. AMO, LR and SC always act as
-  `.aqrl`.
+  older loads have their data and older stores are written. They have a port of
+  their own at the D$, with today's checks of every byte.
+- **Loads behind such an access.** Rename stays open, and a load waits in the memory
+  queue. Behind a FENCE, a vector store, or a load or store that the head does, it does
+  not start until that is over (`hold_t`). Behind an AMO or SC it waits only until the
+  head has read the address of that: from then on the store queue knows the offset
+  (`lock_t`) and sends back the loads of the same 8 bytes, as for a store whose
+  data are missing. All others go on. Nobody waits for an LR or a vector load.
 - **Page walks.** The walker serves one at a time. A question for data stops a walk for
   fetch, as today, and so do a trap, SFENCE.VMA and a write to `satp` or the PMP. A walk
   for fetch that finds its table in uncached memory waits until nothing older is left in
@@ -440,8 +444,9 @@ stores. In M2 it gets one of three answers, always after the same time:
 |---|---|
 | store after anything older | stores are written after commit |
 | two loads of one address in order | nobody else writes between them |
-| load after an AMO or SC to the same address | the load enters the window when the head is done |
-| FENCE | only "store, then load" needs work: such a FENCE runs at the head and waits until older stores are written, and rename holds younger loads back. The others do nothing |
+| load after an AMO or SC to the same address | the load tries again until the head is done |
+| `.aq` and `.rl` | nobody else can see in which order cacheable memory is read: there is one hart, and no DMA that the caches see. So a load of other bytes may read before an older atomic. Older accesses are over before it, younger stores are written after it, and devices are served by the head, in order |
+| FENCE | only "store, then load" needs work: such a FENCE runs at the head and waits until older stores are written, and younger loads wait in the memory queue. The others do nothing |
 | LR/SC | never on a wrong path. The reservation works as today: a store from the store queue ends it, too, when it goes to the D$ |
 | address, data and control dependences | no value is guessed |
 
@@ -549,16 +554,16 @@ holds the wires between them and today's modules.
 |---|---|---|
 | `slop_ooo_fetch.sv`: front end, with its predictors | `resolve_t`, `flush_t`, which branches and direct calls commit, "room for two" from decode | two instructions, PC, guess, branch number, fault; "what I gave in the last cycle was wrong" |
 | `slop_ooo_decode.sv` around two `slop_decoder` | two instructions; `resolve_t`, FS and VS, `slower_t`, how many instructions rename took, "nothing is left" from rename | `dec_t` x2, and today's `ctrl_t` for the head; "room for two" and "nothing waits here" for fetch |
-| `slop_ooo_rename.sv` | `dec_t` x2, `commit_t` x2, `resolve_t`, `places_t`, `mem_left_t`, one bit from each other queue ("one has left"), "access over" from the head (`head_runs_t`), interrupt | `uop_t` x2; "nothing is left" for fetch and walker |
+| `slop_ooo_rename.sv` | `dec_t` x2, `commit_t` x2, `resolve_t`, `places_t`, `mem_left_t`, one bit from each other queue ("one has left"), "the stop instruction is over" from the head (`head_runs_t`), interrupt | `uop_t` x2; "nothing is left" for fetch and walker |
 | `slop_ooo_iq.sv`: ALU queues | `uop_t` x2, `wake_t`, `pause_t`, `came_t` | `alu_go_t` x2; `wait_t`, `places_t` and `won_t` for all queues |
 | `slop_ooo_exec.sv`, `_regfile`, `_alu`, `_branch`: registers, ALUs, branches | `alu_go_t` x2, `slow_go_t`, `mem_go_t`, `data_go_t`, `head_go_t`, `wake_t`, `cache_tell_t`, `write_t` and `m2_ok` of the load pipe; `uop_t` x2 for its checks | `came_t`, `write_t` x2, `report_t` x2, `resolve_t`, operands for all other units |
 | `slop_ooo_slow.sv`: multiply, divide, crypto | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `wake_t`, operands | `slow_go_t`, `pause_t`, `book_t`, results |
-| `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
-| `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, "taken" from the D$ | `found_t`, `report_t`, `store_put_t`, `mem_left_t` for stores |
+| `slop_ooo_mem.sv`: memory queue, small TLB, load pipe | `uop_t` x2, `wait_t`, `places_t`, `won_t`, `came_t`, `pause_t`, address, `page_t`, `found_t`, `cache_tell_t`, `book_t` and results of slow units and head, `hold_t` | `mem_go_t`, `data_go_t`, `search_t`, `leave_t`, `page_ask_t`, `cache_ask_t`, `cache_page_t`, `wake_t`, `write_t`, `report_t`, `mem_left_t` for loads; "a place is free" for rename |
+| `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, `lock_t` x2, "taken" from the D$ | `found_t`, `report_t`, `store_put_t`, `mem_left_t` for stores |
 | `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
 | `slop_ooo_vec.sv`: vectors | the instruction at the head and the one behind it, operands, CSRs, answers of MMU, PMP and D$ | `vec_access_t`, result, changes of the CSRs, requests to FPU and multiplier |
-| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
+| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`, `hold_t`, `lock_t` x2; requests to CSRs, FPU, vector unit, MMU and D$ |
 
 | Today's module | In the new core |
 |---|---|

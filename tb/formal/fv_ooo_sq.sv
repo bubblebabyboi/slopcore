@@ -2,7 +2,8 @@
 // it, else from the cache, or it is told to wait; and it waits only if the
 // store that decides cannot help yet. Every store is reported once, when it has
 // its page and its data, and reaches the cache once, after it retired, in
-// program order. A flush removes exactly those that have not retired.
+// program order. A flush removes exactly those that have not retired. A load of
+// 8 bytes that an atomic before it has locked waits, whatever the stores say.
 //
 // The reference is a ring of its own. Its places get everything about a store
 // when it is renamed: page, offset, bytes, data. The queue hears of them later,
@@ -43,6 +44,7 @@ module fv_ooo_sq
     input wire [63:0]                   data_i,
     input wire commit_t [NUM_LANES-1:0] commit_i,
     input wire flush_t                  flush_i,
+    input wire lock_t [NUM_LOCKS-1:0]   lock_i,
     input wire                          put_ready_i,
     input wire [43:0]                   watch_page_i,
     input wire [11:3]                   watch_word_i,
@@ -174,7 +176,7 @@ module fv_ooo_sq
   logic [11:3] next, next_n;
   slop_ooo_sq #(.PLACES(PLACES)) dut (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit),
-      .flush_i, .data_i(data_in), .put_ready_i, .found_o(found), .report_o(report), .put_o(put),
+      .flush_i, .lock_i, .data_i(data_in), .put_ready_i, .found_o(found), .report_o(report), .put_o(put),
       .next_o(next), .left_o(left));
   always_ff @(posedge clk_i) next_n <= next;
 
@@ -189,13 +191,17 @@ module fv_ooo_sq
 
   // A load in M1: the stores before it, from the one that has just gone on.
   // by is the youngest that overlaps, want what the program must read.
-  logic              asks, any, covers;
+  logic              asks, any, covers, locked;
   logic [PLACES-1:0] older;
   at_t               by;
   num_t              by_age;               // 0: the one that has gone
   logic [7:0]        want;
   assign asks = search.valid && !search.is_store && !flush;
   always_comb begin
+    locked = 1'b0;
+    for (int k = 0; k < int'(NUM_LOCKS); k++)
+      if (lock_i[k].valid && (lock_i[k].offset == search.offset[11:3]) && rob_before(lock_i[k].rob, search.rob))
+        locked = 1'b1;
     any = 1'b0;
     by = '0;
     by_age = '0;
@@ -221,13 +227,14 @@ module fv_ooo_sq
           want = byte_of(data[i], bytes[i], lane_n);
   end
 
-  logic       asked_q, watched_q, any_q, covers_q, by_gone_q, just_q;
+  logic       asked_q, watched_q, any_q, covers_q, locked_q, by_gone_q, just_q;
   logic [7:0] want_q, cache_q;
   always_ff @(posedge clk_i) begin
     asked_q   <= asks && rst_ni;
     watched_q <= (search.offset[11:3] == word_n) && search.bytes[lane_n];
     any_q     <= any;
     covers_q  <= covers;
+    locked_q  <= locked;
     want_q    <= want;
     cache_q   <= ram_q;
     by_gone_q <= any && !there[by];
@@ -287,7 +294,8 @@ module fv_ooo_sq
   assign wait_for = found.overlap && !(found.covers && (found.page == page_n));
   always_comb if (started && rst_ni) begin
     if (asked_q) begin
-      a_answer: assert ((found.overlap == any_q) && (!any_q || (found.covers == covers_q)));
+      if (locked_q) a_lock: assert (wait_for);
+      else a_answer: assert ((found.overlap == any_q) && (!any_q || (found.covers == covers_q)));
       if (watched_q && !wait_for)
         a_load: assert ((found.overlap ? found.data[8*lane_n+:8] : cache_q) == want_q);
     end
@@ -306,6 +314,7 @@ module fv_ooo_sq
     c_gone:  cover (asked_q && watched_q && !wait_for && by_gone_q && (cache_q != want_q));
     c_just:  cover (asked_q && watched_q && !wait_for && just_q);
     c_part:  cover (asked_q && any_q && !covers_q && (&(paged_q & has_q)));
+    c_lock:  cover (asked_q && locked_q && covers_q);
     c_full:  cover (finals_q == num_t'(PLACES));
     c_flush: cover (flush && (retired == num_t'(2)) && (tolds_q > finals_q + retired) && taken);
   end

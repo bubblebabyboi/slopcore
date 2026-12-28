@@ -79,7 +79,7 @@ CACHE_RTL := $(RTL)/slop_cache_pkg.sv $(RTL)/slop_sram_sp.sv \
              $(RTL)/slop_bus_arb.sv
 CPU_RTL  := $(CORE_RTL) $(filter-out $(RTL)/slop_cache_pkg.sv,$(CACHE_RTL)) \
             $(RTL)/slop_cpu.sv
-TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
+TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
             viota_vstart_directed viota_overlap_directed vstart_illegal_directed \
             vm_directed \
             trap_illegal trap_misalign trap_ecall trap_ebreak \

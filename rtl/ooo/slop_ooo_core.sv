@@ -128,6 +128,8 @@ module slop_ooo_core
   mem_left_t                     load_left;
   /* verilator lint_on UNUSEDSIGNAL */
   mem_left_t                     mem_left;
+  hold_t                         hold;
+  lock_t     [NUM_LOCKS-1:0]     locks;
   store_t                        store_left;
   // Head
   head_runs_t                    head_runs, head_over;
@@ -385,6 +387,7 @@ module slop_ooo_core
       .clk_i, .rst_ni, .flush_i(mem_flush), .forget_i(sfence || context_changes),
       .mode_i({data_priv, sum, mxr}), .progress_i(progress), .uop_i(uop),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
+      .hold_i(hold), .unlock_i(head_over.valid),
       .book_i({head_book, slow_book}), .no_bets_i(slower.bet), .go_o(mem_go),
       .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]),
       .ask_o(cache_ask), .search_o(search), .found_i(found), .book_data_i({head_result, slow_result}),
@@ -393,7 +396,7 @@ module slop_ooo_core
       .page_i(page), .left_o(load_left));
   slop_ooo_sq u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit),
-      .flush_i(flush), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
+      .flush_i(flush), .lock_i(locks), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
       .report_o(store_report), .put_o(store_put), .next_o(store_next), .left_o(store_left));
 
   // ------------------------------------------------------------
@@ -410,7 +413,8 @@ module slop_ooo_core
       .places_i(places), .won_i(won), .wake_i(wake), .progress_i(progress), .left_i(mem_left),
       .pause_o(head_pause), .go_o(head_go), .gone_o(head_gone), .opnd_i(opnd[1:0]), .book_o(head_book),
       .book_taken_i(slow_book.valid),
-      .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .report_o(head_report),
+      .result_o(head_result), .runs_o(head_runs), .over_o(head_over), .hold_o(hold), .lock_o(locks),
+      .report_o(head_report),
       .next_o(head_next),
       .csr_addr_o(csr_addr), .csr_rdata_i(csr_rdata), .csr_rmw_rdata_i(csr_rmw_rdata), .mstatus_i(mstatus),
       .csr_illegal_i(csr_illegal), .csr_intent_o(csr_intent), .csr_we_o(csr_we),
@@ -573,6 +577,14 @@ module slop_ooo_core
   assign events = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss) << 20);
 
 `ifndef SYNTHESIS
+  // Loads and the instructions of the head that they wait for.
+  logic chk_live_q;
+  initial chk_live_q = 1'b0;
+  always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) chk_live_q <= 1'b1;
+    else if (chk_live_q && search.valid && !search.is_store && !flush.valid && u_head.chk_waits(search.rob))
+      $error("slop_ooo_core: a load does not wait for an access of the head before it");
+
   // ------------------------------------------------------------
   // Commit trace (simulation only), the same as that of slop_core
   // ------------------------------------------------------------

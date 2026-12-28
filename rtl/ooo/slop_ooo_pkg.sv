@@ -77,6 +77,23 @@ package slop_ooo_pkg;
     rob_t rob;
   } head_runs_t;
 
+  // Head to memory queue: loads younger than this place do not start yet. It is the
+  // oldest instruction that `bars` them and that is not over; an AMO or SC only until it
+  // reads its address.
+  typedef struct packed {
+    logic valid;
+    rob_t rob;
+  } hold_t;
+
+  // Head to store queue: an AMO or SC that has its address and is not over. A younger load
+  // of these 8 bytes has to wait.
+  localparam int unsigned NUM_LOCKS = 2;  // the one that runs, and the one behind it
+  typedef struct packed {
+    logic        valid;
+    rob_t        rob;
+    logic [11:3] offset;
+  } lock_t;
+
   // Nothing older than the instruction in place p can fail any more. The other
   // two come from progress_t.
   function automatic logic certain(input logic any_open, input rob_t open, input rob_t p);
@@ -113,8 +130,8 @@ package slop_ooo_pkg;
     unit_e           unit;        // where it runs
     logic [OP_W-1:0] op;          // ALU: op_e. Branch, load, store: funct3. Slow: {0, word, funct3} or {1, BOP_*}.
                                   // Stop: stop_e
-    logic            bars;        // U_HEAD: rename holds back younger loads until it is over. All that go to memory,
-                                  // but not vector loads; and a FENCE that orders. Rename sets it for a redo, too
+    logic            bars;        // U_HEAD: younger loads wait for it (hold_t). All that go to memory, but not LR and
+                                  // vector loads; and a FENCE that orders. Rename sets it for a redo, too
     logic            safe;        // U_HEAD: it cannot fail. vset*: what may stop it is known here
     logic            uses1;       // reads rs1, and that is not x0
     logic            uses2;       // the same for rs2
