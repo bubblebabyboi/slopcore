@@ -204,8 +204,11 @@ program counts them; `make perf` shows 40 more, those of its markers.
 | New front end and new data cache (#347) | 3,652,360 | 5.48 | 1.109x |
 | Lines that stores write as a whole are not fetched (#368) | 3,652,351 | 5.48 | unchanged |
 | Shorter paths, cheaper atomics and page lookups (#366 to #397) | 3,652,347 | 5.48 | unchanged |
+| A new carry-less multiply every cycle (#240) | 3,582,557 | 5.58 | 1.019x |
 
-It retires 1.44 instructions per cycle there. To run it:
+The last row is from 2026-12-28. It retires 1.46 instructions per cycle there. GCC 16.2 built
+the binary and computes the checksum in it with carry-less multiplies; a binary without them
+gains nothing from the last row. To run it:
 
 ```sh
 make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc
@@ -413,7 +416,7 @@ pipeline is IF, ID, EX, MEM, WB, and the slot is read at WB:
 
 1. **WB traps** (an excepting instruction is in WB) → `stk_trap`.
 2. **The whole pipeline is frozen by MEM** (`mem_stall`). The cycle is
-   charged to the sub-cause (`stk_crypto` for a carry-less multiply):
+   charged to the sub-cause:
 
    | Category | Sub-cause |
    |---|---|
@@ -443,7 +446,7 @@ pipeline is IF, ID, EX, MEM, WB, and the slot is read at WB:
    | `stk_serial` | squashed by xRET, FENCE.I, SFENCE or a write to `satp` or the PMP, IF was blocked by a FENCE.I in MEM, or ID waited a cycle behind a write of a privileged CSR |
    | `stk_loaduse` | load-use interlock |
    | `stk_muldiv`, `stk_fpu`, `stk_vec` | EX was held by the M unit, the FPU or the vector unit, or ID waited for a multiply's result (`stk_muldiv`) |
-   | `stk_crypto` | ID waited for a result of `slop_crypto_pipe`: AES, SHA, carry-less multiply, `xperm`, bit counting (#207; `stk_*` of older runs do not have it). Also the four cycles for which a carry-less multiply holds the whole pipeline in MEM (#209) |
+   | `stk_crypto` | ID waited for a result of `slop_crypto_pipe`: AES, SHA, carry-less multiply, `xperm`, bit counting (#207; `stk_*` of older runs do not have it) |
    | `stk_trap` | the slot was emptied by a trap flush |
    | `stk_other` | reset or a `trap_halt_i` freeze (never in a benchmark region) |
 

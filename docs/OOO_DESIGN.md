@@ -49,12 +49,12 @@ are named. (m): measured with the core model or Yosys, (e): an
 |---|---:|---:|---:|
 | Mean of 14 small programs | 1.00x | 1.08x | **1.25x** |
 | Mean of real programs: Linux boot, gcc, Python, gzip, ssh | 1.00x | up to 1.16x, [with a wider fetch](#how-the-numbers-were-made) | **1.23x** |
-| CoreMark, instructions per cycle | 1.06 | 1.21 | **1.56** |
+| CoreMark, instructions per cycle | 1.06 | 1.21 | **1.59** |
 | Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 5.9 CoreMark/MHz (e). **Measured in the RTL: 1.436
-instructions per cycle, 5.48 CoreMark/MHz.** Quicksort is slower per cycle than on the
+That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.464
+instructions per cycle, 5.58 CoreMark/MHz.** Quicksort is slower per cycle than on the
 reference core, because a wrong guess costs 9 cycles instead of 3. **The larger part must
 come from the clock.** Each part alone has at most 8 LUT levels between two registers (m),
 as many as 300 MHz allows (#149), only the front end 9. Joined, [one path has 9](#size-and-longest-paths),
@@ -125,11 +125,11 @@ data cache. There are registers between all stages.
   (`progress_t`) which place is the oldest one that can. Whoever has to wait for older
   instructions compares his own place with it. The news is a few cycles old, so he may
   wait longer than he must, but he never starts too early.
-- **Does CoreMark need the bigger multiplier?** No (m). On the complete core the bigger
-  carry-less unit from before #209 brings 0.7%, because other instructions go on while
-  the small one works. An integer multiply in 3 cycles instead of 4
-  brings 1.0%, both units in 3 cycles 2.3%, one in 5 cycles costs 1.7%. Without the
-  early wakeup of loads the same core would lose 14.5%.
+- **Does CoreMark need fast multipliers?** A new carry-less multiply every cycle (#240)
+  instead of one in four steps brings 1.9% in the RTL, because GCC 16 computes the checksum
+  with it. In the model (m) an integer multiply in 3 cycles instead of 4 brings 0.9% more,
+  both units in 3 cycles 1.6%, and an integer multiply in 5 cycles costs 1.7%. Without the
+  early wakeup of loads the same core would lose 14.6%.
 
 ## Rules
 
@@ -229,7 +229,7 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-In the RTL 20 iterations of CoreMark take **3,652,351** cycles, that is 5.48 CoreMark/MHz.
+In the RTL 20 iterations of CoreMark take **3,582,557** cycles, that is 5.58 CoreMark/MHz.
 Measured in #336, before the early wakeup, with `slop_fetch` in this core and with this front
 end:
 
@@ -322,8 +322,8 @@ the reader knows which copy to take.
   slot of a load. It is booked four cycles before (`book_t`), and the memory queue
   starts nothing in that cycle. Slow units go first.
 - **Slow units** ([built](OOO_CIRCUITS.md#slow-units) with the units in `rtl/core`): a user starts 4
-  cycles after a multiply, AES or SHA instruction, 7 after a carry-less multiply. The
-  model has 5 for that one and a divide that is 3 cycles faster, see [below](#how-the-numbers-were-made).
+  cycles after a multiply, carry-less multiply, AES or SHA instruction. The
+  model has 5 for the carry-less one and a divide that is 3 cycles faster, see [below](#how-the-numbers-were-made).
 - Queue 0 takes branches, both take ALU instructions, each one per cycle; rename fills
   the emptier. There are 6 read ports: two for each ALU, one for addresses, one for
   store data. The head borrows the last two, slow units those of ALU 1, and the owner
@@ -616,7 +616,7 @@ holds the wires between them and the modules of `rtl/core`.
 | `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb` | unchanged. FPU and vector unit are never killed |
 | `slop_vlegal` | in two halves: the rules of the operation (`slop_vrule`) in front of the head's queue, the verdict (`slop_vjudge`) when the instruction starts |
 | `slop_vls`, `slop_vregfile` | the head's next vector load or store is decoded (`vls_ctl`) one cycle before it begins. In the FPGA build the address of an index is made one cycle earlier, so port A has its output register in `slop_ooo_vec` |
-| `slop_crypto_pipe` | all but the carry-less multiply one cycle later (`LATE`), in the cycle in which the result only waited |
+| `slop_crypto_pipe` | SHA, `xperm` and bit counting one cycle later (`LATE`), in the cycle in which the result only waited |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data |
 | `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
@@ -647,7 +647,7 @@ rename and the front end.
 | Reorder buffer | 1,400 + 96 | 213 | 6 |
 | Decode, with three groups that wait. About 1,200 of it are the two decoders | 2,699 | 1,720 | 8 |
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 803 | 7 |
-| Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 6,929 | 1,417 | 10 |
+| Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,911 | 1,573 | 9 |
 | Head, with its queue | 4,458 | 2,338 | 7 |
 | D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 4,372 + 1,024 | 3,933 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
@@ -660,7 +660,7 @@ reference core with `-DSLOP_INORDER`):
 
 | | LUTs + as RAM | Registers | Block RAMs of 18 Kb | Levels |
 |---|---:|---:|---:|---:|
-| This core | 64,908 + 5,808 | 30,224 | 80 | 11 |
+| This core, before the [carry-less multiply](CORE.md#crypto-byte-lookup-and-bit-counting-slop_crypto_pipe) of #240, which adds 801 LUTs | 64,908 + 5,808 | 30,224 | 80 | 11 |
 | Reference core, before the clock cuts (#149) | 54,042 + 1,416 | 19,863 | 64 | 23 |
 
 Without vector unit, FPU, slow units, decoders, CSRs, MMU and fetch the early wakeup takes
@@ -754,8 +754,10 @@ It has its own list of tests in CI, and that list only grows.
 ## How the numbers were made
 
 **Speed:** the core model ([CORE_MODEL.md](CORE_MODEL.md#what-is-modelled)). Its
-preset `design` is this core, `today` the reference core. Record the traces as
-described there, then:
+preset `design` is this core, `today` the reference core. Two things differ. A divide
+takes 3 cycles less in `design`. A user of a carry-less multiply starts after 5 cycles there
+and the next one after 4, in the core after 4 and 1; only CoreMark notices that, and the
+table has a line for it. Record the traces as described there, then:
 
 ```sh
 cd build/core-model
@@ -773,13 +775,14 @@ cd build/core-model
 | Pages for everybody; lines only when certain | `sure=0`; `sure=2` | 1.256; 1.246 | 1.240; 1.214 | 1.579 |
 | Second miss | `misses=2` | 1.265 | 1.364 | 1.579 |
 | 8 snapshots; one queue of 12 | `flush=0 snaps=8`; `split=0` | 1.265 | 1.238; 1.237 | 1.585; 1.613 |
-| Carry-less multiply as it is built | `clmul=7 clmulbusy=5` | 1.253 | not run | 1.557 |
-| Bigger carry-less unit; multiply in 3; in 5 | `clmul=4 clmulbusy=1`; `mul=3`; `mul=5` | 1.255; 1.262; 1.244 | 1.231; 1.232; 1.230 | 1.590; 1.594; 1.551 |
+| Carry-less multiply as it is built (#240) | `clmul=4 clmulbusy=1` | 1.255 | 1.231 | 1.590 |
+| The same in four steps, as it was before | `clmul=7 clmulbusy=5` | 1.253 | not run | 1.557 |
+| Multiply in 3; in 5 | `mul=3`; `mul=5` | 1.262; 1.244 | 1.232; 1.230 | 1.594; 1.551 |
 
 **CoreMark with `slop_fetch`.** The model's fetch takes a whole doubleword per cycle, up
 to four instructions. `slop_fetch` takes two at most, and none from the next doubleword in the
 first cycle in one. With that added to a copy of the model (not in the repository) and the
-carry-less multiply as it is built, CoreMark gets 1.21 in the first release, 1.36 with the
+carry-less multiply in four steps, CoreMark gets 1.21 in the first release, 1.36 with the
 early wakeup, and 1.56 with the front end of step 11. The RTL with `slop_fetch` had 1.185
 without the early wakeup and 1.296 with it (#343). The mean of
 the small programs is 1.08 instead of 1.14 in the first release and 1.15 instead of 1.25 with

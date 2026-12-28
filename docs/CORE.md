@@ -917,20 +917,15 @@ starts the tables with random entries.
 counting; the short bit-manipulation instructions are in the
 [ALUs](OOO_CIRCUITS.md#registers-alus-and-branches). It is one of the
 [slow units](OOO_CIRCUITS.md#slow-units), and works like the multiplier below: a
-new instruction can start every cycle, except behind a carry-less
-multiply, and none takes longer for some operands than for others.
-
-| instructions | a user starts | the next one starts |
-|---|---|---|
-| `sha256*`, `sha512*`, `xperm4/8`, `clz*`, `ctz*`, `cpop*` | 4 cycles after it | 1 cycle after it |
-| `aes64*` (`slop_aes`) | 4 | 1 |
-| `clmul*` (`slop_clmul`) | 7 | 5 |
+new instruction can start every cycle, a user of its result starts 4 cycles after it,
+and none takes longer for some operands than for others.
 
 - **Changing a stage.** `bop_pipe` and `bop_wb` in `slop_bext_pkg.sv` say
-  which instructions the unit does and which of them are ready one cycle later. The
+  which instructions the unit does and which of them are ready one cycle later, at
+  `hi_o`: AES (`slop_aes`) and the carry-less multiply (`slop_clmul`). The
   slow units follow the second one. Which instructions go there is decided once more
-  in `slop_ooo_decode.sv` (`slow`). With `LATE = 1`, as here, all but the carry-less
-  multiply are ready in the same cycle.
+  in `slop_ooo_decode.sv` (`slow`). With `LATE = 1`, as here, the others wait one cycle,
+  so all are ready in the same one.
 - **AES S-box.** `slop_aes` has two versions, chosen by `FPGA_TIMING`.
   Chips and the default simulation compute the S-box. The FPGA
   looks it up in block RAM (#208): four 18 Kb blocks, each for two bytes
@@ -941,17 +936,16 @@ multiply, and none takes longer for some operands than for others.
   checked in Vivado yet (#233). The table is filled from `aes_sbox_fi`,
   the function of the other version, and is only read for an AES
   instruction.
-- **Carry-less multiply** (#209) has one multiplier, for the low half of
-  a 32x32-bit product, and uses it four times. That is enough, because
-  only the half of the 128-bit product that is asked for is computed,
-  and `clmulh` and `clmulr` are `clmul` with the bits of the operands and
-  of the result in reversed order. The steps are listed in
-  `slop_clmul.sv`. Meanwhile `busy_o`, a register, keeps the unit still, and the
-  rest of the core goes on. A flush ends the multiply at once.
-  In Yosys the FPGA version of the crypto unit has 2,112 LUTs with it. It
-  had 3,963 with a multiplier that takes one cycle. Two steps (two such
-  multipliers) or three (one full 32x32-bit multiplier, Karatsuba) save
-  about 300 LUTs less.
+- **Carry-less multiply** (#240) goes through in two stages, like an integer
+  multiply. Only the half of the 128-bit product that is asked for is computed:
+  `clmulh` and `clmulr` are `clmul` with the bits of the operands and
+  of the result in reversed order. Bit i of that half is the XOR of i + 1
+  products of two bits. They are added in groups of 18 before the registers in
+  the middle, and behind these a bit has four groups at most, so one LUT adds
+  them and undoes the reversed order. In Yosys the FPGA version of the crypto
+  unit has 3,101 LUTs with it. With one small multiplier that worked four times
+  (#209) it had 2,165, but a user started 7 cycles after the multiply, and the
+  next one 5.
 - **SHA** is eight separate XORs, 435 LUTs in Yosys. Sharing the
   rotations between the instructions (#210) was tried in three forms:
   407, 445 and 691 LUTs. The best one saves 28 LUTs, needs one more
