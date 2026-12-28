@@ -291,6 +291,23 @@ int main(int argc, char** argv) {
   d->satp_i = Satp(0);
   wr64(kL0Pa + 0 * 8, Pte(0x20000, kV | kR | kW | kA | kD));
 
+  // A page gets another size and no SFENCE follows, or one address space calls it global
+  // and another one does not: either translation counts, but not a mixture of both.
+  wr64(kL0b + 0x20 * 8, Pte(0x35000, kV | kR | kA | kD));
+  flush_tlb();
+  CHECK(xlate_d(0x820000ull, false, 1, &pa) == 0 && pa == 0x35000ull);
+  wr64(kL1Pa + 4 * 8, Pte(0x600000, kV | kR | kA | kD));
+  CHECK(xlate_d(0x821000ull, false, 1, &pa) == 0 && pa == 0x621000ull);
+  CHECK(xlate_d(0x820000ull, false, 1, &pa) == 0 && (pa == 0x35000ull || pa == 0x620000ull));
+  wr64(kL1Pa + 4 * 8, Pte(kL0b, kV));
+  flush_tlb();
+  CHECK(xlate_d(0x820000ull, false, 1, &pa) == 0 && pa == 0x35000ull);
+  wr64(kL0b + 0x20 * 8, Pte(0x4a000, kV | kR | kG | kA | kD));
+  d->satp_i = Satp(1);
+  CHECK(xlate_d(0x820000ull, false, 1, &pa) == 0 && pa == 0x4a000ull);
+  d->satp_i = Satp(0);
+  CHECK(xlate_d(0x820000ull, false, 1, &pa) == 0 && (pa == 0x35000ull || pa == 0x4a000ull));
+
   // Walker port denial (PMP) is an access fault, and a stalled
   // grant simply stretches the walk.
   flush_tlb();
