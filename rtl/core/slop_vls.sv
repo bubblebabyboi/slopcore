@@ -248,16 +248,15 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   end
   // The elements of a VRF word have their mask bits in one byte of v0. The next byte is
   // fetched when the group ends the last word of this one: with 1 << eew words to a byte.
-  // A masked instruction does not write v0.
-  logic [5:0]  vls_v0b;                  // the next byte
+  // A masked instruction does not write v0. The next byte is counted, beside vls_mask_q.
+  logic [5:0]  vls_v0b_q, vls_v0b_at_q;  // the next byte, and that of vls_mask_at_q
   /* verilator lint_off UNUSEDSIGNAL */
   logic [9:0]  vls_no;                   // number of the element at vls_b_q
   /* verilator lint_on UNUSEDSIGNAL */
   logic [7:0]  vls_mask_q, vls_mask_at_q, vls_mask_n;
   logic        vls_mask_ends;
   assign vls_no = vls_number(vls_b_q, ctl_i.eew);
-  assign vls_v0b = vls_no[8:3] + 6'd1;
-  always_comb for (int k = 0; k < 8; k++) vls_mask_n[k] = v0_i[{vls_v0b, 3'(k)}];
+  always_comb for (int k = 0; k < 8; k++) vls_mask_n[k] = v0_i[{vls_v0b_q, 3'(k)}];
   assign vls_mask = vls_started_q ? vls_mask_q : v0_i[7:0];
   assign vls_mask_ends = vls_group[7] &&
                          (&(vls_b_q[5:3] | (3'b111 << ctl_i.eew)));
@@ -281,7 +280,11 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     end
   end
   assign vls_some = vls_lanes != 8'd0;
-  assign vls_again = vls_some && ctl_i.indexed && hold_i;   // the same in the next cycle
+  // An indexed element is alone in its group. So whether it is active is known without the lanes:
+  // all that moves to the next group waits for this.
+  logic        vls_active;
+  assign vls_active = vls_in_range && (ctl_i.unmasked || vls_mask[vls_no[2:0]]) && (vls_b_q >= ctl_i.first);
+  assign vls_again = vls_active && ctl_i.indexed && hold_i;   // the same in the next cycle
   function automatic logic [2:0] vls_lowest(input logic [7:0] lanes);
     vls_lowest = 3'd0;
     for (int k = 7; k >= 0; k--) if (lanes[k]) vls_lowest = 3'(k);
@@ -298,6 +301,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
                 : (vls_new && !vls_again && vls_mask_ends) ? vls_mask_n : vls_mask;
     if (vls_new) begin
       vls_mask_at_q <= vls_mask;
+      vls_v0b_at_q <= vls_v0b_q;
       vls_at_q <= {vls_b_q[9:3], vls_lowest(vls_lanes)};
       vls_lanes_q <= vls_lanes;
       vls_pack_q <= vls_pack;
@@ -404,6 +408,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       vls_f_q <= 3'd0;
       vls_b_q <= 10'd0;
       vls_x_q <= 10'd0;
+      vls_v0b_q <= 6'd1;
     end else if (vls_clear) begin
       vls_started_q <= 1'b0;
       vls_slow_q <= 1'b0;
@@ -411,15 +416,18 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       vls_f_q <= 3'd0;
       vls_b_q <= 10'd0;
       vls_x_q <= 10'd0;
+      vls_v0b_q <= 6'd1;
     end else begin
       vls_started_q <= 1'b1;
       if (vls_new && !vls_again) begin
         vls_b_q <= vls_b_n;
         vls_x_q <= vls_x_q + {6'd0, vls_idx_size};
+        if (vls_mask_ends) vls_v0b_q <= vls_v0b_q + 6'd1;
       end
       if (unpack_o) begin
         vls_slow_q <= 1'b1;
         vls_b_q <= vls_at_q;             // back to the first active element
+        vls_v0b_q <= vls_v0b_at_q;
       end
       if (vls_f_step) vls_f_q <= vls_last_field ? 3'd0 : vls_f + 3'd1;
       unique case (vls_ph)
@@ -494,10 +502,14 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       if (vls_new && vls_in_range && !ctl_i.indexed && (vls_ea !=
           base_i + 64'(chk_elem) * (ctl_i.strided ? stride_i : 64'(ctl_i.step))))
         $error("slop_vls: element %0d is not at %h", chk_elem, vls_ea);
+      if (vls_new && ctl_i.indexed && (vls_active != vls_some))
+        $error("slop_vls: is the indexed element %0d active?", chk_elem);
       if (vls_new && vls_in_range && ctl_i.indexed && (vls_x_q != (chk_elem << ctl_i.idx_eew)))
         $error("slop_vls: the index of element %0d is not at byte %0d", chk_elem, vls_x_q);
       if (vls_new && vls_in_range && !ctl_i.unmasked && (vls_mask != v0_i[{chk_elem[8:3], 3'b000} +: 8]))
         $error("slop_vls: element %0d has the wrong byte of the mask", chk_elem);
+      if (vls_new && vls_in_range && (vls_v0b_q != chk_elem[8:3] + 6'd1))
+        $error("slop_vls: element %0d has another byte of the mask in front of byte %0d", chk_elem, vls_v0b_q);
       if ((vls_ph == VLS_ACC) && vls_idx &&
           (vls_index != ((rdata_a_i >> {vls_xo, 3'b000}) & ((64'd1 << (7'd8 << ctl_i.idx_eew)) - 64'd1))))
         $error("slop_vls: %h is not the index at byte %0d", vls_index, vls_xo);
