@@ -13,7 +13,6 @@ __pycache__/
 /fpga/cl_slop/build/*
 !/fpga/cl_slop/build/scripts/
 !/fpga/cl_slop/build/constraints/
-/fpga/cl_slop/build/scripts/aws_build_dcp_from_cl.py
 /fpga/cl_slop/build/scripts/build_all.tcl
 /fpga/cl_slop/build/scripts/build_level_1_cl.tcl
 /fpga/cl_slop/build/scripts/*.log
