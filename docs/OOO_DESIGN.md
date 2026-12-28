@@ -93,7 +93,7 @@ Sizes: a window of 24 costs 2.3%, one of 48 brings 0.4%. ALU queues of 4 cost 3.
 CoreMark 10%; of 8 bring 0.2%. A memory queue of 6 costs 2.5%, one of 10 brings 0.3%.
 Two slow places instead of three cost CoreMark 2.1%, 6 stores instead of 8 cost real
 programs 0.8%. A small TLB of 32 pages instead of 64 costs real programs 0.9%, one of
-128 brings them 0.6%. All sizes and the number of lanes are parameters. In the RTL the
+128, as built since #399, brings them 0.6%. All sizes and the number of lanes are parameters. In the RTL the
 window has to be a power of two: 32 is built, and 64 passes the same tests.
 
 ## Pipeline
@@ -416,7 +416,7 @@ stores. In M2 it gets one of three answers, always after the same time:
   order. It commits with both, and only then is it written to the D$, in order, in
   any cycle. The store queue names the next one a cycle ahead, so that the D$ has its
   tags and takes it in one cycle. Its place is free one cycle after the write.
-- **The small TLB** has 64 entries, direct-mapped, each for a whole page (#78) that is
+- **The small TLB** has 128 entries, direct-mapped, each for a whole page (#78) that is
   cacheable and that page table and PMP allow, for reading and for writing. It is
   asked in machine mode too. Each entry says for which mode it is: privilege with MPRV,
   SUM and MXR. It also says if the page would be the same with the other value of SUM or
@@ -424,9 +424,24 @@ stores. In M2 it gets one of three answers, always after the same time:
   read. So entries stay over traps, xRET and most writes to `mstatus`. SFENCE.VMA and
   writes to `satp` or the PMP empty it. Every flush from the head but a redo removes the
   entries that refuse something, because a trap handler may have allowed it since.
+- **Blocks of 2 MiB** have a table of their own beside it, with 32 entries (#399). If the page
+  table maps 2 MiB or more as one page, or nothing is translated, and the PMP allows all of it,
+  the MMU says so with its answer. Then the block goes into this table, too, and none of its other
+  511 pages needs a question. The kernel of Linux maps its memory like that. A block says for which mode
+  it is and is forgotten as the small TLB is, but it never refuses anything: a store to a block
+  without D asks. While the page of a walk that wrote an A or D bit waits for the head,
+  nothing goes into this table.
 - **The head's accesses** (AMO, LR, SC, vector, devices, redone ones) wait until
   older loads have their data and older stores are written. They have a port of
   their own at the D$, and the MMU and the PMP check every byte.
+- **An atomic reads its address first,** as soon as that is there, even if its data come later:
+  so the loads behind it wait only for the address (#399). It reads all its operands again when it
+  starts, if they were not there. In the cycle in which it reads the D$ no load does. If a
+  store is just written, it reads beside it, for it has said where it goes.
+- **Its result has a place in the load pipe before it is there,** like that of a load that
+  bets: an LR and an AMO book it when they ask the D$, an SC one cycle before. If
+  the line is there, the result is, too, and its users start three cycles sooner. If not, the
+  place stays empty, and the head books another one when it has the result.
 - **An atomic does not wait for all older stores,** only for those of its own 8 bytes.
   It asks the store queue for them (`before_t`) and gets the answer in the next cycle.
   So it can write the cache before an older store of other bytes: nobody sees that, for
@@ -645,14 +660,14 @@ rename and the front end.
 |---|---:|---:|---:|
 | Two ALUs, branches, bypass, x and f registers | 4,855 + 1,680 | 880 | 8 |
 | ALU queues, with constants | 3,334 + 184 | 1,114 | 5 |
-| Memory queue, order of the store data, load pipe, small TLB | 2,434 + 184 | 1,490 | 7 |
+| Memory queue, order of the store data, load pipe, small TLB with 128 pages and 32 blocks of 2 MiB | 3,047 + 304 | 2,651 | 8 |
 | Store queue, with its search | 696 + 184 | 336 | 6 |
 | Reorder buffer | 1,400 + 96 | 213 | 6 |
 | Decode, with three groups that wait. About 1,200 of it are the two decoders | 2,646 | 1,720 | 7 |
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 803 | 7 |
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
-| Head, with its queue | 4,458 | 2,338 | 7 |
-| D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 4,372 + 1,024 | 3,933 with those around it | 8 |
+| Head, with its queue | 5,445 | 2,441 | 7 |
+| D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 5,737 + 1,472 | 3,935 with those around it | 8 |
 | Front end with its predictors and tables, and 28 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
 | For comparison `slop_fetch` with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 
