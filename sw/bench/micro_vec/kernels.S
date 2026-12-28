@@ -143,3 +143,6 @@ MICRO_ENDF(\name)
 	VMEM	k_vluxei64, vluxei64.v v8, (a1), v16
 	VMEM	k_vluxei8, vluxei8.v v8, (a1), v16
 	VMEM	k_vsuxei64, vsuxei64.v v8, (a1), v16
+	VMEM	k_vluxei32, vluxei32.v v8, (a1), v16
+	VMEM	k_vluxei16, vluxei16.v v8, (a1), v16
+	VMEM	k_vlsseg2e64, vlsseg2e64.v v8, (a1), a2

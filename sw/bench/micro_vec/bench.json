@@ -4,7 +4,7 @@
   "iterations": 256,
   "max_cycles": 40000000,
   "expect": [
-    "MICRO CHECK OK micro_vec iterations={iterations} regions=39"
+    "MICRO CHECK OK micro_vec iterations={iterations} regions=42"
   ],
   "units": "vector instructions per region (cycles/iter = cycles per vector instruction)",
   "window_region": 1,
@@ -47,7 +47,10 @@
     "36": "vlseg2e64_vl8",
     "37": "vluxei64_vl8",
     "38": "vluxei8_vl8",
-    "39": "vsuxei64_vl8"
+    "39": "vsuxei64_vl8",
+    "40": "vluxei32_vl8",
+    "41": "vluxei16_vl8",
+    "42": "vlsseg2e64_vl8"
   },
   "region_ops": {
     "1": "region overhead: call + return of an empty kernel (cycles/iter is not per-op)",
@@ -88,6 +91,9 @@
     "36": "vlseg2e64.v (16 elements, L1 hit), e64 m1, vl=8",
     "37": "vluxei64.v (64-bit indices, L1 hit), e64 m1, vl=8",
     "38": "vluxei8.v (8-bit indices, L1 hit), e64 m1, vl=8",
-    "39": "vsuxei64.v (64-bit indices, L1 hit), e64 m1, vl=8"
+    "39": "vsuxei64.v (64-bit indices, L1 hit), e64 m1, vl=8",
+    "40": "vluxei32.v (32-bit indices, L1 hit), e64 m1, vl=8",
+    "41": "vluxei16.v (16-bit indices, L1 hit), e64 m1, vl=8",
+    "42": "vlsseg2e64.v (stride of 32 bytes, 16 elements, L1 hit), e64 m1, vl=8"
   }
 }
