@@ -654,9 +654,7 @@ module slop_mmu #(
 
   // A page comes in: from the second level, or at the end of a walk (walk_fills). It
   // takes the place of an existing (A/D-stale) entry for this VA, if there is one.
-  logic [5:0] exist_f;
-  logic [4:0] fill_idx;
-  logic       walk_fills;
+  logic       walk_fills, fills;
   logic [63:0] walk_pte;
   tlb_entry_t new_entry;
   assign walk_pte = walk_we_o ? walk_wdata_o : walk_rdata_i;
@@ -664,8 +662,61 @@ module slop_mmu #(
                       ((state_q == W_UPD) || ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
                                               !pte_fault && !pte_needs_upd));
   assign new_entry = looking ? leaf_entry(l2_pte, l2_level) : leaf_entry(walk_pte, level_q);
+  assign fills = walk_fills || (looking && l2_fill);
+
+  // Whatever overlaps the new page goes, or a lookup would mix the two. An old one may still
+  // be here when a page got another size and no SFENCE.VMA has followed yet, or when one
+  // address space calls it global and another one does not.
+  // The address of the request and the entries stay as they are until the page comes in, so
+  // they are compared a cycle ahead, for each size. Only the size and G of the page come late.
+  typedef struct packed {
+    logic [31:0] in_1g, in_2m, in_64k, in_4k;  // overlaps a page of this size
+    logic [31:0] space;                        // global, or of the same address space
+    logic [31:0] place;                        // the page goes here,
+    logic        exist;                        // where one for this VA is
+  } near_t;
+  near_t       near_d, near;
+  logic [31:0] here, goes;
+  logic        any_here;
+  for (genvar i = 0; i < 32; i++) begin : g_near
+    assign near_d.in_1g[i]  = same_page(tlb_q[i].vpn, req_va_q[38:12], 3'b111);
+    assign near_d.in_2m[i]  = same_page(tlb_q[i].vpn, req_va_q[38:12], tlb_q[i].big | 3'b011);
+    assign near_d.in_64k[i] = same_page(tlb_q[i].vpn, req_va_q[38:12], tlb_q[i].big | 3'b001);
+    assign near_d.in_4k[i]  = same_page(tlb_q[i].vpn, req_va_q[38:12], tlb_q[i].big);
+    assign near_d.space[i]  = tlb_q[i].g || (tlb_q[i].asid == req_asid_q);
+    assign here[i] = entry_match(tlb_q[i], req_va_q, req_asid_q);   // one at most
+    assign near_d.place[i] = any_here ? here[i] : (fill_ptr_q == 5'(i));
+    assign goes[i] = (near.space[i] || new_entry.g) &&
+                     (new_entry.big[2] ? near.in_1g[i] : new_entry.big[1] ? near.in_2m[i] :
+                      new_entry.big[0] ? near.in_64k[i] : near.in_4k[i]);
+  end
+  assign any_here = |here;
+  assign near_d.exist = any_here;
+  if (TLB2_SETS != 0) begin : g_near_q
+    // The first cycle of a request is always one of the second level, without an answer.
+    near_t near_q;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) near_q <= '0;
+      else near_q <= near_d;
+    end
+    assign near = near_q;
+  end else begin : g_near_now
+    assign near = near_d;
+  end
+`ifndef SYNTHESIS
+  // The registers say what the entries say in the cycle in which the page comes in.
+  logic [5:0] exist_f;
   assign exist_f = find_entry(req_va_q, req_asid_q);
-  assign fill_idx = exist_f[5] ? exist_f[4:0] : fill_ptr_q;
+  always @(posedge clk_i) if (chk_live_q && fills && !flush_i && !abort_i) begin
+    if ((near.exist != exist_f[5]) ||
+        (near.place != (32'd1 << (exist_f[5] ? exist_f[4:0] : fill_ptr_q))))
+      $error("slop_mmu: a page comes in at another place than the lookup says");
+    for (int i = 0; i < 32; i++)
+      if (goes[i] != ((tlb_q[i].g || new_entry.g || (tlb_q[i].asid == new_entry.asid)) &&
+                      same_page(tlb_q[i].vpn, new_entry.vpn, tlb_q[i].big | new_entry.big)))
+        $error("slop_mmu: what overlaps a new page differs from the compare ahead");
+  end
+`endif
 
   /* verilator lint_off UNUSEDSIGNAL */  // only the VPN slice is read
   function automatic logic [63:0] pte_addr(
@@ -819,16 +870,11 @@ module slop_mmu #(
           end
         end
       endcase
-      // Whatever overlaps the new page goes, or a lookup would mix the two. An old one may still
-      // be here when a page got another size and no SFENCE.VMA has followed yet, or when one
-      // address space calls it global and another one does not.
-      if (walk_fills || (looking && l2_fill)) begin
+      if (fills) begin
         for (int i = 0; i < 32; i++)
-          if ((tlb_q[i].g || new_entry.g || (tlb_q[i].asid == new_entry.asid)) &&
-              same_page(tlb_q[i].vpn, new_entry.vpn, tlb_q[i].big | new_entry.big))
-            tlb_q[i].valid <= 1'b0;
-        tlb_q[fill_idx] <= new_entry;
-        if (!exist_f[5]) fill_ptr_q <= fill_ptr_q + 5'd1;
+          if (near.place[i]) tlb_q[i] <= new_entry;
+          else if (goes[i])  tlb_q[i].valid <= 1'b0;
+        if (!near.exist) fill_ptr_q <= fill_ptr_q + 5'd1;
       end
     end
   end
