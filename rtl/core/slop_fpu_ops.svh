@@ -415,14 +415,21 @@
     return s;
   endfunction
 
+  // How far exp is under the smallest normal one, less one (fp_rnd_t).
+  function automatic logic signed [15:0] fp_below(input logic signed [15:0] exp,
+                                                  input logic d);
+    return (d ? -16'sd1023 : -16'sd127) - exp;
+  endfunction
+
   // Leading-zero normalise a sum into round-and-pack form.
-  function automatic fp_rnd_t fp_norm(input fp_sum_t s);
+  function automatic fp_rnd_t fp_norm(input fp_sum_t s, input logic d);
     fp_rnd_t r;
     fp_norm128_t n;
     n = norm128(s.mag);
     r.sign = s.sign;
     r.zero = (s.mag == 128'd0);
     r.exp = s.exp + 16'sd2 - $signed({9'd0, n.lz});
+    r.below = fp_below(s.exp + 16'sd2, d) + $signed({9'd0, n.lz});
     r.sig = n.v[127:64];
     r.sticky = n.low;
     return r;
@@ -452,10 +459,11 @@
 
   // Float -> float: the source operand (already unpacked in
   // the source format) goes straight to round-and-pack.
-  function automatic fp_rnd_t f2f_rnd(input unpacked_t u);
+  function automatic fp_rnd_t f2f_rnd(input unpacked_t u, input logic d);
     fp_rnd_t r;
     r.sign = u.sign;
     r.exp = u.exp;
+    r.below = fp_below(u.exp, d);
     r.sig = {u.sig, 11'd0};
     r.sticky = 1'b0;
     r.zero = u.is_zero;
@@ -582,9 +590,11 @@
     if (sig[63]) begin
       r.sig = sig;
       r.exp = s.exp;
+      r.below = fp_below(s.exp, d);
     end else begin
       r.sig = {sig[62:0], 1'b0};   // quotient < 1
       r.exp = s.exp - 16'sd1;
+      r.below = fp_below(s.exp, d) + 16'sd1;
     end
     return r;
   endfunction
@@ -597,28 +607,31 @@
   function automatic fp_eval_result_t fp_round(input fp_rnd_t ri, input logic d,
                                                input logic [2:0] rm);
     fp_eval_result_t r;
-    logic signed [15:0] emin, emax;
-    logic [15:0] sh;
-    logic [63:0] x;
-    logic [62:0] f, up, rounded;
+    logic signed [15:0] emax;
+    logic [63:0] x, big, high, down;
+    logic [63:0] moves;
+    logic [62:0] f, up;
     logic sub, far, lost, guard, rest, lsb, inexact, round_up;
-    logic near, away, ovf, ones, guard0, rest0, promoted;
+    logic near, away, over, ovf, ones, guard0, rest0, promoted;
     emax = d ? 16'sd1023 : 16'sd127;
-    emin = d ? -16'sd1022 : -16'sd126;
     near = (rm == 3'b000) || (rm == 3'b100);
     away = ((rm == 3'b010) && ri.sign) || ((rm == 3'b011) && !ri.sign);
-    // Below emin the significand moves right until its exponent is emin.
-    sub = ri.exp < emin;
-    sh = 16'(emin - ri.exp);
-    far = |sh[15:6];
-    x = ri.sig >> (sh[5:0] & {6{sub}});
-    if (sub && far) x = 64'd0;
-    lost = sub && (far || ((ri.sig & ~(~64'd0 << sh[5:0])) != 64'd0));
+    // Below emin the significand moves right until its exponent is emin: by one
+    // more than ri.below.
+    sub = !ri.below[15];
+    far = |ri.below[14:6];
+    x = !sub ? ri.sig : far ? 64'd0 : {1'b0, ri.sig[63:1]} >> ri.below[5:0];
+    // The bits that are below the guard bit already, and those that move there. This
+    // does not wait for the shift.
+    rest0 = ri.sticky | (d ? (|ri.sig[9:0]) : (|ri.sig[38:0]));
+    for (int i = 0; i < 64; i++) moves[i] = (i == 0) || (ri.below[5:0] >= 6'(i));
+    lost = sub && (far || (d ? (|(ri.sig[63:10] & moves[53:0])) : (|(ri.sig[63:39] & moves[24:0]))));
+    rest = rest0 | lost;
     // Exponent field and fraction in one number: a carry out of the fraction
-    // makes the next binade, also the first normal one from a subnormal. A
-    // single lies at the top, and the ones below it take the carry up to it.
+    // makes the next binade, also the first normal one from a subnormal, and
+    // infinity from the largest one. A single lies at the top, and the ones below
+    // it take the carry up to it.
     guard = d ? x[10] : x[39];
-    rest = ri.sticky | lost | (d ? (|x[9:0]) : (|x[38:0]));
     lsb = d ? x[11] : x[40];
     f = {sub ? 11'd0 : 11'(ri.exp + emax), x[62:40], d ? x[39:11] : {29{1'b1}}};
     up = f + 63'd1;
@@ -627,27 +640,30 @@
                (rm == 3'b000) ? guard & (rest | lsb) :      // RNE
                (rm == 3'b100) ? guard :                     // RMM
                (rm == 3'b101) && inexact && !lsb;           // ROD, else RTZ
-    rounded = round_up ? up : f;
-    ones = &f[51:0];
-    ovf = (ri.exp > emax) || ((ri.exp == emax) && ones && round_up);
+    // Too large for the format before rounding, or then: with only ones, where
+    // nothing has moved.
+    over = ri.exp > emax;
+    ones = (&ri.sig[62:40]) && (!d || (&ri.sig[39:11]));
+    ovf = over || ((ri.exp == emax) && ones && round_up);
     // Tininess, Berkeley-style "after rounding" (matches Sail): only
     // values headed subnormal can be tiny, and one binade below emin only
     // those that do not reach 2^emin when they are rounded there as if the
     // exponent had no limit.
     guard0 = d ? ri.sig[10] : ri.sig[39];
-    rest0 = ri.sticky | (d ? (|ri.sig[9:0]) : (|ri.sig[38:0]));
-    promoted = (sh == 16'd1) && (d ? (&ri.sig[63:11]) : (&ri.sig[63:40])) &&
+    promoted = (ri.below == 16'sd0) && (d ? (&ri.sig[63:11]) : (&ri.sig[63:40])) &&
                ((near && guard0) || (away && (guard0 || rest0)));
+    // Whether it is rounded up is known last.
+    big = ri.zero ? fp_zero(d, ri.sign) :
+          (near || away) ? fp_inf(d, ri.sign) : fp_maxfin(d, ri.sign);
+    high = d ? {ri.sign, up} : {32'hFFFF_FFFF, ri.sign, up[59:29]};
+    down = d ? {ri.sign, f} : {32'hFFFF_FFFF, ri.sign, f[59:29]};
+    if (ri.zero || over) {high, down} = {2{big}};
+    r.result = round_up ? high : down;
     r.flags = 5'd0;
-    r.result = d ? {ri.sign, rounded} : {32'hFFFF_FFFF, ri.sign, rounded[59:29]};
-    if (ri.zero) begin
-      r.result = fp_zero(d, ri.sign);
-    end else begin
+    if (!ri.zero) begin
       r.flags[0] = inexact || ovf;                          // NX
       r.flags[1] = inexact && sub && !promoted;             // UF
       r.flags[2] = ovf;                                     // OF
-      // Overflow: infinity, or max finite when rounding toward zero in effect
-      if (ovf) r.result = (near || away) ? fp_inf(d, ri.sign) : fp_maxfin(d, ri.sign);
     end
     return r;
   endfunction

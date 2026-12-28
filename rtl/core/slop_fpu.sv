@@ -269,9 +269,9 @@ module slop_fpu import slop_fpu_pkg::*; (
     if ((state_q == S_IDLE) && req_i) sum_q <= i2f_sum(a_i, aux_i);
     else sum_q <= op_mul ? fop_sum(prod_op) : fp_addsub(al_q, rm_q);
     // Input of ROUND
-    if (state_q == S_EX1)        rnd_q <= f2f_rnd(ua_q);
+    if (state_q == S_EX1)        rnd_q <= f2f_rnd(ua_q, d_q);
     else if (state_q == S_DSFIN) rnd_q <= ds_fin(ds_q, d_q);
-    else                         rnd_q <= fp_norm(sum_q);
+    else                         rnd_q <= fp_norm(sum_q, d_q);
     if (state_q == S_ITER) begin
       ds_q  <= ds_next;
       cnt_q <= cnt_q + 1'b1;
@@ -310,6 +310,56 @@ module slop_fpu import slop_fpu_pkg::*; (
              chk_op, chk_d, chk_rm, chk_a, chk_b, chk_c, result_o, flags_o,
              chk_ref.result, chk_ref.flags);
   end
+  // fp_eval rounds with the same source text. So here is the rounding as it is
+  // defined, from exp alone and step by step.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic fp_eval_result_t round_ref(input fp_rnd_t ri, input logic d,
+                                                input logic [2:0] rm);
+    fp_eval_result_t r;
+    logic [15:0] sh;
+    logic [63:0] x;
+    logic [62:0] n;
+    logic signed [15:0] emin, emax;
+    logic sub, lost, guard, rest, lsb, up, up0, tiny, near, away, ovf;
+    emax = d ? 16'sd1023 : 16'sd127;
+    emin = 16'sd1 - emax;
+    near = (rm == 3'b000) || (rm == 3'b100);
+    away = ((rm == 3'b010) && ri.sign) || ((rm == 3'b011) && !ri.sign);
+    sub = ri.exp < emin;
+    sh = sub ? 16'(emin - ri.exp) : 16'd0;
+    x = (sh > 16'd63) ? 64'd0 : ri.sig >> sh;
+    lost = (sh > 16'd63) || ((x << sh) != ri.sig);
+    guard = d ? x[10] : x[39];
+    rest = ri.sticky || lost || (d ? (x[9:0] != '0) : (x[38:0] != '0));
+    lsb = d ? x[11] : x[40];
+    up = away ? (guard || rest) : (rm == 3'b000) ? (guard && (rest || lsb)) :
+         (rm == 3'b100) ? guard : (rm == 3'b101) && (guard || rest) && !lsb;
+    n = d ? {sub ? 11'd0 : 11'(ri.exp + emax), x[62:11]}
+          : {32'd0, sub ? 8'd0 : 8'(ri.exp + emax), x[62:40]};
+    n = n + 63'(up);
+    ovf = (ri.exp > emax) || ((ri.exp == emax) && (d ? (&n[62:52]) : (&n[30:23])));
+    // Rounded one binade below emin as if there were no limit, does it reach emin?
+    guard = d ? ri.sig[10] : ri.sig[39];
+    rest = ri.sticky || (d ? (ri.sig[9:0] != '0) : (ri.sig[38:0] != '0));
+    up0 = away ? (guard || rest) : near && guard;
+    tiny = sub && !((ri.exp == emin - 16'sd1) && up0 && (d ? (&ri.sig[63:11]) : (&ri.sig[63:40])));
+    guard = d ? x[10] : x[39];
+    rest = ri.sticky || lost || (d ? (x[9:0] != '0) : (x[38:0] != '0));
+    r.flags = {2'b00, ovf, (guard || rest) && tiny, guard || rest || ovf};
+    r.result = d ? {ri.sign, n} : {32'hFFFF_FFFF, ri.sign, n[30:0]};
+    if (ovf) r.result = (near || away) ? fp_inf(d, ri.sign) : fp_maxfin(d, ri.sign);
+    if (ri.zero) r = '{result: fp_zero(d, ri.sign), flags: 5'd0};
+    return r;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+  always_ff @(posedge clk_i)
+    if (chk_armed && !kill_i && ((state_q == S_ROUND) || (sv_round_q && !sx_round_q.hit))) begin
+      if (rnd_q.below != (d_q ? -16'sd1023 : -16'sd127) - rnd_q.exp)
+        $error("slop_fpu: op %0d d=%0d: exponent %0d is not %0d below", op_q, d_q, rnd_q.exp, rnd_q.below);
+      if (rnd_out != round_ref(rnd_q, d_q, rm_q))
+        $error("slop_fpu: rounds %h (exp %0d sticky %0d d=%0d rm=%0d) to %h", rnd_q.sig, rnd_q.exp,
+               rnd_q.sticky, d_q, rm_q, rnd_out);
+    end
   // Streamed ops: the same check, in issue order.
   logic [2:0]      chk_wp, chk_rp;
   fp_eval_result_t chk_sq [8];
