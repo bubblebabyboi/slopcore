@@ -284,9 +284,10 @@ instruction starts that has its operands and a free unit.
   multiply starts, but the rest of the queue goes on.
 
 The queue alone has 4 levels and about 1,250 LUTs (estimate: measured with
-registers in place of the units). The 10 levels are inside today's divider,
-from register to register. With registers in its place there are 8 at most. A
-divide could take two cycles per step if the clock asks for it.
+registers in place of the units). The 10 levels were inside the divider:
+it counted the leading zeros and shifted by them in one cycle. Now it counts them while
+the operands come in, and that is not measured here yet. With registers in its place
+there are 8 at most. A divide could take two cycles per step if the clock asks for it.
 
 The units are not changed here, and that costs twice, compared with the
 [model](CORE_MODEL.md) of the design. A carry-less multiply takes 7 cycles instead

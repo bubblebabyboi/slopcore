@@ -57,7 +57,7 @@ That is about 5.9 CoreMark/MHz instead of 3.95 (e). **Measured in the RTL: 1.436
 instructions per cycle, 5.48 CoreMark/MHz.** Quicksort gets slower per cycle, because a
 wrong guess costs 9 cycles instead of 3. **The larger part must come from the clock.** Each new part alone has at most 8 LUT levels between two registers (m),
 as many as 300 MHz allows (#149), only the front end 9. Joined, [one path has 9](#size-and-longest-paths),
-and today's divider has 10; the whole core has 16. **And real programs need the
+and the divider had 10 before it counted leading zeros a cycle earlier; the whole core has 16. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
 
@@ -673,11 +673,14 @@ address of a vector load) needs 12, and the longest path of all that were looked
 | Search in the store queue | 6 | one more stage in front of it |
 | Reorder buffer: who may leave | 6 | |
 | Pick, clear, ready | 5 | |
-| Divider as it is; the other slow units | 10; 8 | two cycles per step |
+| Divider; the other slow units | 10; 8 | two cycles per step |
 | FPU: rounding, and its result into the head or the vector unit | 13 | one more stage, so one more cycle per FP operation; or half the clock (#158): step 12 |
 | The head: may the next instruction start, and where does it go; is it legal | 8; 9 | |
 | Vector unit: next element, its place in the registers, is that word being written | 10 | |
 | Vector loads and stores: next address; next translation; the divider's dividend | 12 | |
+
+Divider, FPU, vector unit, and vector loads and stores were changed after that to make these
+paths shorter (#149). Their numbers here are from before.
 
 ## Build order
 
