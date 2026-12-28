@@ -166,6 +166,7 @@ package slop_vec_pkg;
     logic [3:0] field_stride;          // the next field is so many registers further
     logic [6:0] step;                  // bytes of memory from one element to the next, if not strided
     logic [9:0] len, first;            // bytes of the group: where it ends, and where it begins
+    logic       some;                  // len is not 0
   } vls_ctl_t;
   // Elements to bytes. A choice, not a shifter: Yosys lets two shifters that are never used in the
   // same cycle share one, with the choice between them in front of it.
@@ -208,6 +209,7 @@ package slop_vec_pkg;
     // A legal group has at most 512 bytes, but vstart may be any number. That of whole
     // registers counts elements of the width in the instruction.
     len = vls_scale(vl, d.eew);
+    d.some = d.whole || (vl != 10'd0);
     d.len = d.whole ? {{1'b0, nf} + 4'd1, 6'd0} : mask ? {3'd0, vl[9:3]} + {9'd0, |vl[2:0]} : len[9:0];
     first = vls_scale({1'b0, vstart}, d.whole ? d.idx_eew : d.eew);
     d.first = (first[11:9] != 3'd0) ? 10'd512 : first[9:0];
