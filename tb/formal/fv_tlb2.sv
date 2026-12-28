@@ -201,6 +201,7 @@ module fv_tlb2 #(
     if (step_q >= 3'd2)
       h_number: assert (dut.page_q == number(vpn_q, (step_q == 3'd2) ? P4K :
                                                     (step_q == 3'd3) ? P2M : P64K));
+    if (step_q >= 3'd2) h_size: assert (dut.size_q == size_out);
     if (!to_clear) h_last: assert ((now_it == 4'd0) || (have_q && now_right));
     if (!to_clear) h_once: assert ((now_it & (now_it - 4'd1)) == 4'd0);
     if (for_it && dut.on_q) begin

@@ -30,6 +30,9 @@ package fv_ooo_slow_pkg;
   function automatic logic [63:0] by_crypto(input stamp_t s);  return {32'd2, 20'd0, s}; endfunction
   function automatic logic [63:0] by_aes(input stamp_t s);     return {32'd3, 20'd0, s}; endfunction
   function automatic logic [63:0] by_divider(input stamp_t s); return {32'd4, 20'd0, s}; endfunction
+  function automatic logic is_clmul(input logic [5:0] op);
+    return op inside {slop_bext_pkg::BOP_CLMUL, slop_bext_pkg::BOP_CLMULH, slop_bext_pkg::BOP_CLMULR};
+  endfunction
 endpackage
 
 /* verilator lint_off UNUSEDSIGNAL */
@@ -78,7 +81,7 @@ module slop_crypto_pipe import fv_ooo_slow_pkg::*; #(
   logic        l_clmul_q;
   logic [63:0] any;                      // anything, in every cycle
   assign aes = slop_bext_pkg::bop_wb(op_i);
-  assign clmul = op_i inside {slop_bext_pkg::BOP_CLMUL, slop_bext_pkg::BOP_CLMULH, slop_bext_pkg::BOP_CLMULR};
+  assign clmul = is_clmul(op_i);
   assign stamp = {op_i, a_i[1:0], b_i[3:0]};
   always_ff @(posedge clk_i) begin
     if (en_i) begin
@@ -88,7 +91,7 @@ module slop_crypto_pipe import fv_ooo_slow_pkg::*; #(
       if (req_i && !aes) m_stamp_q <= stamp;
     end
     l_stamp_q <= m_stamp_q;
-    l_clmul_q <= m_stamp_q.op inside {slop_bext_pkg::BOP_CLMUL, slop_bext_pkg::BOP_CLMULH, slop_bext_pkg::BOP_CLMULR};
+    l_clmul_q <= is_clmul(m_stamp_q.op);
     if (!rst_ni || kill_i) left_q <= '0;
     else if (en_i && req_i && clmul) left_q <= 3'd4;
     else if (left_q != '0) left_q <= left_q - 3'd1;
@@ -465,7 +468,8 @@ module fv_ooo_slow
                      (dut.div_dst_q == insn_q[k].dst) && (dut.x_div_q == x_q[k]);
           if (!x_q[k]) data_ok &= want_q[k] == by_divider(dut.u_div.stamp_q);
         end
-        if ((kind == CLMUL) && !x_q[k]) data_ok &= want_q[k] == by_crypto(dut.u_crypto.m_stamp_q);
+        if ((kind == CLMUL) && !x_q[k])
+          data_ok &= (want_q[k] == by_crypto(dut.u_crypto.m_stamp_q)) && is_clmul(dut.u_crypto.m_stamp_q.op);
       end
       slots_ok &= $onehot0(booked_q[k]) && ((booked_q[k] == '0) || !(queue_q[k] || runs_q[k]));
       if (booked_q[k][1]) slots_ok &= (kind_q[k] inside {MUL, SHORT}) == x_q[k];
@@ -492,19 +496,23 @@ module fv_ooo_slow
               if (j == 2) begin
                 slots_ok &= (clmul_q[6:3] == '0) && (!aes_q[k] || dut.u_crypto.m_aes_q);
                 data_ok &= want_q[k] == (aes_q[k] ? by_aes(dut.u_crypto.m_aes_stamp_q)
-                                                  : by_crypto(dut.u_crypto.m_stamp_q));
+                                                  : by_crypto(dut.u_crypto.m_stamp_q)) &&
+                           (aes_q[k] || !is_clmul(dut.u_crypto.m_stamp_q.op));
               end
-              if (j == 3) data_ok &= want_q[k] == (aes_q[k] ? by_aes(dut.u_crypto.w_aes_stamp_q) : dut.short_q);
+              if (j == 3) data_ok &= want_q[k] == (aes_q[k] ? by_aes(dut.u_crypto.w_aes_stamp_q)
+                                                            : by_crypto(dut.u_crypto.l_stamp_q)) &&
+                                     (aes_q[k] || !dut.u_crypto.l_clmul_q);
             end
             CLMUL: begin
               slots_ok &= (3'(dut.from_q[j]) == 3'(FROM_CLMUL)) &&
                           ((j == 3) ? (clmul_q[6:3] == '0) : clmul_q[4+j]) &&
                           !(dut.x_crypto_q && (j != 3)) && !((j == 1) && go.valid && go.op[6]);
-              data_ok &= want_q[k] == by_crypto(dut.u_crypto.m_stamp_q);
+              data_ok &= (want_q[k] == by_crypto(dut.u_crypto.m_stamp_q)) &&
+                         is_clmul(dut.u_crypto.m_stamp_q.op) && ((j != 3) || dut.u_crypto.l_clmul_q);
             end
             DIV: begin
               slots_ok &= div_slot[j];
-              data_ok &= want_q[k] == by_divider(dut.u_div.stamp_q);
+              data_ok &= (want_q[k] == by_divider(dut.u_div.stamp_q)) && ((j == 1) || (dut.quot_q == want_q[k]));
             end
           endcase
       end
