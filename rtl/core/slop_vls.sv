@@ -121,7 +121,9 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign vls_ph = vls_ph_q;
   assign vls_f = vls_f_q;
   assign vls_ea = vls_started_q ? vls_ea_q : base_i;
-  assign vls_in_range = vls_b_q < ctl_i.len;
+  // Is there a next group? Known when its place is, since much waits for that: vls_b_q < len.
+  logic        vls_in_q;
+  assign vls_in_range = vls_started_q ? vls_in_q : ctl_i.some;
   assign vls_new = (vls_ph == VLS_RD) && (vls_f == 3'd0);
   // Segments (nf>0, non-whole classes) iterate fields inside
   // each element; field f of element i lives in memory right
@@ -235,6 +237,15 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
     endcase
   assign vls_b_n = {vls_b_q[9:3] + {6'd0, vls_group[7]},
                     !vls_pack ? vls_next_o : vls_group[7] ? 3'd0 : vls_neg};
+  logic       vls_in_n;                  // vls_b_n < len: its word is the same one or the next
+  always_comb begin
+    logic below, same, next_same, low;
+    below = vls_b_q[9:3] < ctl_i.len[9:3];
+    same = vls_b_q[9:3] == ctl_i.len[9:3];
+    next_same = (vls_b_q[9:3] + 7'd1) == ctl_i.len[9:3];
+    low = vls_b_n[2:0] < ctl_i.len[2:0];
+    vls_in_n = vls_group[7] ? next_same ? low : below : below || (same && low);
+  end
   // The elements of a VRF word have their mask bits in one byte of v0. The next byte is
   // fetched when the group ends the last word of this one: with 1 << eew words to a byte.
   // A masked instruction does not write v0.
@@ -282,6 +293,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
                     (ctl_i.strided ? stride_i : {57'd0, !vls_pack ? ctl_i.step : vls_far_o ? {4'd0, base_i[2:0]} : 7'd8});
   assign vls_then = vls_last_field ? vls_el_q : vls_acc_addr + {60'd0, vls_size};
   always_ff @(posedge clk_i) begin
+    vls_in_q <= unpack_o || ((vls_new && !vls_again) ? vls_in_n : vls_in_range);
     vls_mask_q <= unpack_o ? vls_mask_at_q
                 : (vls_new && !vls_again && vls_mask_ends) ? vls_mask_n : vls_mask;
     if (vls_new) begin
@@ -477,6 +489,8 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       if (vls_new && vls_in_range && ((vls_b_n != vls_b_q + 10'(chk_n)) ||
           (vls_group != 8'(((16'd1 << chk_n) - 16'd1) << vls_vo))))
         $error("slop_vls: the group at byte %0d does not have %0d bytes", vls_b_q, chk_n);
+      if (vls_new && (vls_in_range != (vls_b_q < ctl_i.len)))
+        $error("slop_vls: is byte %0d of %0d the next one?", vls_b_q, ctl_i.len);
       if (vls_new && vls_in_range && !ctl_i.indexed && (vls_ea !=
           base_i + 64'(chk_elem) * (ctl_i.strided ? stride_i : 64'(ctl_i.step))))
         $error("slop_vls: element %0d is not at %h", chk_elem, vls_ea);
