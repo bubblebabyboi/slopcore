@@ -7,37 +7,52 @@
 // arithmetic, which it does not collect for package functions.
 // Types and op codes come from slop_fpu_pkg.
   // ---------------------------------------------------------
-  // Leading-zero normalisers: log-depth (one zero-detect + mux
-  // level per shift-amount bit). lz = shift applied; an
+  // Leading-zero normalisers. The count comes from the input alone,
+  // two bits of it at a time, the highest first (four groups, then
+  // the four parts of the first group that is not zero), and each
+  // pair shifts as soon as it is known. lz = shift applied; an
   // all-zero input returns lz = width-1 and v = 0.
   // ---------------------------------------------------------
+  // The first of four parts that is not zero; 3 if there is none.
+  function automatic logic [1:0] first4(input logic [3:0] some);
+    return some[3] ? 2'd0 : some[2] ? 2'd1 : some[1] ? 2'd2 : 2'd3;
+  endfunction
+
   function automatic fp_norm64_t norm64(input logic [63:0] v);
     fp_norm64_t r;
+    logic [3:0]  s16;                  // which 16 bits, 4 bits have a one
+    logic [15:0] s4;
     logic [63:0] x;
-    x = v;
-    r.lz = 6'd0;
-    if (x[63:32] == 32'd0) begin x = {x[31:0], 32'd0}; r.lz[5] = 1'b1; end
-    if (x[63:48] == 16'd0) begin x = {x[47:0], 16'd0}; r.lz[4] = 1'b1; end
-    if (x[63:56] == 8'd0)  begin x = {x[55:0], 8'd0};  r.lz[3] = 1'b1; end
-    if (x[63:60] == 4'd0)  begin x = {x[59:0], 4'd0};  r.lz[2] = 1'b1; end
-    if (x[63:62] == 2'd0)  begin x = {x[61:0], 2'd0};  r.lz[1] = 1'b1; end
-    if (x[63] == 1'b0)     begin x = {x[62:0], 1'b0};  r.lz[0] = 1'b1; end
-    r.v = x;
+    for (int i = 0; i < 16; i++) s4[i] = |v[4*i +: 4];
+    for (int i = 0; i < 4; i++) s16[i] = |v[16*i +: 16];
+    r.lz[5:4] = first4(s16);
+    x = v << {r.lz[5:4], 4'd0};
+    r.lz[3:2] = first4(4'(s4 >> {~r.lz[5:4], 2'd0}));
+    x = x << {r.lz[3:2], 2'd0};
+    r.lz[1:0] = first4(x[63:60]);
+    r.v = x << r.lz[1:0];
     return r;
   endfunction
 
+  // Also: is there a one in the lower half of v?
   function automatic fp_norm128_t norm128(input logic [127:0] v);
     fp_norm128_t r;
+    logic [3:0]   s32;
+    logic [15:0]  s8;
     logic [127:0] x;
-    x = v;
-    r.lz = 7'd0;
-    if (x[127:64] == 64'd0)  begin x = {x[63:0], 64'd0};  r.lz[6] = 1'b1; end
-    if (x[127:96] == 32'd0)  begin x = {x[95:0], 32'd0};  r.lz[5] = 1'b1; end
-    if (x[127:112] == 16'd0) begin x = {x[111:0], 16'd0}; r.lz[4] = 1'b1; end
-    if (x[127:120] == 8'd0)  begin x = {x[119:0], 8'd0};  r.lz[3] = 1'b1; end
-    if (x[127:124] == 4'd0)  begin x = {x[123:0], 4'd0};  r.lz[2] = 1'b1; end
-    if (x[127:126] == 2'd0)  begin x = {x[125:0], 2'd0};  r.lz[1] = 1'b1; end
-    if (x[127] == 1'b0)      begin x = {x[126:0], 1'b0};  r.lz[0] = 1'b1; end
+    for (int i = 0; i < 16; i++) s8[i] = |v[8*i +: 8];
+    for (int i = 0; i < 4; i++) s32[i] = |s8[4*i +: 4];
+    r.lz[6:5] = first4(s32);
+    x = v << {r.lz[6:5], 5'd0};
+    r.lz[4:3] = first4(4'(s8 >> {~r.lz[6:5], 2'd0}));
+    x = x << {r.lz[4:3], 3'd0};
+    // At most 7 bits still move into the upper half.
+    r.low = |x[56:0];
+    r.lz[2:1] = first4({|x[127:126], |x[125:124], |x[123:122], |x[121:120]});
+    x = x << {r.lz[2:1], 1'b0};
+    r.lz[0] = !x[127];
+    x = x << r.lz[0];
+    r.low |= |x[63:57];
     r.v = x;
     return r;
   endfunction
@@ -55,37 +70,45 @@
   function automatic unpacked_t unpack(input logic [63:0] v,
                                        input logic d);
     unpacked_t u;
-    logic [63:0] eff;
     logic [10:0] efield;
     logic [51:0] frac;
-    logic        emax_f;
+    logic        boxed, emax_f, e_zero, f_zero;
     fp_norm64_t  n;
-    eff = fp_box_check(v, d);
-    u.raw = eff;
+    boxed = d || (&v[63:32]);
+    u.raw = fp_box_check(v, d);
     if (d) begin
-      u.sign = eff[63]; efield = eff[62:52]; frac = eff[51:0];
+      u.sign = v[63]; efield = v[62:52]; frac = v[51:0];
     end else begin
-      u.sign = eff[31]; efield = {3'b0, eff[30:23]};
-      frac = {eff[22:0], 29'b0};
+      u.sign = v[31]; efield = {3'b0, v[30:23]};
+      frac = {v[22:0], 29'b0};
     end
-    emax_f = (efield == (d ? 11'h7FF : 11'h0FF));
-    u.is_zero = (efield == 11'd0) && (frac == 52'd0);
-    u.is_sub  = (efield == 11'd0) && (frac != 52'd0);
-    u.is_inf  = emax_f && (frac == 52'd0);
-    u.is_nan  = emax_f && (frac != 52'd0);
-    u.is_snan = u.is_nan && !frac[51];
+    emax_f = d ? (&v[62:52]) : (&v[30:23]);
+    e_zero = d ? !(|v[62:52]) : !(|v[30:23]);
+    f_zero = !(|v[22:0]) && (!d || !(|v[51:23]));
+    u.is_zero = e_zero && f_zero;
+    u.is_sub  = e_zero && !f_zero;
+    u.is_inf  = emax_f && f_zero;
+    u.is_nan  = emax_f && !f_zero;
+    u.is_snan = emax_f && !f_zero && !frac[51];
     // Subnormal: value = {0,frac} * 2^(emin-52); shift the
     // leading one up to bit 52 and lower the exponent to match.
     n = norm64({1'b0, frac, 11'b0});
-    if (efield != 11'd0) begin
+    if (!e_zero) begin
       u.sig = {1'b1, frac};
-      u.exp = $signed({5'b0, efield}) - (d ? 16'sd1023 : 16'sd127);
-    end else if (u.is_zero) begin
+      u.exp = ({5'b0, efield}) - (d ? 16'sd1023 : 16'sd127);
+    end else if (f_zero) begin
       u.sig = 53'd0;
       u.exp = FPU_ZERO_EXP;
     end else begin
       u.sig = n.v[63:11];
-      u.exp = (d ? -16'sd1022 : -16'sd126) - $signed({10'b0, n.lz});
+      u.exp = (d ? -16'sd1022 : -16'sd126) - ({10'b0, n.lz});
+    end
+    // A single that is not NaN-boxed counts as the canonical NaN.
+    if (!boxed) begin
+      {u.sign, u.is_zero, u.is_sub, u.is_inf, u.is_snan} = 5'd0;
+      u.is_nan = 1'b1;
+      u.sig = {2'b11, 51'd0};
+      u.exp = 16'sd128;
     end
     return u;
   endfunction
@@ -327,12 +350,14 @@
   function automatic fp_align_t fp_align(input fp_op_t x, input fp_op_t y);
     fp_align_t r;
     logic x_big;
+    logic signed [16:0] dxy;
     logic [15:0] dsh;
     logic [127:0] wx, wy, sm, lost;
     wx = {2'b0, x.sig, 20'd0};
     wy = {2'b0, y.sig, 20'd0};
-    x_big = (x.exp >= y.exp);
-    dsh = x_big ? 16'(x.exp - y.exp) : 16'(y.exp - x.exp);
+    dxy = 17'(x.exp) - 17'(y.exp);
+    x_big = !dxy[16];
+    dsh = x_big ? dxy[15:0] : 16'(y.exp - x.exp);
     r.big = x_big ? wx : wy;
     sm = x_big ? wy : wx;
     r.exp = x_big ? x.exp : y.exp;
@@ -342,7 +367,7 @@
     if (dsh >= 16'd128) begin
       r.sml = {127'd0, (sm != 128'd0)};
     end else begin
-      lost = sm & ((128'd1 << dsh[6:0]) - 128'd1);
+      lost = sm & ~(~128'd0 << dsh[6:0]);
       r.sml = sm >> dsh[6:0];
       r.sml[0] = r.sml[0] | (lost != 128'd0);
     end
@@ -380,7 +405,7 @@
     r.zero = (s.mag == 128'd0);
     r.exp = s.exp + 16'sd2 - $signed({9'd0, n.lz});
     r.sig = n.v[127:64];
-    r.sticky = (n.v[63:0] != 64'd0);
+    r.sticky = n.low;
     return r;
   endfunction
 
@@ -553,96 +578,57 @@
   function automatic fp_eval_result_t fp_round(input fp_rnd_t ri, input logic d,
                                                input logic [2:0] rm);
     fp_eval_result_t r;
-    logic [6:0]  p, xb;
-    logic signed [15:0] emin, emax, bias, e, efield;
-    logic [15:0] shift, total;
-    logic [63:0] kept, fracbits, sig_b, inc_b, mask;
-    logic guard, sticky, inexact, round_up, rtz;
-    p = d ? 7'd53 : 7'd24;
-    xb = d ? 7'd10 : 7'd7;
+    logic signed [15:0] emin, emax;
+    logic [15:0] sh;
+    logic [63:0] x;
+    logic [62:0] f, up, rounded;
+    logic sub, far, lost, guard, rest, lsb, inexact, round_up;
+    logic near, away, ovf, ones, guard0, rest0, promoted;
     emax = d ? 16'sd1023 : 16'sd127;
     emin = d ? -16'sd1022 : -16'sd126;
-    bias = emax;
+    near = (rm == 3'b000) || (rm == 3'b100);
+    away = ((rm == 3'b010) && ri.sign) || ((rm == 3'b011) && !ri.sign);
+    // Below emin the significand moves right until its exponent is emin.
+    sub = ri.exp < emin;
+    sh = 16'(emin - ri.exp);
+    far = |sh[15:6];
+    x = ri.sig >> (sh[5:0] & {6{sub}});
+    if (sub && far) x = 64'd0;
+    lost = sub && (far || ((ri.sig & ~(~64'd0 << sh[5:0])) != 64'd0));
+    // Exponent field and fraction in one number: a carry out of the fraction
+    // makes the next binade, also the first normal one from a subnormal. A
+    // single lies at the top, and the ones below it take the carry up to it.
+    guard = d ? x[10] : x[39];
+    rest = ri.sticky | lost | (d ? (|x[9:0]) : (|x[38:0]));
+    lsb = d ? x[11] : x[40];
+    f = {sub ? 11'd0 : 11'(ri.exp + emax), x[62:40], d ? x[39:11] : {29{1'b1}}};
+    up = f + 63'd1;
+    inexact = guard | rest;
+    round_up = away ? inexact :
+               (rm == 3'b000) ? guard & (rest | lsb) :      // RNE
+               (rm == 3'b100) ? guard :                     // RMM
+               (rm == 3'b101) && inexact && !lsb;           // ROD, else RTZ
+    rounded = round_up ? up : f;
+    ones = &f[51:0];
+    ovf = (ri.exp > emax) || ((ri.exp == emax) && ones && round_up);
+    // Tininess, Berkeley-style "after rounding" (matches Sail): only
+    // values headed subnormal can be tiny, and one binade below emin only
+    // those that do not reach 2^emin when they are rounded there as if the
+    // exponent had no limit.
+    guard0 = d ? ri.sig[10] : ri.sig[39];
+    rest0 = ri.sticky | (d ? (|ri.sig[9:0]) : (|ri.sig[38:0]));
+    promoted = (sh == 16'd1) && (d ? (&ri.sig[63:11]) : (&ri.sig[63:40])) &&
+               ((near && guard0) || (away && (guard0 || rest0)));
     r.flags = 5'd0;
-    rtz = (rm == 3'b001) || (rm == 3'b101) || (rm[2:1] == 2'b11);
+    r.result = d ? {ri.sign, rounded} : {32'hFFFF_FFFF, ri.sign, rounded[59:29]};
     if (ri.zero) begin
       r.result = fp_zero(d, ri.sign);
     end else begin
-      e = ri.exp;
-      // subnormal right-shift amount on top of the 64-p drop
-      shift = (e < emin) ? 16'(emin - e) : 16'd0;
-      total = (16'd64 - {9'd0, p}) + shift;
-      if (total > 16'd64) begin
-        kept = 64'd0;
-        guard = 1'b0;
-        sticky = 1'b1;                     // sig is never zero here
-      end else if (total == 16'd64) begin
-        // everything drops; the MSB is the guard (half-ulp) bit
-        kept = 64'd0;
-        guard = ri.sig[63];
-        sticky = (ri.sig[62:0] != 63'd0) | ri.sticky;
-      end else begin
-        kept = ri.sig >> total[5:0];
-        guard = ri.sig[total[5:0] - 6'd1];
-        mask = (64'd1 << (total[5:0] - 6'd1)) - 64'd1;
-        sticky = ri.sticky | ((ri.sig & mask) != 64'd0);
-      end
-      inexact = guard | sticky;
-      unique case (rm)
-        3'b000:  round_up = guard & (sticky | kept[0]);   // RNE
-        3'b010:  round_up = ri.sign & inexact;            // RDN
-        3'b011:  round_up = ~ri.sign & inexact;           // RUP
-        3'b100:  round_up = guard;                        // RMM
-        3'b101:  round_up = inexact & ~kept[0];           // ROD
-        default: round_up = 1'b0;                         // RTZ
-      endcase
-      // Tininess, Berkeley-style "after rounding" (matches
-      // Sail): only values headed subnormal can be tiny. With
-      // the significand kept to p+X bits (X=10 for D, 7 for
-      // S, jammed), the value is tiny iff its exponent is at
-      // least two binades down, or one binade down and adding
-      // the rounding increment does not carry it to 2^emin.
-      sig_b = ri.sig >> (7'd64 - (p + xb));
-      if (ri.sticky || ((ri.sig << (p + xb)) != 64'd0))
-        sig_b[0] = 1'b1;
-      unique case (rm)
-        3'b000, 3'b100: inc_b = 64'd1 << (xb - 7'd1);
-        3'b010:  inc_b = ri.sign ? ((64'd1 << xb) - 64'd1) : 64'd0;
-        3'b011:  inc_b = ri.sign ? 64'd0 : ((64'd1 << xb) - 64'd1);
-        default: inc_b = 64'd0;
-      endcase
-      if (inexact && (e < emin) &&
-          ((e < emin - 16'sd1) ||
-           ((sig_b + inc_b) < (64'd1 << (p + xb)))))
-        r.flags[1] = 1'b1;                                 // UF
-      kept = kept + {63'd0, round_up};
-      // rounding promoted into the next binade
-      if (kept >= (64'd1 << p)) begin
-        kept = kept >> 1;
-        e = e + 16'sd1;
-      end else if ((shift != 16'd0) && (kept >= (64'd1 << (p - 7'd1)))) begin
-        e = emin;   // promoted from subnormal to min normal
-      end
-      r.flags[0] = inexact;                                // NX
-      if (e > emax) begin
-        r.flags[2] = 1'b1;                                 // OF
-        r.flags[0] = 1'b1;                                 // NX
-        // overflow result per rm: max finite when rounding
-        // toward zero in effect, else infinity
-        r.result = (rtz || ((rm == 3'b010) && !ri.sign) ||
-                    ((rm == 3'b011) && ri.sign))
-                       ? fp_maxfin(d, ri.sign) : fp_inf(d, ri.sign);
-      end else if (kept < (64'd1 << (p - 7'd1))) begin
-        // subnormal or zero: exponent field 0, frac = kept
-        fracbits = kept;
-        r.result = d ? {ri.sign, 11'd0, fracbits[51:0]}
-                     : {32'hFFFF_FFFF, ri.sign, 8'd0, fracbits[22:0]};
-      end else begin
-        efield = e + bias;
-        fracbits = kept - (64'd1 << (p - 7'd1));
-        r.result = d ? {ri.sign, efield[10:0], fracbits[51:0]}
-                     : {32'hFFFF_FFFF, ri.sign, efield[7:0], fracbits[22:0]};
-      end
+      r.flags[0] = inexact || ovf;                          // NX
+      r.flags[1] = inexact && sub && !promoted;             // UF
+      r.flags[2] = ovf;                                     // OF
+      // Overflow: infinity, or max finite when rounding toward zero in effect
+      if (ovf) r.result = (near || away) ? fp_inf(d, ri.sign) : fp_maxfin(d, ri.sign);
     end
     return r;
   endfunction

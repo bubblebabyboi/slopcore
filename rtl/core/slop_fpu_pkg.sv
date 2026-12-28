@@ -170,6 +170,7 @@ package slop_fpu_pkg;
   typedef struct packed {
     logic [6:0]   lz;
     logic [127:0] v;
+    logic         low;    // a one in the lower half of v
   } fp_norm128_t;
 
   // 53x53 multiply split into two 53x27/53x26 partial
