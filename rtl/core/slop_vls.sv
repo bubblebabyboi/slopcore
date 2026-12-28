@@ -129,10 +129,27 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   function automatic logic [7:0] vls_word(input logic [4:0] r, input logic [9:3] row);
     vls_word = {r, 3'b000} + {1'b0, row};
   endfunction
-  // Bytes moved up by n lanes, around the word.
+  // Bytes moved up or down by n lanes, around the word: by 4, by 2 and by 1.
   function automatic logic [63:0] vls_rotl(input logic [63:0] d,
                                            input logic [2:0] n);
-    vls_rotl = 64'({d, d} >> (7'd64 - {1'b0, n, 3'b000}));
+    logic [63:0] by4, by2;
+    by4 = n[2] ? {d[31:0], d[63:32]} : d;
+    by2 = n[1] ? {by4[47:0], by4[63:48]} : by4;
+    vls_rotl = n[0] ? {by2[55:0], by2[63:56]} : by2;
+  endfunction
+  function automatic logic [63:0] vls_rotr(input logic [63:0] d,
+                                           input logic [2:0] n);
+    logic [63:0] by4, by2;
+    by4 = n[2] ? {d[31:0], d[63:32]} : d;
+    by2 = n[1] ? {by4[15:0], by4[63:16]} : by4;
+    vls_rotr = n[0] ? {by2[7:0], by2[63:8]} : by2;
+  endfunction
+  // The same for one bit per lane.
+  function automatic logic [7:0] vls_turn(input logic [7:0] d, input logic [2:0] n);
+    logic [7:0] by4, by2;
+    by4 = n[2] ? {d[3:0], d[7:4]} : d;
+    by2 = n[1] ? {by4[5:0], by4[7:6]} : by4;
+    vls_turn = n[0] ? {by2[6:0], by2[7]} : by2;
   endfunction
   // The number of the element at this byte. Choices and not shifters, here and for the sizes below:
   // two shifters that never work in the same cycle become one, and then what says whose turn it
@@ -304,7 +321,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   assign vls_rot = (ADDR_REG || vls_kept) ? rot_q : rot;
   assign vls_acc_addr = (ADDR_REG || vls_kept) ? addr_q : vls_addr;   // addr_o, as long as acc_o
   // VRF lane 0 of the element group is memory lane vls_rot.
-  assign mem_be_o = 8'({vls_lanes_q, vls_lanes_q} >> (4'd8 - {1'b0, vls_rot}));
+  assign mem_be_o = vls_turn(vls_lanes_q, vls_rot);
   // Store data read from the VRF in RD.
   assign mem_wdata_o = vls_rotl(rdata_c_i, vls_rot);
   assign packed_o = acc_o && vls_pack_q;
@@ -332,7 +349,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   // or the buffered fields of a segment in the write-out
   // phase. Never while an older instruction traps.
   logic [63:0] vls_ld_wd;
-  assign vls_ld_wd = vls_rotl(mem_rdata_i, 3'd0 - vls_rot);
+  assign vls_ld_wd = vls_rotr(mem_rdata_i, vls_rot);
   always_comb begin
     we_o = 1'b0;
     wdata_o = vls_ld_wd;
@@ -443,6 +460,10 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q && valid_i) begin
+      if (acc_o && ((mem_be_o != 8'({vls_lanes_q, vls_lanes_q} >> (4'd8 - {1'b0, vls_rot}))) ||
+                    (mem_wdata_o != 64'({rdata_c_i, rdata_c_i} >> (7'd64 - {1'b0, vls_rot, 3'b000}))) ||
+                    (vls_ld_wd != 64'({mem_rdata_i, mem_rdata_i} >> {vls_rot, 3'b000}))))
+        $error("slop_vls: bytes are not moved by %0d lanes", vls_rot);
       if (packed_o && pa_ok_i && (!allow_i || (|pa_i[63:56])) && !unpack_o)
         $error("slop_vls: a packed access is refused, but not unpacked");
       if (we_o && (re_a_o || re_c_o)) $error("slop_vls: reads and writes the registers in one cycle");
