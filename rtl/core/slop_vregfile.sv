@@ -23,7 +23,7 @@
 //  * a read colliding with a PARTIAL write is illegal and asserted
 //    against in simulation. The vector unit avoids it by write
 //    combining (most element writes are full-word) and by retrying
-//    the read a cycle later otherwise (vrf_coll in slop_vec.sv);
+//    the read a cycle later otherwise (coll_g, coll_s0 in slop_vec.sv);
 //    the core's vector load/store sequencer never reads (RD phase)
 //    and writes (ACC/WO phases) in the same cycle.
 // A read in the cycle after a write sees the written data.

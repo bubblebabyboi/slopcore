@@ -1167,11 +1167,11 @@ fpgatop-l2: fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2
 fpgatop-l2-16: $(L2_FW)
 	$(MAKE) L2_KIB=16 fpgatop-quick fpgatop-examples fpgatop-aes-reset fpgatop-ram-range slop-host-sim fpgaocl-quick
 fpgatop-l2-1024: $(L2_FW)
-	$(MAKE) L2_KIB=1024 fpgatop-f2-quick fpgatop-f2-examples slop-host-sim
+	$(MAKE) L2_KIB=1024 slop-host-sim fpgatop-f2-quick fpgatop-f2-examples
 	$(MAKE) L2_KIB=1024 fpgatop-f2-examples FPGA_AXI_ARGS="$(FPGA_AXI_ARGS) --no-l2"
 # The F2 build with it, which has the in-order core, and that core with slop_host.
 fpgatop-l2-f2: $(L2_FW)
-	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga HOST_TB=slop_host_tb_inorder fpgatop-f2-quick fpgatop-f2-examples slop-host-sim
+	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga HOST_TB=slop_host_tb_inorder slop-host-sim fpgatop-f2-quick fpgatop-f2-examples
 
 fpgatop: fpgatop-quick fpgatop-examples
 	cd $(BUILD) && ./fpga_top_tb_w512$(L2X) 400000000 $(FPGA_AXI_ARGS) \
