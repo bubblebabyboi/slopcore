@@ -174,20 +174,24 @@ module slop_pmp #(
                   su: (wide_q && !whole_q[1]) ? 3'b000 : su_q};
 
   for (genvar p = 0; p < PORTS; p++) begin : g_port
-    logic [BLOCKS-1:0]   v_q, hit, ok, page;
+    logic [BLOCKS-1:0]   v_q, hit;
+    logic [2:0]          can, can_page;    // read, write, execute: here, in all of its page
     block_t [BLOCKS-1:0] b_q;
     logic [BW-1:0]       ptr_q;
+    // Which access it is may be known late. So there is an answer for each, and it picks one.
     always_comb begin
+      can = 3'b000;
+      can_page = 3'b000;
       for (int b = 0; b < BLOCKS; b++) begin
         hit[b] = v_q[b] && (((pa_i[p] ^ b_q[b].a) & b_q[b].care) == 54'd0) &&
                  (!b_q[b].split || (b_q[b].wide == (wide_i[p] && !pa_i[p][2])));
-        ok[b] = hit[b] && |((m_i[p] ? b_q[b].m : b_q[b].su) & (3'b001 << acc_i[p]));
-        page[b] = ok[b] && !b_q[b].care[9];
+        can |= {3{hit[b]}} & (m_i[p] ? b_q[b].m : b_q[b].su);
+        can_page |= {3{hit[b] && !b_q[b].care[9]}} & (m_i[p] ? b_q[b].m : b_q[b].su);
       end
     end
     assign rdy_o[p] = |hit;
-    assign allow_o[p] = |ok;
-    assign block_o[p] = |page;
+    assign allow_o[p] = |(can & (3'b001 << acc_i[p]));
+    assign block_o[p] = |(can_page & (3'b001 << acc_i[p]));
     assign miss[p] = vld_i[p] && !rdy_o[p];
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
