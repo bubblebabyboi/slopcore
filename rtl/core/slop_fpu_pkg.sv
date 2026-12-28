@@ -131,7 +131,7 @@ package slop_fpu_pkg;
   } fp_sum_t;
 
   // Round-and-pack input: sig normalised with sig[63] weight
-  // 2^exp, sticky = OR of everything below sig[0]. below says how far exp
+  // 2^exp, sticky = OR of everything below sig[0], in two parts. below says how far exp
   // is under the smallest normal one of the format, less one: from 0 on
   // the number is subnormal. It is ready together with exp.
   typedef struct packed {
@@ -139,7 +139,7 @@ package slop_fpu_pkg;
     logic signed [15:0] exp;
     logic signed [15:0] below;
     logic [63:0]        sig;
-    logic               sticky;
+    logic [1:0]         sticky;
     logic               zero;
   } fp_rnd_t;
 
@@ -173,7 +173,7 @@ package slop_fpu_pkg;
   typedef struct packed {
     logic [6:0]   lz;
     logic [127:0] v;
-    logic         low;    // a one in the lower half of v
+    logic [1:0]   low;    // a one in the lower half of v, if one of them is set
   } fp_norm128_t;
 
   // 53x53 multiply split into two 53x27/53x26 partial
