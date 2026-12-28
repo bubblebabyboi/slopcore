@@ -984,7 +984,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        out_q, out_old_q;            // an answer is to come; nobody wants it any more
   logic [55:2] pa, pa_new;
   step_no_t    d1_at_q, kept;               // bad_q: the place of the step; the first one without bytes
-  logic        d1_there;                    // D1 has a step, and goes on to the next one
+  logic        d1_may, d1_there;            // D1 has a step, and goes on: unless known_far takes it away
   logic        put_step;                    // F1 writes its step, if it makes one
   step_t       f1_step;
   (* ram_style = "distributed" *) logic [55:2] pa_ram [STEPS];
@@ -1011,7 +1011,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
                      fault_page: page_fault_page, no: next_q[BRANCH_W-1:0]};
   // D1 has its step and the bytes in registers: they are read one cycle before, for
   // the same step and for the next one. What is written in that cycle goes past the
-  // RAMs. When take_q goes somewhere else there is no step in the next cycle.
+  // RAMs. When take_q goes somewhere else there is no step in the next cycle, and also
+  // when known_far takes the step away: so d1_may is enough here.
   step_t             d1;
   logic [64:0]       d1_bytes;
   step_t [1:0]       soon;
@@ -1024,8 +1025,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
                                                                       : bytes_ram[place];
   end
   always_ff @(posedge clk_i) begin
-    d1 <= soon[d1_there];
-    d1_bytes <= soon_bytes[d1_there];
+    d1 <= soon[d1_may];
+    d1_bytes <= soon_bytes[d1_may];
   end
   assign kept = step_no_t'(up(8'(d1_at_q), !bad_target_q));
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -1067,7 +1068,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // predictors have not moved on. Then it is not too late: it is guessed now, and if
   // it is not taken, nothing is lost.
   logic [3:0][15:0] parcel, prior;
-  logic             wide_answer, d1_may, d1_word, d1_right, right, right_target, wrong_target;
+  logic             wide_answer, d1_word, d1_right, right, right_target, wrong_target;
   meets_t           really;
   logic [3:0]       ends_at, wide_at, opens;
   logic             checked_q, taken_q;     // there was a step; with a jump, as F1 said
