@@ -22,8 +22,9 @@
 //   kill_i - squash (trap/flush); dropping req_i also squashes.
 //
 // Datapath (COMB=0). IDLE registers operands (with divide
-// magnitudes, signs and the special-case result precomputed), so
-// later stages never see the forwarding network.
+// magnitudes, their leading zeros, signs and the special-case
+// result precomputed), so later stages never see the forwarding
+// network.
 //
 //   op                         states                  done cycle
 //   MUL/MULH/MULHSU/MULHU/MULW IDLE MUL1 MUL2(done)          2
@@ -38,8 +39,8 @@
 // on ASIC) and summed in MUL2.
 // Divider: radix-4 restoring digit recurrence on magnitudes, two
 // quotient bits per ITER cycle from three parallel compares
-// against d, 2d, 3d. PREP normalizes with leading-zero counts so
-// only significant quotient digits are iterated:
+// against d, 2d, 3d. PREP normalizes with the leading-zero counts
+// from IDLE, so only significant quotient digits are iterated:
 //   n = max(0, ceil((clz(|b|) - clz(|a|) + 1) / 2))  (0..32; 0..16 W)
 // so |a| < |b| (different MSB position) finishes after PREP+FIX,
 // and small quotients finish early. FIX applies signs and the W
@@ -89,39 +90,31 @@ module slop_muldiv_mc #(
       S_IDLE = 3'd0, S_MUL1, S_MUL2, S_PREP, S_ITER, S_FIX
     } state_e;
 
-    // Leading-zero count, log-depth tree: 4-bit leaves, then four
-    // levels of (left-valid ? left : right) merges. 64 for zero.
+    // The first of four parts that is not zero, from the top. The last one
+    // does not matter: 3 also if there is none.
+    function automatic logic [1:0] first4(input logic [3:1] some);
+      return some[3] ? 2'd0 : some[2] ? 2'd1 : some[1] ? 2'd2 : 2'd3;
+    endfunction
+
+    // Leading zeros: of every 4 bits, 16 bits, and all, each from the four
+    // parts below it. 127 for zero, more than any other number has.
     function automatic logic [6:0] clz64(input logic [63:0] x);
-      logic [15:0]      v4;
-      logic [15:0][1:0] c4;
-      logic [7:0]       v8;
-      logic [7:0][2:0]  c8;
-      logic [3:0]       v16;
-      logic [3:0][3:0]  c16;
-      logic [1:0]       v32;
-      logic [1:0][4:0]  c32;
+      logic [15:0]      s4;
+      logic [15:0][1:0] n4;
+      logic [3:0]       s16;
+      logic [3:0][3:0]  n16;
+      logic [1:0]       n;
       for (int i = 0; i < 16; i++) begin
-        // nibble i covers bits [63-4i -: 4], most significant first
-        logic [3:0] nb;
-        nb = x[63-4*i -: 4];
-        v4[i] = |nb;
-        c4[i] = nb[3] ? 2'd0 : nb[2] ? 2'd1 : nb[1] ? 2'd2 : 2'd3;
-      end
-      for (int i = 0; i < 8; i++) begin
-        v8[i] = v4[2*i] | v4[2*i+1];
-        c8[i] = v4[2*i] ? {1'b0, c4[2*i]} : {1'b1, c4[2*i+1]};
+        s4[i] = |x[4*i +: 4];
+        n4[i] = first4(x[4*i+1 +: 3]);
       end
       for (int i = 0; i < 4; i++) begin
-        v16[i] = v8[2*i] | v8[2*i+1];
-        c16[i] = v8[2*i] ? {1'b0, c8[2*i]} : {1'b1, c8[2*i+1]};
+        s16[i] = |s4[4*i +: 4];
+        n = first4(s4[4*i+1 +: 3]);
+        n16[i] = {n, n4[{2'(i), ~n}]};
       end
-      for (int i = 0; i < 2; i++) begin
-        v32[i] = v16[2*i] | v16[2*i+1];
-        c32[i] = v16[2*i] ? {1'b0, c16[2*i]} : {1'b1, c16[2*i+1]};
-      end
-      if (v32[0])      clz64 = {2'b00, c32[0]};
-      else if (v32[1]) clz64 = {2'b01, c32[1]};
-      else             clz64 = 7'd64;
+      n = first4(s16[3:1]);
+      return {s16 == '0, n, n16[~n]};
     endfunction
 
     state_e      state_q, state_d;
@@ -137,11 +130,12 @@ module slop_muldiv_mc #(
     logic [65:0] x_q, y_q, w1_q;
     logic [63:0] w0_q;
     logic [4:0]  cnt_q;              // ITER steps left - 1
+    logic [6:0]  clz_a_q, clz_b_q;   // PREP: leading zeros of |a|, |b|
 
     // ---------------- IDLE: operand capture ----------------------
     logic        is_mul, is_rem, sgn;
     logic [63:0] a_val, b_val, au, bu, a_mag, b_mag, spec;
-    logic        div0, ovf, a_sx, b_sx;
+    logic        div0, ovf, a_neg, b_neg, a_sx, b_sx;
     assign is_mul = (MUL != 0) && !funct3_i[2];
     assign is_rem = funct3_i[1];
     assign sgn    = !funct3_i[0];          // DIV/REM signed
@@ -149,8 +143,10 @@ module slop_muldiv_mc #(
     assign b_val  = word_op_i ? {{32{b_i[31]}}, b_i[31:0]} : b_i;
     assign au     = word_op_i ? {32'd0, a_i[31:0]} : a_i;
     assign bu     = word_op_i ? {32'd0, b_i[31:0]} : b_i;
-    assign a_mag  = (sgn && a_val[63]) ? (~a_val + 64'd1) : au;
-    assign b_mag  = (sgn && b_val[63]) ? (~b_val + 64'd1) : bu;
+    assign a_neg  = sgn && a_val[63];
+    assign b_neg  = sgn && b_val[63];
+    assign a_mag  = (a_neg ? ~a_val : au) + 64'(a_neg);
+    assign b_mag  = (b_neg ? ~b_val : bu) + 64'(b_neg);
     assign div0   = (bu == 64'd0);
     assign ovf    = sgn && (a_val == (word_op_i ? 64'hFFFF_FFFF_8000_0000
                                                 : 64'h8000_0000_0000_0000)) &&
@@ -204,18 +200,15 @@ module slop_muldiv_mc #(
     // ---------------- PREP: normalize ----------------------------
     // Quotient bits needed: d = clz|b| - clz|a| + 1 (<= 0: none);
     // iterate n = ceil(d/2) radix-4 steps from rem = |a| >> 2n,
-    // quotient shift register = |a| << (64 - 2n).
-    logic [6:0]   clz_a, clz_b;
-    logic [7:0]   dq;
-    logic [5:0]   n_steps;
-    logic [5:0]   sh2;                                      // shift / 2
+    // quotient shift register = |a| << (64 - 2n). With e = d - 1 >= 0,
+    // n - 1 is e/2, and 64 - 2n is 2 * (31 - e/2): no other adder.
+    logic [7:0]   e;
+    logic         no_steps;
     logic [127:0] norm;
-    assign clz_a   = clz64(x_q[63:0]);
-    assign clz_b   = clz64(y_q[63:0]);
-    assign dq      = {1'b0, clz_b} - {1'b0, clz_a} + 8'd2;   // d + 1
-    assign n_steps = dq[7] ? 6'd0 : dq[6:1];                 // ceil(d/2), d<=0 -> 0
-    assign sh2     = 6'd32 - n_steps;
-    assign norm    = {64'd0, x_q[63:0]} << {sh2, 1'b0};
+    assign e        = {1'b0, clz_b_q} - {1'b0, clz_a_q};
+    assign no_steps = e[7];
+    assign norm     = no_steps ? {x_q[63:0], 64'd0}
+                               : {64'd0, x_q[63:0]} << {~e[5:1], 1'b0};
 
     // ---------------- ITER: radix-4 step ------------------------
     logic [65:0] r4;
@@ -263,7 +256,7 @@ module slop_muldiv_mc #(
         unique case (state_q)
           S_IDLE:  if (req_i) state_d = is_mul ? S_MUL1 : S_PREP;
           S_MUL1:  state_d = S_MUL2;
-          S_PREP:  state_d = (n_steps == 6'd0) ? S_FIX : S_ITER;
+          S_PREP:  state_d = no_steps ? S_FIX : S_ITER;
           S_ITER:  if (cnt_q == 5'd0) state_d = S_FIX;
           // S_MUL2/S_FIX always complete (done_o above).
           /* verilator coverage_off */
@@ -286,10 +279,12 @@ module slop_muldiv_mc #(
         S_IDLE: if (req_i) begin
           f3_q      <= funct3_i[1:0];
           word_q    <= word_op_i;
-          neg_q_q   <= sgn && (a_val[63] != b_val[63]);
-          neg_r_q   <= sgn && a_val[63];
+          neg_q_q   <= a_neg != b_neg;
+          neg_r_q   <= a_neg;
           special_q <= div0 || ovf;
           w0_q      <= spec;
+          clz_a_q   <= clz64(a_mag);
+          clz_b_q   <= clz64(b_mag);
           if (is_mul) begin
             x_q <= {a_sx, a_sx, a_i};
             y_q <= {b_sx, b_sx, b_i};
@@ -308,7 +303,7 @@ module slop_muldiv_mc #(
           w0_q  <= norm[127:64];
           x_q   <= {2'b00, norm[63:0]};
           w1_q  <= {2'b00, y_q[63:0]} + {1'b0, y_q[63:0], 1'b0};
-          cnt_q <= 5'(n_steps - 6'd1);
+          cnt_q <= e[5:1];
         end
         S_ITER: begin
           w0_q  <= rem_nx;
@@ -320,12 +315,13 @@ module slop_muldiv_mc #(
     end
 
     // p_ll's top bits are zero (32x32 unsigned); pHH above bit 63
-    // and the upper sign copies only matter beyond 128 bits; dq[0]
-    // is rounded away; s1..s3[65:64] are zero whenever selected
-    // (the new partial remainder is below the divisor).
+    // and the upper sign copies only matter beyond 128 bits; e[0]
+    // is rounded away, and e[6] is 0 if there are steps; s1..s3[65:64]
+    // are zero whenever selected (the new partial remainder is below
+    // the divisor).
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_mc;
-    assign unused_mc = ^{a_hi, b_hi, a_lo, b_lo, p_ll[65:64], w1_q[65:64], dq[0],
+    assign unused_mc = ^{a_hi, b_hi, a_lo, b_lo, p_ll[65:64], w1_q[65:64], e[6], e[0],
                          s1[65:64], s2[65:64], s3[65:64]};
     /* verilator lint_on UNUSEDSIGNAL */
 
