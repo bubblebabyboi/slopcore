@@ -735,10 +735,11 @@ simulators say in their names what they hold:
 | `..._fpga`, `..._sky130`, `..._fakeram45` | in-order, as the F2 image and the chips; also `..._oreg` |
 | `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga` | out-of-order, the last two with the structures of the F2 build |
 
-SDK examples, crypto library (answers and time), second-level cache, Linux and benchmarks
-run on the first row. The F2 build, whose core comes from `SLOP_SOC_DEFINES` in
-[`rtl/slop_soc_files.mk`](../rtl/slop_soc_files.mk), also has its memory map and
-second-level cache tested (`make -C sim fpgatop-l2-f2`), and AES after a reset.
+SDK examples, crypto library, second-level cache, Linux and benchmarks run on the first row.
+Whether the time of the crypto library depends on secrets is a question to each core, so
+`soc_rtl_tb_fpga` answers it for the one in the F2 image. The F2 build, whose core comes from
+`SLOP_SOC_DEFINES` in [`rtl/slop_soc_files.mk`](../rtl/slop_soc_files.mk), also has its memory
+map and second-level cache tested (`make -C sim fpgatop-l2-f2`), and AES after a reset.
 
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request

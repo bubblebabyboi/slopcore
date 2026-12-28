@@ -295,7 +295,7 @@ jobs:
             simulators: soc_rtl_tb
             targets: crypto-lib-1 crypto-lib-2 crypto-lib-3
           - part: timing
-            simulators: soc_rtl_tb fpga_top_tb_fpga
+            simulators: soc_rtl_tb soc_rtl_tb_fpga fpga_top_tb_fpga
             targets: crypto-lib-secrets fpgatop-aes-reset
     steps:
       - name: Check out Slopcore
@@ -339,7 +339,7 @@ jobs:
             ccache-sdk-
 
       # answers: published ones and OpenSSL's. timing: the same time for
-      # different secrets, and AES after resets on the F2 build.
+      # different secrets, on both cores, and AES after resets on the F2 build.
       - name: Crypto library on the RTL SoC
         if: steps.changed.outputs.run == 'true'
         shell: bash
