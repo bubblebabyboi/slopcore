@@ -65,6 +65,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
     output wire         re_a_o,
     output wire [7:0]   raddr_a_o,
     input  wire [63:0]  rdata_a_i,
+    input  wire         hold_i,       // the index cannot be read in this cycle
     output wire         re_c_o,
     output wire [7:0]   raddr_c_o,
     input  wire [63:0]  rdata_c_i,
@@ -378,7 +379,9 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
       vls_ea_q <= vls_ea;
       unique case (vls_ph)
         VLS_RD: begin
-          if (vls_act) begin
+          if (vls_act && re_a_o && hold_i) begin
+            // again in the next cycle
+          end else if (vls_act) begin
             vls_ph_q <= (VRF_OREG && (re_a_o || re_c_o)) ? VLS_RW : VLS_ACC;
           end else begin
             vls_i_q <= vls_i + 10'(vls_adv);  // skip
