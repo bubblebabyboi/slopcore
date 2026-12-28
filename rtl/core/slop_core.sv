@@ -1288,16 +1288,19 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic        vls_done, vls_fault, vls_ff_trim;
   logic [9:0]  vls_elem;
   logic [8:0]  vls_vstart;
+  logic [2:0]  vls_low;
   logic        vls_acc, vls_wide, vls_misalign, vls_unpack, vls_next;
   /* verilator lint_off UNUSEDSIGNAL */ // FPGA_TIMING only
   logic        vls_late;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] vls_addr, vls_wdata;
   logic [7:0]  vls_be;
-  logic [63:0] mem_va;
+  logic [63:0] mem_va, mem_fault_va;
   assign vls_is = exmem_valid_q && !exmem_exc_q && exmem_ctrl_q.vec &&
                   (exmem_ctrl_q.mem_read || exmem_ctrl_q.mem_write);
   assign mem_va = vls_is ? vls_addr : exmem_addr_q;
+  // A vector access may begin in front of the element that traps.
+  assign mem_fault_va = {mem_va[63:3], vls_is ? vls_low : mem_va[2:0]};
   slop_vls #(
       .C0_BASE (C0_BASE),
       .C0_SIZE (C0_SIZE),
@@ -1321,6 +1324,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .trim_o      (vls_ff_trim),
       .fault_o     (vls_fault),
       .elem_o      (vls_elem),
+      .low_o       (vls_low),
       .vstart_o    (vls_vstart),
       .re_a_o      (vls_re_a),
       .raddr_a_o   (vls_ra_a),
@@ -1547,7 +1551,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
     else $error("core: a result still in a pipelined unit was needed in EX");
   a_vls_pack: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (mem_issue && vls_is && u_vls.vls_pack_q) |->
-      ((dreq_be_o != 8'd0) && dreq_be_o[mem_va[2:0]] &&
+      ((dreq_be_o != 8'd0) && dreq_be_o[vls_low] &&
        pma_cacheable(dreq_addr_o, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE)))
     else $error("core: packed vector access outside cacheable memory or its lanes");
   a_pre_addr: assert property (@(posedge clk_i) disable iff (!chk_live_q)
@@ -1724,17 +1728,17 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
     end else if (vls_misalign && !vls_ff_trim) begin
       mem_exc = 1'b1;
       mem_cause = exmem_ctrl_q.mem_write ? 64'd6 : 64'd4;
-      mem_tval = mem_va;
+      mem_tval = mem_fault_va;
     end else if (mem_trans_fault && !vls_ff_trim) begin
       mem_exc = 1'b1;
       mem_cause = exmem_ctrl_q.mem_write
           ? (mmu_d_fault_page ? 64'd15 : 64'd7)
           : (mmu_d_fault_page ? 64'd13 : 64'd5);
-      mem_tval = mem_va;  // faulting VA (element addr for VLS)
+      mem_tval = mem_fault_va;
     end else if (mem_pmp_fault && !vls_ff_trim) begin
       mem_exc = 1'b1;
       mem_cause = exmem_ctrl_q.mem_write ? 64'd7 : 64'd5;
-      mem_tval = mem_va;
+      mem_tval = mem_fault_va;
     end else begin
       mem_exc = 1'b0;
       mem_cause = 64'd0;

@@ -90,7 +90,7 @@ module slop_ooo_vec
     output vec_access_t  access_o,       // what it asks for
     output wire          access_req_o,   // it has its translation, and goes to memory
     output wire          access_done_o,  // the instruction is over, without a trap
-    output wire          access_fault_o, // or it traps, at access_o.va
+    output wire          access_fault_o, // or it traps, at access_o.va with the bits .low
     output wire          then_o,         // access_o.next may come in the next cycle, for this
     output wire [11:3]   then_addr_o,    // doubleword. It may be wrong
     input  wire          pa_ok_i,        // translated, and the PMP has its verdict
@@ -216,9 +216,10 @@ module slop_ooo_vec
   // ---- Loads and stores ----
   logic trim, acc, unpack, refused, misalign, xlate, next, late, blind, wide, ls_over;
   logic [7:0]  bytes;
+  logic [2:0]  low;
   logic [63:0] va, data;
   assign access_o = '{misalign: misalign, xlate: xlate, next: next && !(late && blind), late: late,
-                      wide: wide, bytes: bytes, va: va, data: data};
+                      wide: wide, bytes: bytes, va: va, low: low, data: data};
   assign access_req_o = xlate && pa_ok_i && !refused && !unpack;
   // The table of the head's pages is read one cycle before the access, so the address has
   // to be known by then. What the instruction does with each element is decoded one cycle
@@ -233,7 +234,7 @@ module slop_ooo_vec
              .ADDR_REG(1'b1)) u_vls (
       .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctl_i(ls_ctl_q),
       .vs2_i(insn_i[24:20]), .vd_i(insn_i[11:7]), .base_i(opnd_i[0]), .stride_i(opnd_i[1]), .v0_i(v0),
-      .done_o(access_done_o), .trim_o(trim), .fault_o(access_fault_o), .elem_o(vl_o), .vstart_o,
+      .done_o(access_done_o), .trim_o(trim), .fault_o(access_fault_o), .elem_o(vl_o), .low_o(low), .vstart_o,
       .re_a_o(ls_re_a), .raddr_a_o(ls_ra_a), .rdata_a_i(word[0]),
       .hold_i(ls_hold), .re_c_o(ls_re_c), .raddr_c_o(ls_ra_c), .rdata_c_i(word[2]),
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),

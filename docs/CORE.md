@@ -1464,8 +1464,10 @@ Packing (#111): in a consecutive access (unit-stride, whole-register,
 mask and fault-only-first, no segments) all elements that share a
 64-bit memory word and a 64-bit register word form one group and move
 in one access, with a byte lane per active element. If memory and
-register offsets differ, a word takes two accesses. A group starts at
-an active element, so a page fault is reported for the right one. A
+register offsets differ, a word takes two accesses. A group without an active
+element is passed in one cycle. In others the first elements may be
+inactive: a fault is reported for the first active one (`low_o` has the
+lowest bits of its address). A
 group must lie in cacheable memory and pass the PMP as a whole 8-byte
 word. If it does not, nothing is accessed and the rest of the
 instruction goes one element at a time: device registers see each
@@ -1478,12 +1480,12 @@ interrupt by at most its own cycle count (max 5,124 cycles,
 `vdiv` e8 m8 vl=512). A vector load/store in MEM also blocks
 interrupt injection while it runs: 2 cycles per active
 element, element group or segment field (3 with `SRAM_OREG` when it reads the
-VRF: stores and indexed accesses), 1 per skipped element, *nf* per
+VRF: stores and indexed accesses), 1 per skipped element or group, *nf* per
 segment element for write-out, plus page-table walks on TLB
 misses. Without misses the worst case is 1,537 cycles (a
 segment load moving 512 fields: 2 cycles per field plus 1
-write-out cycle per field, plus the final cycle; 2,049 for an
-indexed one with `SRAM_OREG`); an aligned
+write-out cycle per field, plus the final cycle; 1,793 for an
+indexed one with two fields and `SRAM_OREG`); an aligned
 unmasked `vle8.v` with vl=512 takes 129 from cacheable memory.
 
 **Cycle counts** (vector unit, from `start` to `done`
