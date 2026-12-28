@@ -798,11 +798,11 @@ module slop_vec
   // The at most three steps are decoded in the first cycle of the instruction. An
   // element comes here two cycles later at the earliest.
   fp_step_t [2:0] steps_q;
-  fp_step_t       fp;
+  fp_step_t       fp, fp_q;
   always_ff @(posedge clk_i)
     for (int i = 0; i < 3; i++)
       steps_q[i] <= fp_step_of(op_q, form_q, imm_q[7:0], sew_q, aw_q, dw_q, frm_q, 2'(i));
-  assign fp = s2_step_q[1] ? steps_q[2] : steps_q[s2_step_q[0]];
+  assign fp = fp_q;
   always_comb begin
     unique case (fp.a)
       A_VS1:   fp_a = b;
@@ -825,7 +825,7 @@ module slop_vec
     if (fp.a_box) fp_a[63:32] = '1;
     if (fp.b_box) fp_b[63:32] = '1;
     if (fp.c_box) fp_c[63:32] = '1;
-    if (fp.a_ext) fp_a[63:16] = {48{a[15]}};
+    if (fp.a_ext && a[15]) fp_a[63:16] = '1;  // these bits of a are 0
   end
   // Sub-step sequencing. An active FP element (fp_need) waits
   // (fp_wait) until its sub-step result is registered in fr_q
@@ -869,6 +869,11 @@ module slop_vec
     if (mul_req_o) sa_q[sf_wp_q] <= ((op_q == VOP_MADD) || (op_q == VOP_NMSUB)) ? a : old_el;
   end
   assign fp_wait = fp_need && !fr_v_q;
+  // The step of s2_step_q, chosen one cycle ahead: the first one for whatever comes
+  // into S2, the next one when s2_step_q goes on.
+  always_ff @(posedge clk_i)
+    if (s2_free) fp_q <= steps_q[0];
+    else if (!fp_wait) fp_q <= steps_q[s2_step_q[0] ? 2 : 1];
   assign fp_ok = fr_v_q && fp_last;
   // vfncvt.(rtz.)x(u).f.w at SEW=16 (the only FCVT with a 16-bit
   // destination that reaches the unit): the FPU converts the f32
@@ -941,6 +946,9 @@ module slop_vec
       if (chk_armed && s2_v_q && is_fp && (steps_q[i] != fp_step_of(op_q, form_q, imm_q[7:0], sew_q, aw_q, dw_q, frm_q, 2'(i))))
         $error("slop_vec: step %0d is one of another instruction than op %0d", i, op_q);
   end
+  always_ff @(posedge clk_i)
+    if (chk_armed && s2_v_q && is_fp && (fp_q != steps_q[s2_step_q[1:0]]))
+      $error("slop_vec: not step %0d of op %0d", s2_step_q, op_q);
   always_ff @(posedge clk_i) begin
     fp_eval_result_t chk;
     if (chk_armed && !kill_i && fpu_req_o && fpu_done_i) begin
