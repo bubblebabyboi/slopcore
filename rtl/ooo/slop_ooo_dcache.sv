@@ -24,6 +24,7 @@
 // RAMs. The new line goes in from fill_q (SWAP).
 //
 // Stores of the store queue come one per cycle: tags for next_i, compare, taken.
+// If one is not taken, its tags stay in their register: that is known too late to read them again.
 // The write follows one cycle later (w_q). A load in X then reads the old word and
 // does not find the store in the queue any more. It gets the data of the store, as if
 // there were one more way (m2_new_q), or tries again if it needs other bytes, too.
@@ -110,7 +111,7 @@ module slop_ooo_dcache
     // Store queue
     input  wire store_put_t    put_i,
     /* verilator lint_off UNUSEDSIGNAL */         // only the set
-    input  wire         [11:3] next_i,            // where put_i will be in the next cycle
+    input  wire         [11:3] next_i,            // where the store behind put_i goes, or the next one that comes
     /* verilator lint_on UNUSEDSIGNAL */
     output wire                put_ready_o,
     // Head: the request stays until its answer
@@ -233,15 +234,16 @@ module slop_ooo_dcache
   word_t            hint_q;                       // when this word comes, the load that has asked may try again
   logic             cleans_q;                     // it is for CLEAN: no line comes
   logic             last_set, last_word, near, swaps;
-  logic             tags_move;                    // no store now: the tags that are compared do not count, or the
-                                                  // old line has been read
+  logic             tags_old;                     // the tags that are compared do not count
+  logic             tags_move;                    // no store now: that, or the old line has been read
   logic             line_reads;                   // the old line is read
   assign last_set = &set_q;
   assign last_word = &count_q;
   assign near = ((line_q == FILL) && (32'(count_q) + 3 >= WAYS)) || (whole_q && (old_state_q == NONE));
   assign collects = (line_q inside {PICK, ASK}) && !whole_q && (hold_q || (old_state_q != NONE));
   assign swaps = (line_q == SWAP) && !cleans_q;
-  assign tags_move = (line_q inside {INIT, SWAP, POST, SCAN}) || near;
+  assign tags_old = (line_q inside {INIT, SWAP, POST, SCAN});
+  assign tags_move = tags_old || near;
 
   // ---- A store that was taken in the last cycle ----
   logic             w_q;
@@ -254,9 +256,9 @@ module slop_ooo_dcache
 
   // ---- Data RAMs ----
   logic [WAYS-1:0][63:0] fill_q, old_q, ram;      // one word for each RAM
-  logic [AT_W-1:0]       side_at, pre_at, guess_at;
+  logic [AT_W-1:0]       head_at, walk_at, pre_at, guess_at;
   logic                  load_reads;              // else head or walker, or the next access of the head
-  logic                  side_wants, side_goes;
+  logic                  head_wants, walk_reads;
   ways_t                 w_ram;
   assign w_ram = turn(w_way_q, w_at_q[WORD_W-1:0]);
   for (genvar r = 0; r < int'(WAYS); r++) begin : g_ram
@@ -267,27 +269,33 @@ module slop_ooo_dcache
         .we_i    (swaps ? 8'hFF : (w_q && w_ram[r]) ? w_bytes_q : 8'h00),
         .waddr_i (swaps ? line_at : w_at_q),
         .wdata_i (swaps ? fill_q[r] : w_data_q),
-        .raddr_i (line_reads ? line_at : load_reads ? ask_i.offset[3+:AT_W] : side_wants ? side_at
-                                                                           : head_pre_i ? pre_at : guess_at),
+        // That the head asks is known last.
+        .raddr_i ((head_wants && !load_reads && !line_reads) ? head_at
+                  : line_reads ? line_at : load_reads ? ask_i.offset[3+:AT_W]
+                  : walk_reads ? walk_at : head_pre_i ? pre_at : guess_at),
         .rdata_o (ram[r]));
   end
 
-  // ---- Tags: one copy for loads in M1, one for everybody else ----
-  entry_t [WAYS-1:0] m1_tags, side_tags, m2_tags_q, look_tags_q;
+  // ---- Tags: one copy for loads in M1, two for everybody else ----
+  // That the head goes is known late. So its tags are read in any case, and the others beside them.
+  entry_t [WAYS-1:0] m1_tags, head_tags, side_tags, m2_tags_q, look_tags_q;
   ways_t             tag_we;
   entry_t            tag_new;
-  set_t              m1_set, side_set;
+  set_t              m1_set, head_set, side_set;
   assign tag_new = '{valid: line_q != INIT, tag: tag_q};
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_tag
     (* ram_style = "distributed" *) entry_t load_m [0:SETS-1];
+    (* ram_style = "distributed" *) entry_t head_m [0:SETS-1];
     (* ram_style = "distributed" *) entry_t side_m [0:SETS-1];
     assign tag_we[k] = (line_q == INIT) || (swaps && (way_q == word_t'(k)));
     always_ff @(posedge clk_i)
       if (tag_we[k]) begin
         load_m[set_q] <= tag_new;
+        head_m[set_q] <= tag_new;
         side_m[set_q] <= tag_new;
       end
     assign m1_tags[k] = load_m[m1_set];
+    assign head_tags[k] = head_m[head_set];
     assign side_tags[k] = side_m[side_set];
   end
 
@@ -421,7 +429,9 @@ module slop_ooo_dcache
   logic        cached_q;
   logic        missed_q;                          // its line was not there: wait until the cache can fetch it, or has
   logic [1:0]  waits_q;                           // so many cycles for a cycle without a load in X
-  logic        walk_goes;
+  logic        side_free, side_wants, side_goes, head_goes;
+  logic        walk_goes, walked_q;               // walk_reads, one cycle ago
+  logic        put_may, put_looks;                // a store of the queue may be taken; it is compared with the tags
   // The head has said where it goes, and that was read in the last cycle:
   logic            ahead_q;                       // it said so, and no store of the queue looks at the tags now
   logic            ready_q;                       // the tags are for its word,
@@ -442,49 +452,60 @@ module slop_ooo_dcache
   assign walk_goes = walk_req_i && walk_ok_i && walk_allow_i && (walk_lock_i || (!head_req_i && !put_i.valid));
   assign side_addr = walk_goes ? walk_addr_i : head_addr_i;
   assign side_op = !walk_goes ? head_op_i : walk_we_i ? DOP_STORE : DOP_LOAD;
-  assign side_at = side_addr[3+:AT_W];
+  assign head_at = head_addr_i[3+:AT_W];
+  assign walk_at = walk_addr_i[3+:AT_W];
   assign pre_at = head_pre_addr_i[3+:AT_W];
   assign guess_at = head_then_addr_i[3+:AT_W];
   // Not in the cycle of a write: the RAMs would give the old word.
-  assign side_wants = (side_q == FREE) && !w_q && !(missed_q && (line_q != IDLE)) &&
-                      (walk_goes || (head_asks && !tries));
+  assign side_free = (side_q == FREE) && !w_q && !(missed_q && (line_q != IDLE));
+  assign head_wants = side_free && head_asks && !tries;
+  assign side_wants = head_wants || (side_free && walk_goes);
   assign load_reads = ask_i.valid && (waits_q != '1);
   assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
+  // Tags and RAMs are read for the walker as soon as it might go: the PMP and the request of the
+  // head are late. If it does not go, nothing was read ahead for the head or the next store.
+  assign walk_reads = side_free && walk_req_i && (walk_lock_i || !put_i.valid);
+  assign head_goes = head_wants && ((head_op_i != DOP_LOAD) || !load_reads);
 
   // The tags that are compared in the next cycle, or that of the line that goes.
-  assign side_set = (near || cleans_q) ? set_q
-                  : side_goes ? side_at[WORD_W+:SET_W]
+  assign head_set = (near || cleans_q) ? set_q : head_at[WORD_W+:SET_W];
+  assign side_set = walk_reads ? walk_at[WORD_W+:SET_W]
                   : head_pre_i ? pre_at[WORD_W+:SET_W]
-                  : head_then_i ? guess_at[WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
-  always_ff @(posedge clk_i) look_tags_q <= side_tags;
+                  : head_then_i ? guess_at[WORD_W+:SET_W]
+                  : (put_i.valid && (!put_may || tags_old)) ? put_i.addr[3+WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
+  always_ff @(posedge clk_i)
+    if (!put_looks || put_ready_o || head_goes || head_pre_i || head_then_i)
+      look_tags_q <= (near || cleans_q || head_goes) ? head_tags : side_tags;
 
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       ahead_q <= 1'b0;
       asked_q <= 1'b0;
       then_q  <= 1'b0;
+      walked_q <= 1'b0;
       ready_q <= 1'b0;
       tried_q <= 1'b0;
       guess1_q <= 1'b0;
       guess2_q <= 1'b0;
     end else begin
-      guess1_q <= head_then_i && !head_pre_i && !side_wants && !load_reads && !tags_move && !w_q;
+      guess1_q <= head_then_i && !head_pre_i && !head_wants && !walk_reads && !load_reads && !tags_move && !w_q;
       guess2_q <= guess1_q && !w_q && head_pre_i && (pre_at == guess_at_q);
       ahead_q <= head_pre_i;
       asked_q <= head_req_i;
       then_q  <= head_then_i;
-      ready_q <= head_pre_i && !side_goes;
+      walked_q <= walk_reads;
+      ready_q <= head_pre_i && !head_goes && !walk_reads;
       tried_q <= (side_q == FREE) && head_asks && !side_goes && !quick;
     end
   always_ff @(posedge clk_i) begin
     ahead_at_q <= pre_at;
     guess_at_q <= guess_at;
-    read_q <= !line_reads && !load_reads && !side_wants;
+    read_q <= !line_reads && !load_reads && !head_wants && !walk_reads;
   end
 
   addr_t look;
   ways_t look_match, look_same;
-  logic  look_hit, put_looks, put_hits, side_looks, side_hits;
+  logic  look_hit, put_hits, side_looks, side_hits;
   // The tags of the next word are compared with those of the last one: only the same page.
   assign look = ((side_q == LOOK) || guess1_q) ? side_addr_q[55:3] : ahead_q ? head_addr_i[55:3] : put_i.addr;
   always_comb
@@ -495,8 +516,7 @@ module slop_ooo_dcache
   assign look_hit = |look_match;
   // A store of the queue waits while the head is at work, so also between the two halves of an
   // AMO. In the first cycle of a request it may still go, if the tags are its own.
-  logic  put_may;
-  assign put_may = put_i.valid && (side_q == FREE) && !walk_lock_i && !ahead_q && !then_q && !asked_q;
+  assign put_may = put_i.valid && !walked_q && (side_q == FREE) && !walk_lock_i && !ahead_q && !then_q && !asked_q;
   assign put_looks = put_may && !tags_move;
   assign side_looks = (side_q == LOOK) && cached_q && !tags_move;
   assign put_hits = put_looks && look_hit;
@@ -827,6 +847,11 @@ module slop_ooo_dcache
   logic  chk_live_q, chk_old_q;                   // an old line is on its way to memory
   ways_t chk_same;                                // ways with the PART bits of the line that goes in
   initial chk_live_q = 1'b0;
+  for (genvar k = 0; k < int'(WAYS); k++) begin : g_check
+    always @(posedge clk_i)
+      if (chk_live_q && put_looks && (look_tags_q[k] != g_tag[k].side_m[look.set]))
+        $error("slop_ooo_dcache: a store is compared with the tags of another set");
+  end
   always_comb
     for (int k = 0; k < int'(WAYS); k++)
       chk_same[k] = look_tags_q[k].valid && (look_tags_q[k].tag[PART-1:0] == tag_q[PART-1:0]) &&

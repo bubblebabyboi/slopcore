@@ -340,7 +340,7 @@ void Inputs(const Mix& mix) {
   dut->page_fetch_i = m2.valid && m2.certain && !m2.other && !m2.no_page;
   if (dut->page_fetch_i) asked.insert(LineOf(m2.addr));
 
-  // Stores. The port has what next_i named in the last cycle
+  // Stores. The port has what next_i named when the last one was taken
   dut->put_valid_i = put_valid;
   if (put_valid) {
     dut->put_addr_i = queue.front().addr >> 3;
@@ -667,10 +667,10 @@ void Cycle(const Mix& mix) {
   CheckHint();
   CheckEvents();
   CheckAnswers();
-  // Now it is known which store comes next.
+  // Now it is known which store comes next. While one waits, next_i says nothing about it.
   const bool same = put_valid && !took;
   put_valid = same || (!queue.empty() && (steady || Percent(90)));
-  dut->next_i = put_valid ? queue.front().addr >> 3 & 0x1FF : Rnd(512);
+  dut->next_i = put_valid && !same ? queue.front().addr >> 3 & 0x1FF : Rnd(512);
   dut->eval();
   asked_before = asks;
   said = dut->head_pre_i || dut->head_then_i;

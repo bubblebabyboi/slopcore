@@ -20,7 +20,8 @@
 //              report
 //   flush_i    all that are not final are gone. The other inputs do not count
 //   put_o      the oldest final store, until put_ready_i
-//   next_o     where put_o will be in the next cycle, if it is valid then
+//   next_o     where the store behind put_o goes. Without put_o: where that will be in the
+//              next cycle, if it is valid then
 //   left_o     mem_left_t.store. A place is free one cycle after the write
 //   lock_i     bytes that an atomic at the head may write. To a younger load they
 //              look like those of a store that has no data yet
@@ -241,7 +242,7 @@ module slop_ooo_sq
   logic [63:0] put_data_q;
   assign put_load = !put_valid_q || put_ready_i;
   assign put_o = '{valid: put_valid_q, addr: put_addr_q, bytes: put_bytes_q, data: put_data_q};
-  assign next_o = put_load ? offset_m[at_t'(next_q)] : put_addr_q[11:3];
+  assign next_o = offset_m[at_t'(next_q)];
   assign left_o = left_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -284,7 +285,7 @@ module slop_ooo_sq
       chk_flushed_q <= 1'b0;
     end else if (chk_live_q) begin
       chk_flushed_q <= flush_i.valid;
-      chk_next_q    <= next_o;
+      if (put_load) chk_next_q <= next_o;
       if (put_valid_q && (!final_q[at_t'(left_q)] ||
                           (put_addr_q != {page_m[at_t'(left_q)], offset_q[at_t'(left_q)]})))
         $error("slop_ooo_sq: a store goes to the cache before it retired, or out of order");

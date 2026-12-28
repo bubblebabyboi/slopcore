@@ -199,7 +199,7 @@ module fv_ooo_sq
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_go), .commit_i(commit),
       .flush_i, .lock_i, .before_i(asker), .none_o(none), .data_i(data_in), .put_ready_i, .found_o(found), .report_o(report), .put_o(put),
       .next_o(next), .left_o(left));
-  always_ff @(posedge clk_i) next_n <= next;
+  always_ff @(posedge clk_i) if (!put.valid || put_ready_i) next_n <= next;
 
   // ---- What the queue should show ----
   at_t  first, told;
