@@ -972,7 +972,9 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic        out_q, out_old_q;            // an answer is to come; nobody wants it any more
   logic [55:2] pa, pa_new;
   step_no_t    d1_at_q, kept;               // bad_q: the place of the step; the first one without bytes
-  logic        d1_there;
+  logic        d1_there;                    // D1 has a step, and goes on to the next one
+  logic        put_step;                    // F1 writes its step, if it makes one
+  step_t       f1_step;
   (* ram_style = "distributed" *) logic [55:2] pa_ram [STEPS];
   (* ram_style = "distributed" *) logic [64:0] bytes_ram [STEPS];   // {wide, data}
   (* ram_style = "distributed" *) step_t       step_ram [STEPS];
@@ -989,10 +991,29 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   always_ff @(posedge clk_i) begin
     if (asks) pa_ram[clear ? '0 : want_q[SW-1:0]] <= pa_new;
     if (irsp_valid_i) bytes_ram[got_q[SW-1:0]] <= {irsp_wide_i, irsp_rdata_i};
-    if (!bad_q && !full)                    // a step, if F1 makes one
-      step_ram[put_q[SW-1:0]] <= '{pc: pc_q, meets: meets, word: word, taken: taken, to: to, fault: page_fault,
-                                   last: page_fault ? pc_q[2:1] : ends ? info.last : {!word || pc_q[2], 1'b1},
-                                   fault_page: page_fault_page, no: next_q[BRANCH_W-1:0]};
+    if (put_step) step_ram[put_q[SW-1:0]] <= f1_step;
+  end
+  assign put_step = !bad_q && !full;
+  assign f1_step = '{pc: pc_q, meets: meets, word: word, taken: taken, to: to, fault: page_fault,
+                     last: page_fault ? pc_q[2:1] : ends ? info.last : {!word || pc_q[2], 1'b1},
+                     fault_page: page_fault_page, no: next_q[BRANCH_W-1:0]};
+  // D1 has its step and the bytes in registers: they are read one cycle before, for
+  // the same step and for the next one. What is written in that cycle goes past the
+  // RAMs. When take_q goes somewhere else there is no step in the next cycle.
+  step_t             d1;
+  logic [64:0]       d1_bytes;
+  step_t [1:0]       soon;
+  logic [1:0][64:0]  soon_bytes;
+  for (genvar n = 0; n < 2; n++) begin : g_soon
+    logic [SW-1:0] place;
+    assign place = take_q[SW-1:0] + SW'(n);
+    assign soon[n] = (put_step && (put_q[SW-1:0] == place)) ? f1_step : step_ram[place];
+    assign soon_bytes[n] = (irsp_valid_i && (got_q[SW-1:0] == place)) ? {irsp_wide_i, irsp_rdata_i}
+                                                                      : bytes_ram[place];
+  end
+  always_ff @(posedge clk_i) begin
+    d1 <= soon[d1_there];
+    d1_bytes <= soon_bytes[d1_there];
   end
   assign kept = step_no_t'(up(8'(d1_at_q), !bad_target_q));
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -1057,9 +1078,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic [$clog2(PLACES):0] used;
   logic             queue_idle, room_q;
   logic             leaves, passes;         // the step of really_q has a branch or jump, and was right; or it is now
-  step_t            d1;
-  assign d1 = step_ram[take_q[SW-1:0]];
-  assign {wide_answer, parcel} = bytes_ram[take_q[SW-1:0]];
+  assign {wide_answer, parcel} = d1_bytes;
   assign d1_word = d1.word || !wide_answer;
   assign low = low_ram[low_at_q];
   assign half = half_q[low_at_q];
@@ -1195,6 +1214,9 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     if (late_go && (really_q.kind == NOTHING)) $error("slop_ooo_fetch: a late guess for nothing");
     if (right_target != (address(said_q) == really_to)) $error("slop_ooo_fetch: wrong about a target");
     if (irsp_valid_i && !out_q) $error("slop_ooo_fetch: an answer without a request");
+    if (d1_may && (d1 != step_ram[take_q[SW-1:0]])) $error("slop_ooo_fetch: D1 has another step");
+    if (d1_may && (d1_bytes != bytes_ram[take_q[SW-1:0]]))
+      $error("slop_ooo_fetch: D1 has the bytes of another step");
     if (hash_q != hash(pc_q)) $error("slop_ooo_fetch: hash_q does not belong to pc_q");
     if (asks && (step_no_t'(want_q - take_q) >= step_no_t'(STEPS)) && !clear)
       $error("slop_ooo_fetch: a request without a place for its bytes");
