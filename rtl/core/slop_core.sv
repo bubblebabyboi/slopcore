@@ -1996,6 +1996,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .d_needs_sum_o    (),
       .d_needs_mxr_o    (),
       .d_none_o         (),
+      .d_miss_o         (),
       /* verilator lint_on PINCONNECTEMPTY */
       .dl_va_i          (dl_va),
       .dl_write_i       (dl_write),
