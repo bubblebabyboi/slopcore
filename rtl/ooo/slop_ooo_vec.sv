@@ -131,20 +131,32 @@ module slop_ooo_vec
   // They belong to the load or store at the head, else to the vector unit.
   logic         vec_done, vec_sat, runs_fp_q, writes_q;
   logic         vu_ld_a, vu_ld_b, vu_ld_c, vu_re_a, vu_re_b, vu_re_c, vu_we;
-  logic         ls_re_a, ls_re_c, ls_we;
+  logic         ls_re_a, ls_re_c, ls_we, ls_we_q, ls_hold;
   logic         vrf_we;
-  logic [7:0]   vu_ra_a, vu_ra_b, vu_ra_c, vu_wa, vu_wbe, ls_ra_a, ls_ra_c, ls_wa, ls_wbe;
+  logic [7:0]   vu_ra_a, vu_ra_b, vu_ra_c, vu_wa, vu_wbe, ls_ra_a, ls_ra_c, ls_wa, ls_wbe, ls_wa_q, ls_wbe_q;
   logic [7:0]   vrf_wa, vrf_wbe;
-  logic [63:0]  vu_wd, ls_wd, vrf_wd;
+  logic [63:0]  vu_wd, ls_wd, ls_wd_q, vrf_wd;
   logic [2:0][63:0] word;
   logic [511:0] v0;
-  assign vrf_we = access_i ? ls_we : vu_we;
-  assign vrf_wa = access_i ? ls_wa : vu_wa;
-  assign vrf_wbe = access_i ? ls_wbe : vu_wbe;
-  assign vrf_wd = access_i ? ls_wd : vu_wd;
+  // What a load reads is written one cycle later: the answer of the cache comes late in
+  // its cycle. The load is over in the cycle after its last word at the earliest, so the next
+  // instruction does not notice. Only the next index may lie in the word that is written.
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) ls_we_q <= 1'b0;
+    else         ls_we_q <= ls_we;
+  always_ff @(posedge clk_i) begin
+    ls_wa_q  <= ls_wa;
+    ls_wbe_q <= ls_wbe;
+    ls_wd_q  <= ls_wd;
+  end
+  assign ls_hold = ls_we_q && (ls_wa_q == ls_ra_a);
+  assign vrf_we = access_i ? ls_we_q : vu_we;
+  assign vrf_wa = access_i ? ls_wa_q : vu_wa;
+  assign vrf_wbe = access_i ? ls_wbe_q : vu_wbe;
+  assign vrf_wd = access_i ? ls_wd_q : vu_wd;
   slop_vregfile u_vregfile (
       .clk_i,
-      .re_a_i(access_i ? ls_re_a : vu_re_a), .raddr_a_i(access_i ? ls_ra_a : vu_ra_a), .rdata_a_o(word[0]),
+      .re_a_i(access_i ? ls_re_a && !ls_hold : vu_re_a), .raddr_a_i(access_i ? ls_ra_a : vu_ra_a), .rdata_a_o(word[0]),
       .re_b_i(!access_i && vu_re_b), .raddr_b_i(vu_ra_b), .rdata_b_o(word[1]),
       .re_c_i(access_i ? ls_re_c : vu_re_c), .raddr_c_i(access_i ? ls_ra_c : vu_ra_c), .rdata_c_o(word[2]),
       // A load or store never makes a word wait that is on its way.
@@ -204,7 +216,7 @@ module slop_ooo_vec
       .sew_i(sew), .lmul_i(lmul), .vl_i, .vstart_i, .v0_i(v0),
       .done_o(access_done_o), .trim_o(trim), .fault_o(access_fault_o), .elem_o(vl_o), .vstart_o,
       .re_a_o(ls_re_a), .raddr_a_o(ls_ra_a), .rdata_a_i(word[0]),
-      .re_c_o(ls_re_c), .raddr_c_o(ls_ra_c), .rdata_c_i(word[2]),
+      .hold_i(ls_hold), .re_c_o(ls_re_c), .raddr_c_o(ls_ra_c), .rdata_c_i(word[2]),
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),
       .acc_o(acc), .addr_o(va), .wide_o(wide), .mem_be_o(bytes), .mem_wdata_o(data),
       .misalign_o(misalign), .unpack_o(unpack), .next_o(next), .late_o(late),

@@ -1328,6 +1328,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .re_a_o      (vls_re_a),
       .raddr_a_o   (vls_ra_a),
       .rdata_a_i   (vrf_rd_a),
+      .hold_i      (1'b0),
       .re_c_o      (vls_re_c),
       .raddr_c_o   (vls_ra_c),
       .rdata_c_i   (vrf_rd_c),
