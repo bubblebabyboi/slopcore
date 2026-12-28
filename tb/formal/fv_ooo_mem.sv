@@ -24,6 +24,7 @@
 //   - a page comes one cycle after the end of a question, as it was asked, and is never
 //     both allowed and refused for stores. Without a walk nothing is refused
 //   - older stores have been written until the end of a walk for a store
+//   - the numbers say who is older, and there are not more than the reorder buffer has places
 // Everything else may happen at any time: results, bookings, pauses, flushes,
 // pages, hits, and what the store queue finds.
 `default_nettype none
@@ -41,6 +42,7 @@ module fv_ooo_mem
     input wire                        forget_i,
     input wire  [3:0]                 mode_i,
     input wire progress_t             progress_i,
+    input wire rob_t                  oldest_i,   // some place that nobody here is older than
     input wire uop_t    [1:0]         uop_i,
     input wire wait_t   [1:0][1:0]    wait_i,
     input wire places_t               places_i,
@@ -247,17 +249,31 @@ module fv_ooo_mem
   function automatic logic came_first(input int i, input int j);
     return (i < j) ? dut.u_queue.before_q[i][j] : !dut.u_queue.before_q[j][i];
   endfunction
+  localparam rob_t ROB_SIZE = rob_t'(1 << ROB_W);
+  function automatic rob_t age(input rob_t r);
+    return r - oldest_i;
+  endfunction
   rob_t asker, asker_q;                    // who asks for a page
+  logic behind_q;                          // a load without data was older than that one
+  logic store_goes;                        // a store asks, and none was
+  rob_t oldest_last_q;
+  assign store_goes = dut.ask_q.valid && dut.ask_q.is_store && !dut.ask_q.behind;
   logic none_certain, numbers;
   assign asker = dut.asks ? dut.m2_q.rob : dut.ask_q.rob;
   always_comb begin
     none_certain = 1'b1;
-    numbers = !(&enters) || (uop_i[0].rob != uop_i[1].rob);
+    numbers = !(&enters) || (age(uop_i[0].rob) < age(uop_i[1].rob));
+    for (int l = 0; l < 2; l++) numbers &= !enters[l] || (age(uop_i[l].rob) < ROB_SIZE);
     for (int i = 0; i < PLACES; i++) if (dut.u_queue.valid_q[i]) begin
       for (int l = 0; l < 2; l++) numbers &= !enters[l] || (uop_i[l].rob != dut.u_queue.rob_q[i]);
       for (int j = 0; j < PLACES; j++)
         if ((i != j) && dut.u_queue.valid_q[j] && !dut.u_queue.known_q[i] && came_first(i, j))
           none_certain &= !certain(progress_i.any_open, progress_i.open, dut.u_queue.rob_q[j]);
+      numbers &= age(dut.u_queue.rob_q[i]) < ROB_SIZE;
+      for (int j = 0; j < PLACES; j++)
+        if ((i != j) && dut.u_queue.valid_q[j] && came_first(i, j))
+          numbers &= age(dut.u_queue.rob_q[i]) < age(dut.u_queue.rob_q[j]);
+      for (int l = 0; l < 2; l++) numbers &= !enters[l] || (age(dut.u_queue.rob_q[i]) < age(uop_i[l].rob));
     end
     m_open:    assume (none_certain);
     m_numbers_all: assume (numbers);
@@ -372,6 +388,8 @@ module fv_ooo_mem
   always_ff @(posedge clk_i) begin
     asked_q <= rst_ni && !flush ? page_ask : '0;
     asker_q <= asker;
+    oldest_last_q <= oldest_i;
+    behind_q <= left.load && rob_before(left.load_rob, asker);
     ahead_q <= page_ahead;
     store_left_q <= store_left_i;
     leave_q <= leave;
@@ -455,20 +473,27 @@ module fv_ooo_mem
         a_left_first: assert (!(in_q[1-w] && !what_q[1-w].is_store && (first_q == (w == 0)) &&
                                 (left.load_rob == number[1-w])));
       end
+      // So whoever has an older load in front of him sees that some older one is left.
+      if (in_q[w] && in_q[1-w] && !what_q[1-w].is_store && (first_q != (w == 0)))
+        a_left_before: assert (left.load && rob_before(left.load_rob, number[w]));
       // The question for a page: from one that is here and has not found it. The page
-      // tables are only for one that nothing older can remove, with all older stores written.
+      // tables are only for one that nothing older can remove, and for a store only when all older
+      // stores are written and all older loads have their data.
       if (page_ask.valid && (asker == number[w]) && !flushed_q) begin
         a_ask:     assert (in_q[w] && tried_q[w] && !known_q[w] && (page_ask.is_store == what_q[w].is_store));
         a_walk:    assert ((page_ask.walk == (certain_q[w] && !dut.asks &&
-                                              (!what_q[w].is_store || (what_q[w].store == store_left_i)))) &&
+                                              (!what_q[w].is_store ||
+                                               ((what_q[w].store == store_left_i) && !behind_q)))) &&
                            (!page_ask.walk || (sure_now[w] && (page_ask.walk_ahead == page_ask.ahead))));
+        a_walk_order: assert (!(page_ask.walk && what_q[w].is_store && in_q[1-w] && !what_q[1-w].is_store &&
+                                (first_q != (w == 0))));
       end
       // Such a one is never turned away, and its walk is not given up unless it has its page.
       if (m2_q[w] && certain_q[w] && !leave.known && (leave.answer == M_LATER))
         a_ask_now: assert (dut.asks || (dut.ask_q.valid && (dut.ask_q.rob == number[w])));
       // The first time it only looks; if that is no answer, it walks in the next cycle.
       if (asked_q.valid && (asker_q == number[w]) && !ended_q && in_q[w] && !known_q[w] && certain_q[w] &&
-          (!what_q[w].is_store || (what_q[w].store == store_left_i)))
+          (!what_q[w].is_store || ((what_q[w].store == store_left_i) && !behind_q)))
         a_ask_stays: assert (page_ask.valid && page_ask.walk && (asker == number[w]) &&
                              (page_ask.vpage == asked_q.vpage) && (page_ask.is_store == asked_q.is_store));
       // Then nobody else asks for a page with the same place, until it has passed.
@@ -495,7 +520,7 @@ module fv_ooo_mem
   end
 
   // ---- How the queue keeps it, for the induction ----
-  logic order, stores, items, slots, ring, room, pages, clock, asks, asker_here, kept_here;
+  logic order, stores, items, slots, ring, room, pages, clock, asks, asker_here, lefts, kept_here;
   logic [1:0] entry, data_entry;
   function automatic logic is_at(input logic [MEMQ_W-1:0] p, input int i);
     return $clog2(PLACES)'(p) == $clog2(PLACES)'(i);
@@ -674,11 +699,12 @@ module fv_ooo_mem
       if (dut.ask_q.valid && (dut.ask_q.rob == number[w]))
         entry[w] &= in_q[w] && tried[w] && !known_q[w] && (dut.ask_q.is_store == what_q[w].is_store) &&
                     (!what_q[w].is_store || (dut.ask_q.store == what_q[w].store)) &&
-                    (dut.ask_q.certain == certain_q[w]);
+                    (dut.ask_q.certain == certain_q[w]) && (dut.ask_q.behind == behind_q);
       if (asked_q.valid && !ended_q && (asker_q == number[w]) && in_q[w] && !known_q[w])
         entry[w] &= dut.ask_q.valid && (dut.ask_q.rob == number[w]) && (dut.extend(dut.ask_q.vpage) == asked_q.vpage) &&
                     (dut.ask_q.is_store == asked_q.is_store) &&
-                    (!asked_q.walk || (certain_q[w] && (!what_q[w].is_store || (what_q[w].store == store_left_q))));
+                    (!asked_q.walk || (certain_q[w] && (!what_q[w].is_store ||
+                                                       ((what_q[w].store == store_left_q) && !behind_q))));
       if (owed_q[w]) entry[w] &= dut.keep_q.valid && (dut.keep_q.rob == number[w]) && (dut.keep_q.place == place_q[w]) &&
                                  in_q[w] && !known_q[w] && certain_q[w];
       // The same for the data of a store.
@@ -706,6 +732,25 @@ module fv_ooo_mem
             (!asked_q.valid || !asked_q.walk || dut.sure_q) && (!ended_q || asked_q.valid);
     // Whoever asks is in the queue, and so is the one for whom a place is kept.
     asks = (dut.page_event_q == page_news_q) && (dut.soon_q == asked_new_q);
+    // No load in the queue is older than the one the head hears of. Once a store asks and none is
+    // older than the store, none comes any more: its walk goes on until its end.
+    // Its number is one cycle old, so the window of the reorder buffer is that of the last cycle.
+    lefts = (!left.load || (rob_t'(left.load_rob - oldest_last_q) < ROB_SIZE)) &&
+            (!store_goes || !(left.load && rob_before(left.load_rob, dut.ask_q.rob)));
+    for (int i = 0; i < PLACES; i++) if (dut.u_queue.valid_q[i]) begin
+      lefts &= rob_t'(dut.u_queue.rob_q[i] - oldest_last_q) < ROB_SIZE;
+      if (!dut.u_queue.store_q[i])
+        lefts &= left.load && !rob_before(dut.u_queue.rob_q[i], left.load_rob) &&
+                 (!store_goes || !rob_before(dut.u_queue.rob_q[i], dut.ask_q.rob));
+    end
+    // The same for one whose walk has written a PTE, until it has its page.
+    for (int w = 0; w < 2; w++) if (wrote_for_q[w] && in_q[w] && what_q[w].is_store) begin
+      lefts &= !(left.load && rob_before(left.load_rob, number[w])) &&
+               !(dut.ask_q.valid && (dut.ask_q.rob == number[w]) && dut.ask_q.behind);
+      for (int i = 0; i < PLACES; i++)
+        if (dut.u_queue.valid_q[i] && !dut.u_queue.store_q[i])
+          lefts &= !rob_before(dut.u_queue.rob_q[i], number[w]);
+    end
     asker_here = !dut.ask_q.valid;
     kept_here = !dut.keep_q.valid;
     for (int i = 0; i < PLACES; i++)
@@ -739,6 +784,7 @@ module fv_ooo_mem
     h_asks:   assert (asks);
     h_ring:   assert (ring);
     h_entry:  assert (&entry);
+    h_lefts:  assert (lefts);
     h_data:   assert (&data_entry);
     c_later:  cover (m2_q[0] && (leave.answer == M_DATA) && known_q[0] && !what_q[0].is_store);
     c_redo:   cover (m2_q[0] && (leave.answer == M_REDO) && in_q[1]);
