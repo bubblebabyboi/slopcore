@@ -274,10 +274,10 @@ module slop_fpga_top #(
   // none can be at the next one.
   logic       chk_rd_q;
   logic [1:0] chk_on_q;
-`ifdef SLOP_OOO
-  `define SLOP_AES u_soc.u_cpu.u_core.u_slow.u_crypto.u_aes
-`else
+`ifdef SLOP_INORDER
   `define SLOP_AES u_soc.u_cpu.u_core.u_crypto.u_aes
+`else
+  `define SLOP_AES u_soc.u_cpu.u_core.u_slow.u_crypto.u_aes
 `endif
   always @(posedge clk_i) begin
     chk_rd_q <= `SLOP_AES.en_i && `SLOP_AES.req_i;

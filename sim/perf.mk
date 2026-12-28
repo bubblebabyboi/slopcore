@@ -1,7 +1,7 @@
 ## ---- Performance harness (issue #56, docs/PERFORMANCE.md) -----------
 # Included by sim/Makefile.
 #
-#   make -C sim perf [BENCHES="dhrystone ..."] [CONFIG="default sky130 fpga"]
+#   make -C sim perf [BENCHES="dhrystone ..."] [CONFIG="default inorder fpga"]
 #                    [MEM="soc axi"] [JOBS=4] [REPEAT=1] [PERF_OUT=dir]
 #                    [VARIANTS="scalar ..."] [MAX_CYCLES=N] [CLOCK_MHZ="62.5 100"]
 #
@@ -15,7 +15,9 @@
 # tools/benchmarks; it also compares two results and writes other tables.
 #
 # CONFIG (RTL build; any of):
-#   default  the default SoC build (I$ and D$ of 32 KiB, 8 ways each)
+#   default  the default SoC build: the out-of-order core, I$ and D$ of
+#            32 KiB, 8 ways each
+#   inorder  the in-order core with the same caches. These have it, too:
 #   sky130   the sky130hd chip configuration: SRAM macro models with
 #            registered reads (SRAM_OREG) and 4 KiB direct-mapped L1s
 #            (srammacro family "sky130", SLOP_SOC_PARAMS_SKY130)
@@ -52,6 +54,7 @@ PERF_AXI_ARGS ?= --axi-lat 24:24 --axi-gap 0 --axi-ready 100 --uart-pop 100
 
 # CONFIG -> testbench build suffix (srammacro families, above).
 PERF_FAM_default :=
+PERF_FAM_inorder := _inorder
 PERF_FAM_sky130  := _sky130
 PERF_FAM_oreg    := _oreg
 PERF_FAM_fpga    := _fpga
@@ -60,12 +63,12 @@ PERF_TB_axi      := fpga_top_tb
 perf_tb = $(BUILD)/$(PERF_TB_$(1))$(PERF_FAM_$(2))$(if $(filter axi,$(1)),$(L2X))
 PERF_TB_FILES := $(sort $(foreach m,$(MEM),$(foreach c,$(CONFIG),$(call perf_tb,$m,$c))))
 
-# FPGA top harness on the srammacro families (the default build and
-# fpga_top_tb_w512 have their own rules above).
-$(BUILD)/fpga_top_tb_%$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) \
-                        $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
+# FPGA top harness with the in-order core, on the srammacro families, too (the
+# other builds have their own rules above).
+$(patsubst %,$(BUILD)/fpga_top_tb_%$(L2X),inorder $(filter-out fpga,$(SRAM_MACROS))): $(BUILD)/fpga_top_tb_%$(L2X): \
+    $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgatop_$*$(L2X) --top-module slop_fpga_top $(L2_DEF) \
-	  $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
+	  $(INORDER) $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 

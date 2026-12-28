@@ -216,7 +216,7 @@ vector<Result> Simulate(const Job& job, int64_t iterations, int64_t max_cycles, 
                                           &cycles, &instret) == 3)
       hardware[region] = {cycles, instret};
   }
-  // What the simulation counted (rtl/core/slop_perf.svh).
+  // What the simulation counted (rtl/core/slop_perf.svh, slop_perf_ooo.svh).
   std::map<int64_t, vector<Json>> counted;
   std::istringstream records(fs::exists(record) ? ReadFile(record) : "");
   for (string line; std::getline(records, line);) {
@@ -302,7 +302,7 @@ int RunBenchmarks(const std::map<string, string>& options) {
     const size_t colon = name.find(':');
     if (colon == string::npos) continue;
     const string mem = name.substr(0, colon), config = name.substr(colon + 1);
-    if (!mem_args.find(mem) || ConfigOrder(config) == 4) Fail("no such MEM and CONFIG: " + name);
+    if (!mem_args.find(mem) || ConfigOrder(config) == 5) Fail("no such MEM and CONFIG: " + name);
     testbenches.push_back({mem, config, path, mem_args[mem].text});
   }
   if (testbenches.empty()) Fail("no MEM or no CONFIG");

@@ -1,4 +1,4 @@
-# What clock do the hard circuits of the planned out-of-order core reach
+# What clock do the hard circuits of the out-of-order core reach
 # (#187)? Places and routes each of them alone (out of context) on the F2's
 # FPGA and prints worst slack and size as a table.
 #   vivado -mode batch -source fpga/scripts/ooo_clock.tcl \

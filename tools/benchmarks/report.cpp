@@ -15,7 +15,7 @@ using std::vector;
 constexpr double kVaxDhrystones = 1757;  // per second, on the VAX 11/780: 1 DMIPS
 constexpr size_t kWideRuns = 8;          // with more runs, the wide tables have a row for each
 
-// What every cycle was spent on (slop_perf.svh), in the order of the report.
+// What every cycle was spent on (slop_perf.svh, slop_perf_ooo.svh), in the order of the report.
 const vector<std::pair<string, string>> kCycles = {
     {"stk_retire", "retire (base)"},
     {"stk_fetch_lat", "fetch: I$ hit latency / issue gap"},
@@ -40,10 +40,14 @@ const vector<std::pair<string, string>> kCycles = {
     {"stk_dtlb", "MEM: DTLB walk"},
     {"stk_pmp", "MEM: PMP verdict"},
     {"stk_vls", "MEM: vector load/store"},
+    {"stk_load", "oldest instruction: load"},
+    {"stk_oldest", "oldest instruction: any other"},
+    {"stk_flush", "window empty: after a wrong guess or another restart"},
+    {"stk_fetch", "window empty: fetch"},
     {"stk_trap", "trap"},
     {"stk_other", "other (reset/halt)"}};
-const vector<string> kRetired = {"alu", "load", "store", "amo", "branch", "jal", "jalr", "mul",
-                                 "div", "fp",   "vec",   "vls", "vset",   "csr", "fence", "system"};
+const vector<string> kRetired = {"alu", "load",   "store", "amo", "branch", "jal",  "jalr", "jump",  "mul",
+                                 "div", "muldiv", "fp",    "vec", "vls",    "vset", "csr",  "fence", "system"};
 
 std::map<string, double> Metrics(const Run& r) {
   const double cycles = r["cycles"], instret = r["instret"], n = r.iterations;
@@ -119,18 +123,20 @@ vector<Row> CycleRows(const vector<Run>& runs) {
 }
 
 vector<Row> EventRows(const vector<Run>& runs) {
-  auto percent = [](const char* part, const char* whole) {
-    return [=](const Run& r) { return Percent(r[part], r[whole]); };
+  // Each core has counters of its own: "-" is one that this core does not have.
+  auto percent = [](const string& part, const string& whole) {
+    return [=](const Run& r) { return r.counters.count(part) ? Percent(r[part], r[whole]) : "-"; };
   };
-  auto number = [](const char* counter) { return [=](const Run& r) { return Commas(r[counter]); }; };
+  auto number = [](const string& counter) {
+    return [=](const Run& r) { return r.counters.count(counter) ? Commas(r[counter]) : "-"; };
+  };
   vector<Row> rows;
   for (const string& type : kRetired)
     if (std::any_of(runs.begin(), runs.end(), [&](const Run& r) { return r.count("ret_" + type); }))
-      rows.push_back({"retired " + type + " (% of instret)", type + " %",
-                      [=](const Run& r) { return Percent(r["ret_" + type], r["instret"]); }});
+      rows.push_back({"retired " + type + " (% of instret)", type + " %", percent("ret_" + type, "instret")});
   // Records from before the predictor (#57) have no br_miss: there every
   // taken branch was guessed wrong.
-  auto wrong = [](const Run& r) { return r.count("br_miss", r["br_taken"]); };
+  auto wrong = [](const Run& r) { return r[r.counters.count("br_miss") ? "br_miss" : "br_taken"]; };
   const vector<Row> more = {
       {"compressed (RVC, % of instret)", "rvc %", percent("ret_rvc", "instret")},
       {"taken branches (% of branches)", "taken %", percent("br_taken", "ret_branch")},
@@ -138,11 +144,13 @@ vector<Row> EventRows(const vector<Run>& runs) {
        [=](const Run& r) { return Percent(wrong(r), r["ret_branch"]); }},
       {"redirects per 1000 instr", "redir/ki",
        [=](const Run& r) {
-         const int64_t all = wrong(r) + r["jal_redir"] + r["jalr_redir"] + r["xret_flush"] + r["fencei_flush"] +
-                             r["sfence_flush"];
+         const int64_t all = r.counters.count("flush") ? r["flush"]
+                                                       : wrong(r) + r["jal_redir"] + r["jalr_redir"] + r["xret_flush"] +
+                                                             r["fencei_flush"] + r["sfence_flush"];
          return Fixed(1000.0 * all / r["instret"], 1);
        }},
-      {"squashed wrong-path instr", "squashed", [](const Run& r) { return Commas(r["squash_id"] + r["squash_if"]); }},
+      {"squashed wrong-path instr", "squashed",
+       [](const Run& r) { return r.counters.count("squash_id") ? Commas(r["squash_id"] + r["squash_if"]) : "-"; }},
       {"I$ fetch accesses per instr", "I$ acc/i",
        [](const Run& r) { return Fixed(double(r["ic_access"]) / r["instret"], 3); }},
       {"I$ misses (per 1000 instr)", "I$ miss (/ki)",
@@ -164,7 +172,8 @@ vector<Row> EventRows(const vector<Run>& runs) {
          return Commas(r["dc_miss"]) + " (" + Percent(r["dc_miss"], r["dc_load"] + r["dc_store"]) + ")";
        }},
       {"D$ hits (% of cacheable accesses)", "D$ hit (%)",
-       [](const Run& r) {
+       [](const Run& r) -> string {
+         if (!r.counters.count("dc_unc")) return "-";
          const int64_t all = r["dc_load"] + r["dc_store"] - r["dc_unc"], hits = all - r["dc_miss"];
          return Commas(hits) + " (" + Percent(hits, all) + ")";
        }},
@@ -186,6 +195,10 @@ vector<Row> EventRows(const vector<Run>& runs) {
       {"traps (exceptions / interrupts)", "traps",
        [](const Run& r) { return std::to_string(r["trap_exc"]) + " / " + std::to_string(r["trap_irq"]); }}};
   rows.insert(rows.end(), more.begin(), more.end());
+  auto unknown = [&](const Row& row) {
+    return std::all_of(runs.begin(), runs.end(), [&](const Run& r) { return row.cell(r) == "-"; });
+  };
+  rows.erase(std::remove_if(rows.begin(), rows.end(), unknown), rows.end());
   return rows;
 }
 

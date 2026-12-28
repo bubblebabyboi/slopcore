@@ -28,11 +28,13 @@ CORE_RTL := rtl/core/slop_pkg.sv rtl/core/slop_cache_pkg.sv rtl/core/slop_regfil
             rtl/core/slop_decoder.sv rtl/core/slop_pmp.sv rtl/core/slop_csr.sv \
             rtl/core/slop_tlb2.sv rtl/core/slop_mmu.sv rtl/core/slop_bpred.sv rtl/core/slop_jpred.sv \
             rtl/core/slop_vlegal.sv rtl/core/slop_amo.sv rtl/core/slop_vls.sv rtl/core/slop_fetch.sv rtl/core/slop_core.sv
-# L1 caches + CPU wrapper (top: slop_cpu); the cache package
-# is already in CORE_RTL.
-CACHE_RTL := rtl/core/slop_sram_sp.sv \
+# Out-of-order core, L1 caches + CPU wrapper (top: slop_cpu); the cache package
+# is already in CORE_RTL. With $(INORDER) slop_cpu has the core of CORE_RTL.
+CACHE_RTL := rtl/ooo/slop_ooo_pkg.sv $(filter-out %_pkg.sv %_top.sv,$(wildcard rtl/ooo/*.sv)) \
+             rtl/core/slop_sram_sp.sv \
              rtl/core/slop_icache.sv rtl/core/slop_dcache.sv \
              rtl/core/slop_bus_arb.sv rtl/core/slop_cpu.sv
+INORDER   := +define+SLOP_INORDER
 
 .PHONY: regs regs-check test lint core-test riscv-tests openroad compliance clean
 test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, Linux check, core model (needs verilator, cc)
@@ -52,34 +54,36 @@ SRAM_MODELS_SKY130 := $(addprefix flow/designs/sky130hd/slop_soc/sram/,\
 
 lint: ## Verilator lint on all synthesizable RTL
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_core $(CORE_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_muldiv_mc rtl/core/slop_muldiv.sv rtl/core/slop_muldiv_mc.sv
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_muldiv_mc -GCOMB=1 rtl/core/slop_muldiv.sv rtl/core/slop_muldiv_mc.sv
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(CORE_RTL) $(CACHE_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu +define+SLOP_COMMIT_TRACE $(CORE_RTL) $(CACHE_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_SRAM_FAKERAM45 $(addprefix -G,$(SLOP_SOC_PARAMS_NANGATE45)) $(SRAM_MODELS_FAKERAM45) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_SRAM_SKY130 $(addprefix -G,$(SLOP_SOC_PARAMS_SKY130)) $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_SRAM_SKY130 $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_SRAM_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) $(CORE_RTL) $(CACHE_RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE $(CORE_RTL) $(CACHE_RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_FAKERAM45 $(addprefix -G,$(SLOP_SOC_PARAMS_NANGATE45)) $(SRAM_MODELS_FAKERAM45) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_SKY130 $(addprefix -G,$(SLOP_SOC_PARAMS_SKY130)) $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_SKY130 $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	@# As synthesis sees it, without the simulation-only blocks (signals that only they read are fine).
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Irtl/core --top-module slop_soc_top +define+SYNTHESIS $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Irtl/core --top-module slop_fpga_ocl +define+SYNTHESIS +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_OCL_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top +define+SLOP_FPGA_TIMING $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Irtl/core --top-module slop_soc_top $(INORDER) +define+SYNTHESIS $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Irtl/core --top-module slop_fpga_ocl $(INORDER) +define+SYNTHESIS +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_OCL_RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_FPGA_TIMING $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_core +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_fpga_top $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_fpga_top -GAXI_DATA_W=512 $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_fpga_top -GAXI_DATA_W=512 "-GRAM_SIZE=64'h1400000000" -GL2_KIB=4096 $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Irtl/core --top-module slop_fpga_top +define+SYNTHESIS +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG -GL2_KIB=8192 -GL2_WAYS=16 $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Irtl/core --top-module slop_fpga_top $(INORDER) +define+SYNTHESIS +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG -GL2_KIB=8192 -GL2_WAYS=16 $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_mbus_axi4 -GAXI_DATA_W=128 rtl/fpga/slop_mbus_axi4.sv
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_fpga_ocl $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_OCL_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_fpga_ocl "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_OCL_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_fpga_ocl "-GRAM_SIZE=64'h1400000000" -GL2_KIB=4096 $(CORE_RTL) $(CACHE_RTL) $(RTL) $(FPGA_OCL_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_axi_memeng -GAXI_DATA_W=64 rtl/fpga/slop_axi_memeng.sv
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_axi_decerr rtl/fpga/slop_axi_decerr.sv
-	@# The circuits of the planned out-of-order core, in every size (sim/Makefile).
+	@# The circuits of the out-of-order core, in every size, and the whole core (sim/Makefile).
 	$(MAKE) -C sim ooo-lint
 
 # Programs that write files of this repository: the CSR description

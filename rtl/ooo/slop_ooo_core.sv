@@ -1,6 +1,6 @@
 // The out-of-order core (#185): wires between the blocks of rtl/ooo and the
-// parts that it shares with today's core (slop_core.sv): CSRs, MMU, decoder, units.
-// slop_cpu has either core, this one with +define+SLOP_OOO. Software sees the same.
+// parts that it shares with the in-order core (slop_core.sv): CSRs, MMU, decoder, units.
+// slop_cpu has this one, or the other with +define+SLOP_INORDER. Software sees the same.
 // The ports are those of slop_core, but the data cache is in here, so its memory bus
 // takes the place of the data port.
 // docs/OOO_DESIGN.md explains the stages and the blocks.

@@ -1,9 +1,9 @@
 name: Full regression
 
 # The checks that are too long for every pull request: a Linux boot, all ACT
-# suites and the whole directed suites with the caches on and off, each on the
-# default core and on the FPGA version. Linux and ACT also on the out-of-order
-# core and its FPGA version. By hand for any branch
+# suites and the whole directed suites with the caches on and off. Linux and ACT
+# on both cores and their FPGA versions, the directed suites on the in-order core
+# and its FPGA version. By hand for any branch
 #   gh workflow run full-regression.yml --ref <branch>
 # or on a pull request with the label `full-regression`, when the label is set
 # and on every push while it is there. docs/VERIFICATION.md, "Full regression".
@@ -55,12 +55,12 @@ jobs:
           - core: default
             tb: soc_rtl_tb
             threads: 2
-          - core: fpga
-            tb: soc_rtl_tb_fpga
-            threads: 1
-          - core: ooo
-            tb: soc_rtl_tb_ooo
+          - core: inorder
+            tb: soc_rtl_tb_inorder
             threads: 2
+          - core: fpga
+            tb: soc_rtl_tb_fpga                # the F2 build: in-order, too
+            threads: 1
           - core: ooo-fpga
             tb: soc_rtl_tb_ooo_fpga
             threads: 1

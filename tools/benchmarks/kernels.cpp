@@ -41,13 +41,12 @@ Row Measure(const Json& kernel, const std::map<int64_t, Run>& regions) {
     set("_units_per_cycle", row.units * calls / cycles);
     set("_ipc", r["instret"] / cycles);
     set("_instret_per_call", r["instret"] / calls);
-    set("_vls_pct", 100.0 * r.count("stk_vls") / cycles);
-    set("_vec_pct", 100.0 * r.count("stk_vec") / cycles);
-    set("_fpu_pct", 100.0 * r.count("stk_fpu") / cycles);
+    for (const string unit : {"vls", "vec", "fpu"})  // the out-of-order core has no stk_vls
+      if (r.counters.count("stk_" + unit)) set(("_" + unit + "_pct").c_str(), 100.0 * r["stk_" + unit] / cycles);
     // Each element of a vector is one access to the data cache. The few
     // accesses of scalar code count too, so the cost is a little more than this.
     const int64_t accesses = r.count("dc_load") + r.count("dc_store");
-    if (accesses) set("_vls_cyc_per_access", double(r.count("stk_vls")) / accesses);
+    if (accesses && r.counters.count("stk_vls")) set("_vls_cyc_per_access", double(r.count("stk_vls")) / accesses);
     if (version > 0 && row.numbers.count("C_cycles_per_call"))
       set("_speedup", row.numbers["C_cycles_per_call"] / (cycles / calls));
   }

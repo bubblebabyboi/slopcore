@@ -46,7 +46,7 @@ PKG       := $(RTL)/slop_pkg.sv
 FPU_INC   := $(RTL)/slop_fpu_ops.svh
 # Everything that elaborates slop_cpu also `includes the simulation-only
 # performance counters (dependency only).
-CPU_INC   := $(FPU_INC) $(RTL)/slop_perf.svh
+CPU_INC   := $(FPU_INC) $(RTL)/slop_perf.svh $(RTL)/slop_perf_ooo.svh
 # Harness bus timing for the randomized-latency runs (core_tb).
 CORE_RAND_ARGS := --mem-lat 1:6 --mem-gap 2 --mem-ready 70
 
@@ -77,8 +77,16 @@ CORE_RTL := $(PKG) $(RTL)/slop_cache_pkg.sv $(RTL)/slop_regfile.sv \
 CACHE_RTL := $(RTL)/slop_cache_pkg.sv $(RTL)/slop_sram_sp.sv \
              $(RTL)/slop_icache.sv $(RTL)/slop_dcache.sv \
              $(RTL)/slop_bus_arb.sv
-CPU_RTL  := $(CORE_RTL) $(filter-out $(RTL)/slop_cache_pkg.sv,$(CACHE_RTL)) \
-            $(RTL)/slop_cpu.sv
+# slop_cpu with both cores, packages first: the out-of-order one, or with
+# $(INORDER) the in-order one. That is the reference for the traces
+# (sim/ooo_tests.txt) and what the F2 and the chips have (rtl/slop_soc_files.mk).
+OOO_RTL  := $(ROOT)/rtl/ooo
+CPU_PKG  := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv
+CPU_RTL  := $(CPU_PKG) \
+            $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
+              sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv pages.sv dcache.sv core.sv) \
+            $(filter-out $(CPU_PKG),$(CORE_RTL) $(CACHE_RTL)) $(RTL)/slop_cpu.sv
+INORDER  := +define+SLOP_INORDER
 TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
             viota_vstart_directed viota_overlap_directed vstart_illegal_directed \
             vm_directed \
@@ -116,7 +124,7 @@ TESTS    += fetch_queue_directed judge_directed verdict_directed
 # additions to these two lists collide in every merge.
 .PHONY: core-single all alu muldiv muldiv_mc decoder regfile csr csr-desc plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-par core-quick core-quick-fpga core-par-fpga core-par-fpga-nocache core-ds1 core-xinit sw coverage clean riscv-tests riscv-dv \
         core-mdcomb srammacro directed-bins \
-        axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
+        axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
         fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples \
         crypto-lib crypto-lib-files crypto-lib-secrets $(addprefix crypto-lib-trace-,0 1 2 3)
 all: alu muldiv muldiv_mc decoder regfile csr plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-ds1 core-single core-mdcomb core-xinit srammacro axibridge l2cache fpgatop-l2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop-f2-examples fpgaocl-quick \
@@ -455,13 +463,12 @@ crypto_pipe: $(BUILD)/crypto_pipe_tb $(BUILD)/crypto_pipe_tb_fpga
 	cd $(BUILD) && COV_FILE=cov_crypto_pipe.dat ./crypto_pipe_tb
 	cd $(BUILD) && COV_FILE=nocov_crypto_pipe_fpga.dat ./crypto_pipe_tb_fpga
 
-## ---- The hard circuits of the planned out-of-order core (#187) ------------
+## ---- The hard circuits of the out-of-order core (#187) --------------------
 # One testbench per circuit, built once per size. `make ooo` runs them.
 # They test the *_top modules that fpga/scripts/ooo_clock.tcl measures.
 # Rename is tested without its registers, because what comes next depends
 # on the numbers it gives out.
 OOO_TOP_rename := slop_ooo_rename
-OOO_RTL := $(ROOT)/rtl/ooo
 OOO_FILES_iq := slop_ooo_pkg.sv slop_ooo_iq.sv slop_ooo_iq_top.sv
 OOO_FILES_rename := slop_ooo_pkg.sv slop_ooo_rename.sv slop_ooo_rename_top.sv
 OOO_FILES_exec := slop_ooo_pkg.sv slop_ooo_alu.sv slop_ooo_branch.sv slop_ooo_regfile.sv \
@@ -526,7 +533,7 @@ ooo-lint: ooo-lint_sq_6 ooo-lint_sq_8
 ooo-list: ooo-list_sq_8
 ooo-levels: ooo-levels_sq_8
 
-# Slow units (#190): the queue with today's multiplier, divider and crypto unit.
+# Slow units (#190): the queue with the multiplier, divider and crypto unit.
 # slow_fpga: the S-boxes in block RAM, as on the FPGA. ooo_levels cannot read that.
 OOO_FILES_slow := slop_ooo_pkg.sv $(addprefix ../core/,slop_bext_pkg.sv slop_aes.sv slop_clmul.sv \
                   slop_crypto_pipe.sv slop_muldiv.sv slop_muldiv_mc.sv slop_mul_pipe.sv) \
@@ -586,7 +593,7 @@ $(eval $(call OOO_RULE,load,load))
 ooo-lint: ooo-lint_load
 ooo-levels: ooo-levels_load
 
-# Decode (#188, #192), around today's decoder. slop_rvc is only for the test.
+# Decode (#188, #192), around slop_decoder. slop_rvc is only for the test.
 OOO_FILES_decode := ../core/slop_pkg.sv ../core/slop_bext_pkg.sv slop_ooo_pkg.sv ../core/slop_decoder.sv \
                     ../core/slop_rvc.sv slop_ooo_decode.sv slop_ooo_decode_top.sv
 $(eval $(call OOO_RULE,decode,decode))
@@ -621,32 +628,23 @@ $(eval $(call OOO_RULE,chain,chain))
 .PHONY: ooo_chain
 ooo: ooo_chain
 
-# The whole out-of-order core (#188): slop_cpu with +define+SLOP_OOO. Today's
-# core stays the default. core_tb_ooo_fpga, soc_rtl_tb_ooo_fpga: with the structures
-# of the FPGA build.
-OOO_CPU_RTL := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv \
-               $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
-                 sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv pages.sv dcache.sv core.sv) \
-               $(filter-out $(addprefix $(RTL)/slop_,pkg.sv bext_pkg.sv cache_pkg.sv core.sv),$(CPU_RTL))
-OOO_CPU_ooo      = +define+SLOP_OOO
-OOO_CPU_ooo_fpga = $(OOO_CPU_ooo) $(SRAM_DEF_fpga)
-# Without this another name builds today's core, by the rules for core_tb_% below.
-$(BUILD)/core_tb_ooo_% $(BUILD)/soc_rtl_tb_ooo_%:
-	@echo "$(@F): there is no such build" >&2; exit 1
+# The whole out-of-order core (#188). core_tb_ooo_fpga and soc_rtl_tb_ooo_fpga have
+# the structures of the FPGA build.
+OOO_DEF = $(if $(filter %_ooo_fpga,$@),$(SRAM_DEF_fpga))
 $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp \
-    $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) | $(BUILD) $(OBJ)
+    $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu +define+SLOP_COMMIT_TRACE \
-	  $(OOO_CPU_$*) "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
+	  $(OOO_DEF) "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
-	  -o $(abspath $@) $(OOO_CPU_RTL) \
+	  -o $(abspath $@) $(CPU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 ooo-lint_core:
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo) $(OOO_CPU_RTL)
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(SRAM_DEF_fpga) $(CPU_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
-	  $(OOO_CPU_ooo_fpga) $(OOO_CPU_RTL)
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(OOO_CPU_ooo_fpga) \
-	  $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(FPGA_RTL))
+	  $(SRAM_DEF_fpga) $(CPU_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(SRAM_DEF_fpga) \
+	  $(FPGA_RTL)
 .PHONY: ooo-lint_core
 ooo-lint: ooo-lint_core
 OOO_HEAD_RTL := $(PKG) $(OOO_RTL)/slop_ooo_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_amo.sv $(OOO_RTL)/slop_ooo_head.sv
@@ -659,10 +657,10 @@ ooo-levels: ooo-levels_core
 # path between any two registers, if it has 9 levels or more, with the blocks on the way.
 ooo-levels_cpu:
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
-	@$(ROOT)/build/tools/ooo_levels slop_cpu -I$(RTL) -DSLOP_OOO -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG \
-	  $(if $(LIST),--list=$(LIST) --blocks --depth) $(OOO_CPU_RTL)
+	@$(ROOT)/build/tools/ooo_levels slop_cpu -I$(RTL) -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG \
+	  $(if $(LIST),--list=$(LIST) --blocks --depth) $(CPU_RTL)
 .PHONY: ooo-levels_cpu
-# All that this core passes, against today's (sim/ooo_tests.txt), and random programs.
+# All that this core passes, against the in-order one (sim/ooo_tests.txt), and random programs.
 # +slop_slower=<slower_t in hex>: 00, the default, lets everything into the window;
 # ff runs every instruction alone; 1f lets loads and stores into the window; 80 is 00
 # without the early wakeup of loads.
@@ -761,12 +759,14 @@ icache dcache: %: $(foreach w,$(CACHE_TB_WAYS),$(BUILD)/%_tb_w$(w))
 	cd $(BUILD) && for w in $(CACHE_TB_WAYS); do COV_FILE=cov_$*_w$$w.dat ./$*_tb_w$$w || exit 1; done
 
 ## ---- Core harness + directed software ---------------------------------
+# core_tb and its versions core_tb_... have the in-order core, the reference of
+# every comparison. core_tb_ooo and core_tb_ooo_fpga have the other one.
 # core_tb cacheability: [0, 0x1000_0000) (directed tests at PA 0)
 # plus the default DRAM window at 0x8000_0000 (ELF tests).
 # SLOP_COMMIT_TRACE: the core's sim-only retire trace reads
 # +slop_trace=FILE (riscv-dv regression, docs/VERIFICATION.md).
 $(BUILD)/core_tb: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/core --top-module slop_cpu +define+SLOP_COMMIT_TRACE \
+	$(VERILATOR) $(VFLAGS) $(OBJ)/core --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $(BUILD)/core_tb) $(CPU_RTL) \
@@ -807,19 +807,14 @@ SOC_RTL   := $(CPU_RTL) \
 # Absolute: recipes below cd into $(BUILD), where ROOT-relative paths break.
 SOCFW     := $(abspath $(ROOT)/build/soc-tests)
 
-# Long firmware runs: no coverage instrumentation (as soc_tb).
-$(BUILD)/soc_rtl_tb: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl --top-module slop_soc_top +define+SLOP_COMMIT_TRACE \
-	  "-GRAM_CACHE_SIZE=$(SOC_RAM)" -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
-	  -o $(abspath $(BUILD)/soc_rtl_tb) $(SOC_RTL) \
-	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
-
-# The same harness with the retire trace (+slop_trace=FILE), for the core
-# model (tools/core-model, docs/CORE_MODEL.md).
-$(BUILD)/soc_trace_tb: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/soctrace --top-module slop_soc_top +define+SLOP_COMMIT_TRACE \
-	  "-GRAM_CACHE_SIZE=$(SOC_RAM)" -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
-	  -o $(abspath $(BUILD)/soc_trace_tb) $(SOC_RTL) \
+# Long firmware runs: no coverage instrumentation (as soc_tb). With the retire
+# trace (+slop_trace=FILE). soc_rtl_tb_inorder, and the versions of the chips and
+# of the F2 (below), have the in-order core.
+$(BUILD)/soc_rtl_tb $(BUILD)/soc_rtl_tb_ooo_fpga: $(BUILD)/%: \
+    $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$* --top-module slop_soc_top +define+SLOP_COMMIT_TRACE \
+	  $(OOO_DEF) "-GRAM_CACHE_SIZE=$(SOC_RAM)" -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
+	  -o $(abspath $@) $(SOC_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
 
 # cpu_soc_test: SHA-256, AES-128 and X25519 on the CPU, known answers.
@@ -993,18 +988,18 @@ $(BUILD)/fpga_top_tb_f2$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DAXI_DW_BYTES=64 -CFLAGS -DSLOP_F2_MAP \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
-# The whole F2: that map and the FPGA version of the core. With the retire trace,
+# The whole F2: that map and its core, the in-order one. With the retire trace,
 # for tools/core-model/replay_rtl.sh.
 $(BUILD)/fpga_top_tb_f2_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgatop_f2_fpga$(L2X) --top-module slop_fpga_top $(L2_DEF) \
-	  $(SRAM_DEF_fpga) +define+SLOP_COMMIT_TRACE -GAXI_DATA_W=512 "-GRAM_SIZE=64'h1400000000" \
+	  $(INORDER) $(SRAM_DEF_fpga) +define+SLOP_COMMIT_TRACE -GAXI_DATA_W=512 "-GRAM_SIZE=64'h1400000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DAXI_DW_BYTES=64 -CFLAGS -DSLOP_F2_MAP \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
-# With the FPGA version of the core, which has the AES tables in block RAM.
+# With the core of the F2, which has the AES tables in block RAM.
 $(BUILD)/fpga_top_tb_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgatop_fpga$(L2X) --top-module slop_fpga_top $(L2_DEF) \
-	  $(SRAM_DEF_fpga) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
+	  $(INORDER) $(SRAM_DEF_fpga) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
 # FPGA smoke firmware: D$-thrashing memory test with partial
@@ -1068,7 +1063,7 @@ fpgatop-ram-range: $(BUILD)/fpga_top_tb$(L2X) $(BUILD)/fpga_top_tb_fpga$(L2X) $(
 	  ./$$tb 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) --expect-err 0x88000000 || exit 1; \
 	done
 
-# Resets while the core runs AES (#233), on the FPGA version: 32 from the
+# Resets while the core runs AES (#233), on the F2 build: 32 from the
 # host, 8 of them as short as possible, and 8 of the whole FPGA design.
 # After them the answers must still be right, and slop_fpga_top checks that
 # no AES table is read when a reset starts. Simulation cannot show what a
@@ -1088,36 +1083,38 @@ fpgatop-aes-reset: $(BUILD)/fpga_top_tb_fpga$(L2X) example-bin-aes
 # off, saved by the host, loaded for a second boot and compared there;
 # cpu_soc_test on the 80 GiB window; f2_memtest with a 16 MiB stride
 # (mailbox) over all of DDR4 and HBM; both ends of the RAM.
+# F2_TB=fpga_top_tb_f2_fpga runs these and the examples on the F2 build.
+F2_TB     ?= fpga_top_tb_f2
 F2_RTC_NS := 1761091200000000000
 F2_MAILBOX := 0x80080000
-fpgatop-f2-quick: $(BUILD)/fpga_top_tb_f2$(L2X) $(SOCFW)/f2_platform_test.bin $(SOCFW)/cpu_soc_test.bin \
+fpgatop-f2-quick: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin $(SOCFW)/cpu_soc_test.bin \
 		$(SOCFW)/f2_memtest.bin $(SOCFW)/ram_range_test.bin
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 20000000 $(FPGA_AXI_ARGS) --engine-test --rtc-ns $(F2_RTC_NS) \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 20000000 $(FPGA_AXI_ARGS) --engine-test --rtc-ns $(F2_RTC_NS) \
 	  --uart-pop 3 --check-bursts 64 --finisher \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 20000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 20000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
 	  --poke $(F2_MAILBOX)=0x1 --expect-err 0x1480000000 \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 20000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 20000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
 	  --poke $(F2_MAILBOX)=0x100 --expect-fin 0x2a3333 \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
 	printf 'PMEMDISK' > $(SOCFW)/f2_pmem_marker.bin
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
 	  --poke $(F2_MAILBOX)=0x202 --load 0xC80000000=$(SOCFW)/f2_pmem_marker.bin \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
 	  --poke $(F2_MAILBOX)=0x4 --save 0xC80000000=$(SOCFW)/f2_disk$(L2X).bin:0x80000 \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
 	  --poke $(F2_MAILBOX)=0x8 --load 0xC80000000=$(SOCFW)/f2_disk$(L2X).bin \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 50000000 $(FPGA_AXI_ARGS) \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 50000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 200000000 $(FPGA_AXI_ARGS) --finisher --poke $(F2_MAILBOX)=0x0618 \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 200000000 $(FPGA_AXI_ARGS) --finisher --poke $(F2_MAILBOX)=0x0618 \
 	  --load 0x80000000=$(SOCFW)/f2_memtest.bin --fail-string "F2 MEMTEST FAIL"
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
 	  --poke $(F2_MAILBOX)=0x1480000001
-	cd $(BUILD) && ./fpga_top_tb_f2$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
 	  --poke $(F2_MAILBOX)=0x1480000000 --expect-err 0x1480000000
 # SDK examples through the FPGA top (64-bit AXI, DDR-like latency):
 # the same binaries and pass/fail strings as `examples`.
@@ -1135,9 +1132,9 @@ $(addprefix fpgatop-example-,$(EXAMPLES)): fpgatop-example-%: example-bin-% $(BU
 fpgatop-examples: $(addprefix fpgatop-example-,$(FPGATOP_EXAMPLES))
 	@echo "ALL $(words $(FPGATOP_EXAMPLES)) EXAMPLES PASS on fpga_top_tb"
 # F2-map examples (in `all`): fpga_top_tb_f2, same pass/fail strings.
-$(addprefix fpgatop-f2-example-,$(F2_EXAMPLES)): fpgatop-f2-example-%: example-bin-% $(BUILD)/fpga_top_tb_f2$(L2X)
+$(addprefix fpgatop-f2-example-,$(F2_EXAMPLES)): fpgatop-f2-example-%: example-bin-% $(BUILD)/$(F2_TB)$(L2X)
 	@start=$$(date +%s); \
-	if $(BUILD)/fpga_top_tb_f2$(L2X) $(EXAMPLE_MAX_CYCLES) $(FPGA_AXI_ARGS) \
+	if $(BUILD)/$(F2_TB)$(L2X) $(EXAMPLE_MAX_CYCLES) $(FPGA_AXI_ARGS) \
 	    --load 0x80000000=$(EXDIR)/$*/$*.bin \
 	    --exit-string "SLOP TEST PASS $*" --fail-string "SLOP TEST FAIL" \
 	    > $(EXDIR)/$*.fpgatop-f2.log 2>&1; then \
@@ -1146,7 +1143,7 @@ $(addprefix fpgatop-f2-example-,$(F2_EXAMPLES)): fpgatop-f2-example-%: example-b
 	  tail -30 $(EXDIR)/$*.fpgatop-f2.log; echo "FPGATOP-F2 EXAMPLE FAIL $* (log: $(EXDIR)/$*.fpgatop-f2.log)"; exit 1; \
 	fi
 fpgatop-f2-examples: $(addprefix fpgatop-f2-example-,$(F2_EXAMPLES))
-	@echo "ALL $(words $(F2_EXAMPLES)) F2-MAP EXAMPLES PASS on fpga_top_tb_f2"
+	@echo "ALL $(words $(F2_EXAMPLES)) F2-MAP EXAMPLES PASS on $(F2_TB)"
 
 # With the second-level cache: resets, reboots, the F2 map and the examples.
 # 16 KiB, no more than the L1 has, so that lines are evicted all the time;
@@ -1156,12 +1153,15 @@ fpgatop-f2-examples: $(addprefix fpgatop-f2-example-,$(F2_EXAMPLES))
 # The firmware is built here first: the makes below may run side by side.
 L2_FW := $(FPGA_FW) $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin disk_test.bin) \
          $(addprefix example-bin-,$(EXAMPLES) $(F2_EXAMPLES))
-fpgatop-l2: fpgatop-l2-16 fpgatop-l2-1024
+fpgatop-l2: fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2
 fpgatop-l2-16: $(L2_FW)
 	$(MAKE) L2_KIB=16 fpgatop-quick fpgatop-examples fpgatop-aes-reset fpgatop-ram-range slop-host-sim fpgaocl-quick
 fpgatop-l2-1024: $(L2_FW)
 	$(MAKE) L2_KIB=1024 fpgatop-f2-quick fpgatop-f2-examples slop-host-sim
 	$(MAKE) L2_KIB=1024 fpgatop-f2-examples FPGA_AXI_ARGS="$(FPGA_AXI_ARGS) --no-l2"
+# The F2 build with it, which has the in-order core.
+fpgatop-l2-f2: $(L2_FW)
+	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga fpgatop-f2-quick fpgatop-f2-examples
 
 fpgatop: fpgatop-quick fpgatop-examples
 	cd $(BUILD) && ./fpga_top_tb_w512$(L2X) 400000000 $(FPGA_AXI_ARGS) \
@@ -1300,7 +1300,7 @@ MDCOMB_RUNS := rv64i_directed.bin rv64m_directed.bin md_directed.bin md_kill_dir
   fpvec_directed.bin "vec_trap_directed.bin --irq-timer-after 2000" \
   "trap_pa_fetch.bin 100000 --expect-trap 1" "trap_pa_load.bin 100000 --expect-trap 5"
 $(BUILD)/core_tb_mdcomb: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/core_mdcomb --top-module slop_cpu \
+	$(VERILATOR) $(VFLAGS) $(OBJ)/core_mdcomb --top-module slop_cpu $(INORDER) \
 	  +define+SLOP_MULDIV_COMB \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
@@ -1325,7 +1325,7 @@ core-mdcomb: $(BUILD)/core_tb_mdcomb $(addprefix $(BUILD)/,$(addsuffix .bin,$(TE
 # contents (e.g. a test using sp without setting it). The predictors'
 # tables start with random entries too.
 $(BUILD)/core_tb_xinit: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/core_xinit --top-module slop_cpu \
+	$(VERILATOR) $(VFLAGS) $(OBJ)/core_xinit --top-module slop_cpu $(INORDER) \
 	  --x-initial unique +define+SLOP_RANDOM_TABLES \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
@@ -1386,26 +1386,19 @@ $(BUILD)/vec_tb_%: $(ROOT)/tb/cpp/vec_tb.cpp $(PKG) $(RTL)/slop_cache_pkg.sv $(F
 	  $(ROOT)/tb/sv/slop_vec_harness.sv \
 	  $(abspath $(ROOT)/tb/cpp/vec_tb.cpp)
 
-$(BUILD)/core_tb_%: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) \
-                  $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu +define+SLOP_COMMIT_TRACE \
+$(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)): $(BUILD)/core_tb_%: \
+    $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE \
 	  $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(CPU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 
-# The SoC with the out-of-order core
-$(BUILD)/soc_rtl_tb_ooo $(BUILD)/soc_rtl_tb_ooo_fpga: $(BUILD)/soc_rtl_tb_%: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(OOO_CPU_RTL) $(SOC_RTL) | $(BUILD) $(OBJ)
+$(addprefix $(BUILD)/soc_rtl_tb_,inorder $(SRAM_MACROS)): $(BUILD)/soc_rtl_tb_%: \
+    $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl_$* --top-module slop_soc_top "-GRAM_CACHE_SIZE=$(SOC_RAM)" \
-	  $(OOO_CPU_$*) +define+SLOP_COMMIT_TRACE -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
-	  -o $(abspath $@) $(OOO_CPU_RTL) $(filter-out $(CPU_RTL),$(SOC_RTL)) \
-	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
-
-$(BUILD)/soc_rtl_tb_%: $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) \
-                     $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl_$* --top-module slop_soc_top "-GRAM_CACHE_SIZE=$(SOC_RAM)" \
-	  $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
+	  $(INORDER) +define+SLOP_COMMIT_TRACE $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(SOC_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
@@ -1435,7 +1428,7 @@ srammacro: $(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS)) $(addprefix $(BUILD)/cor
 
 ## ---- FPU_DS_BITS=1 core build: FP directed suites ---------------------
 $(BUILD)/core_tb_ds1: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/core_ds1 --top-module slop_cpu \
+	$(VERILATOR) $(VFLAGS) $(OBJ)/core_ds1 --top-module slop_cpu $(INORDER) \
 	  +define+SLOP_FPU_DS_BITS=1 \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
@@ -1444,7 +1437,7 @@ $(BUILD)/core_tb_ds1: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(C
 
 ## ---- Single-issue build (+define+SLOP_SINGLE_ISSUE, #58) -------------
 $(BUILD)/core_tb_single: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/core_single --top-module slop_cpu \
+	$(VERILATOR) $(VFLAGS) $(OBJ)/core_single --top-module slop_cpu $(INORDER) \
 	  +define+SLOP_SINGLE_ISSUE +define+SLOP_COMMIT_TRACE \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \

@@ -80,7 +80,7 @@ Results Load(const std::string& path);  // results.json, or the directory with i
 // The first of the repeats, by benchmark, variant, region, configuration and
 // memory model. (Repeats that differ are not valid.)
 std::vector<Run> FirstRepeats(const Results& results);
-int ConfigOrder(const std::string& config);  // 4: there is no such configuration
+int ConfigOrder(const std::string& config);  // 5: there is no such configuration
 
 // ---- the reports ----
 
