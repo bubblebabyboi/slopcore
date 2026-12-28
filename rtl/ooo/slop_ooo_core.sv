@@ -513,7 +513,7 @@ module slop_ooo_core
       .strm_i(vec_fpu_strm), .strm_done_o(vec_fpu_sdone));
   slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
       .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
-      .scalar_i(vec_held ? head_opnd[0] : opnd[0]), .opnd_i(head_opnd), .next_i(vec_next),
+      .scalar_i(opnd[0]), .held_i(vec_held), .opnd_i(head_opnd), .next_i(vec_next),
       .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_rule_i(next_rule), .next_starts_i(head_gone),
       .illegal_o(vec_illegal), .vset_i(vec_set),
       .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
