@@ -209,16 +209,19 @@ module slop_csr #(
   // in EX like other CSR writes). VLEN=512, ELEN=64.
   // VLMAX = LMUL*VLEN/SEW is a power of two, 1 to 512. So a number is at least as large if it
   // has a one there or above: vtype may come late, and no subtraction waits for it.
+  // It is not calculated either, but chosen from a table by vsew and vlmul.
+  logic [31:0][9:0] vlmax_of, above_of;   // its bit; the bits from there on
+  for (genvar t = 0; t < 32; t++) begin : g_vlmax
+    localparam logic [3:0] LOG2 = 4'(((t % 8) > 3) ? (t % 8) - 8 : t % 8) - 4'(t / 8) + 4'd6;
+    assign vlmax_of[t] = 10'd1 << LOG2;
+    assign above_of[t] = 10'h3FF << LOG2;
+  end
   always_comb begin
-    logic [3:0]  vlmax_log2;
-    logic [9:0]  vlmax, above;            // its bit; the bits from there on
+    logic [9:0]  vlmax, above;
     logic [63:0] want;                    // the vl that is asked for
     logic        most;                    // VLMAX it is
-    vlmax_log2 = {vset_vtype_i[2], vset_vtype_i[2:0]} - {2'b00, vset_vtype_i[4:3]} + 4'd6;
-    for (int k = 0; k < 10; k++) begin
-      vlmax[k] = vlmax_log2 == 4'(k);
-      above[k] = vlmax_log2 <= 4'(k);
-    end
+    vlmax = vlmax_of[vset_vtype_i[4:0]];
+    above = above_of[vset_vtype_i[4:0]];
     // vill: reserved fields or SEW > ELEN. Fractional LMUL
     // with SEW/LMUL > ELEN (VLMAX < 8) is also supported.
     vset_vill_o = vset_vtype_i[5] || (vset_vtype_i[2:0] == 3'd4) || (vset_vtype_i[63:8] != 56'd0);
