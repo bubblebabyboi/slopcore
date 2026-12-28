@@ -157,11 +157,12 @@ $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs
 ## ---- Formal proofs of single units (#193) -----------------------------
 # Not part of `all`: needs scripts/install_formal.sh. PROOFS="dcache bpred"
 # picks units, JOBS=N runs N steps at a time, LARGE=1 adds the sizes that
-# take many minutes; docs/VERIFICATION.md.
+# take many minutes, CHANGED=/path/to/list only what reads a file of that list;
+# docs/VERIFICATION.md.
 FORMAL_TOOLS ?= $(ROOT)/deps/oss-cad-suite
 .PHONY: formal
 formal: $(BUILD)/formal
-	LARGE=$(LARGE) $(BUILD)/formal $(ROOT) $(FORMAL_TOOLS) $(BUILD)/../formal $(or $(JOBS),2) $(PROOFS)
+	LARGE=$(LARGE) CHANGED=$(CHANGED) $(BUILD)/formal $(ROOT) $(FORMAL_TOOLS) $(BUILD)/../formal $(or $(JOBS),2) $(PROOFS)
 $(BUILD)/formal: $(ROOT)/tb/formal/run.cpp | $(BUILD)
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread $< -o $@
 

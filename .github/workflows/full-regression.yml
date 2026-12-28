@@ -3,13 +3,15 @@ name: Full regression
 # The checks that are too long for every pull request: a Linux boot, all ACT
 # suites and the whole directed suites with the caches on and off. Linux and ACT
 # on both cores and their FPGA versions, the directed suites on the in-order core
-# and its FPGA version. By hand for any branch
+# and its FPGA version. Every night on main, by hand for any branch
 #   gh workflow run full-regression.yml --ref <branch>
 # or on a pull request with the label `full-regression`, when the label is set
 # and on every push while it is there. docs/VERIFICATION.md, "Full regression".
 
 "on":
   workflow_dispatch:
+  schedule:
+    - cron: "47 1 * * *"
   pull_request:
     types: [labeled, synchronize, reopened]
 
@@ -19,7 +21,7 @@ permissions:
 concurrency:
   # One run per pull request, a push replaces it. Setting another label must
   # not: that run gets a group of its own, and skips every job.
-  group: full-regression-${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.action == 'labeled' && github.event.label.name != 'full-regression' && github.run_id || github.ref }}
+  group: full-regression-${{ github.event_name != 'pull_request' && github.sha || github.event.action == 'labeled' && github.event.label.name != 'full-regression' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -27,7 +29,7 @@ jobs:
   plan:
     name: Plan
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'full-regression') &&
       (github.event.action != 'labeled' || github.event.label.name == 'full-regression')
     runs-on: ubuntu-24.04
@@ -211,7 +213,7 @@ jobs:
     needs: plan
     uses: ./.github/workflows/directed.yml
     with:
-      full: true
+      suites: all
 
   full-regression:
     # Setting another label starts a run that skips this job. Under the same

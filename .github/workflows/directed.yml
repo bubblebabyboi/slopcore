@@ -6,10 +6,10 @@ name: Directed core tests
 "on":
   workflow_call:
     inputs:
-      full:
-        description: The whole suites instead of the pull-request subset
+      suites:
+        description: "'all', or for pull requests 'quick' or 'quick with FPGA version'"
         required: true
-        type: boolean
+        type: string
 
 permissions:
   contents: read
@@ -30,10 +30,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The subset, on the in-order core and on its FPGA version. Full: every
-        # run, on both, with L1 caches on and random memory timing and with
-        # caches off, and with random values in every register at the start.
-        suite: ${{ fromJSON(inputs.full && '["core-par-rand", "core-par-nocache", "core-par-fpga", "core-par-fpga-nocache", "core-xinit"]' || '["core-quick", "core-quick-fpga"]') }}
+        # On the reference core. quick: every program, sweeps thinned out. all: every
+        # run, on it and on its FPGA version, with L1 caches on and random memory
+        # timing and with caches off, and with random values in every register at
+        # the start.
+        suite: ${{ fromJSON(inputs.suites == 'all' && '["core-par-rand", "core-par-nocache", "core-par-fpga", "core-par-fpga-nocache", "core-xinit"]' || inputs.suites == 'quick' && '["core-quick"]' || '["core-quick", "core-quick-fpga"]') }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4

@@ -29,8 +29,11 @@ and `docs/evidence/`.
   change to one of them ([docs/VERIFICATION.md](docs/VERIFICATION.md#formal-proofs)).
 - Linux boot and full ACT on the core, on the reference core of the tests and
   on the FPGA version of each, and the full directed suites (caches on and off)
-  on the reference core: label the PR `full-regression`, or
-  `gh workflow run full-regression.yml --ref <branch>`.
+  on the reference core: every night on `main`; before a merge label the PR
+  `full-regression`, or `gh workflow run full-regression.yml --ref <branch>`.
+- Pull requests run only the short tests, so a bug can reach `main`. Look at the
+  runs of the night before the first merge of the day
+  ([docs/VERIFICATION.md](docs/VERIFICATION.md#what-runs-when)).
 
 ## No Python
 

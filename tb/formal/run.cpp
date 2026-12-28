@@ -866,6 +866,20 @@ int main(int argc, char** argv) {
   if (proofs.empty() || (argc > 5 && int(proofs.size()) != argc - 5)) fail("no such unit");
   check_workflow(proofs);
 
+  // Only the proofs that read a file of this list (git diff --name-only). A package does
+  // not count: nearly every proof reads them.
+  if (const char* list = std::getenv("CHANGED"); list && *list) {
+    const string changed = "\n" + read(list) + "\n";
+    auto same = [&](const Proof* p) {
+      for (const string& f : files_of(*p))
+        if (f.find("_pkg.sv") == string::npos && changed.find("\n" + f + "\n") != string::npos) return false;
+      return true;
+    };
+    proofs.erase(std::remove_if(proofs.begin(), proofs.end(), same), proofs.end());
+    for (const Proof* p : proofs) std::printf("changed: %s\n", p->name.c_str());
+    if (proofs.empty()) std::printf("no proof reads a file that changed\n");
+  }
+
   const char* wish = std::getenv("LARGE");
   const bool large = wish && *wish;
   vector<Step> steps;

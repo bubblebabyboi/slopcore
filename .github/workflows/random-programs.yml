@@ -4,8 +4,8 @@ name: Random programs against Spike
 # builds of the core and on Spike, every retired instruction compared. Every
 # night seeds 1-100, the same programs every night, so a red run after a change
 # is a regression, and 100 new ones; and the programs written by hand with
-# seed 1, 871849687 and a new one. By hand: any range of seeds. Pull requests run seeds
-# 1-20 without Spike (core-regression.yml).
+# seed 1, 871849687 and a new one. By hand: any range of seeds. Pull requests run
+# seeds 1-10 without Spike (ooo-random in core-regression.yml).
 
 "on":
   workflow_dispatch:

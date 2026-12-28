@@ -82,7 +82,7 @@ installs the same packages as above.
 The SDK finds `riscv64-unknown-elf-gcc` first and falls back to
 `riscv64-elf-gcc`. Override the choice with `RISCV_PREFIX=...`.
 Ubuntu 24.04's packaged `gcc-riscv64-unknown-elf` is GCC 13. CI builds
-and runs the examples with it on every pull request. The vector
+and runs the examples with it every night. The vector
 intrinsics (`vector_dot`) need GCC 13 or newer.
 
 Compiler flags (`sw/sdk/sdk.mk`):
@@ -313,8 +313,8 @@ the real DDR timing and clock.
 | `make core-test` | includes `examples`, `crypto-lib`, `fpgatop-example-hello` / `-timer_irq` and `fpgatop-f2-examples`. Needs OpenSSL's C library (`libssl-dev` and `zlib1g-dev`, on a Mac `openssl@3`) | adds ~30 s, the time of `crypto-lib` and the `hbm_touch` run to a ~34 min suite |
 | `make -C sim crypto-lib` | the crypto library ([section 9.1](#security)): 1,592 cases against published answers and OpenSSL, then the checks with different secrets, on the core and on the [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core). Needs OpenSSL's C library (`libssl-dev` and `zlib1g-dev`, on a Mac `openssl@3`) | about 11 min of CPU time (estimated from its 65M cycles), in eleven parts that run side by side with `-j4` |
 
-CI runs `examples` on every pull request, and `crypto-lib` on `main` and on
-pull requests that change the SDK or the crypto units.
+CI runs both every night on `main`, `examples` also on pull requests that change the SDK,
+the examples or the SoC, and `crypto-lib` on those that change the SDK or the crypto units.
 
 Logs are written to `build/examples/<name>.log`. Add a new example by
 creating `sw/examples/<name>/{<name>.c,Makefile}` and adding the name
@@ -651,7 +651,7 @@ What the library does:
   a function returns, if the library is compiled with `-O1` or higher. CPU
   registers are not cleared.
 
-How it is tested on `main` and on pull requests that change the SDK or the
+How it is tested every night on `main` and on pull requests that change the SDK or the
 crypto units (`make -C sim crypto-lib`, and on Linux
 in QEMU):
 

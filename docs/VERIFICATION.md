@@ -13,15 +13,35 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-`, on the reference core with random bus timing, and on the core | `make riscv-tests`; `make -C sim ooo-riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
-| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
-| **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml` when one of them changes |
+| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | every night and on demand: `.github/workflows/full-regression.yml` (this page) |
+| **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml`: in a pull request those that it changes, every night all |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
-| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core (this page); every pull request, and nightly with Spike: `.github/workflows/random-programs.yml` |
+| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core (this page); `ooo-random` in every pull request, and nightly with Spike: `.github/workflows/random-programs.yml` |
+
+## What runs when
+
+**A pull request** runs what finds most bugs in about ten minutes: lint and synthesis, the
+unit tests, all programs of the core but those with every instruction alone, also on its FPGA
+version, random programs, the directed programs on the reference core, and a riscv-tests
+subset. The job `Plan` in
+[`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
+change and adds the SDK examples, the crypto library, the second-level cache or more of
+the reference core. The proofs of a unit run when it changes. If only documents change, no
+core is built.
+
+**Every night** everything runs on `main`: all of the above, the large sizes of the proofs,
+random programs against Spike, and the full regression. The schedule says 1:47 UTC, but
+GitHub starts such runs six to ten hours late.
+
+A branch need not be up to date to be merged. So `main` can have a bug until the next
+morning, either one that only a long test finds, or two changes that do not fit together.
+**Look at the runs of the night before the first merge of the day.** If one is red, repair or
+revert the change that broke it before anything else is merged.
 
 ## Full regression
 
-The checks that take too long for every pull request run on GitHub's
-runners when asked for. Any branch can have them:
+The Linux boots, all of ACT and the whole directed suites. They run every night on `main`,
+and on any branch when asked for:
 
 - on a pull request: set the label `full-regression`. It runs then, and
   again on every push while the label is there;
@@ -57,7 +77,8 @@ scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
                                      # ABC, Bitwuzla; 0.7 GB download
 make -C sim formal                   # everything
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
-make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: on main)
+make -C sim formal CHANGED=/a/list   # only what reads a file listed there
+make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
 ```
 
 | Unit | Proven for every input sequence |
@@ -111,7 +132,7 @@ What the proofs do not say: they hold for the sizes in `run.cpp` (the cache
 has 2 sets, 2 ways and 16-byte lines there, that of the reference core and that of the
 core, the latter with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
 rename has a window of 8 places and 40 registers of each kind in a pull request,
-and its real size, 32 and 64, only on main; all others have their real size, but the small TLB of the memory queue has only 2
+and its real size, 32 and 64, only at night; all others have their real size, but the small TLB of the memory queue has only 2
 pages there), and only simulation checks that the neighbours keep to the
 assumptions. The cache variant with registered
 SRAM outputs (`SLOP_SRAM_OREG`) has no proof.
@@ -440,7 +461,7 @@ Whether the time of the crypto library depends on secrets is a question to each 
 map and second-level cache tested (`make -C sim fpgatop-l2-f2`), and AES after a reset.
 
 ```sh
-make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request
+make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request, ooo-alone at night
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
 ```
 
@@ -561,7 +582,9 @@ are counted, and a run of 20 seeds or more fails if something never happened:
   encodings that do not exist. All counts are in
   `build/random-programs/counts.txt`.
 
-Every pull request runs seeds 1-20, without Spike. The nightly run
+Every pull request runs seeds 1-10 on the out-of-order core (`ooo-random`), and seeds
+1-20 on these three builds if it changes the reference core or the generator, both
+without Spike. The nightly run
 (`random-programs.yml`) takes seeds 1-100 and 100 new ones, and the twelve
 [programs written by hand](#programs-written-by-hand) with two seeds, on these
 three builds, on the out-of-order core and its FPGA version, and on Spike. So
