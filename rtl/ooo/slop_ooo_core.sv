@@ -179,8 +179,8 @@ module slop_ooo_core
   logic        fp_written;
   logic        fpu_req, fpu_ack, fpu_ready, fpu_done;
   logic [63:0] fpu_result;
-  logic [4:0]  fpu_flags, flags_q;
-  logic        flags_we_q, flags_dirty_q;
+  logic [4:0]  fpu_flags, fpu_flags_q, vec_flags_q;
+  logic        fpu_done_q, vec_flags_we_q;
   logic [2:0]  fpu_rm, frm;
   slop_pkg::ctrl_t head_ctrl, next_ctrl;
   logic [7:0]  next_konst;
@@ -227,14 +227,14 @@ module slop_ooo_core
   // What the head reads here comes from registers. It has its CSR number two cycles before it
   // looks, and what changes a CSR is over by then. A counter is one cycle older, an
   // interrupt comes one cycle later. The flags of the FPU have time until the next CSR
-  // instruction, too.
+  // instruction, too. They come late, so they are looked at behind their register.
   always_ff @(posedge clk_i or negedge rst_ni)
-    if (!rst_ni) {irq, irq_pend, flags_we_q, flags_dirty_q} <= '0;
+    if (!rst_ni) {irq, irq_pend, fpu_done_q, vec_flags_we_q} <= '0;
     else begin
       irq <= irq_now;
       irq_pend <= irq_pend_now;
-      flags_we_q <= fpu_done || vec_flags_we;
-      flags_dirty_q <= (fpu_done && (fpu_flags != '0)) || vec_flags_we;
+      fpu_done_q <= fpu_done;
+      vec_flags_we_q <= vec_flags_we;
     end
   always_ff @(posedge clk_i) begin
     csr_rdata <= csr_read;
@@ -243,7 +243,8 @@ module slop_ooo_core
     csr_illegal <= csr_bad || (csr_intent && (csr_addr[11:10] == 2'b11));
     sys_illegal <= sys_bad;
     irq_cause <= irq_cause_now;
-    flags_q <= vec_flags_we ? vec_flags : fpu_flags;
+    fpu_flags_q <= fpu_flags;
+    vec_flags_q <= vec_flags;
   end
   slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
       .clk_i, .rst_ni,
@@ -257,7 +258,8 @@ module slop_ooo_core
       .xret_pc_o(ret_pc), .retire_i(retire), .ev_i(events), .ev_two_i({two_q, 1'b0}), .fs_o(fs), .vec_vs_o(vs),
       .fp_load_pend_i(1'b0),
       // Flags are final as soon as the FPU has them. Compares change nothing else.
-      .fflags_we_i(flags_we_q), .fflags_i(flags_q), .frm_o(frm), .fp_dirty_i(fp_written || flags_dirty_q),
+      .fflags_we_i(fpu_done_q || vec_flags_we_q), .fflags_i(vec_flags_we_q ? vec_flags_q : fpu_flags_q), .frm_o(frm),
+      .fp_dirty_i(fp_written || vec_flags_we_q || (fpu_done_q && (fpu_flags_q != '0))),
       .vset_en_i(new_vtype_we), .vset_avl_i(new_avl), .vset_vtype_i(new_vtype),
       .vset_keep_vl_i(keep_vl), .vset_vlmax_i(max_vl), .vec_dirty_i(vec_dirty),
       .vstart_we_i(vstart_we), .vstart_wdata_i(new_vstart), .vl_we_i(vl_we), .vl_wdata_i(new_vl),
