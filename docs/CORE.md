@@ -295,6 +295,8 @@ Pipeline behaviour:
   In the out-of-order core (`slop_ooo_core.sv`) events 12 to 15 are the cycles in
   which nothing retires because the oldest instruction is a load, a multiply or
   divide, an FP or a vector instruction.
+  Two loads that retire in the same cycle count as two there (`ev_two_i` of
+  `slop_csr.sv`), and so do stores, branches, jumps, FP and vector instructions.
 - **Block timer** (#115). Two read-only custom CSRs: `0xCC0` counts clock
   cycles since reset, `0xCC1` counts traps taken (interrupts in bits
   31:0, exceptions in 63:32). Neither can be written or stopped, and the

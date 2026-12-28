@@ -1807,6 +1807,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
 
   slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
       .ev_i          (hw_ev),
+      .ev_two_i      ('0),          // lane 1 has none of the counted kinds
       .clk_i         (clk_i),
       .rst_ni        (rst_ni),
       .addr_i        (csr_addr),

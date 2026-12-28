@@ -241,7 +241,7 @@ int main(int argc, char** argv) {
     };
     uint64_t cnt[8] = {}, stop = 0;
     unsigned sel[8] = {};
-    bool ev[8] = {};
+    unsigned ev[8] = {};  // 0, 1 or 2
     for (int cycle = 0; cycle < 20000; ++cycle) {
       const int i = static_cast<int>(rnd(8)), what = static_cast<int>(rnd(12));
       uint64_t v = seed;
@@ -250,13 +250,14 @@ int main(int argc, char** argv) {
       if (what == 1) addr = 0xB03 + i, v = rnd(4) ? v : ~0ull - rnd(3);
       if (what == 2) addr = 0x320;
       d->ev_i = static_cast<uint32_t>(rnd(1u << 26)) & ~1u;
+      d->ev_two_i = d->ev_i & static_cast<uint32_t>(rnd(1u << 26));
       d->addr_i = static_cast<uint16_t>(addr);
       d->wdata_i = v;
       d->wr_en_i = d->wr_intent_i = addr != 0;
       for (int k = 0; k < 8; ++k) {
         if (addr == 0xB03 + k) cnt[k] = v;
-        else if (ev[k] && !((stop >> (3 + k)) & 1)) ++cnt[k];
-        ev[k] = (d->ev_i >> sel[k]) & 1;
+        else if (!((stop >> (3 + k)) & 1)) cnt[k] += ev[k];
+        ev[k] = ((d->ev_i >> sel[k]) & 1) + ((d->ev_two_i >> sel[k]) & 1);
       }
       if (what == 0) sel[i] = v <= 25 ? static_cast<unsigned>(v) : 0;
       if (what == 2) stop = v;
@@ -267,7 +268,7 @@ int main(int argc, char** argv) {
       CHECK(rd(static_cast<uint16_t>(0xC03 + k)) == cnt[k]);
       CHECK(rd(static_cast<uint16_t>(0x323 + k)) == sel[k]);
     }
-    d->ev_i = 0x3FFFFFE;
+    d->ev_i = d->ev_two_i = 0x3FFFFFE;
     wr(0x320, 0);
     for (int k = 11; k < 32; ++k) {
       wr(static_cast<uint16_t>(0x320 + k), 1);
@@ -275,7 +276,7 @@ int main(int argc, char** argv) {
       CHECK(rd(static_cast<uint16_t>(0x320 + k)) == 0 && rd(static_cast<uint16_t>(0xB00 + k)) == 0);
       CHECK(rd(static_cast<uint16_t>(0xC00 + k)) == 0);
     }
-    d->ev_i = 0;
+    d->ev_i = d->ev_two_i = 0;
   }
   CHECK(!illegal(0xB03, true) && illegal(0xC03, true));
 
