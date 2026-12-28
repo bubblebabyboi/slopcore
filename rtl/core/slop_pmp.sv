@@ -29,7 +29,8 @@ module slop_pmp #(
     input  wire [PORTS-1:0]        wide_i,   // 8-byte access
     output logic [PORTS-1:0]       rdy_o,
     output logic [PORTS-1:0]       allow_o,  // with rdy_o
-    output logic [PORTS-1:0]       block_o   // allowed, and so is the whole page
+    output logic [PORTS-1:0]       block_o,  // allowed, and so is the whole page
+    output logic [PORTS-1:0]       big_o     // allowed, and so are all 2 MiB around it
 );
   localparam int unsigned PW = (PORTS > 1) ? $clog2(PORTS) : 1;
   localparam int unsigned BW = $clog2(BLOCKS);
@@ -175,23 +176,26 @@ module slop_pmp #(
 
   for (genvar p = 0; p < PORTS; p++) begin : g_port
     logic [BLOCKS-1:0]   v_q, hit;
-    logic [2:0]          can, can_page;    // read, write, execute: here, in all of its page
+    logic [2:0]          can, can_page, can_big;   // read, write, execute: here, in all of its page, in 2 MiB
     block_t [BLOCKS-1:0] b_q;
     logic [BW-1:0]       ptr_q;
     // Which access it is may be known late. So there is an answer for each, and it picks one.
     always_comb begin
       can = 3'b000;
       can_page = 3'b000;
+      can_big = 3'b000;
       for (int b = 0; b < BLOCKS; b++) begin
         hit[b] = v_q[b] && (((pa_i[p] ^ b_q[b].a) & b_q[b].care) == 54'd0) &&
                  (!b_q[b].split || (b_q[b].wide == (wide_i[p] && !pa_i[p][2])));
         can |= {3{hit[b]}} & (m_i[p] ? b_q[b].m : b_q[b].su);
         can_page |= {3{hit[b] && !b_q[b].care[9]}} & (m_i[p] ? b_q[b].m : b_q[b].su);
+        can_big |= {3{hit[b] && !b_q[b].care[18]}} & (m_i[p] ? b_q[b].m : b_q[b].su);
       end
     end
     assign rdy_o[p] = |hit;
     assign allow_o[p] = |(can & (3'b001 << acc_i[p]));
     assign block_o[p] = |(can_page & (3'b001 << acc_i[p]));
+    assign big_o[p] = |(can_big & (3'b001 << acc_i[p]));
     assign miss[p] = vld_i[p] && !rdy_o[p];
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin

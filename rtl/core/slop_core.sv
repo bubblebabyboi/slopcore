@@ -1903,6 +1903,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .pmp_allow_b_o (pmp_allow_data),
       /* verilator lint_off PINCONNECTEMPTY */
       .pmp_page_b_o  (),
+      .pmp_big_b_o   (),
       /* verilator lint_on PINCONNECTEMPTY */
       .pmp_addr_c_i  (walk_addr),
       .pmp_acc_c_i   (walk_acc),
@@ -2001,6 +2002,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       /* verilator lint_off PINCONNECTEMPTY */
       .d_needs_sum_o    (),
       .d_needs_mxr_o    (),
+      .d_big_o          (),
       .d_none_o         (),
       .d_miss_o         (),
       .walk_guess_o     (),

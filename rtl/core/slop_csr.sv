@@ -120,7 +120,8 @@ module slop_csr #(
     input  wire [1:0]  pmp_priv_b_i,
     input  wire        pmp_wide_b_i,  // 8-byte access: two 4-byte PMP words
     output logic       pmp_allow_b_o,
-    output logic       pmp_page_b_o,  // and so is the whole 4 KiB page (for the out-of-order core)
+    output logic       pmp_page_b_o,  // and so is the whole 4 KiB page (for the out-of-order core),
+    output logic       pmp_big_b_o,   // and all 2 MiB around it
     input  wire [63:0] pmp_addr_c_i,
     input  wire [1:0]  pmp_acc_c_i,
     input  wire [1:0]  pmp_priv_c_i,
@@ -676,9 +677,9 @@ module slop_csr #(
     return allow;
   endfunction
 
-  // Whether the PMP allows an access of one kind to all of a page. The
-  // lowest-numbered entry that matches any byte of the page must match
-  // all of it and permit. An entry may be taken to match when it does
+  // Whether the PMP allows an access of one kind to all of a page, or to
+  // all 2 MiB around it (big). The lowest-numbered entry that matches any
+  // byte of the page must match all of it and permit. An entry may be taken to match when it does
   // not (a TOR entry whose bounds cross inside the page): that only
   // refuses, and a refused page is fetched word by word under the
   // exact check above.
@@ -686,19 +687,23 @@ module slop_csr #(
   function automatic logic pmp_page_ok(
       input logic [43:0] page,
       input logic [1:0]  acc,
-      input logic [1:0]  priv);
+      input logic [1:0]  priv,
+      input logic        big);
     logic [53:0] enc, napot_mask;
+    logic [43:0] low, bound;
     logic [15:0] gt, eq, lo0, any, full, perm, first;
     logic        same;
+    low = big ? 44'h1FF : 44'd0;
     for (int i = 0; i < 16; i++) begin
-      gt[i] = (pmpaddr_q[i][53:10] > page);
-      eq[i] = (pmpaddr_q[i][53:10] == page);
-      lo0[i] = (pmpaddr_q[i][9:0] == 10'd0);
+      bound = pmpaddr_q[i][53:10];
+      gt[i] = ((bound | low) > (page | low));
+      eq[i] = ((bound | low) == (page | low));
+      lo0[i] = (pmpaddr_q[i][9:0] == 10'd0) && ((bound & low) == 44'd0);
     end
     for (int i = 0; i < 16; i++) begin
       enc = pmpaddr_q[i][53:0];
       napot_mask = enc ^ (enc + 54'd1);
-      same = ((page ^ enc[53:10]) & ~napot_mask[53:10]) == 44'd0;
+      same = ((page ^ enc[53:10]) & ~napot_mask[53:10] & ~low) == 44'd0;
       unique case (pmpcfg_q[i][4:3])
         2'b00: begin                                                // OFF
           any[i] = 1'b0;
@@ -715,7 +720,7 @@ module slop_csr #(
         end
         default: begin                                              // NAPOT
           any[i] = same;
-          full[i] = same && (&enc[8:0]);                            // at least 4 KiB
+          full[i] = same && (&enc[8:0]) && (!big || (&enc[17:9]));  // at least 4 KiB, 2 MiB
         end
       endcase
       perm[i] = ((priv == PRIV_M) && !pmpcfg_q[i][7]) || pmpcfg_q[i][{1'b0, acc}];
@@ -735,7 +740,7 @@ module slop_csr #(
       assign cfgs[i] = pmpcfg_q[i];
       assign addrs[i] = pmpaddr_q[i][53:0];
     end
-    logic [2:0] block;
+    logic [2:0] block, big;
     // Data first, then the page-table walker, then fetch.
     slop_pmp u_pmp (
         .clk_i, .rst_ni, .cfg_i(cfgs), .addr_i(addrs),
@@ -747,12 +752,13 @@ module slop_csr #(
         .wide_i({1'b0, pmp_wide_c_i, pmp_wide_b_i}),
         .rdy_o({pmp_rdy_o[0], pmp_rdy_o[2], pmp_rdy_o[1]}),
         .allow_o({pmp_allow_a_o, pmp_allow_c_o, pmp_allow_b_o}),
-        .block_o(block));
+        .block_o(block), .big_o(big));
     assign pmp_allow_d_o = block[2];
     assign pmp_page_b_o = block[0];
+    assign pmp_big_b_o = big[0];
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pmp;
-    assign unused_pmp = ^{pmp_page_d_i, block[1]};
+    assign unused_pmp = ^{pmp_page_d_i, block[1], big[2:1]};
     /* verilator lint_on UNUSEDSIGNAL */
 `ifndef SYNTHESIS
     // Every verdict handed out equals the one worked out in the cycle. For a
@@ -771,9 +777,11 @@ module slop_csr #(
         $error("slop_csr: PMP table differs from pmp_check");
       if (pmp_chk_q &&
           ((pmp_rdy_o[0] && pmp_allow_d_o &&
-            !pmp_page_ok(pmp_addr_a_i[55:12], pmp_acc_a_i, pmp_priv_a_i)) ||
+            !pmp_page_ok(pmp_addr_a_i[55:12], pmp_acc_a_i, pmp_priv_a_i, 1'b0)) ||
            (pmp_rdy_o[1] && pmp_page_b_o &&
-            !pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i))))
+            !pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i, 1'b0)) ||
+           (pmp_rdy_o[1] && pmp_big_b_o &&
+            !pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i, 1'b1))))
         $error("slop_csr: PMP table allows a page that pmp_page_ok does not");
     end
 `endif
@@ -782,8 +790,9 @@ module slop_csr #(
     assign pmp_allow_a_o = pmp_check(pmp_addr_a_i, pmp_acc_a_i, pmp_priv_a_i, 1'b0);
     assign pmp_allow_b_o = pmp_check(pmp_addr_b_i, pmp_acc_b_i, pmp_priv_b_i, pmp_wide_b_i);
     assign pmp_allow_c_o = pmp_check(pmp_addr_c_i, pmp_acc_c_i, pmp_priv_c_i, pmp_wide_c_i);
-    assign pmp_allow_d_o = pmp_page_ok(pmp_page_d_i, 2'd2, pmp_priv_a_i);
-    assign pmp_page_b_o = pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i);
+    assign pmp_allow_d_o = pmp_page_ok(pmp_page_d_i, 2'd2, pmp_priv_a_i, 1'b0);
+    assign pmp_page_b_o = pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i, 1'b0);
+    assign pmp_big_b_o = pmp_page_ok(pmp_addr_b_i[55:12], pmp_acc_b_i, pmp_priv_b_i, 1'b1);
     assign pmp_rdy_o = 3'b111;
     logic unused_pmp;
     assign unused_pmp = ^pmp_vld_i;

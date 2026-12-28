@@ -86,8 +86,8 @@ namespace report { enum { valid, at, done, shut, fail }; using T = Packed<1, 5, 
 namespace page_ask { enum { valid, walk, is_store, ahead, walk_ahead, vpage }; using T = Packed<1, 1, 1, 1, 1, 52>; }
 namespace page_ahead { enum { waits, is_store, vpage }; using T = Packed<1, 1, 52>; }
 namespace page_end { enum { done, none, wrote }; using T = Packed<1, 1, 1>; }
-namespace page { enum { valid, vpage, page, load_ok, store_ok, store_no, any_sum, any_mxr };
-                 using T = Packed<1, 52, 44, 1, 1, 1, 1, 1>; }
+namespace page { enum { valid, vpage, page, load_ok, store_ok, store_no, any_sum, any_mxr, big };
+                 using T = Packed<1, 52, 44, 1, 1, 1, 1, 1, 1>; }
 namespace commit { enum { valid, writes, fpd, rd, is_store, is_branch, is_load, is_call }; using T = Packed<1, 1, 1, 5, 1, 1, 1, 1>; }
 namespace put { enum { valid, addr, bytes, data }; using T = Packed<1, 53, 8, 64>; }
 namespace left { enum { load, load_rob, store }; using T = Packed<1, 6, 4>; }
@@ -96,7 +96,7 @@ enum Unit { kAlu, kBranch, kSlow, kLoad, kStore, kHead, kStop };   // unit_e
 enum Answer { kData, kLater, kRedo };                              // answer_e
 enum Bar { kNone, kHolds, kLocks, kOver };   // an instruction of the head keeps loads from starting, or from 8 bytes
 
-constexpr int kLanes = 2, kAluq = 6, kMemq = 8, kStores = 8, kWindow = 32, kPages = 64;
+constexpr int kLanes = 2, kAluq = 6, kMemq = 8, kStores = 8, kWindow = 32, kPages = 128, kBig = 32;
 constexpr long kNever = -1000;       // so long ago that it does not matter
 constexpr long kNotYet = 1L << 60;
 
@@ -151,8 +151,10 @@ struct PageEntry {
   uint64_t page;
   bool load_ok, store_ok;
   unsigned any;                      // 2: the same with the other value of SUM, 1: of MXR
+  bool big;                          // so are all pages of its 2 MiB
 };
-struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool for_store; };
+struct SmallEntry { bool valid; unsigned mode; uint64_t vpage; PageEntry e; bool for_store; };   // also of the table
+                                                                                                 // for 2 MiB
 struct Question {                    // for a page
   bool valid = false, waits = false, certain = false;
   bool behind = false;               // some older load has no data yet
@@ -199,7 +201,7 @@ struct Mix {
 struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
       walks, ptes_written, nothing, held_up, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
-      result_won, result_lost, written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
+      result_won, result_lost, big, big_both, big_evicted, big_kept, written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
       held, held_stores, locked, beside_lock, own, not_own;
 };
 static Counts seen;
@@ -242,6 +244,7 @@ struct World {
   unsigned mode = 0, other_mode = 0;
   std::map<std::pair<unsigned, uint64_t>, PageEntry> table;
   std::array<SmallEntry, kPages> small{};
+  std::array<SmallEntry, kBig> big{};
   // The question for a page, as the block keeps it, and what goes with it
   Question ask;
   bool keeps = false, blocks = false, soon = false, page_event = false, came_1 = false, came_2 = false;
@@ -286,24 +289,38 @@ struct World {
   World(Dut* d, const Mix& m) : dut(d), mix(m) {
     for (int i = 0; i < m.words; i++) words.push_back(i == 0 ? 0xff8 : uint64_t(i) * 8);
     // Always two pages share a place in the small TLB and differ in one of the
-    // other 21 bits, each bit in turn. The highest one, bit 38 of the address, is
-    // extended.
+    // other 20 bits, each bit in turn. The highest one, bit 38 of the address, is
+    // extended. From bit 14 on such a bit is above the place in the table for 2 MiB, so
+    // they share that, too. Others are in the same 2 MiB as the one before.
     uint64_t vpage = 0;
     for (int i = 0; i < m.pages; i++) {
-      if (i % 2) vpage ^= 1ULL << (6 + i / 2 % 21);
-      else vpage = Rnd(1 << 21) << 6 | Rnd(m.pages > 16 ? 64 : 3);
+      if (i % 2) vpage ^= 1ULL << (7 + (m.pages > 40 ? i / 2 : int(Rnd(20))) % 20);
+      else if (i && Percent(30)) vpage ^= 1 + Rnd(511);
+      else vpage = Rnd(1 << 20) << 7 | Rnd(m.pages > 16 ? 128 : 3);
       vpages.push_back(vpage | (vpage >> 26 ? 0xffffff8000000ULL : 0));
     }
     NewTable();
   }
   // Half of them stand for the same memory, the others for a page that differs in
   // one bit. Other modes, too.
+  // Some blocks of 2 MiB are mapped as a whole, in both modes.
   void NewTable() {
     mode = unsigned(Rnd(16)), other_mode = mode ^ 1u << Rnd(4);
-    for (unsigned m : {mode, other_mode})
-      for (uint64_t v : vpages)
-        table[{m, v}] = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), !mix.odd || Percent(92),
-                         !mix.odd || Percent(88), unsigned(Rnd(4))};
+    std::map<uint64_t, bool> whole;
+    for (uint64_t v : vpages) if (!whole.count(v >> 9)) whole[v >> 9] = Percent(50);
+    for (unsigned m : {mode, other_mode}) {
+      std::map<uint64_t, PageEntry> blocks;
+      for (uint64_t v : vpages) {
+        const PageEntry e = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), !mix.odd || Percent(92),
+                             !mix.odd || Percent(88), unsigned(Rnd(4)), false};
+        table[{m, v}] = e;
+        if (!whole[v >> 9]) continue;
+        PageEntry block = blocks.insert({v >> 9, e}).first->second;
+        block.page = (block.page & ~511ULL) | (v & 511);
+        block.load_ok = block.big = true;
+        table[{m, v}] = block;
+      }
+    }
     Same();
   }
   // Where the bit in which the modes differ does not matter.
@@ -317,9 +334,11 @@ struct World {
   }
   // A trap handler may allow what was refused, without telling anybody.
   void Allow() {
+    std::map<std::pair<unsigned, uint64_t>, bool> blocks;
     for (auto& [at, e] : table) {
       if (!e.load_ok)
-        e = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), bool(Percent(50)), bool(Percent(50)), e.any};
+        e = {physical ^ (Percent(50) ? 1ULL << Rnd(44) : 0), bool(Percent(50)), bool(Percent(50)), e.any, false};
+      else if (!e.store_ok && e.big) e.store_ok = blocks.insert({{at.first, at.second >> 9}, Percent(50)}).first->second;
       else if (!e.store_ok) e.store_ok = Percent(50);
     }
     Same();
@@ -562,6 +581,7 @@ struct World {
       Set<page::T>(dut->page_i, page::store_no, page_store && !e.store_ok);
       Set<page::T>(dut->page_i, page::any_sum, e.any >> 1);
       Set<page::T>(dut->page_i, page::any_mxr, e.any & 1);
+      Set<page::T>(dut->page_i, page::big, e.load_ok ? e.big : Rnd(2));
     }
 
     // Q. What comes in the cycle of a flush is thrown away with the rest.
@@ -731,6 +751,12 @@ struct World {
           if (!i.failed) Close(&i, now);
         }
       }
+    }
+    if (page_comes && table[{mode, page_vpage}].big && !wrote) {
+      SmallEntry& e = big[(page_vpage >> 9) % kBig];
+      seen.big_evicted += e.valid && e.vpage >> 9 != page_vpage >> 9;
+      e = {!(flushing && flush_steer && !flush_to_head) || e.valid, mode, page_vpage, table[{mode, page_vpage}],
+           page_store};
     }
     if (page_comes) {
       SmallEntry& e = small[page_vpage % kPages];
@@ -985,12 +1011,18 @@ struct World {
     Look l;
     const uint64_t vpage = i.address >> 12;
     const SmallEntry& e = small[vpage % kPages];
+    const SmallEntry& b = big[(vpage >> 9) % kBig];
     const bool here = e.valid && !((e.mode ^ mode) & ~e.e.any) && e.vpage == vpage;
+    const bool in_big = b.valid && !((b.mode ^ mode) & ~b.e.any) && b.vpage >> 9 == vpage >> 9 &&
+                        (i.unit == kLoad || (b.for_store && b.e.store_ok));
     seen.any_mode += here && e.mode != mode;
+    seen.big += in_big && !here;
+    seen.big_both += in_big && here && !(e.e.load_ok && e.e.store_ok);
     l.was_known = l.known = i.page_found;
     l.certain = ToldCertain(i);
     if (!l.known) {
       if (i.address % uint64_t(Size(i)) || uint64_t(int64_t(i.address << 25) >> 25) != i.address) l.redo = true;
+      else if (in_big) l.known = true;
       else if (here && i.unit == kLoad) (e.e.load_ok ? l.known : l.redo) = true;
       else if (here && e.for_store) (e.e.store_ok ? l.known : l.redo) = true;
     }
@@ -1160,7 +1192,9 @@ struct World {
       const uint64_t question = vpage << 3 | uint64_t(is_store) << 2 | uint64_t(walk) << 1 | 1;
       // What the small TLB allows has its A and D bits: for that no walk writes one.
       const SmallEntry& in_tlb = small[vpage % kPages];
-      const bool found = in_tlb.valid && in_tlb.vpage == vpage && (is_store ? in_tlb.for_store && in_tlb.e.store_ok : in_tlb.e.load_ok);
+      auto allows = [&](const SmallEntry& t) { return t.valid && (is_store ? t.for_store && t.e.store_ok : t.e.load_ok); };
+      const SmallEntry& in_big = big[(vpage >> 9) % kBig];
+      const bool found = (in_tlb.vpage == vpage && allows(in_tlb)) || (in_big.vpage >> 9 == vpage >> 9 && allows(in_big));
       const bool passing = m2.valid && !m2.booked && ask.valid && ask.id == m2.id && look.known;
       writes = question == asked && !page_comes && walk && !wrote && !found && !passing && Percent(10);
       if (question != asked) {
@@ -1410,12 +1444,14 @@ struct World {
       if (flush_forget) {
         seen.clears++;
         small = {};
+        big = {};
         NewTable();
       } else {
         for (SmallEntry& e : small) {
           e.valid = e.valid && Good(e);
           seen.kept += e.valid;
         }
+        for (SmallEntry& e : big) seen.big_kept += e.valid;
         Allow();
       }
       if (Percent(50)) std::swap(mode, other_mode);
@@ -1495,6 +1531,10 @@ int main(int argc, char** argv) {
   Happened("cycles in M2 with a place in the small TLB that belongs to another one", seen.kept_out);
   Happened("cycles with a question that was not told ahead", seen.blind);
   Happened("pages that replaced another one", seen.evicted);
+  Happened("pages found only in the table for blocks of 2 MiB", seen.big);
+  Happened("pages found there, and the small TLB does not allow everything", seen.big_both);
+  Happened("blocks of 2 MiB that replaced another one", seen.big_evicted);
+  Happened("blocks of 2 MiB kept over a flush", seen.big_kept);
   Happened("flushes", seen.flushes);
   Happened("of them all pages forgotten", seen.clears);
   Happened("pages kept over a flush", seen.kept);

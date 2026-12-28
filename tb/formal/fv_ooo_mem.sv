@@ -36,6 +36,7 @@ module fv_ooo_mem
     parameter int PLACES = 4,
     parameter int STORES = 4,
     parameter int PAGES  = 2,
+    parameter int BIG    = 2,
     parameter int EARLY  = 0
 ) (
     input wire                        clk_i,
@@ -91,7 +92,7 @@ module fv_ooo_mem
   page_ask_t   page_ask, asked_q;          // asked_q: in the last cycle
   page_ahead_t page_ahead, ahead_q;
   mem_left_t   left;
-  slop_ooo_mem #(.PLACES(PLACES), .STORES(STORES), .PAGES(PAGES), .EARLY(EARLY)) dut (
+  slop_ooo_mem #(.PLACES(PLACES), .STORES(STORES), .PAGES(PAGES), .BIG(BIG), .EARLY(EARLY)) dut (
       .clk_i, .rst_ni, .flush_i, .forget_i, .mode_i, .progress_i, .uop_i, .wait_i, .places_i, .won_i, .pause_i,
       .hold_i, .unlock_i, .book_i, .book_bet_i, .book_ok_i, .no_bets_i, .go_o(go), .data_go_o(data_go), .came_i, .data_came_i, .base_i, .ask_o(ask), .search_o(search), .found_i,
       .book_data_i, .cache_page_o(cache_page), .cache_tell_i, .leave_o(leave), .gone_o(gone),
@@ -106,17 +107,30 @@ module fv_ooo_mem
     logic [43:0]                    page;
     logic                           load_ok, store_ok, store_no;
   } tlb_t;
-  tlb_t [PAGES-1:0] tlb;
+  typedef struct packed {                  // and big_t of the table for blocks of 2 MiB
+    logic [5:0]                     who;
+    logic [VPN_W-9-$clog2(BIG)-1:0] tag;
+    logic [43:9]                    block;
+    logic                           store_ok;
+  } block_t;
+  tlb_t   [PAGES-1:0] tlb;
+  block_t [BIG-1:0]   blocks;
   for (genvar p = 0; p < PAGES; p++) begin : g_tlb
     assign tlb[p] = dut.tlb_q[p];
   end
-  // The small TLB allows it, in any mode.
+  for (genvar b = 0; b < BIG; b++) begin : g_big
+    assign blocks[b] = dut.big_tlb_q[b];
+  end
+  // The small TLB, or the table for blocks of 2 MiB, allows it, in any mode.
   function automatic logic in_tlb(input logic [51:0] vpage, input logic store);
     logic yes;
     yes = 1'b0;
     for (int p = 0; p < PAGES; p++)
       yes |= dut.tlb_valid_q[p] && ({tlb[p].tag, $clog2(PAGES)'(p)} == VPN_W'(vpage)) &&
              (store ? tlb[p].store_ok : tlb[p].load_ok);
+    for (int b = 0; b < BIG; b++)
+      yes |= dut.big_valid_q[b] && ({blocks[b].tag, $clog2(BIG)'(b)} == vpage[VPN_W-1:9]) &&
+             (!store || blocks[b].store_ok);
     return yes;
   endfunction
   localparam int CW = $clog2(PLACES + 1), SW = $clog2(STORES + 1);
