@@ -207,7 +207,11 @@ module fv_ooo_mem
   logic                news, news_q, sent_q, again_last_q;
   logic [3:0]          clock_q;
   logic                page_news, page_news_q, asked_new_q;
-  logic [1:0]          for_page_q, woken_q;   // its last answer was "later, for a page"; and something came for it
+  logic [1:0]          for_page_q, for_line_q;  // its last answer was "later": for a page, or for the line that comes;
+  logic [1:0]          woken_q;               // and something came for it
+  logic [1:0]          word_q;                // the hint for the line that comes, since its last start, and since
+                                              // that line was asked for: only news for_line_q
+  logic                word_last_q;
   assign page_news = page_i.valid || page_news_q;
   assign news = page_news || (cache_tell_i.again && !again_last_q) || data_sent || sent_q || gone ||
                 unlock_i || (clock_q == '1);
@@ -279,7 +283,7 @@ module fv_ooo_mem
       {in_q, x_q, m1_q, m2_q, late_q, data_q, there_q, could_q, sendable_q, certain_q} <= '0;
       {slot_q, ports_q, flushed_q, lost_q, won_q} <= '0;
       {news_q, sent_q, again_last_q, clock_q} <= '0;
-      {page_news_q, asked_new_q, for_page_q, woken_q} <= '0;
+      {page_news_q, asked_new_q, for_page_q, for_line_q, woken_q, word_q, word_last_q} <= '0;
     end else begin
       page_news_q <= page_end_i.none || asked_new_q || (dut.lets_go && dut.blocks_q);
       asked_new_q <= dut.asks && !page_end_i.done && !page_end_i.none;
@@ -288,6 +292,7 @@ module fv_ooo_mem
       news_q <= news;
       sent_q <= data_sent && !flush;
       again_last_q <= cache_tell_i.again;
+      word_last_q <= cache_tell_i.again_own && !cache_tell_i.idle;
       clock_q <= clock_q + 4'd1;
       slot_q <= !pause_i.mem && !book_i[0].valid && !book_i[1].valid && !flush;
       ports_q <= !pause_i.mem && !flush;
@@ -319,10 +324,14 @@ module fv_ooo_mem
         reason_q[w]   <= goes[w] ? news_q || news : reason_q[w] || news || new_certain[w];
         if (m2_q[w]) begin
           for_page_q[w] <= !leave.known;
+          for_line_q[w] <= leave.known && !found_i.overlap && cache_tell_i.comes;
           try_certain_q[w] <= certain_q[w] || dut.asks ||
                               (dut.ask_q.valid && (dut.ask_q.rob == number[w]) && !leave.known);
         end
-        woken_q[w]    <= in_q[w] && tried[w] && (!away[w] || late_q[w]) && for_page_q[w] && (page_news || (woken_q[w] && !late_q[w]));
+        word_q[w]     <= (cache_tell_i.again_own || (goes[w] ? word_last_q : word_q[w])) &&
+                         !(cache_tell_i.idle && away[w] && !late_q[w]);
+        woken_q[w]    <= in_q[w] && tried[w] && (!away[w] || late_q[w]) &&
+                         ((for_page_q[w] && page_news) || (for_line_q[w] && cache_tell_i.again_own) || (woken_q[w] && !late_q[w]));
         again_q[w]    <= m2_q[w] ? 5'd1 : (again_q[w] == 5'd17) ? 5'd17 : again_q[w] + 5'd1;
         data_q[w]     <= data_q[w] && !(sends[w] && data_came_i) && !flush;
         for (int s = 0; s < 2; s++) begin
@@ -397,7 +406,7 @@ module fv_ooo_mem
         a_once:    assert (in_q[w] && !x_q[w] && !m1_q[w] && !m2_q[w] && !late_q[w] && !flushed_q);
         a_not_yet: assert (there_q[w] && (go.bet == open_q[w][0]));
         // Else loads could take every cycle, and the store they wait for would never get one.
-        a_reason:  assert (!tried_q[w] || reason_q[w]);
+        a_reason:  assert (!tried_q[w] || reason_q[w] || (for_line_q[w] && word_q[w]));
         a_stores:  assert (what_q[w].is_store || !in_q[1-w] || !what_q[1-w].is_store ||
                            tried_q[1-w] || (first_q == (w == 0)));
         a_held:    assert (!held_last_q[w]);
@@ -617,20 +626,22 @@ module fv_ooo_mem
           // The timer has not come by since it began to rest.
           if (!away[w] && tried[w] && dut.u_queue.rest_q[i])
             entry[w] &= (again_q[w] >= 5'd2) && (again_q[w] <= 5'(dut.u_queue.timer_q) + 5'd1) && !woken_q[w];
-          if (!away[w] && tried[w]) entry[w] &= dut.u_queue.helps_q[0][i] == for_page_q[w];
-          if (late_q[w]) entry[w] &= dut.u_queue.late_q.helps[0] == for_page_q[w];
+          if (!away[w] && tried[w]) entry[w] &= (dut.u_queue.helps_q[0][i] == for_page_q[w]) &&
+                                                (dut.u_queue.helps_q[3][i] == for_line_q[w]);
+          if (late_q[w]) entry[w] &= (dut.u_queue.late_q.helps[0] == for_page_q[w]) &&
+                                     (dut.u_queue.late_q.helps[3] == for_line_q[w]);
           if (dut.u_queue.rest_q[i]) entry[w] &= tried[w];
           if (held_q[w]) entry[w] &= !tried[w] && !away[w];
           // Who does not rest any more has a reason. Before the answer the queue only
           // collects what happens.
           if (tried_q[w] && !away[w])
-            entry[w] &= (dut.u_queue.rest_q[i] || reason_q[w]) && (dut.u_queue.certain_q[i] == try_certain_q[w]);
+            entry[w] &= (dut.u_queue.rest_q[i] || reason_q[w] || (for_line_q[w] && word_q[w])) &&
+                        (dut.u_queue.certain_q[i] == try_certain_q[w]);
           if (late_q[w]) entry[w] &= dut.u_queue.late_q.certain == try_certain_q[w];
-          entry[w] &= (!goes[w] || news_q || (dut.u_queue.seen_q[0] == '0)) &&
-                      (!x_q[w] || reason_q[w] || (dut.u_queue.seen_q[1] == '0)) &&
-                      (!m1_q[w] || reason_q[w] || (dut.u_queue.seen_q[2] == '0)) &&
-                      (!m2_q[w] || reason_q[w] || (dut.u_queue.seen_q[3] == '0)) &&
-                      (!late_q[w] || reason_q[w] || (dut.u_queue.seen_q[4] == '0));
+          for (int k = 0; k < 5; k++)
+            if ((k == 0) ? goes[w] : (k == 1) ? x_q[w] : (k == 2) ? m1_q[w] : (k == 3) ? m2_q[w] : late_q[w])
+              entry[w] &= ((dut.u_queue.seen_q[k][2:0] == '0) || ((k == 0) ? news_q : reason_q[w])) &&
+                          (!dut.u_queue.seen_q[k][3] || ((k == 0) ? word_last_q : word_q[w]));
           if (late_q[w]) entry[w] &= again_q[w] == 5'd1;
           for (int j = 0; j < PLACES; j++)
             if ((w == 0) && at[1][j]) entry[w] &= came_first(i, j) == first_q;

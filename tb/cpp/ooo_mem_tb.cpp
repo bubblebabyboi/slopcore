@@ -76,7 +76,7 @@ namespace ask { enum { valid, offset, funct3, ones }; using T = Packed<1, 12, 3,
 namespace search { enum { valid, is_store, store, rob, offset, bytes }; using T = Packed<1, 1, 4, 6, 12, 8>; }
 namespace found { enum { overlap, covers, page, data }; using T = Packed<1, 1, 44, 64>; }
 namespace cache_page { enum { ok, fetch, page, other, data }; using T = Packed<1, 1, 44, 1, 64>; }
-namespace tell { enum { hit, data, again }; using T = Packed<1, 64, 1>; }
+namespace tell { enum { hit, data, again, comes, again_own, idle }; using T = Packed<1, 64, 1, 1, 1, 1>; }
 namespace leave { enum { valid, at, answer, known, page }; using T = Packed<1, 3, 2, 1, 44>; }
 namespace wake { enum { bet, bet_won, bet_fp, bet_tag, m2_fp, m2_tag, sure, sure_fp, sure_tag };
                  using T = Packed<1, 1, 1, 6, 1, 6, 1, 1, 6>; }
@@ -126,7 +126,7 @@ struct Inst {
   long left_at = kNotYet;
   bool rests = false, tried_certain = false;
   long rests_since = 0, helped = kNotYet;
-  int helps = 0, happened = 0;       // events: 1 page, 2 cache, 4 store queue
+  int helps = 0, happened = 0;       // events: 1 page, 2 cache, 4 store queue, 8 the hint for its line
   long held = kNever;                // the last cycle in which hold_i kept it
   // At the head: what it keeps loads from; whether it will tell its address, then
   // since when lock_i has it, and which entry.
@@ -196,7 +196,7 @@ struct Counts {
   long retired, loads, forwarded, pages_later, lines_later, stores_later, by_head, again, timer, questions,
       walks, ptes_written, nothing, taken_over, in_vain, kept_out, blind, evicted, other_mode, any_mode, flushes, clears, kept, thrown, booked, both, paused, two, full,
       written, after_write, at_once, bets_won, bets_lost, alu_lost, data_won, data_lost, load_lost, quiet,
-      held, held_stores, locked, beside_lock;
+      held, held_stores, locked, beside_lock, own, not_own;
 };
 static Counts seen;
 
@@ -260,6 +260,8 @@ struct World {
   long line_at = kNotYet;
   bool written = false;              // a store, in the last cycle
   bool hinted = false;               // by the cache, in the last cycle
+  bool line_comes = false;           // it says so of the load in M2
+  bool cache_idle = false;           // it forgets the hints for loads of a line that comes
   std::deque<Queued> stores;
   std::vector<bool> retired;         // in the last cycle, in order: whether it was a store
   // The pipe: what is in each stage, and what comes out behind it
@@ -590,8 +592,15 @@ struct World {
     }
     if (written && !Percent(unsigned(mix.forget))) hint = true;
     written = false;
+    // Hints for the loads that were told that their line comes, and for no others.
+    const bool own = Percent(line_at == kNotYet ? 1 : 10);
+    const bool comes = Rnd(2);
+    cache_idle = Percent(20);
     Randomize(dut->cache_tell_i, tell::T::kBits);
     Set<tell::T>(dut->cache_tell_i, tell::again, hint);
+    Set<tell::T>(dut->cache_tell_i, tell::comes, comes);
+    Set<tell::T>(dut->cache_tell_i, tell::again_own, own);
+    Set<tell::T>(dut->cache_tell_i, tell::idle, cache_idle);
 #ifndef STORE_QUEUE
     dut->store_left_i = CData(in_cache % (2 * kStores));
 #endif
@@ -661,7 +670,7 @@ struct World {
     CheckLeft();
     CheckQuestion();
     if (flushed) CheckEmpty();
-    int event = (page_comes || page_event) | (hint && !hinted) << 1;
+    int event = (page_comes || page_event) | (hint && !hinted) << 1 | own << 3;
     hinted = hint;
     bool leaves = false;
     Slot into_x = g;
@@ -674,6 +683,7 @@ struct World {
       CheckM1();
       if (load_in_m2) CheckFound();
       CheckM2(page_ok, fetch, other, page, hit, result);
+      line_comes = comes;
       CheckAfter(sure, sure_reg);
       leaves = dut->gone_o;
       // Data that have not come help nobody.
@@ -766,7 +776,7 @@ struct World {
     blocked = pausing || booked;
     paused = pausing;
     seen.paused += pausing;
-    last_event = event;
+    last_event = cache_idle ? event & ~8 : event;
     flushed = flushing;
     if (flushing) Flush();
     else Retire();
@@ -1058,7 +1068,7 @@ struct World {
       i.rests = true;
       i.rests_since = now;
       i.helped = kNotYet;
-      i.helps = !look.known ? 1 : look.overlap ? 6 : 2;
+      i.helps = !look.known ? 1 : look.overlap ? 6 : line_comes ? 8 : 2;
       i.tried_certain = look.certain || (page_missed && (asks || mine));    // its question is as good as a new try
       return;
     }
@@ -1100,6 +1110,7 @@ struct World {
     for (Inst& i : window) {
       if (!Memory(i) || i.left) continue;
       if (i.away) i.happened |= event;
+      if (i.away && cache_idle) i.happened &= ~8;
       if (i.rests) {
         if (oldest && i.helped < now - 1 && !blocked) Check("again: it could have started", 0, 0, 1);
         const bool timer = now % 16 == 0;     // the same for all, counted from the reset
@@ -1107,6 +1118,9 @@ struct World {
             (((event | i.happened) & i.helps) || (ToldCertain(i) && !i.tried_certain) || timer)) {
           i.helped = now;
           seen.timer += timer;
+          seen.own += ((event | i.happened) & i.helps) == 8;
+        } else {
+          seen.not_own += i.helped == kNotYet && event == 8;
         }
       }
       oldest = false;
@@ -1441,6 +1455,8 @@ int main(int argc, char** argv) {
   Happened("for a store", seen.stores_later);
   Happened("answers 'the head has to do it'", seen.by_head);
   Happened("times only the 16 cycles helped", seen.timer);
+  Happened("times a hint for the line that comes helped", seen.own);
+  Happened("times it was for other loads", seen.not_own);
   Happened("questions for a page", seen.questions);
   Happened("answers after a walk, if it was needed", seen.walks);
   Happened("walks that wrote an A or D bit", seen.ptes_written);

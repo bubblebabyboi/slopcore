@@ -389,8 +389,8 @@ stores. In M2 it gets one of three answers, always after the same time:
   help: a line, a page or a store is done, store data came, the D$ becomes free, or
   the load has become certain. And every 16 cycles in any case, so a forgotten event
   costs time but never stops the core. A hint of the D$ that stays on counts once, else
-  loads could try again in every cycle. The first try that finds the page keeps it, so
-  the others cannot fault.
+  loads could try again in every cycle. Loads whose line is on its way get hints of their
+  own. The first try that finds the page keeps it, so the others cannot fault.
 - **A page** that the small TLB does not have: the load or store asks the MMU from M2. If it
   is certain, the walker may read the page tables and sets A and D bits at once, as today,
   and no flush comes before the answer. If it is not certain, only the two levels of the
@@ -453,8 +453,8 @@ stores. In M2 it gets one of three answers, always after the same time:
   real programs 3.2%) goes on with loads and stores that hit while it fetches one line and
   writes one back. For a load that may not ask for its line yet nothing is fetched. A
   load for the line that is coming gets *later* until its word has come, and a hint for
-  that. A line of which stores write every word is not fetched, and Linux starts 4.6%
-  sooner for that. To be fast it picks the way by 8 bits of the tag, so no two lines of a set
+  that, which no other load gets. A line of which stores write every word is not fetched, and Linux
+  starts 4.6% sooner for that. To be fast it picks the way by 8 bits of the tag, so no two lines of a set
   may have the same 8: a miss replaces the one that has. A second miss at once needs
   numbers on the [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs
   11%, or 6 to 7% with a second-level cache.
