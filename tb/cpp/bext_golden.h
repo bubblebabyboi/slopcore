@@ -206,7 +206,7 @@ static uint64_t eval(int op, uint64_t a, uint64_t b) {
 static bool in_pipe(int op) {
   return (op >= 11 && op <= 16) || (op >= 29 && op <= 31) || (op >= 42 && op <= 58);
 }
-static bool in_wb(int op) { return op >= 44 && op <= 50; }
+static bool in_wb(int op) { return (op >= 29 && op <= 31) || (op >= 44 && op <= 50); }
 
 // The tables against their definition: SBOX = affine(x^-1) in GF(2^8),
 // ISBOX = SBOX^-1. Returns the number of wrong entries.

@@ -56,8 +56,7 @@
 //   stk_loaduse          load-use interlock bubble
 //   stk_muldiv/fpu/vec   EX held by the M unit / FPU / vector unit, or
 //                        ID waiting for a multiply's result (muldiv)
-//   stk_crypto           ID waiting for a result of slop_crypto_pipe, or
-//                        the pipeline held by a carry-less multiply (#209)
+//   stk_crypto           ID waiting for a result of slop_crypto_pipe
 //   stk_other            reset or frozen (trap_halt_i) cycles
 /* verilator coverage_off */
   typedef enum int {
@@ -242,8 +241,6 @@
   always_comb begin
     if (u_core.trap_fire) begin
       perf_stk = 5'(PE_STK_TRAP);
-    end else if (u_core.cry_busy) begin
-      perf_stk = 5'(PE_STK_CRYPTO);
     end else if (u_core.mem_stall) begin
       if (u_core.data_access && !u_core.mmu_d_ok && !u_core.mmu_d_fault)
         perf_stk = u_core.mmu_d_xl ? 5'(PE_STK_PMP) : 5'(PE_STK_DTLB);
@@ -302,7 +299,7 @@
     perf_inc[PE_ITLB_CYC] = !u_core.mmu_if_ok && !u_core.mmu_if_fault;
     perf_inc[PE_DTLB_CYC] = u_core.data_access && !u_core.mmu_d_ok &&
                             !u_core.mmu_d_fault;
-    perf_inc[PE_MEM_STALL_CYC] = u_core.mem_stall && !u_core.cry_busy;
+    perf_inc[PE_MEM_STALL_CYC] = u_core.mem_stall;
     perf_inc[PE_TLB2_HIT] = u_core.mmu_tlb2_hit;
     perf_inc[PE_WALK_READ] = u_core.walk_req && u_core.walk_grant && !u_core.walk_we;
     perf_inc[PE_WALK] = perf_inc[PE_WALK_READ] && (u_core.u_mmu.level_q == 2'd2);

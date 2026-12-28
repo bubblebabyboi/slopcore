@@ -12,15 +12,12 @@
 //   M2  result_o  the result, for all who start one cycle earlier or later
 //
 //   Cycles from S to           book_o  result_o  S of a user  S of the next one
-//   multiply, AES, SHA, XPERM,
-//   count bits or zeros             1         5            4                  1
-//   carry-less multiply             4         8            7                  5
+//   multiply, crypto unit           1         5            4                  1
 //   divide, n steps, at least   4 + n     8 + n        7 + n              6 + n
 //
-// There is one slot in every cycle. The first two kinds need theirs at a fixed
-// time, so nothing starts that would need the one of a carry-less multiply. A
-// divide says only when it is done, and then waits for a free one. For n see
-// slop_muldiv_mc. A divide by zero or with an overflow has its book_o after 3.
+// There is one slot in every cycle. The first kind needs its own at a fixed
+// time. A divide says only when it is done, and then waits for a free one. For n
+// see slop_muldiv_mc. A divide by zero or with an overflow has its book_o after 3.
 //
 // Everybody believes a book_o. So a flush empties the queue and the units, and
 // what was in them is never heard of again. And so nothing starts here on a bet that
@@ -69,8 +66,7 @@ module slop_ooo_slow
   typedef enum logic [1:0] {
     C_MUL,
     C_DIV,
-    C_CLMUL,
-    C_SHORT                                      // the others of slop_crypto_pipe
+    C_CRYPTO                                     // slop_crypto_pipe
   } class_e;
   typedef struct packed {                        // what an operand waits for
     logic [NUM_LANES-1:0][ALUQ-1:0] alu;         // an instruction in this place of an ALU queue
@@ -93,7 +89,6 @@ module slop_ooo_slow
   spots_t [PLACES-1:0]      before_q;            // [i][j], i < j: place i was filled before place j
   logic                     go_q;                // in G: one that has started,
   spots_t                   at_q;                // and its place
-  logic  [4:1]              clmul_q;             // a carry-less multiply that has started so many cycles ago
   logic                     div_q;               // the divider is not free for the next one
 
   // ---- Places for the new ones: lane 0 from below, lane 1 from above ----
@@ -102,9 +97,7 @@ module slop_ooo_slow
   item_t [NUM_LANES-1:0]      in;
   need_t [NUM_LANES-1:0][1:0] in_need;
   function automatic class_e class_of(input logic [OP_W-1:0] op);
-    if (!op[OP_W-1]) return op[2] ? C_DIV : C_MUL;     // funct3
-    return (op[5:0] inside {slop_bext_pkg::BOP_CLMUL, slop_bext_pkg::BOP_CLMULH,
-                            slop_bext_pkg::BOP_CLMULR}) ? C_CLMUL : C_SHORT;
+    return op[OP_W-1] ? C_CRYPTO : op[2] ? C_DIV : C_MUL;     // funct3
   endfunction
   function automatic logic same(input tag_t a, input tag_t b);
     return !(|(a ^ b));
@@ -144,15 +137,13 @@ module slop_ooo_slow
   end
 
   // ---- S: the oldest one that waits for nothing ----
-  logic [3:0] free;                              // the unit of a class, and a slot for the result
+  logic [2:0] free;                              // the unit of a class
   spots_t     ready, start;
   logic [PLACES-1:0][1:0] late;                  // it still waits for the load pipe
   always_comb begin
-    free = '0;
-    free[C_MUL]   = !vec_busy_i && !clmul_q[3];
-    free[C_DIV]   = !div_q;
-    free[C_CLMUL] = (clmul_q == '0);
-    free[C_SHORT] = (clmul_q == '0);
+    free = '1;
+    free[C_MUL] = !vec_busy_i;
+    free[C_DIV] = !div_q;
     for (int i = 0; i < int'(PLACES); i++) begin
       ready[i] = valid_q[i] && free[item_q[i].cls];
       for (int s = 0; s < 2; s++) begin
@@ -193,13 +184,13 @@ module slop_ooo_slow
   end
 
   // ---- Units ----
-  // Those in X, and the two whose result is booked later.
+  // Those in X, and the divide, whose result is booked later.
   logic            x_mul_q, x_div_q, x_crypto_q;
   logic [OP_W-2:0] x_op_q;
   logic [3:0]      x_round_q;
-  rob_t            clmul_rob_q, div_rob_q;
-  tag_t            clmul_dst_q, div_dst_q;
-  logic            div_runs_q, div_done, div_taken, crypto_busy;
+  rob_t            div_rob_q;
+  tag_t            div_dst_q;
+  logic            div_runs_q, div_done, div_taken;
   logic [63:0]     div_result, crypto_lo, crypto_hi;
   logic [127:0]    prod;
 
@@ -233,21 +224,19 @@ module slop_ooo_slow
   );
 
   slop_crypto_pipe #(.FPGA_TIMING(FPGA_TIMING), .LATE(1'b1)) u_crypto (
-      .clk_i, .rst_ni,
-      .en_i      (!crypto_busy),
-      .kill_i    (flush_i.valid),
+      .clk_i,
+      .en_i      (1'b1),
       .req_i     (x_crypto_q && !rst_soon_i),
       .op_i      (x_op_q),
       .a_i       (opnd_i[0]),
       .b_i       ({opnd_i[1][63:4], opnd_i[1][3:0] | x_round_q}),
-      .busy_o    (crypto_busy),
       .lo_o      (crypto_lo),
       .hi_o      (crypto_hi)
   );
 
   // ---- Slots ----
   typedef enum logic [2:0] {                     // where a result comes from
-    FROM_NOBODY, FROM_LOW, FROM_HIGH, FROM_WORD, FROM_AES, FROM_SHORT, FROM_CLMUL, FROM_DIV
+    FROM_NOBODY, FROM_LOW, FROM_HIGH, FROM_WORD, FROM_CRYPTO_LO, FROM_CRYPTO_HI, FROM_DIV
   } from_e;
   from_e       from;                             // of book_o,
   from_e [3:1] from_q;                           // and of one that came so many cycles ago
@@ -258,12 +247,8 @@ module slop_ooo_slow
     from = FROM_NOBODY;
     if (go_q && (g.cls == C_MUL)) begin
       from = g.op[3] ? FROM_WORD : (g.op[1:0] == 2'b00) ? FROM_LOW : FROM_HIGH;
-    end else if (go_q && (g.cls == C_SHORT)) begin
-      from = slop_bext_pkg::bop_wb(g.op[5:0]) ? FROM_AES : FROM_SHORT;
-    end else if (clmul_q[4]) begin
-      from = FROM_CLMUL;
-      book_o.rob = clmul_rob_q;
-      book_o.dst.tag = clmul_dst_q;
+    end else if (go_q && (g.cls == C_CRYPTO)) begin
+      from = slop_bext_pkg::bop_wb(g.op[5:0]) ? FROM_CRYPTO_HI : FROM_CRYPTO_LO;
     end else begin
       if (div_ready) from = FROM_DIV;
       book_o.valid = div_ready;
@@ -275,23 +260,19 @@ module slop_ooo_slow
 
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      {go_q, clmul_q, div_q, div_runs_q, x_mul_q, x_div_q, x_crypto_q} <= '0;
+      {go_q, div_q, div_runs_q, x_mul_q, x_div_q, x_crypto_q} <= '0;
       from_q <= {3{FROM_NOBODY}};
     end else if (flush_i.valid) begin
-      {go_q, clmul_q, div_q, div_runs_q, x_mul_q, x_div_q, x_crypto_q} <= '0;
+      {go_q, div_q, div_runs_q, x_mul_q, x_div_q, x_crypto_q} <= '0;
       from_q <= {3{FROM_NOBODY}};
     end else begin
       go_q <= (start != '0);
-      clmul_q <= {clmul_q[3:1], 1'b0};
       if (from_q[1] == FROM_DIV) div_q <= 1'b0;  // then the next one meets an idle unit in X
       for (int i = 0; i < int'(PLACES); i++)
-        if (start[i]) begin
-          if (item_q[i].cls == C_CLMUL) clmul_q[1] <= 1'b1;
-          if (item_q[i].cls == C_DIV) div_q <= 1'b1;
-        end
+        if (start[i] && (item_q[i].cls == C_DIV)) div_q <= 1'b1;
       x_mul_q    <= go_q && (g.cls == C_MUL);
       x_div_q    <= go_q && (g.cls == C_DIV);
-      x_crypto_q <= go_q && (g.cls inside {C_CLMUL, C_SHORT});
+      x_crypto_q <= go_q && (g.cls == C_CRYPTO);
       div_runs_q <= (x_div_q || div_runs_q) && !div_taken;
       from_q     <= {from_q[2:1], from};
     end
@@ -301,16 +282,15 @@ module slop_ooo_slow
     at_q <= start;
     x_op_q <= g.op[OP_W-2:0];
     x_round_q <= g.round;
-    if (go_q && (g.cls == C_CLMUL)) {clmul_rob_q, clmul_dst_q} <= {g.rob, g.dst};
     if (go_q && (g.cls == C_DIV)) {div_rob_q, div_dst_q} <= {g.rob, g.dst};
     if (div_done) quot_q <= div_result;
     unique case (from_q[3])
-      FROM_LOW:   result_o <= prod[63:0];
-      FROM_HIGH:  result_o <= prod[127:64];
-      FROM_WORD:  result_o <= {{32{prod[31]}}, prod[31:0]};
-      FROM_AES:   result_o <= crypto_hi;
-      FROM_SHORT, FROM_CLMUL: result_o <= crypto_lo;
-      default:    result_o <= quot_q;
+      FROM_LOW:       result_o <= prod[63:0];
+      FROM_HIGH:      result_o <= prod[127:64];
+      FROM_WORD:      result_o <= {{32{prod[31]}}, prod[31:0]};
+      FROM_CRYPTO_LO: result_o <= crypto_lo;
+      FROM_CRYPTO_HI: result_o <= crypto_hi;
+      default:        result_o <= quot_q;
     endcase
   end
 
@@ -340,7 +320,7 @@ module slop_ooo_slow
         $error("slop_ooo_slow: an instruction is lost in the queue");
       if ((from_q[3] == FROM_DIV) && (!div_done || (quot_q != div_result)))
         $error("slop_ooo_slow: the quotient in the register is not that of the divider");
-      if ((x_mul_q && vec_req_i) || (x_crypto_q && crypto_busy) || (x_div_q && div_runs_q))
+      if ((x_mul_q && vec_req_i) || (x_div_q && div_runs_q))
         $error("slop_ooo_slow: two instructions in one unit");
       for (int i = 0; i < int'(PLACES); i++)
         for (int j = 0; j < int'(PLACES); j++)
