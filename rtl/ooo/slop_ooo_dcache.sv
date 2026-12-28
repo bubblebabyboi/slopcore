@@ -561,7 +561,11 @@ module slop_ooo_dcache
       side_op_q    <= side_op;
       side_bytes_q <= walk_goes ? 8'hFF : head_bytes_i;
       side_wdata_q <= walk_goes ? walk_data_i : head_data_i;
-      cached_q     <= pma_cacheable(side_addr, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
+      // That the head asks is known late: both answers are there by then. If it does not, or may
+      // not now, only the walker can go.
+      cached_q     <= (head_req_i && !walk_lock_i)
+                    ? pma_cacheable(head_addr_i, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE)
+                    : pma_cacheable(walk_addr_i, cache_en_i, C0_BASE, C0_SIZE, C1_BASE, C1_SIZE);
     end
     side_pick_q <= turn(look_match, guess1_q ? guess_at_q[WORD_W-1:0] : look.word);
     if (side_q == DATA) side_rdata_q <= side_word;
