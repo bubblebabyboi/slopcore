@@ -80,25 +80,30 @@ package slop_bext_pkg;
     return {{32{v[31]}}, v};
   endfunction
 
-  // Leading zeros (64 for 0), by halves: after step k, n[i] counts them
-  // in block i of 2^(k+1) bits, and all[i] says that it is all zeros.
+  // The first of four parts that is not zero, 3 if there is none: so nobody looks at the last.
+  function automatic logic [1:0] first4(input logic [3:1] some);
+    return some[3] ? 2'd0 : some[2] ? 2'd1 : some[1] ? 2'd2 : 2'd3;
+  endfunction
+  // Leading zeros (64 for 0), counted in every 4 bits, then in every 16, then in all.
   function automatic logic [6:0] lzc64(input logic [63:0] v);
-    logic [63:0] all;
-    logic [63:0][5:0] n;
-    for (int i = 0; i < 64; i++) begin
-      all[i] = !v[i];
-      n[i] = 6'd0;
+    logic [3:0]  s16;                  // which 16 bits, 4 bits have a one
+    logic [15:0] s4, n16;
+    logic [31:0] n4;
+    logic [1:0]  n;
+    for (int i = 0; i < 16; i++) begin
+      s4[i] = |v[4*i +: 4];
+      n4[2*i +: 2] = first4(v[4*i + 1 +: 3]);
     end
-    for (int k = 0; k < 6; k++) begin
-      for (int i = 0; i < (32 >> k); i++) begin
-        n[i] = all[2*i+1] ? (n[2*i] | (6'd1 << k)) : n[2*i+1];
-        all[i] = all[2*i+1] && all[2*i];
-      end
+    for (int i = 0; i < 4; i++) begin
+      s16[i] = |v[16*i +: 16];
+      n = first4(s4[4*i + 1 +: 3]);
+      n16[4*i +: 4] = {n, 2'(n4[8*i +: 8] >> {~n, 1'b0})};
     end
-    return all[0] ? 7'd64 : {1'b0, n[0]};
+    n = first4(s16[3:1]);
+    return (s16 == '0) ? 7'd64 : {1'b0, n, 4'(n16 >> {~n, 2'd0})};
   endfunction
 
-  // Set bits: two rounds of 6-to-3 counters, then one sum.
+  // Set bits: two rounds of 6-to-3 counters, then sums. cpop_part does all but the last one.
   function automatic logic [2:0] cpop6(input logic [5:0] v);
     logic c, d, k;           // two full adders, and the carry of their sums
     c = (v[0] && v[1]) || (v[2] && (v[0] ^ v[1]));
@@ -106,21 +111,34 @@ package slop_bext_pkg;
     k = ^v[2:0] && ^v[5:3];
     return {(c && d) || (k && (c ^ d)), c ^ d ^ k, ^v};
   endfunction
-  function automatic logic [6:0] cpop64(input logic [63:0] v);
+  function automatic logic [3:0] add3(input logic [2:0] a, input logic [2:0] b);  // no carry chain
+    logic c, d;
+    c = a[0] && b[0];
+    d = (a[1] && b[1]) || (c && (a[1] ^ b[1]));
+    return {(a[2] && b[2]) || (d && (a[2] ^ b[2])), a[2] ^ b[2] ^ d, a[1] ^ b[1] ^ c, a[0] ^ b[0]};
+  endfunction
+  typedef struct packed {
+    logic [5:0] twos;
+    logic [3:0] ones;
+  } cpop_part_t;
+  function automatic cpop_part_t cpop_part(input logic [63:0] v);
     logic [65:0] x;
     logic [2:0]  c;
     logic [2:0][11:0] w;    // the eleven counts, by weight
-    logic [6:0]  n;
+    cpop_part_t  p;
     x = {2'b0, v};
     w = '0;
     for (int i = 0; i < 11; i++) begin
       c = cpop6(x[i*6 +: 6]);
       for (int k = 0; k < 3; k++) w[k][i] = c[k];
     end
-    n = 7'd0;
-    for (int k = 0; k < 3; k++)
-      n = n + ((7'(cpop6(w[k][5:0])) + 7'(cpop6(w[k][11:6]))) << k);
-    return n;
+    p.ones = add3(cpop6(w[0][5:0]), cpop6(w[0][11:6]));
+    p.twos = {2'd0, add3(cpop6(w[1][5:0]), cpop6(w[1][11:6]))} +
+             {1'b0, add3(cpop6(w[2][5:0]), cpop6(w[2][11:6])), 1'b0};
+    return p;
+  endfunction
+  function automatic logic [6:0] cpop_sum(input cpop_part_t p);
+    return {3'd0, p.ones} + {p.twos, 1'b0};
   endfunction
 
   function automatic logic [127:0] clmul128(input logic [63:0] x,
