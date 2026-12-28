@@ -1,9 +1,11 @@
 # Out-of-order core: the design
 
-Today's core starts its instructions in program order. When one waits, for example
+The in-order core starts its instructions in program order. When one waits, for example
 for a load, everything behind it waits too. The out-of-order core (#185) keeps up to
 32 instructions in flight and starts whichever has its operands. They still take
 effect in program order, so no program, trap or debugger can tell the difference.
+It is the default since #370. "Today's core" on this page and in
+[OOO_CIRCUITS.md](OOO_CIRCUITS.md) is the in-order one, the default until then.
 
 This page says how it is built and in which steps, so that several people can work at
 once. The structs between its parts are in
@@ -73,7 +75,7 @@ CoreMark are named where they differ much.
 
 | | Decision | Reason | Not taken |
 |---|---|---|---|
-| 1 | A new core file with the ports of `slop_core.sv`, but with its data cache inside; `+define+SLOP_OOO` picks it in `slop_cpu.sv`. Logic that both cores need has files of its own (#274) | Today's pipeline stops as a whole (`mem_stall`, `ex_hold`), and that wire rules out a fast clock. No tested logic exists twice | Changing `slop_core.sv` step by step: more work per cycle, but no better clock |
+| 1 | A new core file with the ports of `slop_core.sv`, but with its data cache inside; `slop_cpu.sv` has it, or the in-order core with `+define+SLOP_INORDER`. Logic that both cores need has files of its own (#274) | Today's pipeline stops as a whole (`mem_stall`, `ex_hold`), and that wire rules out a fast clock. No tested logic exists twice | Changing `slop_core.sv` step by step: more work per cycle, but no better clock |
 | 2 | The reorder buffer holds status (done, open, failed, `rd`, PC), no results and no exceptions | Results are in the registers; a redo finds the exception again | A record of the exception: one more thing that can belong to the wrong instruction |
 | 3 | No copies of the register map (snapshots): the window is emptied when the wrong branch commits | Costs 0.8%, real programs 0.6%, FP kernels 5.5%. Saves about 1,250 LUTs and a second kind of flush in every queue | 8 snapshots |
 | 4 | Two ALU queues of 6 with one pick each | Costs 0.8%, CoreMark 2.1%. 2,207 LUTs and 5 levels instead of 3,802 and 7 | One queue of 12 that picks two |
@@ -672,8 +674,9 @@ step 13. The new core gets its own list of tests in CI, and that list only grows
 | 13 | Default core, F2 image, Debian | #194 | `slop_cpu.sv`, docs | everything, nightly runs clean for a week | 8 | |
 | 14 | Second miss; third lane | #178, #195 | parameters, bus | everything | 9, 13, #160 | |
 
-- **Now:** steps 1 to 11 are built, and `+define+SLOP_OOO` gives the core with all of
-  them. A Linux boot is not among its tests yet.
+- **Now:** steps 1 to 11 are built, and of step 13 the first part: the core is the default
+  in simulation (#370), and Linux boots on it. The F2 image has the in-order core until
+  this one reaches its clock (step 12).
 - Up to eight people can work in step 1. Steps 3 to 8 share the core file and go one
   after another. Nobody else needs the files of the second-level cache (#160).
 - With every instruction alone the core does 0.13x the work per cycle (m, short

@@ -3,7 +3,7 @@
 How big should the parts of the out-of-order core be? Building each size in
 RTL would take months. [`tools/core-model`](../tools/core-model) answers it
 in seconds: a small C++ program that replays the instructions of a real run
-and counts the cycles, once on today's in-order core and once on the planned
+and counts the cycles, once on the in-order core ("today's" on this page) and once on the planned
 out-of-order one (#185). All speeds here are per clock cycle. What a size
 does to the clock is not in the model: the circuits that decide it are built
 alone (#187, [OOO_CIRCUITS.md](OOO_CIRCUITS.md)).
@@ -33,7 +33,7 @@ options.
 
 | Preset | What it is |
 |---|---|
-| `today` | the in-order core of this repository, with the caches it had before #176 |
+| `today` | the in-order core of this repository, the default until #370, with the caches it had before #176 |
 | `ooo2`, `ooo3`, `ooo4` | the planned core with 2, 3 and 4 lanes and the sizes below |
 | `design` | the planned core with 2 lanes and all rules of [OOO_DESIGN.md](OOO_DESIGN.md) |
 | `frost` | FROST, with the numbers from its documents, for comparison |

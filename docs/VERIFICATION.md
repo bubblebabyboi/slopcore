@@ -12,7 +12,7 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-` on the core, random bus timing | `make riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
-| **Full regression** | Linux boot, all of ACT and the whole directed suites with the caches on and off, on the default core and on the FPGA version; Linux and ACT on the out-of-order core and its FPGA version, too | CI on demand: `.github/workflows/full-regression.yml` (next section) |
+| **Full regression** | Linux boot and all of ACT, each on both cores and their FPGA versions; the whole directed suites with the caches on and off, on the in-order core and its FPGA version | CI on demand: `.github/workflows/full-regression.yml` (next section) |
 | **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml` when one of them changes |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
 | **riscv-dv vs Spike** | random programs; every retired instruction compared with Spike | `make -C sim riscv-dv` (this page); nightly/manual CI `.github/workflows/riscv-dv.yml` |
@@ -32,9 +32,9 @@ Its summary page lists the jobs with their times.
 
 | Job | Fails when |
 |---|---|
-| `Linux boot` (default, fpga, ooo, ooo-fpga) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
+| `Linux boot` (default: the out-of-order core; inorder; fpga: the F2 build, which has the in-order core; ooo-fpga) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
 | `ACT` (two jobs per shard) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the in-order core and its FPGA version, and on the out-of-order core and its FPGA version |
-| `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the default core and on the FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
+| `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the in-order core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
 
 `sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
 one more extension, add it there. The ELFs are cached until the list, the
@@ -69,7 +69,7 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 | `slop_bpred` with 16 branches | the same when they turn out wrong in any order, one inside the other; a branch that commits trains with its real direction and its own address ([what is assumed](#the-direction-predictor-in-both-cores)) |
 | `slop_tlb2` | a hit is what the last walk of this page found, and no SFENCE.VMA for the page came since, whatever comes in between in whatever cycle; a store never gets a page without D; an answer takes at most 4 cycles |
 | `slop_ooo_iq` | every instruction that goes in leaves once, started or removed by a flush; the ALUs get what has started and nothing else; not before its operands are there; in each queue the oldest ready one first; whoever waits for what the queues name is ready exactly when the register is there. An instruction that starts on a bet leaves only if its operands came, and starts again if not |
-| `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of today's core |
+| `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the in-order core |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
 | `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; each try gets one answer; who has to wait can start again after 16 cycles at the latest, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove asks for a page or, as set now, for a line, and one at a time |
 | `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it; a line comes only for an access that is certain; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
@@ -119,10 +119,10 @@ SRAM outputs (`SLOP_SRAM_OREG`) has no proof.
 
 ### The direction predictor in both cores
 
-`fv_bpred.sv` proves `slop_bpred` for today's core, `fv_bpred_16.sv` for the
+`fv_bpred.sv` proves `slop_bpred` for the in-order core, `fv_bpred_16.sv` for the
 out-of-order one (#295). What the first one assumes does not all hold there:
 
-| Assumed for today's core | In the out-of-order core | In `fv_bpred_16.sv` |
+| Assumed for the in-order core | In the out-of-order core | In `fv_bpred_16.sv` |
 |---|---|---|
 | at most two branches wait in ID, one is in EX, one in MEM | no: up to 16 branches and JALR | up to 16 |
 | they go in order | no: they run in any order, and commit in order | any of the 16 turns out wrong, the oldest commits |
@@ -722,8 +722,23 @@ Findings:
 
 ## The tests of the out-of-order core
 
-`+define+SLOP_OOO` builds the out-of-order core (#185) in the place of today's, with the
-same ports and the same retire trace.
+The out-of-order core (#185) is what `slop_cpu` holds by default (#370). With
+`+define+SLOP_INORDER` it holds the in-order core, with the same ports and the same retire
+trace. That one stays the reference: it has the directed suites, interrupt sweeps, ACT,
+riscv-dv and the random programs of its own, and every program below runs on both. The
+simulators say in their names what they hold:
+
+| Simulator | Core |
+|---|---|
+| `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | the default, out-of-order |
+| `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder` | in-order |
+| `..._fpga`, `..._sky130`, `..._fakeram45` | in-order, as the F2 image and the chips; also `..._oreg` |
+| `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga` | out-of-order, the last two with the structures of the F2 build |
+
+SDK examples, crypto library (answers and time), second-level cache, Linux and benchmarks
+run on the first row. The F2 build, whose core comes from `SLOP_SOC_DEFINES` in
+[`rtl/slop_soc_files.mk`](../rtl/slop_soc_files.mk), also has its memory map and
+second-level cache tested (`make -C sim fpgatop-l2-f2`), and AES after a reset.
 
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request
@@ -735,7 +750,7 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   cores: they must retire the same instructions with the same results, only at other
   times. The first difference is the bug. A few programs read the clock or are
   interrupted from outside; those only have to pass.
-- **Interrupts after a number of cycles** hit today's core and this one at different
+- **Interrupts after a number of cycles** hit the in-order core and this one at different
   places. So the list says in which part of a program they have to come, in per cent of
   the cycles that it takes without one.
 - **Random programs** ([below](#our-own-random-programs)), on five builds and settings.
@@ -800,7 +815,7 @@ Each seed gives three programs:
   the trap left behind and go on behind the instruction.
 
 All builds must retire the same instructions with the same results, stores
-and traps: the default core, the one with a single lane and the FPGA version.
+and traps: the in-order core, the same with a single lane and its FPGA version.
 A mistake that all three share shows only against Spike, with one exception:
 [`reserved.cpp`](../tools/random-programs/reserved.cpp) lists what exists in
 each opcode, from the ISA manual, and no build may retire anything else.

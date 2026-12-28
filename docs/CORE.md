@@ -6,9 +6,12 @@ Each stage lands only with its own C++ Verilator testbenches green and
 coverage reported; ACT (riscv-arch-test) and Spike tandem runs — which
 take far longer — are stage gates, not per-commit checks.
 
-This page describes the core as it is: two instructions per cycle, started in
-program order. The out-of-order core that is planned to follow it (#185) has a
-page of its own, [OOO_DESIGN.md](OOO_DESIGN.md).
+This page describes the in-order core, `slop_core.sv`: two instructions per cycle,
+started in program order. Since #370 the default is the out-of-order core (#185),
+which has a page of its own, [OOO_DESIGN.md](OOO_DESIGN.md). `+define+SLOP_INORDER`
+picks the in-order one. It is the core of the F2 image and of the chip layouts, and the
+reference of the other one's tests. Both have the same instruction set, CSRs, MMU,
+units and I$, and everything outside of `slop_cpu` in common.
 
 ## Verification strategy
 
@@ -605,8 +608,8 @@ Defaults: C0 = `0x8000_0000..0xFFFF_FFFF`, C1 off, so the
 `soc_tb`/DT boot ROM (`0x1000`), CLINT, PLIC and UART are I/O.
 
 **Make a window exactly as large as the memory behind it.** The core
-reads cacheable addresses on a guess: today it fetches behind a wrongly
-predicted jump or return, and an out-of-order core will also load. Such a
+reads cacheable addresses on a guess: it fetches behind a wrongly
+predicted jump or return, and the out-of-order core also loads. Such a
 read outside the memory would be reported as a bus error although the
 program did nothing wrong (#276). The windows of our builds, all from
 `0x8000_0000`:
@@ -615,7 +618,7 @@ program did nothing wrong (#276). The windows of our builds, all from
 |---|---|---|
 | F2 (`cl_slop.sv`) | 80 GiB: DDR4 and HBM | the same, `RAM_SIZE` of `slop_fpga_top` |
 | `fpga_top_tb*`, `fpga_ocl_tb` | 128 MiB (`_f2`: 80 GiB) | the same, `RAM_SIZE` |
-| `soc_rtl_tb*`, `oops_soc_rtl_tb*`, `soc_trace_tb`, `soc_tb` | 128 MiB | the same, `SOC_RAM` in `sim/Makefile` |
+| `soc_rtl_tb*`, `oops_soc_rtl_tb*`, `soc_tb` | 128 MiB | the same, `SOC_RAM` in `sim/Makefile` |
 | `core_tb` | every address, made on first use | 2 GiB |
 | ASIC flows | none | 2 GiB, the default |
 
@@ -980,15 +983,15 @@ FENCE.I and faults between them; it counts the wrong guesses) and
 The [front end](OOO_DESIGN.md#front-end) of the out-of-order core uses the same
 `slop_bpred` and `slop_jpred` with `ANY_ORDER = 1` (#295). Up to
 16 branches and `jalr` are on their way there (`BRANCHES`), and a wrong guess can
-come to light while older ones are still open. Today's core is built with
-`ANY_ORDER = 0` and does not change.
+come to light while older ones are still open. The in-order core is built with
+`ANY_ORDER = 0`.
 
 - **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15,
   at most one per cycle, because rename also takes only one. In the core model that
   costs nothing. While all 16 are in use, fetch waits.
 - **An indirect jump waits for its table.** The guess is there in the third cycle
   of a block. A jump that comes sooner waits these one or two cycles, for a wrong
-  guess costs many more. In today's core few jumps come so soon.
+  guess costs many more. In the in-order core few jumps come so soon.
 - **Going back.** Each number has a row in small LUT RAMs: the history and the
   number of indirect jumps before it, and which entry of the return stack was the
   newest behind it. A wrong guess reads the row of its number, a trap that of the
@@ -1008,7 +1011,7 @@ come to light while older ones are still open. Today's core is built with
 
   Once a call has committed, its entry moves to a stack of 8, one per cycle, and its
   place in the ring is free again. A program can be deeper than 8, then the oldest
-  callers are lost, as in today's core.
+  callers are lost, as in the in-order core.
 - **Direct calls** (`jal` that writes `ra` or `t0`) have no number, but they push,
   too. A trap can throw away some that no row knows about. So the core reports those that
   commit (`calls_i`), and after a trap the return stack is the one behind the last
@@ -1018,11 +1021,11 @@ come to light while older ones are still open. Today's core is built with
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers |
 |---|---:|---:|---:|
-| `slop_bpred` today / with 16 | 5 / 6 | 252 / 298 | 156 / 138 |
-| `slop_jpred` today / with 16 | 3 / 6 | 263 / 423 | 231 / 192 |
-| all of `slop_fetch` today | 17 to 19 | | 723 |
+| `slop_bpred` in order / with 16 | 5 / 6 | 252 / 298 | 156 / 138 |
+| `slop_jpred` in order / with 16 | 3 / 6 | 263 / 423 | 231 / 192 |
+| all of `slop_fetch` | 17 to 19 | | 723 |
 
-So the predictors stay within the 8 levels of the design. Today's fetch as a whole does
+So the predictors stay within the 8 levels of the design. `slop_fetch` as a whole does
 not: it finds, expands and guesses two instructions in one cycle. The front end of the
 out-of-order core does. It gives the predictors 16 more marks, for jumps that have no
 number.
@@ -1128,7 +1131,7 @@ path and the stack:
   an entry, so something about the jumps the other one made. Code with secrets
   must not jump to addresses that depend on them; that was already so because
   of the caches.
-- The out-of-order core (#185) will run loads on wrong paths. There the first
+- The out-of-order core (#185) runs loads on wrong paths. There the first
   point becomes a real attack, and the tables have to be emptied or tagged when
   the privilege or the process changes ([OOO_DESIGN.md](OOO_DESIGN.md#rules)).
 
