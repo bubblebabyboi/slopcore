@@ -91,12 +91,15 @@ bool put_valid = false, took = false;     // took: in the last cycle, this one:
 Store last_put{};
 Access head, walk, left;      // left: a walk that was dropped. It may still write
 Access soon;                  // what the head asks for next. It says so while it waits
+u64 then_at = 0;              // where it goes behind that, most times
 int stream = -1;              // the head does only this, one word after the other,
-bool halves = false;          // or one half of a word,
-bool paced = false;           // and says it one cycle ahead, not while it waits
+int hop = 8;                  // so many bytes on, in the same line: 4 are one half of a word,
+bool paced = false;           // and says it one cycle ahead, not while it waits,
+int pause = 0;                // after so many cycles without a request, as between two segments
 std::deque<Access> devices;   // what has to reach them, in this order
 bool cached = true, dropping = false;
 bool answered = false;                    // the walker, in the last cycle
+u64 over_at = 0;                          // the last answer to the head
 u64 back_at = 0;                          // until then the head has no translation
 bool one_by_one = false;      // no load gets its data from somewhere else
 bool filling = false, writing = false;    // what is on the bus: a line,
@@ -312,26 +315,31 @@ void Inputs(const Mix& mix) {
     head = soon;
     head.since = cycle;
     soon = Access();
+    then_at = LineOf(head.addr) + (head.addr + (stream >= 0 ? u64(hop) : 8 * Rnd(3))) % kLine;
+    if (stream < 0 && head.addr >= kCached && Percent(30)) then_at = AnyWord();
     if (head.op != CLEAN && head.addr < kCached) devices.push_back(head);
   }
-  if (!soon.on && queue.empty() && !(head.on && paced) && (stream >= 0 || Percent(mix.head))) {
+  if (!soon.on && queue.empty() && !(head.on && paced) && cycle > over_at + pause &&
+      (stream >= 0 || Percent(mix.head))) {
     soon.on = true;
     soon.op = Percent(4) ? CLEAN : int(Rnd(2));
     soon.addr = Percent(30) ? kDevice + 8 * Rnd(512) : AnyWord();
-    const u64 behind = LineOf(head.addr) + (head.addr + 8 * (head.bytes >> 7)) % kLine / 8 * 8;
     if (head.addr >= kCached && Percent(60))                       // a vector, or an AMO
-      soon.addr = Percent(70) ? behind : head.addr & ~u64(7);
+      soon.addr = (Percent(70) ? then_at : head.addr) & ~u64(7);
     AnyBytes(&soon.addr, &soon.bytes);
     if (stream >= 0) {
       soon.op = stream;
-      soon.bytes = !halves ? 0xFF : head.bytes == 0x0F ? 0xF0 : 0x0F;
-      soon.addr = behind + 4 * (soon.bytes == 0xF0);
+      soon.addr = then_at;
+      soon.bytes = hop != 4 ? 0xFF : then_at & 4 ? 0xF0 : 0x0F;
     }
     soon.data = rng();
   }
   dut->head_pre_i = soon.on && (stream >= 0 || Percent(70));
   const u64 near_it = head.addr + (stream >= 0 ? 0 : 8 * Rnd(3) - 8);
   dut->head_pre_addr_i = (soon.on && (stream >= 0 || Percent(95)) ? soon.addr : near_it) >> 3 & 0x1FF;
+  // Two cycles ahead, right or wrong. No store of the queue may come behind that.
+  dut->head_then_i = queue.empty() && (stream >= 0 || Percent(head.on ? 90 : 30));
+  dut->head_then_addr_i = (stream >= 0 || Percent(90) ? then_at : rng()) >> 3 & 0x1FF;
   // Said in every cycle: the line may be gone again before it is used.
   if (head.on && head.op != CLEAN && head.addr >= kCached) asked.insert(LineOf(head.addr));
   // An answer to the walker changes the TLB. So the MMU has no translation for the head
@@ -341,7 +349,7 @@ void Inputs(const Mix& mix) {
   dut->head_req_i = head.on && (head.op == CLEAN || (!answered && (cycle >= back_at || dut->head_works_o)));
   n.paused += head.on && !dut->head_req_i;
   n.gone += head.on && !dut->head_req_i && !answered;
-  dut->head_addr_i = head.addr;
+  dut->head_addr_i = head.on ? head.addr : rng();
   dut->head_op_i = head.op;
   dut->head_bytes_i = head.bytes;
   dut->head_data_i = head.data;
@@ -505,6 +513,7 @@ void CheckAnswers() {
       n.cleans++;
     }
     head.on = false;
+    over_at = cycle;
   }
   answered = dut->walk_grant_o;
   if (dut->walk_grant_o && !dropping) {
@@ -586,7 +595,7 @@ void Reset(const MbusConfig& config) {
   misses = 0;
   changes.clear();
   dut->ask_valid_i = dut->page_ok_i = dut->page_fetch_i = dut->page_other_i = 0;
-  dut->put_valid_i = dut->head_req_i = dut->head_pre_i = 0;
+  dut->put_valid_i = dut->head_req_i = dut->head_pre_i = dut->head_then_i = 0;
   dut->walk_req_i = dut->walk_ok_i = dut->walk_lock_i = dut->walk_drop_i = 0;
   dut->bus_rsp_valid_i = dut->bus_req_ready_i = 0;
   dut->cache_en_i = cached;
@@ -629,28 +638,29 @@ void Crowd(const MbusConfig& config) {
 
 // The head alone, one word after the other: a load in two cycles, a store in one. The first
 // one has to wait for the line, and the head says all the time where it goes next. Paced, as
-// for a vector, it says so in a cycle of its own, and gets the word in the next one. Only
-// the first word of the line takes a cycle more: it is not behind the last one.
+// for a vector, it says so in a cycle of its own, and gets the word in the next one.
 void Stream(const MbusConfig& config) {
   pool = {kCached};
   Reset(config);
-  head.addr = kCached;
-  for (const int kind : {0, 1, 2, 3, 6}) {
+  then_at = kCached;
+  for (const int kind : {0, 1, 2, 3, 6, 10, 18}) {
     const int op = kind & 1 ? STORE : LOAD;
     paced = kind & 2;
-    halves = kind & 4;
+    hop = kind & 4 ? 4 : kind & 8 ? 24 : 8;
+    pause = kind & 16 ? 2 : 0;
     const long& done = op == LOAD ? n.head_reads : n.head_writes;
     stream = op;
     for (int i = 0; i < SETS + 100; i++) Cycle({0, 0, 0, 0});
     const long before = done;
     for (int i = 0; i < 1000; i++) Cycle({0, 0, 0, 0});
     stream = -1;
-    const int line = halves ? 2 * WAYS : WAYS;
-    const long least = op == LOAD && paced ? 1000 * line / (2 * line + 1) : op == LOAD || paced ? 500 : 1000;
+    const long least = pause ? 250 : op == LOAD || paced ? 500 : 1000;
     Check("accesses of the head in 1000 cycles", 0, done - before >= least, 1);
     Drain();
   }
-  paced = halves = false;
+  paced = false;
+  hop = 8;
+  pause = 0;
 }
 
 // One word after the other. The model has the lines of each set by way.
