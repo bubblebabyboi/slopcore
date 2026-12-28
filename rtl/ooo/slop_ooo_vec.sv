@@ -210,7 +210,10 @@ module slop_ooo_vec
   assign access_o = '{misalign: misalign, xlate: xlate, next: next && !(late && blind), late: late,
                       wide: wide, bytes: bytes, va: va, data: data};
   assign access_req_o = xlate && pa_ok_i && !refused && !unpack;
-  slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vls (
+  // The table of the head's pages is read one cycle before the access, so the address has
+  // to be known by then.
+  slop_vls #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE),
+             .ADDR_REG(1'b1)) u_vls (
       .clk_i, .rst_ni, .cache_en_i, .valid_i(access_i), .kill_i(1'b0), .ctrl_i, .vm_i(insn_i[25]),
       .vs2_i(insn_i[24:20]), .vd_i(insn_i[11:7]), .nf_i(insn_i[31:29]), .base_i(opnd_i[0]), .stride_i(opnd_i[1]),
       .sew_i(sew), .lmul_i(lmul), .vl_i, .vstart_i, .v0_i(v0),

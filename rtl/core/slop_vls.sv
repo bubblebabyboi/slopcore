@@ -32,7 +32,10 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
-    parameter logic [63:0] C1_SIZE = 64'h0
+    parameter logic [63:0] C1_SIZE = 64'h0,
+    // An access starts from registers. If its translation would come in the same
+    // cycle, an indexed element takes one cycle more.
+    parameter bit          ADDR_REG = FPGA_TIMING
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -279,10 +282,9 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*; #(
   assign vls_hop = (vls_strided && vls_last_field) ? stride_i[11:0]
                                                    : {8'd0, {1'b0, vls_f} + vls_n_q} << vls_eew_code;
   assign then_o = 9'((vls_ea_q[11:0] + vls_hop) >> 3);
-  if (FPGA_TIMING) begin : g_addr
-    // An access starts from registers. An indexed element, whose index is
-    // there only in ACC, has its first cycle in ACC for that; nothing is lost,
-    // because its translation is looked up in that cycle.
+  if (ADDR_REG) begin : g_addr
+    // An indexed element, whose index is there only in ACC, has its first cycle in
+    // ACC for that. With FPGA_TIMING its translation is looked up in that cycle.
     logic [63:0] addr_q;
     logic        uneven_q, acc_q;
     always_ff @(posedge clk_i) begin
