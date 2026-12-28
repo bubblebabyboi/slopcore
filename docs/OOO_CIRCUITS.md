@@ -46,7 +46,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Slow units, the queue with today's units | queue of 3 | **10** / 6,923 | | | |
 | Memory queue and load pipe | 8 places, 64 pages | 7 / 2,603 | | | |
 | Decode | two groups of two decoded instructions wait | 8 / 2,699 | | | |
-| Head | 4 places | 7 / 4,475 | | | |
+| Head | 4 places | 7 / 4,458 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 5,615 | | | |
 | Data cache | 32 KiB, 8 ways | 8 / 5,387 | | | |
 
