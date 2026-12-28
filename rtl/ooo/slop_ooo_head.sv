@@ -505,7 +505,7 @@ module slop_ooo_head
   assign accesses = (state_q == MEM) && !fence_i;
   assign access_o = accesses || (vec_access_o && vec_access_i.xlate);
   assign access_soon_o = ((state_q == EXEC) && (c.mem_read || c.mem_write) && !c.vec) ||
-                         (vec_access_o && vec_access_i.next && !vec_access_i.late);
+                         (vec_access_o && vec_access_i.next);
   assign va_o = vec_access_o ? vec_access_i.va : va_q;
   assign write_o = c.mem_write;
   assign wide_o = vec_access_o ? vec_access_i.wide : c.funct3[1:0] == 2'b11;
@@ -583,7 +583,7 @@ module slop_ooo_head
   end
   // For the second half of an AMO only when the first one is under way: the stores of the
   // queue wait in the cycle after pre_o.
-  assign pre_o = access_soon_o || (accesses && c.amo && !writing && req_q) || (vec_access_o && vec_access_i.next);
+  assign pre_o = access_soon_o || (accesses && c.amo && !writing && req_q);
   assign clean_o = (state_q == MEM) && fence_i;
   assign inval_o = clean_o && done;
 

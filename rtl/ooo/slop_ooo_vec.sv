@@ -217,12 +217,12 @@ module slop_ooo_vec
   assign done_o = busy_o && vec_done && !wait_i;
 
   // ---- Loads and stores ----
-  logic trim, acc, unpack, refused, misalign, xlate, next, late, blind, wide, ls_over;
+  logic trim, acc, unpack, refused, misalign, xlate, next, late, wide, ls_over;
   logic [7:0]  bytes;
   logic [2:0]  low;
   logic [63:0] va, data;
-  assign access_o = '{misalign: misalign, xlate: xlate, next: next && !(late && blind), late: late,
-                      wide: wide, bytes: bytes, va: va, low: low, data: data};
+  assign access_o = '{misalign: misalign, xlate: xlate, next: next && !late, wide: wide,
+                      bytes: bytes, va: va, low: low, data: data};
   assign access_req_o = xlate && pa_ok_i && !refused && !unpack;
   // The table of the head's pages is read one cycle before the access, so the address has
   // to be known by then. What the instruction does with each element is decoded one cycle
@@ -243,7 +243,7 @@ module slop_ooo_vec
       .we_o(ls_we), .waddr_o(ls_wa), .wbe_o(ls_wbe), .wdata_o(ls_wd),
       .acc_o(acc), .addr_o(va), .wide_o(wide), .mem_be_o(bytes), .mem_wdata_o(data),
       .misalign_o(misalign), .unpack_o(unpack), .next_o(next), .late_o(late),
-      .blind_o(blind), .then_o(then_addr_o),
+      .then_o(then_addr_o),
       .wait_i(xlate && !pa_ok_i && !pa_fault_i), .pa_ok_i, .pa_i, .allow_i(pa_allow_i),
       .fault_i(acc && (pa_fault_i || refused)), .mem_done_i(rsp_i), .mem_rdata_i(rsp_data_i));
   assign then_o = access_i && !next;
