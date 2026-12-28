@@ -705,7 +705,8 @@ module slop_ooo_mem
     logic             valid;
     logic             waits;
     logic             certain;
-    logic             behind;                  // a store: some older load has no data yet
+    logic             behind;                  // a store: some older load has no data yet,
+    logic             first;                   // and all older stores are written
     rob_t             rob;
     logic             is_store;
     store_t           store;
@@ -732,7 +733,7 @@ module slop_ooo_mem
   always_comb begin
     // The program sees a D bit in program order. So before a walk sets one, older stores have
     // to be written, and older loads need their data: one of them may read that PTE.
-    walk = ask_q.certain && (!ask_q.is_store || ((ask_q.store == store_left_i) && !ask_q.behind));
+    walk = ask_q.certain && (!ask_q.is_store || (ask_q.first && !ask_q.behind));
     busy = ask_q.valid && (walk || !ask_q.waits);
     misses = m2_valid_q && !m2_q.booked && !allowed_q && !redo_q;
     passes = m2_valid_q && !m2_q.booked && (allowed_q || redo_q);
@@ -763,10 +764,12 @@ module slop_ooo_mem
       {page_event_q, soon_q, blocks_q, ahead_m1_q, ahead_ask_q, sure_q} <= '0;
     end else begin
       if (asks)
-        ask_q <= '{valid: 1'b1, waits: 1'b0, certain: 1'b0, behind: 1'b0, rob: m2_q.rob, is_store: m2_q.is_store,
-                   store: m2_q.store, vpage: vpage_q};
+        ask_q <= '{valid: 1'b1, waits: 1'b0, certain: 1'b0, behind: 1'b0, first: 1'b0, rob: m2_q.rob,
+                   is_store: m2_q.is_store, store: m2_q.store, vpage: vpage_q};
       ask_q.certain <= certain(progress_i.any_open, progress_i.open, asks ? m2_q.rob : ask_q.rob);
       ask_q.behind <= left_o.load && rob_before(left_o.load_rob, asks ? m2_q.rob : ask_q.rob);
+      // Whoever is the first store stays it until it has its page: so a register may say it.
+      ask_q.first <= asks ? m2_q.store == store_left_i : ask_q.store == store_left_i;
       if (page_end_i.none) ask_q.waits <= 1'b1;
       if (flush_i.valid || page_end_i.done || (passes && mine)) ask_q.valid <= 1'b0;
       if (page_end_i.done && (asks ? m2_certain_q : ask_q.certain && !(passes && mine)))

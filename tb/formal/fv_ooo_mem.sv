@@ -478,13 +478,14 @@ module fv_ooo_mem
         a_left_before: assert (left.load && rob_before(left.load_rob, number[w]));
       // The question for a page: from one that is here and has not found it. The page
       // tables are only for one that nothing older can remove, and for a store only when all older
-      // stores are written and all older loads have their data.
+      // stores are written and all older loads have their data. It hears of both one cycle later.
       if (page_ask.valid && (asker == number[w]) && !flushed_q) begin
         a_ask:     assert (in_q[w] && tried_q[w] && !known_q[w] && (page_ask.is_store == what_q[w].is_store));
         a_walk:    assert ((page_ask.walk == (certain_q[w] && !dut.asks &&
                                               (!what_q[w].is_store ||
-                                               ((what_q[w].store == store_left_i) && !behind_q)))) &&
+                                               ((what_q[w].store == store_left_q) && !behind_q)))) &&
                            (!page_ask.walk || (sure_now[w] && (page_ask.walk_ahead == page_ask.ahead))));
+        a_walk_first: assert (!(page_ask.walk && what_q[w].is_store) || (what_q[w].store == store_left_i));
         a_walk_order: assert (!(page_ask.walk && what_q[w].is_store && in_q[1-w] && !what_q[1-w].is_store &&
                                 (first_q != (w == 0))));
       end
@@ -493,7 +494,7 @@ module fv_ooo_mem
         a_ask_now: assert (dut.asks || (dut.ask_q.valid && (dut.ask_q.rob == number[w])));
       // The first time it only looks; if that is no answer, it walks in the next cycle.
       if (asked_q.valid && (asker_q == number[w]) && !ended_q && in_q[w] && !known_q[w] && certain_q[w] &&
-          (!what_q[w].is_store || ((what_q[w].store == store_left_i) && !behind_q)))
+          (!what_q[w].is_store || ((what_q[w].store == store_left_q) && !behind_q)))
         a_ask_stays: assert (page_ask.valid && page_ask.walk && (asker == number[w]) &&
                              (page_ask.vpage == asked_q.vpage) && (page_ask.is_store == asked_q.is_store));
       // Then nobody else asks for a page with the same place, until it has passed.
@@ -698,7 +699,8 @@ module fv_ooo_mem
       // Its question, and the place that is kept for it.
       if (dut.ask_q.valid && (dut.ask_q.rob == number[w]))
         entry[w] &= in_q[w] && tried[w] && !known_q[w] && (dut.ask_q.is_store == what_q[w].is_store) &&
-                    (!what_q[w].is_store || (dut.ask_q.store == what_q[w].store)) &&
+                    (!what_q[w].is_store || ((dut.ask_q.store == what_q[w].store) &&
+                                             (dut.ask_q.first == (what_q[w].store == store_left_q)))) &&
                     (dut.ask_q.certain == certain_q[w]) && (dut.ask_q.behind == behind_q);
       if (asked_q.valid && !ended_q && (asker_q == number[w]) && in_q[w] && !known_q[w])
         entry[w] &= dut.ask_q.valid && (dut.ask_q.rob == number[w]) && (dut.extend(dut.ask_q.vpage) == asked_q.vpage) &&
