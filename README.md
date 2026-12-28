@@ -28,9 +28,9 @@ As of 2026-12-27.
 |---|---|---|
 | **CoreMark** | **5.48 per MHz** in simulation, 3.95 with the in-order core | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
 | **riscv-tests** | 123 of 123 on both cores, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| **RISC-V ACT** (official architecture tests) | 2,720 of 2,729 on both cores, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52143237721), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
+| **RISC-V ACT** (official architecture tests) | 2,720 of 2,729 on both cores, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52192234041), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Own core tests** | on the in-order core 115 programs, 807 of 807 runs pass in each of six settings; on the out-of-order core 1,010 of 1,010 runs, compared with the in-order core | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
-| **Linux 6.12 in simulation** | boots without kernel errors in 79.5 million cycles; on the in-order core in 82.0 million, 83.5 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52143237721), [`sw/linux`](sw/linux/README.md) |
+| **Linux 6.12 in simulation** | boots without kernel errors in 79.5 million cycles; on the in-order core in 82.0 million, 83.5 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52211342192), [`sw/linux`](sw/linux/README.md) |
 | **Debian 13 on AWS F2** | login prompt after 3 min 58 s, 25 of 25 checks, files on the disk survive a power-off | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 | **FPGA image for AWS F2** | 100 MHz measured, 64 GiB of DDR4 and 16 GiB of HBM tested without an error, 131,424 LUTs (10.1% of the chip) | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 | **Chip layout** (nangate45) | 100 MHz met (up to 107.9 MHz), 0 routing errors in OpenROAD's check; KLayout's rules mark 179 places | [log](docs/evidence/README.md) |

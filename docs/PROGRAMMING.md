@@ -9,8 +9,9 @@ serve as regression tests (`make -C sim examples`).
 
 Everything below matches the code in this repository. Every cycle count
 quoted here comes from running the examples on `soc_rtl_tb`, the
-cycle-accurate Verilator model of the real SoC RTL, unless a number is
-marked as measured on the F2. For Linux (Debian with gcc and glibc) on
+cycle-accurate Verilator model of the real SoC RTL with the default,
+out-of-order core, unless it says something else. The F2 image has the
+in-order core, which mostly takes more cycles; the results are the same. For Linux (Debian with gcc and glibc) on
 the same hardware, see [`LINUX.md`](LINUX.md).
 
 ## Contents
@@ -114,11 +115,11 @@ Output:
 ```text
 Hello from Slopcore!
 misa = 0x800000000034112f: RV64ABCDFIMSUV
-loop of 1000 iterations: 2002 instructions, 2012 cycles
-5000-cycle delay: mtime +5027, mcycle +5027, time CSR 27125
-total: 36744 cycles, 19520 instructions retired
+loop of 1000 iterations: 2002 instructions, 2022 cycles
+5000-cycle delay: mtime +5069, mcycle +5069, time CSR 28006
+total: 37835 cycles, 8045 instructions retired
 SLOP TEST PASS hello
-SOC RTL TB PASS (exit string at 47952 cycles)
+SOC RTL TB PASS (exit string at 48929 cycles)
 ```
 
 To write your own program, copy the template:
@@ -621,19 +622,17 @@ Bytes per cycle for whole calls, plain C and the library. More is better; at
 
 | | C, 64 B | library | C, 1 KiB | library | C, 8 KiB | library | faster (8 KiB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SHA-256 | 0.017 | 0.022 | 0.040 | 0.055 | 0.043 | 0.061 | 1.4x |
-| SHA-512 | 0.025 | 0.032 | 0.058 | 0.080 | 0.067 | 0.094 | 1.4x |
-| HMAC-SHA-256 | 0.007 | 0.008 | 0.032 | 0.044 | 0.042 | 0.059 | 1.4x |
-| AES-128-CTR | 0.027 | 0.177 | 0.031 | 0.346 | 0.031 | 0.344 | 11.2x |
-| AES-256-CTR | 0.020 | 0.152 | 0.022 | 0.276 | 0.022 | 0.275 | 12.5x |
-| AES-128-GCM | 0.010 | 0.071 | 0.014 | 0.158 | 0.014 | 0.165 | 11.6x |
-| AES-256-GCM | 0.009 | 0.066 | 0.012 | 0.141 | 0.012 | 0.146 | 12.2x |
-| CRC-32 | 0.174 | 0.435 | 0.218 | 0.599 | 0.218 | 0.613 | 2.8x |
+| SHA-256 | 0.021 | 0.026 | 0.048 | 0.063 | 0.052 | 0.069 | 1.3x |
+| SHA-512 | 0.030 | 0.038 | 0.070 | 0.093 | 0.081 | 0.110 | 1.4x |
+| HMAC-SHA-256 | 0.008 | 0.010 | 0.039 | 0.051 | 0.050 | 0.067 | 1.3x |
+| AES-128-CTR | 0.034 | 0.182 | 0.037 | 0.374 | 0.038 | 0.402 | 10.7x |
+| AES-256-CTR | 0.025 | 0.154 | 0.027 | 0.291 | 0.027 | 0.306 | 11.4x |
+| AES-128-GCM | 0.014 | 0.076 | 0.019 | 0.179 | 0.019 | 0.194 | 10.0x |
+| AES-256-GCM | 0.012 | 0.071 | 0.016 | 0.158 | 0.016 | 0.169 | 10.7x |
+| CRC-32 | 0.283 | 0.460 | 0.329 | 0.767 | 0.333 | 0.794 | 2.4x |
 
-Measured with `make -C sim perf BENCHES=crypto_lib MEM=soc` on the simulated
-core of commit `21be497` (caches on, memory latency of 1 cycle, GCC 16.2, `-O2`),
-GCM and CRC-32 again with the smaller carry-less multiply (#209), which made
-AES-GCM about a third slower and CRC-32 2.6 times.
+Measured with `make -C sim perf BENCHES=crypto_lib MEM=soc` on the default core
+(caches on, memory latency of 1 cycle, GCC 16.2, `-O2`).
 [`sw/bench/crypto_lib`](../sw/bench/crypto_lib/README.md) says what the plain
 C is. AES gains the most because C needs table lookups for it. The core has no
 instructions for whole SHA-2 rounds, only for four functions inside them.
@@ -751,8 +750,8 @@ The SHA-256 functions take and return `uint32_t`, everything else is
 curves, use `unsigned __int128` products: the compiler turns them into `mul`
 and `mulhu`.
 
-The CPU can start one of these instructions every cycle. An instruction
-that uses the result waits 1 cycle for it, or 2 for AES. A carry-less
+The CPU can start one of these instructions every cycle. On the in-order core an
+instruction that uses the result waits 1 cycle for it, or 2 for AES. A carry-less
 multiply is slower: everything behind it waits 4 cycles, and an instruction
 that uses the result 5. Interleaving two or more AES blocks fills their
 wait: 2 KB of AES-128-CTR took 8,383 cycles one block at a time and 6,087
@@ -765,11 +764,11 @@ random memory latency):
 
 | Work | Cycles |
 |---|---:|
-| SHA-256, two blocks (Zknh) | 9,831 |
-| AES-128 key schedule and one block (Zkne) | 205 |
-| X25519 key exchange (plain C, 64-bit multiplies) | 602,595 |
+| SHA-256, two blocks (Zknh) | 6,836 |
+| AES-128 key schedule and one block (Zkne) | 155 |
+| X25519 key exchange (plain C, 64-bit multiplies) | 485,927 |
 
-That is 6.0 ms per X25519 key exchange at 100 MHz. The code is test
+That is 4.9 ms per X25519 key exchange at 100 MHz. The code is test
 code and has had no side-channel review.
 
 The hash and field engine at `0x2000_0000`, with its `slop_sha256()`,
@@ -813,7 +812,8 @@ How the trap vector behaves:
   `docs/CORE.md`).
 
 Measured in `timer_irq`: from the deadline to the handler's first
-instruction takes up to 87 cycles, mostly the register save. For
+instruction takes up to 212 cycles (84 on the in-order core), mostly the
+register save and the CSR reads. For
 software interrupts, write 1 to `SLOP_CLINT_MSIP` and enable
 `SLOP_MIE_MSIE`.
 
@@ -845,13 +845,13 @@ cycle for simple ops, integer multiplies and FP add, multiply and
 multiply-add, and needs more for divides and the other FP ops. Loads and
 stores of consecutive elements move up to 8 bytes per access
 (`docs/CORE.md`, "Vector unit"). Vector code needs far fewer
-instructions, but it is not dramatically faster yet. Measured in
+instructions, but it is not always faster. Measured in
 `vector_dot`:
 
 | Work | Vector | Scalar |
 |---|---|---|
-| int32 dot product, n = 1000 (`vwmacc` into 64-bit lanes) | 3,457 cycles, 146 instructions | 6,014 cycles, 7,012 instructions |
-| copy 4096 bytes | 2,149 cycles (`vle8`/`vse8`) | 2,107 cycles (SDK `memcpy`, 8 bytes per `ld`/`sd`) |
+| int32 dot product, n = 1000 (`vwmacc` into 64-bit lanes) | 3,482 cycles, 146 instructions | 3,923 cycles, 7,012 instructions |
+| copy 4096 bytes | 2,164 cycles (`vle8`/`vse8`) | 1,338 cycles (SDK `memcpy`, 8 bytes per `ld`/`sd`) |
 
 ## 12. Floating point
 
@@ -1025,15 +1025,15 @@ which PASS was printed, including startup and UART output.
 
 | Example | What it shows and checks | Key numbers | Total cycles |
 |---|---|---|---|
-| [`hello`](../sw/examples/hello/hello.c) | UART, `misa` (RV64 IMAFDC+V present), exact `instret` of a known loop (2N+2), at most two instructions per cycle, `mtime` tracks `mcycle` | 1000-iteration loop: 2,002 instructions, 2,012 cycles | 48k |
-| [`timer_irq`](../sw/examples/timer_irq/timer_irq.c) | CLINT timer: pending but not taken while masked, exactly 10 periodic interrupts while sleeping in `wfi`, none after `slop_timer_off()`, one `msip` software interrupt | latency up to 87 cycles, 10 ticks in 18,062 cycles (9 × 2000 period) | 50k |
+| [`hello`](../sw/examples/hello/hello.c) | UART, `misa` (RV64 IMAFDC+V present), exact `instret` of a known loop (2N+2), at most two instructions per cycle, `mtime` tracks `mcycle` | 1000-iteration loop: 2,002 instructions, 2,022 cycles | 49k |
+| [`timer_irq`](../sw/examples/timer_irq/timer_irq.c) | CLINT timer: pending but not taken while masked, exactly 10 periodic interrupts while sleeping in `wfi`, none after `slop_timer_off()`, one `msip` software interrupt | latency up to 212 cycles, 10 ticks in 18,270 cycles (9 × 2000 period) | 51k |
 | [`block_timer`](../sw/examples/block_timer/block_timer.c) | `slop_time.h`: named, repeated and nested blocks; an empty block takes 0 cycles, n dependent additions take n; an interrupt inside a block is reported; writes to `mtime` and `mcycle` do not disturb the timer | exact to the cycle | 71k |
-| [`sha256`](../sw/examples/sha256/sha256.c) | SHA-256 with the crypto library, in one call and in pieces, and in textbook C: FIPS vectors, 55 and 200 bytes vs hashlib, cycle counts | 1 KiB: C 41,694 / library 18,435 cycles | 156k |
-| [`aes`](../sw/examples/aes/aes.c) | the crypto library's AES-256-GCM and AES-128-CTR against published answers; a changed message is refused | 1 KiB with AES-128: CTR 2,948 cycles, GCM 6,473 | 54k |
-| [`crypto_instr`](../sw/examples/crypto_instr/crypto_instr.c) | every function of `slop_crypto.h`: AES-128 and AES-256 both ways (FIPS 197), SHA-256 and SHA-512 (FIPS 180-4), carry-less products and an S-box from the literature, and all 21 functions against plain C on 2,064 pairs of values | — | 3.88M |
-| [`vector_dot`](../sw/examples/vector_dot/vector_dot.c) | RVV intrinsics: VLEN = 512, int32 dot product == scalar for lengths 0..100 and 1000, vector byte copy at unaligned offsets with guard bytes intact | see [section 11](#11-vector-code) | 256k |
-| [`hbm_touch`](../sw/examples/hbm_touch/hbm_touch.c) | **F2 memory map only** ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)): a bump allocator over HBM, 256 KiB written and read back at the start and end of HBM and in DDR4 at +32 GiB, no aliasing | `fpga_top_tb_f2`: ~190 cycles per line written, 180 read (simulated AXI timing, not F2 latency) | 5.37M (`fpga_top_tb_f2`, GCC 16.1; 6.15M with Ubuntu's GCC 13.2) |
-| [`fp_math`](../sw/examples/fp_math/fp_math.c) | correctly rounded `fsqrt.d`/`fsqrt.s`, Newton sqrt(2) within 1 ulp in ≤ 6 steps (takes 5), e from its series within 2 ulp, exact dot product, `fmadd` rounds once, `frm` round-up and the NX flag, conversions | 100-element dot: 1,134 cycles | 37k |
+| [`sha256`](../sw/examples/sha256/sha256.c) | SHA-256 with the crypto library, in one call and in pieces, and in textbook C: FIPS vectors, 55 and 200 bytes vs hashlib, cycle counts | 1 KiB: C 33,029 / library 16,359 cycles | 139k |
+| [`aes`](../sw/examples/aes/aes.c) | the crypto library's AES-256-GCM and AES-128-CTR against published answers; a changed message is refused | 1 KiB with AES-128: CTR 2,755 cycles, GCM 5,770 | 54k |
+| [`crypto_instr`](../sw/examples/crypto_instr/crypto_instr.c) | every function of `slop_crypto.h`: AES-128 and AES-256 both ways (FIPS 197), SHA-256 and SHA-512 (FIPS 180-4), carry-less products and an S-box from the literature, and all 21 functions against plain C on 2,064 pairs of values | — | 3.25M |
+| [`vector_dot`](../sw/examples/vector_dot/vector_dot.c) | RVV intrinsics: VLEN = 512, int32 dot product == scalar for lengths 0..100 and 1000, vector byte copy at unaligned offsets with guard bytes intact | see [section 11](#11-vector-code) | 201k |
+| [`hbm_touch`](../sw/examples/hbm_touch/hbm_touch.c) | **F2 memory map only** ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)): a bump allocator over HBM, 256 KiB written and read back at the start and end of HBM and in DDR4 at +32 GiB, no aliasing | `fpga_top_tb_f2` with the in-order core: ~190 cycles per line written, 180 read (simulated AXI timing, not F2 latency) | 5.37M (`fpga_top_tb_f2`, GCC 16.1; 6.15M with Ubuntu's GCC 13.2) |
+| [`fp_math`](../sw/examples/fp_math/fp_math.c) | correctly rounded `fsqrt.d`/`fsqrt.s`, Newton sqrt(2) within 1 ulp in ≤ 6 steps (takes 5), e from its series within 2 ulp, exact dot product, `fmadd` rounds once, `frm` round-up and the NX flag, conversions | 100-element dot: 836 cycles | 38k |
 
 The starting point for your own code is `sw/sdk/template/`. For lower-level
 references, see `sw/soc-tests/cpu_soc_test.c` (SHA-256, AES-128 and X25519;
