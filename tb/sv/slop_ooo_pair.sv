@@ -1,4 +1,4 @@
-// Memory queue, load pipe and store queue of the planned out-of-order core
+// Memory queue, load pipe and store queue of the out-of-order core
 // (#191), connected as in the core, for tb/cpp/ooo_pair_tb.cpp.
 `default_nettype none
 module slop_ooo_pair

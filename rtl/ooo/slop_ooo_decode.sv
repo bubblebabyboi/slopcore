@@ -1,5 +1,5 @@
-// Decode of the planned out-of-order core (#188, #192; docs/OOO_DESIGN.md,
-// stage D2): two times today's slop_decoder, and what turns its answer into
+// Decode of the out-of-order core (#188, #192; docs/OOO_DESIGN.md,
+// stage D2): two times slop_decoder, and what turns its answer into
 // dec_t. That says where an instruction runs, what it reads and writes, and
 // has all constants ready to use, so that no ALU has to add a PC.
 //
@@ -12,7 +12,7 @@
 //              that was decoded before it is left
 //   slower_i   makes classes of instructions slow, see slower_t
 //   dec_o      a group for rename. What take_i leaves comes again, from lane 0 on
-//   ctrl_o     what today's decoder says about it, for the head. Without its
+//   ctrl_o     what slop_decoder says about it, for the head. Without its
 //              valid nothing in it counts: no such instruction, or it is off
 //   alone_i    from rename: in the last cycle nothing was left between it and
 //              commit, and dec_o was empty

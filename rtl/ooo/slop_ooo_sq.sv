@@ -1,4 +1,4 @@
-// Store queue of the planned out-of-order core (#191): the stores between
+// Store queue of the out-of-order core (#191): the stores between
 // rename and the data cache, in program order. A load looks for older stores
 // here; committed stores go from here to the cache.
 //

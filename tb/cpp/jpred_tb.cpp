@@ -387,7 +387,7 @@ struct Bench {
     for (int i = 44; i-- > 36;) CheckReturn("too many calls", 0x1000 + 16 * uint64_t(i));
   }
 
-  // One cycle of today's core.
+  // One cycle of the in-order core.
   void Cycle() {
     // What moves in this cycle.
     const bool trap = wb.valid && wb.kind == kTrap;

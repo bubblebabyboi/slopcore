@@ -1,4 +1,4 @@
-// What the blocks of the planned out-of-order core share (#185): sizes, and
+// What the blocks of the out-of-order core share (#185): sizes, and
 // the structs that go from one block to another. docs/OOO_DESIGN.md explains
 // the blocks and the stages (R, Q, S, G, X, M1, M2).
 //
@@ -124,7 +124,7 @@ package slop_ooo_pkg;
   // ------------------------------------------------------------
   // Decode to rename, NUM_LANES per cycle
   // ------------------------------------------------------------
-  // For what runs at the head, slop_pkg::ctrl_t of today's decoder travels
+  // For what runs at the head, slop_pkg::ctrl_t of slop_decoder travels
   // beside this struct.
   typedef struct packed {
     logic            valid;
@@ -490,7 +490,7 @@ package slop_ooo_pkg;
   // The operations that the ALUs finish in one cycle, and their control
   // signals (#187)
   // ------------------------------------------------------------
-  // The same set as today's slop_alu and slop_bext. The W ones work on the
+  // The same set as slop_alu and slop_bext. The W ones work on the
   // low half and extend its sign.
   typedef enum logic [5:0] {
     OP_ADD, OP_SUB, OP_ADDW, OP_SUBW, OP_ADD_UW, OP_SH1ADD, OP_SH2ADD, OP_SH3ADD,

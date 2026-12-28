@@ -2,7 +2,7 @@
 // list of all instructions, typed by hand in the way the RISC-V manual prints
 // them: the bits of each one, what it reads and writes and where
 // docs/OOO_DESIGN.md wants it to run. An instruction that is not in the list
-// must trap; the reserved ones that today's decoder takes have a list of their own.
+// must trap; the reserved ones that slop_decoder takes have a list of their own.
 // Nothing else here comes from slop_decoder or slop_rvc.
 //
 // First every encoding goes through both lanes: all short ones, and all long
@@ -445,7 +445,7 @@ static const VInsn kFloat[] = {        // OPFVV, OPFVF
 };
 
 // The manual reserves these, so a program must not have them and anything may
-// happen. Today's decoder takes them, and so does this one. The loads and stores
+// happen. slop_decoder takes them, and so does this one. The loads and stores
 // with a mask still trap later, in slop_vlegal, which the head needs, too. If the
 // decoder learns to trap, the line here has to go.
 static std::vector<Insn> reserved = {

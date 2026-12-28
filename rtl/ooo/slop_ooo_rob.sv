@@ -1,4 +1,4 @@
-// Reorder buffer of the planned out-of-order core (#188): one place for every
+// Reorder buffer of the out-of-order core (#188): one place for every
 // instruction between rename and commit, filled and emptied in program order.
 // It holds only what has become of each; the results are in the registers.
 //

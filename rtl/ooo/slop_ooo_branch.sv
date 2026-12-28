@@ -1,5 +1,5 @@
 // Was the guess for this branch or JALR right, and where does it go? A part of
-// the planned out-of-order core (#189), beside the ALU of lane 0.
+// the out-of-order core (#189), beside the ALU of lane 0.
 //
 // JALR goes to a + offset, and the guess is known. Whether the two are the same
 // shows without the carry chain of the sum (Cortadella and Llaberia, 1992):

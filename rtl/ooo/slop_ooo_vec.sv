@@ -1,6 +1,6 @@
 // Vectors in the out-of-order core (#192; docs/OOO_DESIGN.md, "Floating point
 // and vector"): the vector unit, the sequencer of vector loads and stores, the
-// vector registers and the rule what is legal, all as in today's core. The head
+// vector registers and the rule what is legal, as in the in-order core. The head
 // runs one vector instruction at a time, when nothing older can fail. So
 // nothing here is ever undone, and only the head knows about the window.
 //

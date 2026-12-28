@@ -560,7 +560,7 @@ struct World {
       if (!other && page_ok) {
         const uint64_t line = at >> 6;
         if (!lines.count(line)) lines[line] = Percent(unsigned(mix.hit));
-        hit = lines[line] && line_at == kNotYet;    // no hits during a miss, as in today's cache
+        hit = lines[line] && line_at == kNotYet;    // no hits during a miss, as in slop_dcache
         if (!hit && fetch && line_at == kNotYet) {
           line_wanted = line;
           line_at = now + 1 + long(Rnd(uint64_t(mix.slowness) * 2));

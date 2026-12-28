@@ -1,5 +1,5 @@
-# Core model: how many cycles a program takes on today's core and on the
-# planned out-of-order core. See docs/CORE_MODEL.md.
+# Core model: how many cycles a program takes on the in-order core and on the
+# out-of-order core. See docs/CORE_MODEL.md.
 
 BUILD    ?= ../../build/core-model
 CXX      ?= c++

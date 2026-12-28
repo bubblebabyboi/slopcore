@@ -1,4 +1,4 @@
-// Loads and stores of the planned out-of-order core (#191; "Memory" in
+// Loads and stores of the out-of-order core (#191; "Memory" in
 // docs/OOO_DESIGN.md): the queue in which they wait, and the pipe that adds the
 // address, finds the page and gets the data of a load.
 //
