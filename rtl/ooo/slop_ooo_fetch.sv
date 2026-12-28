@@ -60,6 +60,23 @@ package slop_ooo_fetch_pkg;
   function automatic logic has_number(input kind_e kind);
     return (kind == BRANCH) || kind[2];
   endfunction
+  function automatic logic links(input logic [4:0] r);
+    return (r == 5'd1) || (r == 5'd5);
+  endfunction
+  // What the first half of a 32-bit instruction says. The second one has the rest of rs1.
+  typedef struct packed {
+    kind_e kind;
+    logic  may_return;                  // INDIRECT: but a RETURN, if the rest is that of x1 or x5
+  } first_t;
+  function automatic first_t first_half(input logic [15:0] p);
+    logic branch, jal, jalr, link;
+    branch = (p[6:0] == 7'b1100011) && (p[14:13] != 2'b01);
+    jal = p[6:0] == 7'b1101111;
+    jalr = (p[6:0] == 7'b1100111) && (p[14:12] == 3'b000);
+    link = links(p[11:7]);
+    return '{kind: branch ? BRANCH : jal ? (link ? CALL : JUMP) : jalr ? (link ? INDIRECT_CALL : INDIRECT) : NOTHING,
+             may_return: jalr && !link && p[15]};
+  endfunction
 endpackage
 
 // The pages that fetch may read: where they are, and whether the PMP allows
@@ -170,7 +187,8 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
     input  wire [1:0]       start_i,    // the step begins with this parcel,
     input  wire             word_i,     // and ends with this word
     input  wire             half_i,     // it begins with the second half of an instruction:
-    input  wire [15:0]      low_i,      // the first half
+    input  wire [15:0]      low_i,      // the first half,
+    input  wire first_t     first_i,    // and what it says
     input  wire meets_t     said_i,
     output logic            right_o,
     output meets_t          meets_o,
@@ -179,9 +197,6 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
     output logic [3:0][15:0] prior_o,   // the parcel in front
     output wire  [3:0]      opens_o     // a 32-bit instruction begins here
 );
-  function automatic logic links(input logic [4:0] r);
-    return (r == 5'd1) || (r == 5'd5);
-  endfunction
   function automatic kind_e short_kind(input logic [15:0] p);
     if ((p[1:0] == 2'b01) && (p[15:13] == 3'b101)) return JUMP;
     if ((p[1:0] == 2'b01) && (p[15:14] == 2'b11)) return BRANCH;
@@ -189,17 +204,13 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
       return p[12] ? INDIRECT_CALL : links(p[11:7]) ? RETURN : INDIRECT;
     return NOTHING;
   endfunction
-  // p is the first half. The second one has the rest of rs1.
-  function automatic kind_e wide_kind(input logic [15:0] p, input logic [3:0] rs1);
-    if ((p[6:0] == 7'b1100011) && (p[14:13] != 2'b01)) return BRANCH;
-    if (p[6:0] == 7'b1101111) return links(p[11:7]) ? CALL : JUMP;
-    if ((p[6:0] == 7'b1100111) && (p[14:12] == 3'b000))
-      return links(p[11:7]) ? INDIRECT_CALL : links({rs1, p[15]}) ? RETURN : INDIRECT;
-    return NOTHING;
+  function automatic kind_e wide_kind(input first_t first, input logic [3:0] rs1);
+    return (first.may_return && (rs1[3:2] == 2'b00) && !rs1[0]) ? RETURN : first.kind;
   endfunction
 
   logic [3:0]  in, begins, long_p, met, same;
   kind_e [3:0] kind_s, kind_w, kind;
+  first_t [3:0] first;                  // of the parcel in front
   logic        others, more;
   assign opens_o = in & begins & long_p;
   assign ends_o = in & ~(begins & long_p);
@@ -210,7 +221,8 @@ module slop_ooo_fetch_look import slop_ooo_fetch_pkg::*; (
       long_p[i] = parcel_i[i][1:0] == 2'b11;
       prior_o[i] = ((i == 0) || (2'(i) == start_i)) ? low_i : parcel_i[(i+3)%4];
       kind_s[i] = short_kind(parcel_i[i]);
-      kind_w[i] = wide_kind(prior_o[i], parcel_i[i][3:0]);
+      first[i] = ((i == 0) || (2'(i) == start_i)) ? first_i : first_half(parcel_i[(i+3)%4]);
+      kind_w[i] = wide_kind(first[i], parcel_i[i][3:0]);
     end
     // Does an instruction begin here? Not behind the first half of one.
     begins[0] = !half_i;
@@ -1065,27 +1077,23 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic [31:0]      code_q;                 // the branch or jump of really_q,
   logic [63:1]      code_pc_q;              // and its address
   logic             drop_q;                 // F1 has made the step of the last cycle again
-  // What the step before this one ends with. The other place gets that of this one.
+  // What the step before this one ends with, and as it was one cycle before: undo needs that.
   typedef struct packed {
     logic [15:0] low;                       // its last parcel: the first half of an instruction, if half_q
     logic [63:1] pc;
+    first_t      first;                     // what low says
   } low_t;
-  low_t             low_ram [2];
-  low_t             low;
-  logic             low_at_q, low_was_q;
-  logic [1:0]       half_q;
-  logic             half;
+  low_t             low_q, low_was_q;
+  logic             half_q, half_was_q;
   logic [$clog2(PLACES):0] used;
   logic             queue_idle, room_q;
   logic             leaves, passes;         // the step of really_q has a branch or jump, and was right; or it is now
   assign {wide_answer, parcel} = d1_bytes;
   assign d1_word = d1.word || !wide_answer;
-  assign low = low_ram[low_at_q];
-  assign half = half_q[low_at_q];
   slop_ooo_fetch_look u_look (
-      .parcel_i(parcel), .start_i(d1.pc[2:1]), .word_i(d1_word), .half_i(half), .low_i(low.low),
-      .said_i(d1.meets), .right_o(right), .meets_o(really), .ends_o(ends_at), .wide_o(wide_at), .prior_o(prior),
-      .opens_o(opens));
+      .parcel_i(parcel), .start_i(d1.pc[2:1]), .word_i(d1_word), .half_i(half_q), .low_i(low_q.low),
+      .first_i(low_q.first), .said_i(d1.meets), .right_o(right), .meets_o(really), .ends_o(ends_at),
+      .wide_o(wide_at), .prior_o(prior), .opens_o(opens));
   slop_ooo_fetch_target u_target (
       .kind_i(really_q.kind), .wide_i(really_q.wide), .code_i(code_q), .pc_i(code_pc_q),
       .said_i(address(said_q)), .to_o(really_to), .right_o(right_target));
@@ -1102,8 +1110,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       bad_target_q <= 1'b0;
       checked_q <= 1'b0;
       drop_q <= 1'b0;
-      {low_at_q, low_was_q} <= '0;
-      half_q <= '0;
+      {half_q, half_was_q} <= '0;
       sure_no_q <= '0;
       sure_mark_q <= '0;
       ahead_q <= '0;
@@ -1125,12 +1132,10 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
         bad_q <= wrong_target || (d1_there && !d1_right);
         bad_target_q <= wrong_target;
       end
-      if (!bad_q) low_was_q <= low_at_q;
-      if (undo) low_at_q <= low_was_q;
-      else if (d1_there) low_at_q <= !low_at_q;
-      if (clear) half_q <= '0;
-      else if (late_moves) half_q[low_at_q] <= 1'b0;
-      else if (d1_there) half_q[!low_at_q] <= !d1.fault && opens[d1.last];
+      if (clear || late_moves) half_q <= 1'b0;
+      else if (undo) half_q <= half_was_q;
+      else if (d1_there) half_q <= !d1.fault && opens[d1.last];
+      if (!bad_q) half_was_q <= half_q;
     end
   always_ff @(posedge clk_i) begin
     if (!bad_q && !wrong_target) begin
@@ -1141,10 +1146,12 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       taken_q <= d1.taken;
       said_q <= d1.to;
       code_q <= {parcel[really.last], prior[really.last]};
-      code_pc_q <= (really.wide && (really.last == d1.pc[2:1])) ? low.pc
+      code_pc_q <= (really.wide && (really.last == d1.pc[2:1])) ? low_q.pc
                                                                  : {d1.pc[63:3], really.last - 2'(really.wide)};
     end
-    if (d1_there) low_ram[!low_at_q] <= '{low: parcel[d1.last], pc: {d1.pc[63:3], d1.last}};
+    if (d1_there) low_q <= '{low: parcel[d1.last], pc: {d1.pc[63:3], d1.last}, first: first_half(parcel[d1.last])};
+    else if (undo) low_q <= low_was_q;
+    if (!bad_q) low_was_q <= low_q;
     if (wrong_guess) begin
       sure_at_q <= 5'(resolve_i.branch);
       sure_taken_q <= resolve_i.taken;
@@ -1171,7 +1178,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   assign late_jump = '{taken: late_guess.taken, to: late_to[38:1], no: sure_no_q[BRANCH_W-1:0]};
   slop_ooo_fetch_queue #(.PLACES(PLACES)) u_queue (
       .clk_i, .rst_ni, .clear_i(clear), .here_i(d1_may), .parcel_i(parcel), .prior_i(prior), .ends_i(ends_at),
-      .wide_i(wide_at), .pc_i(d1.pc), .last_i(d1.last), .half_i(half), .low_i(low.low), .low_pc_i(low.pc),
+      .wide_i(wide_at), .pc_i(d1.pc), .last_i(d1.last), .half_i(half_q), .low_i(low_q.low), .low_pc_i(low_q.pc),
       .jumps_i(d1.meets.kind != NOTHING), .jump_i(d1.meets.last), .to_i(d1_jump), .fault_i(d1.fault),
       .fault_page_i(d1.fault_page), .bad_i(bad_q || drop_q), .stays_i(bad_target_q), .late_i(late_go),
       .late_jump_i(really_q.last), .late_ends_i(late_guess.ends), .late_to_i(late_jump), .used_o(used),
