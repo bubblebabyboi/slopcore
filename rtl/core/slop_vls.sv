@@ -143,8 +143,13 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
       default: vls_ones = 64'hffff_ffff_ffff_ffff;
     endcase
   endfunction
-  logic [4:0] vls_freg;
-  assign vls_freg = vd_i + 5'({1'b0, vls_f} * ctl_i.field_stride);
+  // The first register of this field: counted, not multiplied.
+  logic [4:0] vls_freg, vls_freg_q;
+  logic       vls_f_step;
+  assign vls_f_step = vls_elem_done || (vls_ph == VLS_WO);
+  assign vls_freg = (vls_f == 3'd0) ? vd_i : vls_freg_q;
+  always_ff @(posedge clk_i)
+    if (vls_f_step) vls_freg_q <= vls_freg + {1'b0, ctl_i.field_stride};
   // Also for a group without an active element: that is known late, and then nobody uses the word.
   logic       vls_idx;                   // the address needs an index. Later fields follow the first
   logic [2:0] vls_xo, vls_xo_q;          // the byte of its word where the index begins
@@ -341,7 +346,7 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
         vls_slow_q <= 1'b1;
         vls_b_q <= vls_at_q;             // back to the first active element
       end
-      if (vls_elem_done || (vls_ph == VLS_WO)) vls_f_q <= vls_last_field ? 3'd0 : vls_f + 3'd1;
+      if (vls_f_step) vls_f_q <= vls_last_field ? 3'd0 : vls_f + 3'd1;
       unique case (vls_ph)
         VLS_RD: if (!vls_new || (vls_some && !vls_again))
           vls_ph_q <= (VRF_OREG && (vls_idx || !ctl_i.load)) ? VLS_RW : VLS_ACC;
@@ -391,13 +396,15 @@ module slop_vls import slop_pkg::*, slop_cache_pkg::*, slop_vec_pkg::vls_ctl_t; 
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
-    else if (chk_live_q && valid_i && vls_new && vls_in_range) begin
-      if (!ctl_i.indexed && (vls_ea !=
+    else if (chk_live_q && valid_i) begin
+      if (vls_freg != vd_i + 5'({1'b0, vls_f} * ctl_i.field_stride))
+        $error("slop_vls: field %0d is not at register %0d", vls_f, vls_freg);
+      if (vls_new && vls_in_range && !ctl_i.indexed && (vls_ea !=
           base_i + 64'(chk_elem) * (ctl_i.strided ? stride_i : 64'(ctl_i.step))))
         $error("slop_vls: element %0d is not at %h", chk_elem, vls_ea);
-      if (ctl_i.indexed && (vls_x_q != (chk_elem << ctl_i.idx_eew)))
+      if (vls_new && vls_in_range && ctl_i.indexed && (vls_x_q != (chk_elem << ctl_i.idx_eew)))
         $error("slop_vls: the index of element %0d is not at byte %0d", chk_elem, vls_x_q);
-      if (!ctl_i.unmasked && (vls_mask != v0_i[{vls_v0b, 3'b000} +: 8]))
+      if (vls_new && vls_in_range && !ctl_i.unmasked && (vls_mask != v0_i[{vls_v0b, 3'b000} +: 8]))
         $error("slop_vls: element %0d has the wrong byte of the mask", chk_elem);
     end
 `endif
