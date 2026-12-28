@@ -648,7 +648,8 @@ ooo-lint_core:
 	  $(FPGA_RTL)
 .PHONY: ooo-lint_core
 ooo-lint: ooo-lint_core
-OOO_HEAD_RTL := $(PKG) $(OOO_RTL)/slop_ooo_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_amo.sv $(OOO_RTL)/slop_ooo_head.sv
+OOO_HEAD_RTL := $(PKG) $(RTL)/slop_vec_pkg.sv $(OOO_RTL)/slop_ooo_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_amo.sv $(RTL)/slop_vlegal.sv \
+                $(OOO_RTL)/slop_ooo_head.sv
 ooo-levels_core:
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
 	@$(ROOT)/build/tools/ooo_levels slop_ooo_head $(OOO_HEAD_RTL)

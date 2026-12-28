@@ -610,7 +610,10 @@ holds the wires between them and today's modules.
 
 | Today's module | In the new core |
 |---|---|
-| `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_vregfile`, `slop_crypto_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb`, `slop_vlegal`, `slop_vls` | unchanged. FPU and vector unit are never killed. For `slop_vls` the head's next vector load or store is decoded (`vls_ctl`) one cycle before it begins |
+| `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb` | unchanged. FPU and vector unit are never killed |
+| `slop_vlegal` | in two halves: the rules of the operation (`slop_vrule`) in front of the head's queue, the verdict (`slop_vjudge`) when the instruction starts |
+| `slop_vls`, `slop_vregfile` | the head's next vector load or store is decoded (`vls_ctl`) one cycle before it begins. In the FPGA build the address of an index is made one cycle earlier, so port A has its output register in `slop_ooo_vec` |
+| `slop_crypto_pipe` | all but the carry-less multiply one cycle later (`LATE`), in the cycle in which the result only waited |
 | `slop_amo` | sees the stores that go from the store queue to the D$, for the reservation |
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data, which it computes and drops today |
 | `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and a walk for fetch waits before it reads uncached memory |
