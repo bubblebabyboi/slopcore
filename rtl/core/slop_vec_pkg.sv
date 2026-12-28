@@ -3,6 +3,7 @@
 // depth in the element-serial rework, same results).
 `default_nettype none
 package slop_vec_pkg;
+  import slop_pkg::*;
 
   // Element extraction at width code w (width = 8<<w, w<=3).
   function automatic logic [63:0] get_el(
@@ -39,35 +40,93 @@ package slop_vec_pkg;
     endcase
   endfunction
 
-  // Rounding shift-right of a 128-bit value by s (fixed-point
-  // vxrm rules): 00 rnu, 01 rne, 10 rdn (truncate), 11 rod.
-  // The rounding increment is formed from bit s-1 and an
-  // OR-reduction of the discarded bits (no wide compare), so
-  // the only carry chain is the final increment.
-  /* verilator lint_off UNUSEDSIGNAL */  // s is < 128
-  function automatic logic [127:0] rnd_shift(
-      input logic [127:0] v, input int s, input logic arith,
-      input logic [1:0] rm);
-    logic [127:0] q, below, below1;
-    logic [6:0] sh;
-    logic bd1, rest_nz, disc_nz, inc;
-    sh = s[6:0];
-    q = arith ? 128'(signed'(v) >>> sh) : (v >> sh);
-    below = ~({128{1'b1}} << sh);   // discarded bits [s-1:0]
-    below1 = below >> 1;            // bits [s-2:0]
-    disc_nz = |(v & below);
-    rest_nz = |(v & below1);
-    bd1 = |(v & below & ~below1);   // bit s-1 (0 when s = 0)
-    inc = 1'b0;
-    unique case (rm)
-      2'b00: inc = bd1;
-      2'b01: inc = bd1 && (rest_nz || q[0]);
-      2'b11: q[0] = q[0] | disc_nz;
+  // What the integer datapath of slop_vec does for one operation (VOP_*).
+  typedef enum logic [2:0] {R_OTHER, R_SUM, R_LEFT, R_LESS, R_SHIFT, R_AVG, R_CLIP} int_res_t;
+  typedef enum logic [1:0] {B_DW, B_ALL, B_SEW} int_b_t;
+  typedef struct packed {
+    int_res_t res;       // where the result comes from
+    logic     sgn;       // signed operands. Else a is cut to the width of vd,
+    logic     a_all;     // or not at all,
+    int_b_t   b_is;      // and b to that, not at all, or to SEW
+    logic     swap;      // b - a, b < a
+    logic     sub;
+    logic     carry;     // the mask bit is a carry,
+    logic     to_mask;   // if the instruction has a mask
+    logic     narrow;    // the shift amount has one bit more
+    logic     rnd;       // round as vxrm says
+    logic     sat;
+  } int_ctl_t;
+
+  function automatic int_ctl_t int_ctl(input logic [6:0] op);
+    int_ctl_t c;
+    c = '0;
+    unique case (op)
+      VOP_ADD, VOP_ADC: begin c.res = R_SUM; c.a_all = 1'b1; c.b_is = B_ALL; end
+      VOP_SUB, VOP_RSUB, VOP_SBC: begin
+        c.res = R_SUM; c.a_all = 1'b1; c.b_is = B_ALL; c.sub = 1'b1;
+      end
+      VOP_WADD, VOP_WADDW: begin c.res = R_SUM; c.sgn = 1'b1; end
+      VOP_WSUB, VOP_WSUBW: begin c.res = R_SUM; c.sgn = 1'b1; c.sub = 1'b1; end
+      VOP_WADDU, VOP_WADDUW: begin c.res = R_SUM; c.a_all = 1'b1; c.b_is = B_SEW; end
+      VOP_WSUBU, VOP_WSUBUW: begin
+        c.res = R_SUM; c.a_all = 1'b1; c.b_is = B_SEW; c.sub = 1'b1;
+      end
+      VOP_SLL: c.res = R_LEFT;
+      VOP_MIN, VOP_MAX: begin c.res = R_LESS; c.sgn = 1'b1; c.sub = 1'b1; end
+      VOP_MINU, VOP_MAXU: begin c.res = R_LESS; c.sub = 1'b1; end
+      VOP_CMPLT, VOP_CMPLE, VOP_CMPGT: begin c.sgn = 1'b1; c.sub = 1'b1; end
+      VOP_CMPLTU, VOP_CMPLEU, VOP_CMPGTU: c.sub = 1'b1;
+      VOP_MADC: c.to_mask = 1'b1;
+      VOP_MSBC: begin c.to_mask = 1'b1; c.sub = 1'b1; end
+      VOP_SRL: c.res = R_SHIFT;
+      VOP_SRA: begin c.res = R_SHIFT; c.sgn = 1'b1; end
+      VOP_SSRL: begin c.res = R_SHIFT; c.rnd = 1'b1; end
+      VOP_SSRA: begin c.res = R_SHIFT; c.rnd = 1'b1; c.sgn = 1'b1; end
+      VOP_NSRL: begin c.res = R_SHIFT; c.narrow = 1'b1; c.a_all = 1'b1; end
+      VOP_NSRA: begin c.res = R_SHIFT; c.narrow = 1'b1; c.sgn = 1'b1; end
+      VOP_NCLIP: begin
+        c.res = R_SHIFT; c.narrow = 1'b1; c.sgn = 1'b1; c.rnd = 1'b1; c.sat = 1'b1;
+      end
+      VOP_NCLIPU: begin
+        c.res = R_SHIFT; c.narrow = 1'b1; c.a_all = 1'b1; c.rnd = 1'b1; c.sat = 1'b1;
+      end
+      VOP_AADD, VOP_AADDU, VOP_ASUB, VOP_ASUBU: begin
+        c.res = R_AVG; c.rnd = 1'b1;
+        c.sgn = (op == VOP_AADD) || (op == VOP_ASUB);
+        c.sub = (op == VOP_ASUB) || (op == VOP_ASUBU);
+      end
+      VOP_SADD, VOP_SADDU, VOP_SSUB, VOP_SSUBU: begin
+        c.res = R_CLIP; c.sat = 1'b1;
+        c.sgn = (op == VOP_SADD) || (op == VOP_SSUB);
+        c.sub = (op == VOP_SSUB) || (op == VOP_SSUBU);
+      end
       default: ;
     endcase
-    rnd_shift = q + {127'd0, inc};
+    c.swap = op inside {VOP_RSUB, VOP_MAX, VOP_MAXU, VOP_CMPLE, VOP_CMPLEU,
+                        VOP_CMPGT, VOP_CMPGTU};
+    c.carry = op inside {VOP_ADC, VOP_SBC, VOP_MADC, VOP_MSBC};
+    return c;
   endfunction
-  /* verilator lint_on UNUSEDSIGNAL */
+
+  // Fixed-point rounding (vxrm): add one to what is left? guard is the
+  // highest bit that fell out, rest says if there is a one below it. Round
+  // to odd (3) changes the lowest bit instead.
+  function automatic logic rnd_up(input logic [1:0] rm, input logic lsb,
+                                  input logic guard, input logic rest);
+    return (rm == 2'b00) ? guard : (rm == 2'b01) && guard && (rest || lsb);
+  endfunction
+
+  // Does v (65 bits with its sign) not fit into an element, whose bits are
+  // ones? Signed: all bits from its sign on have to be the same.
+  function automatic logic too_big(input logic [64:0] v, input logic sgn, input logic [63:0] ones);
+    logic [64:0] value;
+    value = {2'b0, ones[63:1]};
+    return sgn ? (|(v & ~value)) && !(&(v | value)) : |(v & ~{1'b0, ones});
+  endfunction
+  // Then it becomes the largest or the smallest one.
+  function automatic logic [63:0] clip(input logic neg, input logic sgn, input logic [63:0] ones);
+    return sgn ? {1'b0, ones[63:1]} ^ {64{neg}} : ones;
+  endfunction
 
   // Saturating clamp to a signed width-2^w range: overflow
   // iff bits [127:SEW-1] are not a sign extension.
@@ -94,24 +153,6 @@ package slop_vec_pkg;
     endcase
     sat = ((v & top_m) != 128'd0) && ((v & top_m) != top_m);
     sat_s = !sat ? v[63:0] : (v[127] ? lo : hi);
-  endfunction
-
-  // Saturating clamp to an unsigned width-2^w range.
-  function automatic logic [63:0] sat_u(
-      input logic [127:0] v, input logic [2:0] w,
-      output logic sat);
-    logic [127:0] top_m;
-    logic [63:0] hi;
-    unique case (w)
-      3'd0: begin top_m = ~128'hff; hi = 64'hff; end
-      3'd1: begin top_m = ~128'hffff; hi = 64'hffff; end
-      3'd2: begin top_m = ~128'hffff_ffff; hi = 64'hffff_ffff; end
-      default: begin
-        top_m = ~128'hffff_ffff_ffff_ffff; hi = 64'hffff_ffff_ffff_ffff;
-      end
-    endcase
-    sat = (v & top_m) != 128'd0;
-    sat_u = sat ? hi : v[63:0];
   endfunction
 
 endpackage
