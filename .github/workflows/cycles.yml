@@ -1,0 +1,42 @@
+name: Cycles of the clock cuts
+# Temporary branch, never merged: the same programs on main and the drafts.
+# The cycles of the drafts must be equal to those of main, or fewer.
+"on":
+  push:
+    branches: [measure-cycles]
+permissions:
+  contents: read
+jobs:
+  cycles:
+    name: Cycles (${{ matrix.ref }}, ${{ matrix.config }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, cut-div, cut-pages, cut-vls]
+        config: [default, fpga, inorder]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator ccache gcc-riscv64-unknown-elf \
+            g++-14-riscv64-linux-gnu qemu-user build-essential
+      - name: Run
+        shell: bash
+        run: |
+          set -o pipefail
+          git log --oneline -1
+          make -C sim perf BENCHES="coremark dhrystone kernels micro_vec micro_dmem" \
+            CONFIG=${{ matrix.config }} MEM=soc JOBS=4 2>&1 | tee perf.log | grep -vE " PASS$" | tail -40
+          grep -iE "coremark" build/perf/run/report.md | head -5 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cycles-${{ matrix.ref }}-${{ matrix.config }}
+          path: |
+            perf.log
+            build/perf/run/results.csv
+            build/perf/run/report.md
