@@ -1,0 +1,129 @@
+name: Random programs against Spike
+
+# Our own random programs (tools/random-programs, docs/VERIFICATION.md) on
+# builds of the core and on Spike, every retired instruction compared. Every
+# night seeds 1-100, the same programs every night, so a red run after a change
+# is a regression, and 100 new ones; and the programs written by hand with
+# seed 1 and a new one. By hand: any range of seeds. Pull requests run seeds
+# 1-20 without Spike (core-regression.yml).
+
+"on":
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: Seeds of the generated programs, one range
+        required: true
+        default: "1-200"
+        type: string
+  schedule:
+    - cron: "41 3 * * *"
+
+permissions:
+  contents: read
+
+# Single-threaded Verilator builds (sim/Makefile VJOBS), as in the other
+# workflows: apt Verilator 5.020 intermittently aborts with "attempted to
+# destroy locked Thread Pool" when verilating with -j 0.
+env:
+  VJOBS: "1"
+
+concurrency:
+  group: random-programs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  random-programs:
+    name: Random programs on Spike and on the core (${{ matrix.core }})
+    # core_tb in each job: Spike does not run the programs with the test device.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: in-order
+            builds: core_tb core_tb_single core_tb_fpga
+          - core: out-of-order
+            builds: core_tb core_tb_ooo
+          - core: out-of-order, FPGA version
+            builds: core_tb core_tb_ooo_fpga
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BUILDS: ${{ matrix.builds }}
+    steps:
+      - name: Check out Slopcore
+        uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator build-essential gcc-riscv64-unknown-elf \
+            device-tree-compiler libboost-regex-dev libboost-system-dev
+
+      - name: Replace python3 by a script that fails
+        uses: ./.github/actions/no-python
+
+      # Spike at the commit pinned in scripts/build_spike.sh (the key
+      # changes with the script, so a new pin rebuilds).
+      - name: Cache Spike
+        id: spike-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/opt/spike
+          key: spike-ubuntu-24.04-${{ hashFiles('scripts/build_spike.sh') }}
+
+      - name: Build pinned Spike
+        if: steps.spike-cache.outputs.cache-hit != 'true'
+        run: scripts/build_spike.sh "$HOME/opt/spike"
+
+      - name: Build the cores with the retire trace
+        run: |
+          read -ra builds <<< "$BUILDS"
+          make -C sim "${builds[@]/#/../build/sim/}" COV=0 BJOBS=4
+
+      # A failing program: make -C sim random-programs SEEDS=<seed> SPIKE=...
+      # New seeds from 1100: riscv-dv.yml, as this file was called before, had
+      # used those below.
+      - name: Run the generated programs
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_SEEDS: ${{ inputs.seeds }}
+        run: |
+          set -o pipefail
+          new=$((1100 + GITHUB_RUN_NUMBER))
+          ranges="1-100 ${new}00-${new}99"
+          if [ "$EVENT" = workflow_dispatch ]; then ranges=$IN_SEEDS; fi
+          failed=0
+          for seeds in $ranges; do
+            [[ "$seeds" =~ ^[0-9]+(-[0-9]+)?$ ]] || { echo "bad seeds: $seeds" >&2; exit 2; }
+            make -C sim random-programs COV=0 JOBS=4 SEEDS="$seeds" SPIKE="$HOME/opt/spike/bin/spike" \
+              2>&1 | tee -a build-ci-random.log || failed=1
+          done
+          grep "^random programs\|^FAIL" build-ci-random.log >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+
+      - name: Run the programs written by hand
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          failed=0
+          for seed in 1 $((1100 + GITHUB_RUN_NUMBER)); do
+            make -C sim random-directed COV=0 JOBS=4 SEEDS=$seed SPIKE="$HOME/opt/spike/bin/spike" \
+              2>&1 | tee -a build-ci-directed.log || failed=1
+          done
+          grep "^random programs\|^FAIL" build-ci-directed.log >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+
+      - name: Upload the counts and the programs that failed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: random-programs-${{ strategy.job-index }}-${{ github.run_number }}-${{ github.sha }}
+          path: |
+            build-ci-random.log
+            build-ci-directed.log
+            build/random-programs/
+            build/random-directed/
+          if-no-files-found: warn
+          retention-days: 30
