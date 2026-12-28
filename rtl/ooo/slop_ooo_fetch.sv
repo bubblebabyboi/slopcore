@@ -77,6 +77,14 @@ package slop_ooo_fetch_pkg;
     return '{kind: branch ? BRANCH : jal ? (link ? CALL : JUMP) : jalr ? (link ? INDIRECT_CALL : INDIRECT) : NOTHING,
              may_return: jalr && !link && p[15]};
   endfunction
+  // How far a branch or JAL goes: these are its bits, 16 of them in the upper half.
+  // For anything else the answer means nothing.
+  function automatic logic [20:1] hop(input logic wide, input logic [31:0] c);
+    if (wide && !c[3]) return {{9{c[31]}}, c[7], c[30:25], c[11:8]};
+    if (wide)          return {c[31], c[19:12], c[20], c[30:21]};
+    if (c[30])         return {{13{c[28]}}, c[22:21], c[18], c[27:26], c[20:19]};
+    return {{10{c[28]}}, c[24], c[26:25], c[22], c[23], c[18], c[27], c[21:19]};
+  endfunction
 endpackage
 
 // The pages that fetch may read: where they are, and whether the PMP allows
@@ -254,26 +262,14 @@ endmodule
 
 // Where a branch or JAL leads, and whether that is said_i.
 module slop_ooo_fetch_target import slop_ooo_fetch_pkg::*; (
-    input  wire kind_e  kind_i,
-    input  wire         wide_i,
-    input  wire  [31:0] code_i,         // 16 bits: in the upper half
+    input  wire  [20:1] hop_i,
     input  wire  [63:1] pc_i,
     input  wire  [63:1] said_i,
     output wire  [63:1] to_o,
     output wire         right_o
 );
-  logic        branch;
-  logic [31:0] c;
-  logic [20:1] imm;
-  assign c = code_i;
-  assign branch = !kind_i[1];           // not JUMP, CALL
-  always_comb
-    if (wide_i && branch) imm = {{9{c[31]}}, c[7], c[30:25], c[11:8]};
-    else if (wide_i)      imm = {c[31], c[19:12], c[20], c[30:21]};
-    else if (branch)      imm = {{13{c[28]}}, c[22:21], c[18], c[27:26], c[20:19]};
-    else                  imm = {{10{c[28]}}, c[24], c[26:25], c[22], c[23], c[18], c[27], c[21:19]};
   logic [63:1] offset, carry;
-  assign offset = {{43{imm[20]}}, imm};
+  assign offset = {{43{hop_i[20]}}, hop_i};
   assign to_o = pc_i + offset;
   // Without waiting for the sum: if it is said_i, the carry into each bit follows
   // from the bits below it (Cortadella and Llaberia, 1992).
@@ -1077,7 +1073,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic [2:0]       ahead_q;                // steps with a branch or jump that F1 knew, and D1 has not let pass
   logic             none_ahead;             // there is none in the next cycle
   target_t          said_q;                 // F1 went on here behind it
-  logic [31:0]      code_q;                 // the branch or jump of really_q,
+  logic [3:0][20:1] hops;                   // by parcel: if a branch or JAL ends here, how far it goes
+  logic [20:1]      hop_q;                  // that of really_q,
   logic [63:1]      code_pc_q;              // and its address
   logic             drop_q;                 // F1 has made the step of the last cycle again
   // What the step before this one ends with, and as it was one cycle before: undo needs that.
@@ -1098,8 +1095,12 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       .first_i(low_q.first), .said_i(d1.meets), .right_o(right), .meets_o(really), .ends_o(ends_at),
       .wide_o(wide_at), .prior_o(prior), .opens_o(opens));
   slop_ooo_fetch_target u_target (
-      .kind_i(really_q.kind), .wide_i(really_q.wide), .code_i(code_q), .pc_i(code_pc_q),
-      .said_i(address(said_q)), .to_o(really_to), .right_o(right_target));
+      .hop_i(hop_q), .pc_i(code_pc_q), .said_i(address(said_q)), .to_o(really_to),
+      .right_o(right_target));
+  // Where the last parcel of the branch or jump is comes late: so all four are ready.
+  for (genvar i = 0; i < 4; i++) begin : g_hop
+    assign hops[i] = hop(wide_at[i], {parcel[i], prior[i]});
+  end
   assign d1_may = (take_q != put_q) && (d1.fault || (got_q != take_q)) && !bad_q;
   assign d1_there = d1_may && !(known_far && (step_no_t'(take_q + step_no_t'(1)) == put_q));
   assign d1_right = d1.fault || (right && (d1.word || wide_answer));
@@ -1148,7 +1149,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       late_q <= (d1.meets.kind == NOTHING) && (d1.word || wide_answer) && none_ahead;
       taken_q <= d1.taken;
       said_q <= d1.to;
-      code_q <= {parcel[really.last], prior[really.last]};
+      hop_q <= hops[really.last];
       code_pc_q <= (really.wide && (really.last == d1.pc[2:1])) ? low_q.pc
                                                                  : {d1.pc[63:3], really.last - 2'(really.wide)};
     end
@@ -1223,6 +1224,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       $error("slop_ooo_fetch: a late guess, but the predictors have moved on");
     if (late_go && (really_q.kind == NOTHING)) $error("slop_ooo_fetch: a late guess for nothing");
     if (right_target != (address(said_q) == really_to)) $error("slop_ooo_fetch: wrong about a target");
+    if (bad_target_q && !(really_q.kind inside {BRANCH, JUMP, CALL}))
+      $error("slop_ooo_fetch: a target of something that is no branch or JAL");
     if (irsp_valid_i && !out_q) $error("slop_ooo_fetch: an answer without a request");
     if (d1_may && (d1 != step_ram[take_q[SW-1:0]])) $error("slop_ooo_fetch: D1 has another step");
     if (d1_may && (d1_bytes != bytes_ram[take_q[SW-1:0]]))
