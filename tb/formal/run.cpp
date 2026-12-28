@@ -178,7 +178,7 @@ const vector<Proof> kProofs = {
        "busy_o = 1'b0"},
       {"the tag is one bit short", "(out_q[w].tag == page_q[26:IW])",
        "(out_q[w].tag[25-IW:0] == page_q[25:IW])"},
-      {"two pages that fit are mixed", "fits & (~fits + 4'd1)", "fits", true}}},
+      {"two pages that fit are mixed", "fits & ~{fits[2] || fits[1] || fits[0], fits[1] || fits[0], fits[0], 1'b0}", "fits", true}}},
     {"ooo_alu",
      {"rtl/core/slop_pkg.sv", "rtl/core/slop_bext_pkg.sv", "rtl/core/slop_alu.sv",
       "rtl/core/slop_bext.sv", "rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_alu.sv"},
