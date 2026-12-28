@@ -129,10 +129,13 @@ package slop_fpu_pkg;
   } fp_sum_t;
 
   // Round-and-pack input: sig normalised with sig[63] weight
-  // 2^exp, sticky = OR of everything below sig[0].
+  // 2^exp, sticky = OR of everything below sig[0]. below says how far exp
+  // is under the smallest normal one of the format, less one: from 0 on
+  // the number is subnormal. It is ready together with exp.
   typedef struct packed {
     logic               sign;
     logic signed [15:0] exp;
+    logic signed [15:0] below;
     logic [63:0]        sig;
     logic               sticky;
     logic               zero;
@@ -397,10 +400,10 @@ package slop_fpu_pkg;
       unique case (op)
         FPU_ADD, FPU_SUB:
           rn = fp_norm(fp_addsub(fp_align(fop_unp(ua, 1'b0),
-                                          fop_unp(ub, op == FPU_SUB)), rm));
+                                          fop_unp(ub, op == FPU_SUB)), rm), fmt_d);
         FPU_MUL:
           rn = fp_norm(fop_sum(fop_prod(op, ua, ub,
-                                        fp_mul_sum(fp_mul_pp(ua.sig, ub.sig)))));
+                                        fp_mul_sum(fp_mul_pp(ua.sig, ub.sig)))), fmt_d);
         FPU_DIV, FPU_SQRT: begin
           ds = ds_init(op == FPU_SQRT, ua, ub);
           for (int i = 0; i < FPU_DS_N_D; i++) begin
@@ -409,13 +412,13 @@ package slop_fpu_pkg;
           rn = ds_fin(ds, fmt_d);
         end
         FPU_I2F:
-          rn = fp_norm(i2f_sum(a, aux));
+          rn = fp_norm(i2f_sum(a, aux), fmt_d);
         FPU_F2F:
-          rn = f2f_rnd(ua);
+          rn = f2f_rnd(ua, fmt_d);
         default:  // FMA family
           rn = fp_norm(fp_addsub(fp_align(
                    fop_prod(op, ua, ub, fp_mul_sum(fp_mul_pp(ua.sig, ub.sig))),
-                   fop_unp(uc, fma_neg_c(op))), rm));
+                   fop_unp(uc, fma_neg_c(op))), rm), fmt_d);
       endcase
       r = fp_round(rn, fmt_d, rm);
     end
