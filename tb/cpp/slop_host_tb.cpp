@@ -221,13 +221,15 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 8; ++i) h->Tick();
   ctrl = h->Rd(R_CTRL);
   h->Check("CTRL after reset (switch off)", ctrl, 0x3u);
-  h->Check("CAPS", h->Rd(R_CAPS) & ~0xFF00u, L2_KIB << 16 | 0x2u);  // vlenb: fpga_ocl_tb
+  const uint32_t caps = h->Rd(R_CAPS);
+  const bool prefetch = caps & 0x4u;
+  h->Check("CAPS", caps & ~0xFF04u, L2_KIB << 16 | 0x2u);  // vlenb: fpga_ocl_tb
 
   const std::string bin = pos[0], load = "0xC80000000=", size = ":" + std::to_string(disk_kib) + "K";
   const char *a = "slop_host_disk_a.bin", *b = "slop_host_disk_b.bin";
   auto counters = [&] {
     std::vector<uint64_t> n;
-    for (uint32_t r = R_L2_HITS_LO; r <= R_L2_WBACK_LO; r += 8) {
+    for (uint32_t r = R_L2_HITS_LO; r <= R_L2_LATE_LO; r += 8) {
       n.push_back(h->Rd(r));
       n.back() |= uint64_t(h->Rd(r + 4)) << 32;
     }
@@ -255,6 +257,8 @@ int main(int argc, char** argv) {
   CheckFile(b, 3);
 
   const std::vector<uint64_t> n3 = counters();
+  Check((n3[3] != 0) == prefetch && n3[5] <= n3[4] && n3[4] <= n3[3],
+        "CAPS agrees with the prefetch counters and late <= used <= prefetched");
   rc = RunHost("4 with the cache switched off",
                {"--bin", bin, "--mailbox", Mode(3, 4, 0), "--load", load + b, "--save", load + a + size}, 4);
   Check(rc == 0, "exit 0");

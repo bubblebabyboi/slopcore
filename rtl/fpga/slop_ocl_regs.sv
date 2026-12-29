@@ -71,6 +71,9 @@ module slop_ocl_regs #(
     input  wire [63:0] l2_hits_i,
     input  wire [63:0] l2_misses_i,
     input  wire [63:0] l2_wbacks_i,
+    input  wire [63:0] l2_prefetched_i,
+    input  wire [63:0] l2_used_i,
+    input  wire [63:0] l2_late_i,
     input  wire        soc_in_reset_i,
     input  wire [63:0] cycle_count_i,
     input  wire        mem_err_i,
@@ -168,6 +171,18 @@ module slop_ocl_regs #(
   localparam logic [11:0] A_L2_MISS_HI  = 12'h0E4;
   localparam logic [11:0] A_L2_WBACK_LO = 12'h0E8;
   localparam logic [11:0] A_L2_WBACK_HI = 12'h0EC;
+  localparam logic [11:0] A_L2_PREF_LO  = 12'h0F0;
+  localparam logic [11:0] A_L2_PREF_HI  = 12'h0F4;
+  localparam logic [11:0] A_L2_USED_LO  = 12'h0F8;
+  localparam logic [11:0] A_L2_USED_HI  = 12'h0FC;
+  localparam logic [11:0] A_L2_LATE_LO  = 12'h100;
+  localparam logic [11:0] A_L2_LATE_HI  = 12'h104;
+
+`ifdef SLOP_L2_PREFETCH
+  localparam bit HAS_PREFETCH = L2_KIB != 16'd0;
+`else
+  localparam bit HAS_PREFETCH = 1'b0;
+`endif
 
   localparam logic [31:0] ID_VALUE      = 32'h534C_4F50;  // "SLOP"
   localparam logic [7:0]  VLENB = slop_pkg::HAS_V ? 8'(slop_pkg::VLEN / 8) : 8'd0;
@@ -266,9 +281,9 @@ module slop_ocl_regs #(
       A_HOST_FLAGS:    rd_mux = host_flags_q;
       A_RAM_SIZE_MB:   rd_mux = RAM_SIZE_MB;
       // bit 0 HBM present; 7:4 = HBM clock recipe + 1 (0 = not reported);
-      // bit 1 second-level cache present, 31:16 its size in KiB
+      // bit 1 second-level cache present, 2 prefetch counters, 31:16 its size in KiB
       A_CAPS:          rd_mux = {L2_KIB, VLENB, HBM_PRESENT ? HBM_RECIPE + 4'd1 : 4'd0,
-                                 2'd0, L2_KIB != 16'd0, HBM_PRESENT};
+                                 1'b0, HAS_PREFETCH, L2_KIB != 16'd0, HBM_PRESENT};
       A_ERR_ADDR_LO:   rd_mux = err_addr_i[31:0];
       A_ERR_ADDR_HI:   rd_mux = err_addr_i[63:32];
       A_ERR_INFO:      rd_mux = err_info_i;
@@ -294,7 +309,11 @@ module slop_ocl_regs #(
       A_L2_HITS_LO:    rd_mux = l2_hits_i[31:0];
       A_L2_MISS_LO:    rd_mux = l2_misses_i[31:0];
       A_L2_WBACK_LO:   rd_mux = l2_wbacks_i[31:0];
-      A_L2_HITS_HI, A_L2_MISS_HI, A_L2_WBACK_HI: rd_mux = l2_hi_q;
+      A_L2_PREF_LO:    rd_mux = l2_prefetched_i[31:0];
+      A_L2_USED_LO:    rd_mux = l2_used_i[31:0];
+      A_L2_LATE_LO:    rd_mux = l2_late_i[31:0];
+      A_L2_HITS_HI, A_L2_MISS_HI, A_L2_WBACK_HI,
+      A_L2_PREF_HI, A_L2_USED_HI, A_L2_LATE_HI: rd_mux = l2_hi_q;
       A_TX_DATA:       rd_mux = {uart_tx_valid_i, 23'd0,
                                  uart_tx_valid_i ? uart_tx_data_i : 8'h00};
       A_TX_STATUS:     rd_mux = {uart_tx_overflow_i, 15'd0,
@@ -387,6 +406,9 @@ module slop_ocl_regs #(
         if (rd_addr == A_L2_HITS_LO) l2_hi_q <= l2_hits_i[63:32];
         if (rd_addr == A_L2_MISS_LO) l2_hi_q <= l2_misses_i[63:32];
         if (rd_addr == A_L2_WBACK_LO) l2_hi_q <= l2_wbacks_i[63:32];
+        if (rd_addr == A_L2_PREF_LO) l2_hi_q <= l2_prefetched_i[63:32];
+        if (rd_addr == A_L2_USED_LO) l2_hi_q <= l2_used_i[63:32];
+        if (rd_addr == A_L2_LATE_LO) l2_hi_q <= l2_late_i[63:32];
       end else if (s_axil_rvalid && s_axil_rready) begin
         s_axil_rvalid <= 1'b0;
       end

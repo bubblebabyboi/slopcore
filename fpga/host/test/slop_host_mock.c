@@ -18,6 +18,7 @@
 //   MOCK_STAMP=PA=TEXT   at release, report the bytes at PA, then write
 //                        TEXT there (a guest writing to its pmem disk)
 //   MOCK_L2_KIB=N        size of the AFI's second-level cache (default 0: none)
+//   MOCK_L2_PREFETCH=1   the cache also reports prefetches, used and late
 //   MOCK_WRITE_BACK=N    a hold takes N reads of STATUS (default 0), and the
 //                        guest's TEXT is in memory only after it; -1: for ever
 //   MOCK_MEM_ERR=1       the program meets a memory error (STATUS.mem_err)
@@ -241,6 +242,13 @@ static uint32_t mock_rd(uint64_t off) {
   if (mock_gone) return 0xFFFFFFFFu;
   const int s = mock_slot(off);
   if (s >= 0) return (s & 1) ? mock_regs64_hi[s / 2] : mock_regs64_lo[s / 2];
+  if (off >= 0x0F0 && off <= 0x104) {
+    mock_log("prefetch register read");
+    // A nonzero baseline, wrap the low word and count over 2^32 prefetches.
+    static const uint64_t delta[] = {0x100000007ull, 73, 11};
+    const uint64_t n = 0xfffffffeull + (mock_released ? delta[(off - 0x0F0) / 8] : 0);
+    return (uint32_t)((off & 4) ? n >> 32 : n);
+  }
   switch (off) {
     case R_ID: return SLOP_ID;
     case R_VERSION: return mock_version;
@@ -269,7 +277,8 @@ static uint32_t mock_rd(uint64_t off) {
     }
     case R_RAM_SIZE_MB: return MOCK_RAM_MB;
     case R_CAPS:  // HBM, AXI clock recipe H0
-      return CAPS_HBM | (1u << 4) | mock_vlenb << 8 | (mock_l2_kib ? CAPS_L2 | mock_l2_kib << 16 : 0);
+      return CAPS_HBM | (1u << 4) | mock_vlenb << 8 | (mock_l2_kib ? CAPS_L2 | mock_l2_kib << 16 : 0) |
+             (mock_l2_kib && getenv("MOCK_L2_PREFETCH") ? CAPS_L2_PREFETCH : 0);
     case R_FIN_STATUS: return mock_fin ? 1u : 0u;
     case R_FIN_VALUE: return mock_fin_value;
     case R_RTC_INC: return 0;

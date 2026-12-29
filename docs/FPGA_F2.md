@@ -140,6 +140,7 @@ Interface for #54 (`slop_fpga_top` ports, all on `clk_i`):
 | `boot_pc_i[63:0]` | in | reset PC (`0x1000` = boot ROM → OpenSBI at `0x8000_0000`, DTB `0x8300_0000`) |
 | `cache_en_i` | in | L1 strap, sampled during reset (1 for normal runs) |
 | `l2_en_i`, `l2_hits_o`, `l2_misses_o`, `l2_wbacks_o` | | second-level cache: switch and counters (no effect and 0 with `L2_KIB = 0`) |
+| `l2_prefetched_o`, `l2_used_o`, `l2_late_o` | out | 64-bit counters for the optional next-line prefetcher |
 | `cycle_count_o[63:0]` | out | free-running `clk_i` count since `rst_ni` release — read twice over OCL against host wall time to measure the runtime clock |
 | `mem_err_o` | out | sticky AXI error |
 | `trap_o`, `trap_cause_o`, `trap_pc_o` | out | core trap pulse (debug) |
@@ -615,6 +616,12 @@ In an image that has it, it is off until the host switches it on:
 large it is; without one, `--l2` ends with exit status 3 before the SoC runs.
 At the end `slop_host` prints the hits, misses and lines written back.
 
+With `SLOP_L2_PREFETCH` and a second-level cache, `CAPS[2]` is set.
+`slop_host --l2` then also reports prefetch reads accepted by memory,
+how many of those lines were used and how many of the uses were late.
+These are differences over the run, including any guest reboots.
+Older images leave bit 2 clear, so the host skips the extra reads.
+
 **When memory is valid.** The Linux disk lies in memory, and the host reads
 it after the run. `FENCE.I` before the finisher writes back only the L1, so
 the newest data may still be in the second-level cache. That is written back
@@ -706,7 +713,7 @@ Registers `0x000`–`0x04C` as in F3, with these additions/changes:
 | 0x038 | HOST_FLAGS | RW | host bookkeeping, cleared only by a CL reset (`slop_host`: bit 0 DDR4 scrubbed, bit 1 HBM scrubbed) |
 | 0x050 | UART_TX_DATA3 | RO, pops | bits 25:24 = n (0–3) bytes popped, bytes in 7:0, 15:8, 23:16; bit 31 = n ≠ 0 |
 | 0x054 | RAM_SIZE_MB | RO | SoC RAM window (81920 = 80 GiB) |
-| 0x058 | CAPS | RO | bit 0 HBM present, 1 second-level cache present, bits 7:4 HBM clock recipe + 1 (`0x11` = H0), 15:8 bytes of a vector register (the CSR `vlenb`: 64 for 512 bits, 0 without the vector unit; from `VERSION` `0x0004_0002`), 31:16 size of the second-level cache in KiB |
+| 0x058 | CAPS | RO | bit 0 HBM present, 1 second-level cache present, 2 L2 prefetch counters present, bits 7:4 HBM clock recipe + 1 (`0x11` = H0), 15:8 bytes of a vector register (the CSR `vlenb`: 64 for 512 bits, 0 without the vector unit; from `VERSION` `0x0004_0002`), 31:16 size of the second-level cache in KiB |
 | 0x060 / 0x064 | ERR_ADDR_LO / HI | RO | SoC address of the first memory error since clear |
 | 0x068 | ERR_INFO | RO | 31 valid, 30 write, 29 out of window, 28 ID mismatch, 27:26 xRESP, 23:16 request length, 15:0 response ID |
 | 0x06C | ERR_COUNT | RO | memory errors since clear |
@@ -722,6 +729,12 @@ Registers `0x000`–`0x04C` as in F3, with these additions/changes:
 | 0x0D8 / 0x0DC | L2_HITS_LO / HI | RO | second-level cache: hits (LO snapshots HI; 0 without a cache) |
 | 0x0E0 / 0x0E4 | L2_MISSES_LO / HI | RO | misses, the same way |
 | 0x0E8 / 0x0EC | L2_WBACKS_LO / HI | RO | lines written back, the same way |
+| 0x0F0 / 0x0F4 | L2_PREFETCHED_LO / HI | RO | prefetch reads accepted by memory |
+| 0x0F8 / 0x0FC | L2_USED_LO / HI | RO | first demand line-read hit on each prefetched line |
+| 0x100 / 0x104 | L2_LATE_LO / HI | RO | subset of L2_USED where the fill was still pending in `S_ACT` |
+
+Read each L2 counter low word first, then its high word before reading another
+counter. All six share one register for the high word.
 
 ### Host runtime (`slop_host`, `fpga/host/`)
 
