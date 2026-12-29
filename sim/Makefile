@@ -209,14 +209,20 @@ muldiv_mc: $(BUILD)/muldiv_mc_tb $(BUILD)/muldiv_mc_comb_tb
 	cd $(BUILD) && COV_FILE=cov_muldiv_mc.dat ./muldiv_mc_tb
 	cd $(BUILD) && COV_FILE=cov_muldiv_mc_comb.dat ./muldiv_mc_comb_tb 100000
 
-## ---- Decoder unit test -------------------------------------------------
-$(BUILD)/decoder_tb: $(ROOT)/tb/cpp/decoder_tb.cpp $(PKG) $(RTL)/slop_decoder.sv | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/decoder --top-module slop_decoder \
-	  -o $(abspath $(BUILD)/decoder_tb) $(PKG) $(RTL)/slop_decoder.sv \
-	  $(abspath $(ROOT)/tb/cpp/decoder_tb.cpp)
+# The units that know SLOP_VECTOR are tested with both values, whatever the default is.
+# Those called *_novec have no vector unit.
+VECTOR_FLAGS = +define+SLOP_VECTOR=$(1) -CFLAGS -DSLOP_VECTOR=$(1) $(filter-out +define+SLOP_VECTOR=%,$(VFLAGS))
 
-decoder: $(BUILD)/decoder_tb
+## ---- Decoder unit test -------------------------------------------------
+$(BUILD)/decoder_tb:       VFLAGS := $(call VECTOR_FLAGS,1)
+$(BUILD)/decoder_tb_novec: VFLAGS := $(call VECTOR_FLAGS,0)
+$(BUILD)/decoder_tb $(BUILD)/decoder_tb_novec: $(ROOT)/tb/cpp/decoder_tb.cpp $(PKG) $(RTL)/slop_decoder.sv | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/$(@F) --top-module slop_decoder \
+	  -o $(abspath $@) $(PKG) $(RTL)/slop_decoder.sv $(abspath $<)
+
+decoder: $(BUILD)/decoder_tb $(BUILD)/decoder_tb_novec
 	cd $(BUILD) && COV_FILE=cov_decoder.dat ./decoder_tb
+	cd $(BUILD) && COV_FILE=nocov_decoder_novec.dat ./decoder_tb_novec
 
 ## ---- Register file unit test --------------------------------------------
 $(BUILD)/regfile_tb: $(ROOT)/tb/cpp/regfile_tb.cpp $(RTL)/slop_regfile.sv | $(BUILD) $(OBJ)
@@ -246,6 +252,10 @@ $(BUILD)/csr_tb_fpga: $(ROOT)/tb/cpp/csr_tb.cpp $(RTL)/slop_pmp.sv $(RTL)/slop_c
 	  -o $(abspath $(BUILD)/csr_tb_fpga) $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv \
 	  $(abspath $(ROOT)/tb/cpp/csr_tb.cpp)
 
+$(BUILD)/csr_tb_novec: $(ROOT)/tb/cpp/csr_tb.cpp $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv | $(BUILD) $(OBJ)
+	$(VERILATOR) $(call VECTOR_FLAGS,0) $(OBJ)/$(@F) --top-module slop_csr "-GHAS_V=1'b0" \
+	  -o $(abspath $@) $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(abspath $<)
+
 # The RTL against the CSR description (regs/slop_csrs.rdl via csr_desc.h).
 CSRDESC_SRC := $(ROOT)/tb/cpp/csr_desc_tb.cpp $(ROOT)/tb/cpp/csr_desc.h $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv
 $(BUILD)/csr_desc_tb: $(CSRDESC_SRC) | $(BUILD) $(OBJ)
@@ -255,13 +265,19 @@ $(BUILD)/csr_desc_tb_fpga: $(CSRDESC_SRC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/csrdesc_fpga --top-module slop_csr "-GFPGA_TIMING=1'b1" \
 	  -o $(abspath $@) $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(abspath $<)
 
-csr-desc: $(BUILD)/csr_desc_tb $(BUILD)/csr_desc_tb_fpga
+$(BUILD)/csr_desc_tb_novec: $(CSRDESC_SRC) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(call VECTOR_FLAGS,0) $(OBJ)/$(@F) --top-module slop_csr "-GHAS_V=1'b0" \
+	  -o $(abspath $@) $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(abspath $<)
+
+csr-desc: $(BUILD)/csr_desc_tb $(BUILD)/csr_desc_tb_fpga $(BUILD)/csr_desc_tb_novec
 	cd $(BUILD) && COV_FILE=cov_csr_desc.dat ./csr_desc_tb
+	cd $(BUILD) && COV_FILE=nocov_csr_desc_novec.dat ./csr_desc_tb_novec
 	cd $(BUILD) && COV_FILE=nocov_csr_desc_fpga.dat ./csr_desc_tb_fpga | sed 's/TB PASS.*/& [FPGA_TIMING]/' | tee csr_desc_fpga.log; \
 	  grep -q "TB PASS" csr_desc_fpga.log
 
-csr: csr-desc $(BUILD)/csr_tb $(BUILD)/csr_tb_fpga
+csr: csr-desc $(BUILD)/csr_tb $(BUILD)/csr_tb_fpga $(BUILD)/csr_tb_novec
 	cd $(BUILD) && COV_FILE=cov_csr.dat ./csr_tb
+	cd $(BUILD) && COV_FILE=nocov_csr_novec.dat ./csr_tb_novec
 	cd $(BUILD) && { COV_FILE=nocov_csr_fpga.dat ./csr_tb_fpga > csr_fpga.log 2>&1 || { cat csr_fpga.log; exit 1; }; } && \
 	  tail -1 csr_fpga.log | sed 's/$$/ [FPGA_TIMING]/'
 
@@ -471,11 +487,11 @@ OOO_rename_2  :=   # as above
 OOO_exec_2    :=   # as above
 OOO_SIZES := iq_2 rename_2 exec_2
 
-# $(1): size, $(2): circuit
+# $(1): size, $(2): circuit. OOO_VFLAGS_<size> instead of VFLAGS, if there is one.
 define OOO_RULE
 $(BUILD)/ooo_$(1)_tb: $(ROOT)/tb/cpp/ooo_$(2)_tb.cpp $(ROOT)/tb/cpp/ooo_tb.h \
                       $(addprefix $(OOO_RTL)/,$(OOO_FILES_$(2))) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/ooo_$(1) --top-module $(or $(OOO_TOP_$(2)),slop_ooo_$(2)_top) \
+	$(VERILATOR) $(or $(OOO_VFLAGS_$(1)),$(VFLAGS)) $(OBJ)/ooo_$(1) --top-module $(or $(OOO_TOP_$(2)),slop_ooo_$(2)_top) \
 	  $(addprefix -G,$(OOO_$(1))) $(addprefix -CFLAGS -D,$(OOO_$(1))) \
 	  -o $(abspath $(BUILD)/ooo_$(1)_tb) $(addprefix $(OOO_RTL)/,$(OOO_FILES_$(2))) \
 	  $(abspath $(ROOT)/tb/cpp/ooo_$(2)_tb.cpp)
@@ -589,9 +605,11 @@ ooo-levels: ooo-levels_load
 # Decode (#188, #192), around slop_decoder. slop_rvc is only for the test.
 OOO_FILES_decode := ../core/slop_pkg.sv ../core/slop_bext_pkg.sv slop_ooo_pkg.sv ../core/slop_decoder.sv \
                     ../core/slop_rvc.sv slop_ooo_decode.sv slop_ooo_decode_top.sv
-$(eval $(call OOO_RULE,decode,decode))
-.PHONY: ooo_decode
-ooo: ooo_decode
+OOO_VFLAGS_decode       := $(call VECTOR_FLAGS,1)
+OOO_VFLAGS_decode_novec := $(call VECTOR_FLAGS,0)
+$(foreach s,decode decode_novec,$(eval $(call OOO_RULE,$(s),decode)))
+.PHONY: ooo_decode ooo_decode_novec
+ooo: ooo_decode ooo_decode_novec
 ooo-lint: ooo-lint_decode
 ooo-list: ooo-list_decode
 ooo-levels: ooo-levels_decode
@@ -640,6 +658,18 @@ ooo-lint_core:
 	  $(FPGA_RTL)
 .PHONY: ooo-lint_core
 ooo-lint: ooo-lint_core
+# With SLOP_VECTOR=0 nothing of the vector unit may be left. This lint does not get its files,
+# so a module that the core still has is missing. (-I would find it, hence --relative-includes.)
+# With SLOP_VECTOR=1 the same lint has to miss the unit, or it proves nothing.
+VECTOR_FILES := $(filter-out %_pkg.sv,$(filter $(RTL)/slop_v%.sv $(OOO_RTL)/slop_ooo_v%.sv,$(CPU_RTL)))
+ooo-lint_novec:
+	@echo "SLOP_VECTOR=0 without $(notdir $(VECTOR_FILES))"
+	@lint="$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
+	  files="+define+SYNTHESIS $(filter-out $(VECTOR_FILES),$(CPU_RTL))"; \
+	  $$lint +define+SLOP_VECTOR=0 $$files && $$lint +define+SLOP_VECTOR=0 $(SRAM_DEF_fpga) $$files && \
+	  $$lint +define+SLOP_VECTOR=1 $$files 2>&1 | grep "Cannot find file containing module: 'slop_ooo_vec'"
+.PHONY: ooo-lint_novec
+ooo-lint: ooo-lint_novec
 OOO_HEAD_RTL := $(PKG) $(RTL)/slop_vec_pkg.sv $(OOO_RTL)/slop_ooo_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_amo.sv $(RTL)/slop_vlegal.sv \
                 $(OOO_RTL)/slop_ooo_head.sv
 ooo-levels_core:

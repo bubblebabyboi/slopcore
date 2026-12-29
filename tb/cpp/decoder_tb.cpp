@@ -13,6 +13,10 @@
 #include <cstring>
 #include <memory>
 
+#ifndef SLOP_VECTOR
+#define SLOP_VECTOR 1  // 0: slop_decoder without the vector unit
+#endif
+
 namespace {
 enum AluOp { ADD, SUB, SLL, SLT, SLTU, XOR, SRL, SRA, OR, AND, COPY_B,
              ROL, ROR, SLL_UW, BEXT };
@@ -117,7 +121,7 @@ Ctrl Golden(uint32_t insn) {
       const uint32_t lumop = (insn >> 20) & 31;
       bool vec_ls = false;
       int vclass = 100;
-      if ((f3 == 0 || f3 == 5 || f3 == 6 || f3 == 7) &&
+      if (SLOP_VECTOR && (f3 == 0 || f3 == 5 || f3 == 6 || f3 == 7) &&
           ((insn >> 28) & 1) == 0) {
         if (mop == 0) {
           if (lumop == 0) { vec_ls = true; vclass = 100; }
@@ -371,6 +375,7 @@ Ctrl Golden(uint32_t insn) {
       c.valid = f3 < 2;
       break;
     case 0x57: {  // OP-V (RVV 1.0 integer classes)
+      if (!SLOP_VECTOR) break;
       c.imm = static_cast<uint64_t>(
           static_cast<int64_t>(static_cast<int32_t>(insn << 12) >> 27));
       const uint32_t f6 = insn >> 26;
@@ -808,7 +813,7 @@ int main(int argc, char** argv) {
   };
   for (const auto& pair : kPairs) {
     if (!run_one(pair.reserved) || !run_one(pair.legal)) return 1;
-    if (Golden(pair.reserved).valid || !Golden(pair.legal).valid) {
+    if (Golden(pair.reserved).valid || Golden(pair.legal).valid != SLOP_VECTOR) {
       std::printf("FAIL the model of 0x%08x or 0x%08x\n", pair.reserved, pair.legal);
       return 1;
     }

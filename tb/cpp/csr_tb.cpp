@@ -12,6 +12,10 @@
 #include <cstdlib>
 #include <memory>
 
+#ifndef SLOP_VECTOR
+#define SLOP_VECTOR 1  // 0: slop_csr with HAS_V = 0, for the core without the vector unit
+#endif
+
 static uint64_t g_checks = 0;
 static bool g_fail = false;
 
@@ -106,7 +110,8 @@ int main(int argc, char** argv) {
 
   // Reset state: M-mode, everything zero, misa constant.
   CHECK(d->priv_o == 3);
-  CHECK(rd(0x301) == 0x800000000034112FULL);  // misa RV64 IMABC FDV SU
+  const uint64_t misa = SLOP_VECTOR ? 0x800000000034112FULL : 0x800000000014112FULL;
+  CHECK(rd(0x301) == misa);                  // RV64 IMABC FD(V) SU
   CHECK(rd(0x300) == ((2ull << 34) | (2ull << 32)));  // mstatus: SXL/UXL only
   CHECK(rd(0xF14) == 0);                     // mhartid
   CHECK(illegal(0x7c0, false));              // nonexistent CSR
@@ -114,9 +119,9 @@ int main(int argc, char** argv) {
   CHECK(!illegal(0xF11, false));
   CHECK(!illegal(0x301, true));              // misa writes are WARL-ignored
   wr(0x301, 0);
-  CHECK(rd(0x301) == 0x800000000034112FULL);
+  CHECK(rd(0x301) == misa);
   wr(0x301, ~0ull);
-  CHECK(rd(0x301) == 0x800000000034112FULL);
+  CHECK(rd(0x301) == misa);
   CHECK(!illegal(0x340, true));              // mscratch rw
 
   // Plain storage CSRs round-trip.
@@ -773,6 +778,21 @@ int main(int argc, char** argv) {
     wr(0x300, 0);
   }
 
+#if !SLOP_VECTOR
+  // Without the vector unit VS stays Off whatever is written, SD does not see
+  // it, and the seven vector CSRs do not exist.
+  for (const uint16_t csr : {0x300, 0x100}) {
+    wr(csr, 3ull << 9);
+    CHECK(d->vec_vs_o == 0);
+    CHECK((rd(csr) & ((1ull << 63) | (3ull << 9))) == 0);
+    wr(csr, (3ull << 9) | (3ull << 13));             // VS and FS
+    CHECK(d->vec_vs_o == 0 && d->fs_o == 3);
+    CHECK((rd(csr) & ((1ull << 63) | (3ull << 9))) == 1ull << 63);
+  }
+  for (const uint16_t csr : {0x008, 0x009, 0x00A, 0x00F, 0xC20, 0xC21, 0xC22}) {
+    CHECK(illegal(csr, false) && illegal(csr, true));
+  }
+#else
   // Vector stage 8a: VS state, vset computation, vill.
   CHECK(d->vec_vs_o == 0);
   d->addr_i = 0xC21; d->eval();
@@ -818,6 +838,7 @@ int main(int argc, char** argv) {
   tick();
   d->vstart_we_i = 0;
   CHECK(rd(0x008) == 511);
+#endif
 
   // PMP verdicts of all three ports against a model written from the
   // specification: random entries whose bounds lie at and around word,

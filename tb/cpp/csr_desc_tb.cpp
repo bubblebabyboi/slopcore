@@ -11,6 +11,8 @@
 //               under random delegation
 //   5 dirty     a write marks the FP or vector state it belongs to as
 //               Dirty, and nothing else does
+// With SLOP_VECTOR=0 slop_csr has no vectors (HAS_V = 0). Then the registers
+// that need VS do not exist, VS is always 0, and misa has no V.
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +27,9 @@
 #if VM_COVERAGE
 #include "verilated_cov.h"
 #endif
+#ifndef SLOP_VECTOR
+#define SLOP_VECTOR 1
+#endif
 
 namespace {
 VerilatedContext g_ctx;
@@ -37,7 +42,7 @@ std::map<std::string, int> g_seen;  // register: differences in this section
 const char* const kResult[] = {"allowed", "illegal instruction"};
 enum Mode { kM, kS, kU, kNumModes };
 const char* const kMode[] = {"M", "S", "U"};
-constexpr int kSstatus = 0x100, kMstatus = 0x300, kMcountinhibit = 0x320;
+constexpr int kSstatus = 0x100, kMstatus = 0x300, kMisa = 0x301, kMcountinhibit = 0x320;
 
 // Prints the first two differences of each register in each section.
 #define ERR(reg, ...)                              \
@@ -97,9 +102,11 @@ void Enter(Mode m) {
   d->eval();
 }
 
+bool Exists(const CsrReg& r) { return SLOP_VECTOR || r.needs != 'V'; }
+bool Writable(const CsrField& f) { return f.writable && (SLOP_VECTOR || std::string(f.name) != "VS"); }
 const CsrReg* Find(int addr) {
   for (const CsrReg& r : kCsrs)
-    if (r.addr == addr) return &r;
+    if (r.addr == addr && Exists(r)) return &r;
   return nullptr;
 }
 uint64_t FieldMask(const CsrField& f) {
@@ -113,7 +120,7 @@ uint64_t Mask(const CsrReg& r, Which which) {
   uint64_t m = 0;
   for (int i = 0; i < r.num_fields; i++) {
     const CsrField& f = r.fields[i];
-    if (which == kAll || (which == kWritable && f.writable) ||
+    if (which == kAll || (which == kWritable && Writable(f)) ||
         (which == kHwOnly && f.hw && !f.writable))
       m |= FieldMask(f);
   }
@@ -138,7 +145,7 @@ uint64_t Written(const CsrReg& r, uint64_t old, uint64_t w) {
   uint64_t v = 0;
   for (int i = 0; i < r.num_fields; i++) {
     const CsrField& f = r.fields[i];
-    if (!f.writable) {
+    if (!Writable(f)) {
       v |= old & FieldMask(f);
     } else if (Legal(f, w)) {
       v |= w & FieldMask(f);
@@ -157,9 +164,11 @@ int Root(int i) {
 void CheckReset() {
   Reset();
   for (const CsrReg& r : kCsrs) {
+    if (!Exists(r)) continue;
+    const uint64_t want = r.reset & ~(!SLOP_VECTOR && r.addr == kMisa ? 1ull << ('V' - 'A') : 0);
     g_checks++;
-    if (Rd(r.addr) != r.reset)
-      ERR(r.name, "%s: reset value is 0x%" PRIx64 ", described as 0x%" PRIx64, r.name, Rd(r.addr), r.reset);
+    if (Rd(r.addr) != want)
+      ERR(r.name, "%s: reset value is 0x%" PRIx64 ", described as 0x%" PRIx64, r.name, Rd(r.addr), want);
   }
 }
 
@@ -238,7 +247,7 @@ void CheckWrite(int index, uint64_t w, bool others) {
   if (!others) return;
   for (int i = 0; i < kNumCsrs; i++) {
     const CsrReg& q = kCsrs[i];
-    if (Root(i) == Root(index) || q.delegated_by == index || q.counts) continue;
+    if (Root(i) == Root(index) || q.delegated_by == index || q.counts || !Exists(q)) continue;
     g_checks++;
     if (Rd(q.addr) != before[i]) ERR(r.name, "%s: writing it also changes %s", r.name, q.name);
   }
@@ -246,6 +255,7 @@ void CheckWrite(int index, uint64_t w, bool others) {
 void CheckWrites() {
   for (int i = 0; i < kNumCsrs; i++) {
     const CsrReg& r = kCsrs[i];
+    if (!Exists(r)) continue;
     if (r.counts && (r.addr >> 10) == 3) continue;  // cannot be frozen, cannot be written
     CheckWrite(i, ~0ull, true);
     CheckWrite(i, 0, true);
@@ -268,7 +278,8 @@ void CheckSd() {
       Reset();
       Wr(addr, ((x & 3) << 9) | ((x >> 2) << 13));
       g_checks++;
-      if ((Rd(addr) >> 63) != ((x & 3) == 3 || (x >> 2) == 3)) ERR(std::to_string(addr), "0x%03x: SD is wrong", addr);
+      if ((Rd(addr) >> 63) != ((SLOP_VECTOR && (x & 3) == 3) || (x >> 2) == 3))
+        ERR(std::to_string(addr), "0x%03x: SD is wrong", addr);
     }
   }
 }
@@ -276,7 +287,7 @@ void CheckSd() {
 // ---- 4 ----
 void CheckViews() {
   for (const CsrReg& r : kCsrs) {
-    if (r.view_of < 0) continue;
+    if (r.view_of < 0 || !Exists(r)) continue;
     const CsrReg& root = kCsrs[r.view_of];
     for (int k = 0; k < 200; k++) {
       Prepare();
@@ -308,8 +319,9 @@ void CheckViews() {
 void CheckDirty() {
   for (const CsrReg& r : kCsrs) {
     if (r.addr == kMstatus || r.addr == kSstatus) continue;  // they hold FS and VS
+    if (!Exists(r)) continue;
     for (uint64_t x = 0; x < 16; x++) {
-      const uint64_t fs = x >> 2, vs = x & 3;
+      const uint64_t fs = x >> 2, vs = SLOP_VECTOR ? x & 3 : 0;
       Prepare();
       Wr(r.addr, RandomLegal(r));
       const uint64_t old = Rd(r.addr);
@@ -352,6 +364,7 @@ int main(int argc, char** argv) {
     std::printf("CSR DESCRIPTION TB FAIL: the RTL and regs/slop_csrs.rdl differ (%d differences)\n", g_errors);
     return 1;
   }
-  std::printf("CSR DESCRIPTION TB PASS (%d CSRs, %" PRIu64 " checks)\n", kNumCsrs, g_checks);
+  std::printf("CSR DESCRIPTION TB PASS (%d CSRs%s, %" PRIu64 " checks)\n", kNumCsrs,
+              SLOP_VECTOR ? "" : ", those of vectors must be illegal", g_checks);
   return 0;
 }
