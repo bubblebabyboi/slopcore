@@ -67,6 +67,9 @@ jobs:
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
+      - name: Check cache cleanup using a mock GitHub CLI
+        run: bash scripts/ci_test_clean_caches.sh
+
       - name: Run unit and host tests
         shell: bash
         run: |
