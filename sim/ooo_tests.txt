@@ -39,6 +39,9 @@ own  bpred_directed.bin 5000000
 own  jpred_directed.bin 5000000
 own  return_stack_directed.bin 3000000
 own  jump_level_directed.bin
+# The in-order core never loads on a wrong path, and this one has to in some of the cases,
+# which the slowdowns prevent.
+own  spec_load_directed.bin 4000000 +slop_slower=00
 own  block_timer_directed.bin
 own  counter_time_directed.bin
 same instret_exact_directed.bin

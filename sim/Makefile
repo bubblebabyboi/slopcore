@@ -138,6 +138,7 @@ TESTS    += spec_walk_io_directed walk_uncached_directed
 TESTS    += jump_level_directed
 TESTS    += big_pages_directed wait_cycles_directed
 TESTS    += icache_index_directed icache_size_directed
+TESTS    += spec_load_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -589,13 +590,13 @@ $(foreach s,mem_late mem_early,$(eval $(call OOO_RULE,$(s),mem)))
 .PHONY: ooo_mem_late ooo_mem_early
 ooo: ooo_mem_late ooo_mem_early
 ooo-lint: ooo-lint_mem_late ooo-lint_mem_early
-ooo-list: ooo-list_mem_late
-ooo-levels: ooo-levels_mem_late
+ooo-list: ooo-list_mem_early
+ooo-levels: ooo-levels_mem_early
 
 # The same testbench with the real store queue (#191) behind the load pipe.
 OOO_TOP_pair := slop_ooo_pair
 OOO_FILES_pair := slop_ooo_pkg.sv slop_ooo_mem.sv slop_ooo_sq.sv ../../tb/sv/slop_ooo_pair.sv
-OOO_pair := EARLY=0
+OOO_pair := EARLY=1
 $(eval $(call OOO_RULE,pair,pair))
 $(BUILD)/ooo_pair_tb: $(ROOT)/tb/cpp/ooo_mem_tb.cpp
 .PHONY: ooo_pair
