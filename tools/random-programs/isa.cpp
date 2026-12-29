@@ -366,7 +366,7 @@ struct Generator : Writer {
   string m0, m1, s0, s1, base;
   std::vector<int> pool;  // all others
   Deck integer{kInteger}, compressed{kCompressed}, floating{kFloat}, atomic{kAtomic}, vector;
-  std::vector<uint32_t> reserved = ReservedKinds();
+  std::vector<ReservedKind> reserved = ReservedKinds();
   size_t next_reserved = 0;
 
   // This piece:
@@ -916,15 +916,16 @@ struct Generator : Writer {
   // set, as most of those that do exist.
   void illegal() {
     for (int n = from(2, 6); n > 0; n--) {
-      const uint32_t kind = reserved[next_reserved++ % reserved.size()];
-      const bool full = (kind & 3) == 3;
+      const ReservedKind& kind = reserved[next_reserved++ % reserved.size()];
+      const bool full = (kind.bits & 3) == 3;
       if (!full && !rvc) continue;
-      const uint32_t open = full ? ~UINT32_C(0x707f) : 0x1ffc;
       uint32_t w;
       do {
-        w = kind | (uint32_t(random()) & open);
-        if (chance(50)) w &= uint32_t(random()) | ~open;
+        w = kind.bits | (uint32_t(random()) & kind.open);
+        if (chance(50)) w &= uint32_t(random()) | ~kind.open;
       } while (!Reserved(w));
+      // A load or store with an address that it could use.
+      if ((w & 0x5f) == 0x07 && chance(80)) w = (w & ~(31u << 15)) | uint32_t(std::stoi(base.substr(1))) << 15;
       out += (full ? "\t.4byte " : "\t.2byte ") + to_string(w) + "\n";
     }
   }

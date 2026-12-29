@@ -26,10 +26,14 @@ std::string GenerateIsa(uint64_t seed);
 std::vector<std::string> IsaInstructions();
 
 // Whether no such instruction exists on this core, so that it must trap. Of
-// vector instructions only what does not depend on vtype.
+// vector instructions only what does not depend on vtype and the registers.
 bool Reserved(uint32_t insn);
-std::string ReservedName(uint32_t insn);  // its kind: opcode and function
-const std::vector<uint32_t>& ReservedKinds();  // one of each, only these bits set
+struct ReservedKind {
+  std::string name;
+  uint32_t bits, open;  // open: these bits may have any value, if the instruction stays reserved
+  bool near = false;    // a vector instruction, but for one field
+};
+const std::vector<ReservedKind>& ReservedKinds();
 
 // What one instruction did, or a trap that was taken.
 struct Step {
