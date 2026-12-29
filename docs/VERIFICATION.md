@@ -53,7 +53,7 @@ Its summary page lists the jobs with their times.
 
 | Job | Fails when |
 |---|---|
-| `Linux boot` (default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the F2 build, which has the reference core) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
+| `Linux boot` (default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the reference core with them) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
 | `ACT` (two jobs per shard) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the core and its FPGA version, and on the reference core and its FPGA version |
 | `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the reference core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
 
@@ -443,7 +443,7 @@ The October runs of riscv-dv and these programs, with every root cause:
 The out-of-order core (#185) is what `slop_cpu` holds (#370). The tests compare it with
 **the reference core**: `rtl/core/slop_core.sv`, the simpler core that came before it. It
 runs the instructions in program order, and `+define+SLOP_INORDER` puts it into `slop_cpu`,
-with the same ports and the same retire trace. The F2 image build still uses it. It has the
+with the same ports and the same retire trace. The public F2 image has it. It has the
 directed suites, interrupt sweeps, ACT and random programs of its own, and most
 programs of the out-of-order core run on both and are compared (below). The simulators say
 in their names what they hold:
@@ -452,14 +452,16 @@ in their names what they hold:
 |---|---|
 | `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | out-of-order |
 | `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder`, `slop_host_tb_inorder` | reference |
-| `..._fpga`, `..._sky130`, `..._fakeram45` | reference, as for the F2 image and the chips; also `..._oreg` |
-| `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga`, `fpga_top_tb_ooo_fpga` | out-of-order, the last three with the structures of the F2 build |
+| `..._fpga`, `..._sky130`, `..._fakeram45` | reference, as in the public F2 image and the chips; also `..._oreg` |
+| `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga`, `fpga_top_tb_ooo_fpga`, `fpga_top_tb_f2_ooo_fpga` | out-of-order, all but the first with the structures of the F2 build |
+| `fpga_ocl_tb_image` | out-of-order: the [files and defines](FPGA_F2.md#checking-the-build-without-vivado) that Vivado gets for the F2 image |
 
 SDK examples, crypto library, second-level cache, Linux and benchmarks run on the first row.
 Whether the time of the crypto library depends on secrets is a question to each core, so
-`soc_rtl_tb_fpga` answers it for the one in the F2 image. The F2 build, whose core comes from
-`SLOP_SOC_DEFINES` in [`rtl/slop_soc_files.mk`](../rtl/slop_soc_files.mk), also has its memory
-map and second-level cache tested (`make -C sim fpgatop-l2-f2`). Resets in the middle of AES
+`soc_rtl_tb_fpga` answers it for the one in the public F2 image. That core with the structures of
+the F2 build also has the F2's memory map and a second-level cache tested
+(`make -C sim fpgatop-l2-f2`). `make -C sim fpga-image` boots two programs on the F2 image as
+the build scripts make it now. Resets in the middle of AES
 (`make -C sim fpgatop-aes-reset`) run on the F2 build of both cores.
 
 ```sh

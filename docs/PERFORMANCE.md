@@ -139,7 +139,7 @@ with 1 MiB, because the recorded windows are too short to fill more; what 4 MiB 
 
 **The RTL confirms the caches and the TLB.** The simulated F2 can go on where QEMU stopped
 ([how](CORE_MODEL.md#real-programs-in-the-rtl)). Instructions per cycle, 8 million
-instructions of each program, on the reference core, which the F2 build has:
+instructions of each program, on the reference core, which the public F2 image has:
 
 | Simulated F2 | Boot | gcc | Python | gzip | SSH | Mean |
 |---|---:|---:|---:|---:|---:|---:|
@@ -467,7 +467,7 @@ synthesized design, with the same defines and parameters:
 | `inorder` | the same with the [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) (`SLOP_INORDER`), which all the following have, too | default | 1 cycle |
 | `sky130` | sky130hd chip configuration: `SLOP_SRAM_SKY130`, the OpenRAM macro behavioural models, `SLOP_SOC_PARAMS_SKY130` (srammacro family `sky130`) | I$ and D$ 4 KiB direct-mapped | 2 cycles (`SRAM_OREG`: caches and VRF) |
 | `oreg` | `SLOP_SRAM_OREG` on the default arrays (family `oreg`) | default | 2 cycles |
-| `fpga` | the F2 build: `SLOP_VRF_OREG` and `SLOP_FPGA_TIMING` (family `fpga`, #53) | default | VRF 2 cycles, caches 1 |
+| `fpga` | the structures of the F2 build: `SLOP_VRF_OREG` and `SLOP_FPGA_TIMING` (family `fpga`, #53) | default | VRF 2 cycles, caches 1 |
 
 `MEM` selects the testbench and the external memory model. Both models
 are deterministic: fixed latencies and no random backpressure or gaps,
@@ -481,7 +481,7 @@ so every run of the same image gives identical counts (§6).
   line refill therefore takes 1 + 8 bus cycles after the request is
   accepted. This is an ideal on-chip SRAM.
 - **`axi`**: `fpga_top_tb` (`slop_fpga_top`, the top of the design on the
-  F2, which is the configuration `fpga`). RAM sits behind the real `slop_mbus_axi4` bridge, a 64-bit AXI4
+  F2). RAM sits behind the real `slop_mbus_axi4` bridge, a 64-bit AXI4
   port, in the AXI DDR model (`tb/cpp/axi4_slave_model.h`). The default
   `PERF_AXI_ARGS` is `--axi-lat 24:24 --axi-gap 0 --axi-ready 100
   --uart-pop 100`. The first R beat comes 24 cycles after AR acceptance
