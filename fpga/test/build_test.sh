@@ -180,6 +180,16 @@ for strategy in base iter closure; do
   same "defines of f0_ooc.tcl" "$(defines "$out/soc/slop_soc_top.f")" "SLOP_FPGA_TIMING SLOP_VRF_OREG SYNTHESIS "
 done
 for vector in 0 1; do
+  # Check the local synthesis commands without running Yosys. The decoder
+  # named decode_novec must stay scalar even in a vector build.
+  levels=$(make -s -n -C sim MAKE=true VECTOR="$vector" LIST=10 \
+    ooo-levels_cpu ooo-levels_core ooo-levels_decode ooo-levels_decode_novec ooo-levels_fpu |
+    awk '$1 ~ /\/ooo_levels$/ { for (i=3; i<=NF; i++) if ($i ~ /^(-DSLOP_VECTOR|STREAM)=/) print $2, $i }')
+  same "local clock checks with VECTOR=$vector" "$levels" "slop_cpu -DSLOP_VECTOR=$vector
+slop_ooo_head -DSLOP_VECTOR=$vector
+slop_ooo_decode_top -DSLOP_VECTOR=$vector
+slop_ooo_decode_top -DSLOP_VECTOR=0
+slop_fpu STREAM=$vector"
   clock soc fpga/f0/f0_ooc.tcl 5.0 SLOP_VECTOR=$vector
   list=$out/soc/slop_soc_top.f
   same "defines of f0_ooc.tcl" "$(defines "$list")" "SLOP_FPGA_TIMING SLOP_VECTOR=$vector SLOP_VRF_OREG SYNTHESIS "

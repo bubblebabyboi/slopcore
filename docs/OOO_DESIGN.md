@@ -682,6 +682,18 @@ and rename.
 
 Vector unit, FPU, CSRs and MMU are not in the table; the reference core has the same.
 
+For a local comparison of the two F2 configurations, run
+`make -C sim ooo-levels_cpu VECTOR=0` and repeat with `VECTOR=1`. The same
+switch selects the decoder, head and FPU settings for `ooo-levels_decode`,
+`ooo-levels_core` and `ooo-levels_fpu`. Without an explicit setting the
+standalone FPU keeps its streaming input. `ooo-levels_decode_novec` always
+excludes vectors.
+
+Adding `LIST=10` maps each module separately to preserve signal names and
+lists paths of at least ten levels. Compare counts only within the same
+mapping mode. These estimates omit placement and wiring. The clock target
+needs a routed timing report.
+
 Measured, the whole `slop_cpu` with its caches in the F2 build (`make -C sim ooo-levels_cpu`; the
 reference core with `-DSLOP_INORDER`):
 
