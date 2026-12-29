@@ -1,7 +1,7 @@
 # In-house core (issue #18)
 
-Our own RV64 core, written from scratch in SystemVerilog: **RV64GCV**, two instructions
-per cycle, out of order. How it works as a whole is in [OOO_DESIGN.md](OOO_DESIGN.md), and
+Our own RV64 core, written from scratch in SystemVerilog: **RV64GC**, two instructions
+per cycle, out of order, with [vectors](#with-or-without-the-vector-unit) as an option. How it works as a whole is in [OOO_DESIGN.md](OOO_DESIGN.md), and
 its hard circuits are in [OOO_CIRCUITS.md](OOO_CIRCUITS.md).
 
 This page describes the units that it is built from, in `rtl/core`: FPU, multiplier and
@@ -1126,17 +1126,18 @@ Block synthesis of 2026-10-16 (`scripts/synth_unit_nangate45.sh`, Yosys `synth
 
 ## With or without the vector unit
 
-The vector unit is an option of the build. The Verilog define `SLOP_VECTOR=1` puts it in and
-`SLOP_VECTOR=0` leaves it out; any other value stops the build. If the define is missing, one
-line in [`slop_pkg.sv`](../rtl/core/slop_pkg.sv) decides (`localparam int unsigned VECTOR`).
+The vector unit is an option of the build, **off by default**. The Verilog define
+`SLOP_VECTOR=1` puts it in and `SLOP_VECTOR=0` leaves it out; any other value stops the build.
+If the define is missing, one line in [`slop_pkg.sv`](../rtl/core/slop_pkg.sv) decides
+(`localparam int unsigned VECTOR = 0`).
 Everything else in the RTL looks only at `slop_pkg::HAS_V`. Software cannot switch the unit on:
 what is not in the build is not there.
 
 | What you build | With the unit | Without it |
 |---|---|---|
-| Simulators | `make -C sim VECTOR=1 ...`, in `build/sim-v1` | `make -C sim VECTOR=0 ...`, in `build/sim-v0` |
+| Simulators | `make -C sim VECTOR=1 ...`, in `build/sim-v1` | `make -C sim ...`, in `build/sim`; with `VECTOR=0` in `build/sim-v0` |
 | A program with the SDK | `make VECTOR=1` ([PROGRAMMING.md](PROGRAMMING.md#11-vector-code)) | `make` |
-| The F2 image | `build_cl_slop.sh --vector` ([FPGA_F2.md](FPGA_F2.md#building-the-dcp)) | `build_cl_slop.sh --no-vector` |
+| The F2 image | `build_cl_slop.sh --vector` ([FPGA_F2.md](FPGA_F2.md#building-the-dcp)) | `build_cl_slop.sh`, or with `--no-vector` |
 | The device tree for Linux | `slop-*-v.dtb` ([LINUX.md](LINUX.md#55-vector-code-zve64d-vlen-512)) | `slop-*.dtb` |
 
 What a program sees on a core without the unit:
@@ -1149,6 +1150,17 @@ What a program sees on a core without the unit:
   opcodes with vector loads and stores.
 
 The reference core of the tests behaves the same without the unit, but it keeps the circuits.
+The [chip layouts](SOC_AREA.md) have the unit, whatever the default is.
+
+What the unit costs (`slop_cpu` with the settings of the F2 build, Yosys, not placed, #421):
+
+| | With the unit | Without it | |
+|---|---:|---:|---:|
+| LUTs for logic | 66,949 | 56,322 | -15.9% |
+| Registers | 30,601 | 26,692 | -12.8% |
+| Longest path, LUT levels | 10 | 9 | |
+
+Scalar programs take the same number of cycles with it and without it.
 
 ## Vector unit (element-serial, #32)
 

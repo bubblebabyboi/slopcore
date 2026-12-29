@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/slop-logo.png" alt="Slopcore — open RV64GCV system-on-chip" width="820">
+  <img src="docs/assets/slop-logo.png" alt="Slopcore — open RV64GC system-on-chip" width="820">
 </p>
 
 <p align="center">
@@ -46,20 +46,20 @@ simulated here:
   RAM, no event counters and no block timer. **The CoreMark above is not theirs:**
   the core of that time started at 1.39 per MHz in simulation (commit `eeaa332`).
 - Both still contain the hash engine and the hypervisor extension, which were
-  removed on 2026-12-26.
+  removed on 2026-12-26, and the vector unit.
 
 ## The design
 
 | Part | |
 |---|---|
-| Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*), RVV 1.0 vectors (Zve64d) |
+| Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*); vectors as an option |
 | Core | Out of order: up to two instructions per cycle from a window of 32. Loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Tested in simulation |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
 | First-level caches | 32 KiB for code, 32 KiB for data |
 | Second-level cache | optional, off by default |
 | Address translation | Sv39, 32 pages, behind them 2,048 more in block RAM |
 | Privilege | M, S and U mode, physical memory protection (PMP), no hypervisor |
-| Vectors | 512-bit registers, integers and floating point up to 64 bits, no FP16 |
+| Vectors | [an option of the build](docs/CORE.md#with-or-without-the-vector-unit), off by default. RVV 1.0 (Zve64d): 512-bit registers, integers and floating point up to 64 bits, no FP16 |
 | System | one core, timer, interrupt controller, UART, boot ROM |
 
 ```text
@@ -70,7 +70,7 @@ simulated here:
  |  | slop_cpu                                                        |  |
  |  |  out-of-order core, window of 32, branch prediction             |  |
  |  |  RV64IMAFDC B Zicond Zbk*/Zkn*                                  |  |
- |  |  RVV 1.0 (Zve64d, VLEN 512) on a multi-cycle shared FPU         |  |
+ |  |  option: RVV 1.0 (Zve64d, VLEN 512), shares the FPU             |  |
  |  |  Sv39 MMU, PMP, CSRs, traps                                     |  |
  |  |  L1 I$ + D$ (write-back)                                        |  |
  |  +---------------------+-------------------------------------------+  |
@@ -236,7 +236,7 @@ and status register is listed in [`docs/CSRS.md`](docs/CSRS.md).
 ## Repository layout
 
 ```text
-rtl/ooo/       The RV64GCV core: out of order, two instructions per cycle
+rtl/ooo/       The RV64GC core: out of order, two instructions per cycle
 rtl/core/      Its units: FPU, vector unit, MMU, instruction cache, predictors, and more
 rtl/soc/       SoC top, fabric, CLINT, PLIC, UART, boot ROM
 rtl/fpga/      FPGA top, memory-bus -> AXI4 bridge, OCL registers

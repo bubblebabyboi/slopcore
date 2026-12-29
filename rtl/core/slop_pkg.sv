@@ -13,7 +13,7 @@ package slop_pkg;
 `ifdef SLOP_VECTOR
   localparam int unsigned VECTOR = `SLOP_VECTOR;
 `else
-  localparam int unsigned VECTOR = 1;         // the default
+  localparam int unsigned VECTOR = 0;         // the default
 `endif
   localparam bit HAS_V = VECTOR != 0;
 
