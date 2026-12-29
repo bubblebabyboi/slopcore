@@ -18,8 +18,12 @@
 //     req_last   last write beat (always 1 on reads)
 //     req_inst   instruction fetch (AXI ARPROT[2] equivalent)
 //   A read takes one request beat and returns len+1 response
-//   beats; a write takes len+1 request beats and returns one
-//   response beat. Response channel: rsp_valid (no ready: the
+//   beats. A write takes len+1 request beats. A single one
+//   returns one response beat, a line gets no answer: it is
+//   over for the master when its last beat is taken. The slave
+//   performs requests in the order in which it takes them, so
+//   a read behind a written line gets the new data.
+//   Response channel: rsp_valid (no ready: the
 //   master is always waiting for it), rsp_rdata, rsp_last
 //   (last beat of the transaction; 1 on write acks). The first
 //   response beat may come no earlier than the cycle after the
@@ -304,7 +308,7 @@ module slop_cpu import slop_cache_pkg::*; #(
       chk_quiet_q <= 0;
       chk_owed_q  <= 1'b0;
     end else begin
-      if (bus_req_valid_o && bus_req_ready_i) chk_owed_q <= !bus_req_write_o || bus_req_last_o;
+      if (bus_req_valid_o && bus_req_ready_i) chk_owed_q <= !bus_req_write_o || (bus_req_len_o == 8'd0);
       else if (bus_rsp_valid_i && bus_rsp_last_i) chk_owed_q <= 1'b0;
       if (u_core.commit[0].valid) chk_quiet_q <= 0;
       else if (!chk_owed_q && !(bus_req_valid_o && !bus_req_ready_i)) chk_quiet_q <= chk_quiet_q + 1;

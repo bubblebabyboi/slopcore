@@ -17,8 +17,7 @@
 //   mbus write, len = 7  -> AW INCR burst as for reads; the 8
 //                           request beats (each with its own beat
 //                           address) are packed RATIO per W beat,
-//                           WLAST on the last; one ack beat in the
-//                           cycle after the last request beat.
+//                           WLAST on the last; no answer.
 // RATIO = AXI_DATA_W/64. Bursts are the L1 line refills/write-
 // backs (64-byte lines, line-aligned, 8 beats), so for
 // AXI_DATA_W up to 512 they are a whole number of wide beats from
@@ -26,8 +25,8 @@
 // 512 -> 1 (the F2 Shell DDR4 width). Simulation checks flag any
 // other burst.
 //
-// Open writes (#178): the ack of a line does not wait for B, so up to
-// OPEN writes may be on their way to memory. AXI keeps the order of
+// Open writes (#178): the next request does not wait for the B of a line, so
+// up to OPEN writes may be on their way to memory. AXI keeps the order of
 // writes with the same ID, but not that of a write and a read. So a
 // read of a line with an open write waits (ARVALID stays low) until
 // the B of the last such write is here; a single-beat read waits for
@@ -48,7 +47,7 @@
 // F2 build sets MEM_SIZE = 80 GiB: DDR4 at AXI 0x0 and HBM at AXI
 // 0x10_0000_0000 (docs/LINUX_PLATFORM.md). A request outside the
 // window is not sent to AXI: a read returns zero beats, a write is
-// dropped, and both are acknowledged normally and recorded as an
+// dropped, both are answered like any other and recorded as an
 // error (the mbus has no error response). The zeros of a read wait until
 // the reads before it are answered, and nothing is taken meanwhile.
 //
@@ -58,8 +57,8 @@
 // err_clr_i pulse (or reset) is captured: err_addr_o = SoC address of
 // the transaction, err_info_o = {valid, write, out_of_window,
 // id_mismatch, xRESP[1:0], 2'b0, req_len[7:0], response ID[15:0]}.
-// The data/ack is still returned. The error of a written line comes
-// after its ack. Of several errors in one cycle that of the B is
+// The answer still comes. The error of a written line comes long
+// after its last beat. Of several errors in one cycle that of the B is
 // captured, else that of the request.
 //
 // Handshakes: no combinational path from the AXI slave to the mbus or
@@ -423,7 +422,7 @@ module slop_mbus_axi4 #(
       if (req_fire && (st_q == S_OWR || (req_first && !req_inwin))) begin
         // Out of the RAM window: no AXI transaction.
         if (req_write_i) begin
-          ack_q <= req_last_i;
+          ack_q <= !req_line;
           st_q <= req_last_i ? S_IDLE : S_OWR;
         end else begin
           ocnt_q <= req_line ? 4'd8 : 4'd1;
@@ -450,8 +449,7 @@ module slop_mbus_axi4 #(
         if (req_last_i) begin
           open_q[put_q] <= 1'b1;
           put_q <= put_q + 1'b1;
-          // A line is acked now, a single beat waits for its B.
-          ack_q <= !req_first;
+          // A single beat waits for its B, a line gets no answer.
           st_q <= req_first ? S_WB : S_IDLE;
         end
       end

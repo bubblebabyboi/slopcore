@@ -1,6 +1,6 @@
 // slop_mbus_axi4, the bridge to DDR4: every request of the memory bus becomes
 // the right AXI transaction, exactly once, and a read gets what the last write
-// before it wrote, although a written line is acked long before memory has it.
+// before it wrote, although the master is done with a written line long before memory has it.
 // Answers come in the order of the requests, also with several reads open.
 // idle_o says exactly when nothing is open on either side. What the bridge
 // reports about errors is right, also if two come in one cycle.
@@ -56,7 +56,7 @@ module fv_mbus_axi4 #(
   localparam logic [3:0]  WIDE_BEATS = 4'(8 / RATIO);
 
   // ---- The master ----
-  logic        active_q, sending_q;       // a write; more beats of a line to come
+  logic        active_q, sending_q;       // a write: a line until its last beat, else until its ack; more beats of a line to come
   logic [2:0]  beat_q;                    // the next one of these
   logic [63:0] t_addr_q;                  // the last transaction: address of the first beat,
   logic        t_write_q, t_line_q, t_inst_q, t_in_q;   // in the window
@@ -222,7 +222,7 @@ module fv_mbus_axi4 #(
         sending_q <= !last;
         beat_q <= sending_q ? beat_q + 1'b1 : 3'd1;
       end
-      if (rsp && !owes) active_q <= 1'b0;
+      if ((rsp && !owes) || (fire && sending_q && last)) active_q <= 1'b0;
       if (rsp && owes) answered_q <= rsp_last ? '0 : answered_q + 1'b1;
       if (rsp && rsp_last && owes) begin
         for (int i = 0; i < 4; i++) q_addr_q[i] <= q_addr_q[i+1];
@@ -325,7 +325,7 @@ module fv_mbus_axi4 #(
       a_read:  assert (rsp_data[8*LANE +: 8] == now_q);
     if (rsp && owes && !q_in_q[0]) a_zero: assert (rsp_data == '0);
     if (active_q && !sending_q) begin
-      if (t_line_q || !t_in_q) a_at_once: assert (rsp);
+      if (!t_in_q) a_at_once: assert (rsp);
       else if (rsp) a_single: assert (opens_q == '0);
     end
     if (!active_q)
@@ -393,9 +393,9 @@ module fv_mbus_axi4 #(
   always_comb if (started && rst_ni) begin
     h_state: assert (!active_q ? (dut.st_q == (outside ? ORD : IDLE)) && !dut.ack_q :
                      sending_q ? (dut.st_q == (t_in_q ? WR : OWR)) && !dut.ack_q :
-                     (t_line_q || !t_in_q) ? (dut.st_q == IDLE) && dut.ack_q :
+                     !t_in_q ? (dut.st_q == IDLE) && dut.ack_q :
                      dut.ack_q ? (dut.st_q == IDLE) && (opens_q == '0) : (dut.st_q == WB));
-    h_sending: assert ((!sending_q || (active_q && t_line_q && (beat_q != '0))) &&
+    h_sending: assert ((sending_q ? active_q && t_line_q && (beat_q != '0) : !active_q || !t_line_q) &&
                        (!active_q || (t_write_q && !owes)) && (!owes || !t_write_q) &&
                        (!t_line_q || (t_addr_q[5:0] == '0) || !(active_q || owes)) &&
                        (!(active_q || owes) || (t_in_q == ((t_addr_q >= BASE) && ((t_addr_q - BASE) < SIZE)))));

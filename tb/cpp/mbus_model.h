@@ -151,7 +151,8 @@ class MbusModel {
         // Burst beats carry their own addresses.
         wr_(r.addr, r.be, r.wdata);
         writes_++;
-        if (r.last) Push(std::vector<uint64_t>(1, 0));  // write ack
+        // A single beat gets its answer, a line gets none.
+        if (r.len == 0) Push(std::vector<uint64_t>(1, 0));
       } else {
         std::vector<uint64_t> data(size_t(r.len) + 1);
         for (size_t i = 0; i < data.size(); ++i) {

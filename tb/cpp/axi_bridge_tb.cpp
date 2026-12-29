@@ -18,8 +18,8 @@
 //   - every read beat equals the reference memory, which has a write
 //     as soon as the bridge has taken it; the slave has it only with
 //     the B;
-//   - beat counts and rsp_last (len+1 read beats, one write ack), and
-//     the ack of a line in the cycle after its last beat;
+//   - beat counts and rsp_last (len+1 read beats, one ack of a single
+//     write, none of a line);
 //   - answers in the order of the requests, none without a request or
 //     in the cycle the request completes (mbus rule);
 //   - each word of an R beat in the cycle after the one before, RREADY
@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
 
   // The master: reads of lines overlap, all else is alone.
   Request req;
-  bool chosen = false;     // req is the next request, or the write in progress until its ack
+  bool chosen = false;     // req is the next request, or the write in progress until its last beat or ack
   bool offering = false;   // a beat is on the request channel
   int sent = 0;            // beats of req
   std::deque<Request> owed;  // reads whose answer is not complete
@@ -174,7 +174,6 @@ int main(int argc, char** argv) {
   int words = 0;                        // of the last R beat, still to be handed on
   size_t read_waits = 0;                // the read waits for so many of them, from the oldest on
   bool ar_due = false;                  // the AR of the read has not left
-  bool ack_due = false;                 // the ack of a line comes now
   bool outside_due = false;             // the error of the last request counts now
   Errors err;
 
@@ -351,7 +350,6 @@ int main(int argc, char** argv) {
     } else if (rsp && !dut->rsp_last_o) {
       Fail(cyc, "write ack without rsp_last");
     }
-    if (ack_due && !rsp) Fail(cyc, "no ack in the cycle after a written line");
     if (rsp && writing && req.kind == WR1 && !req.outside && !open.empty())
       Fail(cyc, "ack of a single write before its B");
 
@@ -378,7 +376,6 @@ int main(int argc, char** argv) {
     if (r_bad && !coming.empty()) err.Add(kMemBase + coming.front().offset, Info(coming.front(), false, s.rid, s.rresp));
     s_errors += b_bad && (r_bad || outside_due);
     outside_due = false;
-    ack_due = false;
     if (m.arvalid && s.arready) ar_due = false;
 
     auto finish = [&](const Request& q) {
@@ -419,8 +416,12 @@ int main(int argc, char** argv) {
       offering = false;
       sent++;
       if (req.write() && sent == req.beats) {
-        ack_due = req.line();
         if (!req.outside) open.push_back(req);
+        if (req.line()) {
+          finish(req);
+          chosen = false;
+          idle_gap = int(rnd(uint64_t(max_gap) + 1));
+        }
       }
       if (!req.write() && !req.outside) {
         // The write that came last among those it has to wait for.
@@ -460,7 +461,7 @@ int main(int argc, char** argv) {
       err = Errors{};
       coming.clear();
       owed.clear();
-      chosen = offering = quiesce = ar_due = ack_due = outside_due = false;
+      chosen = offering = quiesce = ar_due = outside_due = false;
       read_waits = 0;
       words = 0;
     }

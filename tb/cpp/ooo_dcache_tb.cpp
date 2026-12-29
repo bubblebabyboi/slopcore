@@ -221,12 +221,12 @@ void BusWrite(u64 addr, uint8_t bytes, u64 data) {
     return;
   }
   if (cached && addr >= kCached) {
+    writing = addr % kLine != kLine - 8;   // no answer behind the last word
     Check("whole words go back", 0, bytes, 0xFF);
     Check("they are what was written", 0, data, Leaving(addr));
     n.back_joined += data != now.Read(addr);
     if (addr % kLine == 0) {
       n.written_back++;
-      writing = true;
       back_for = n.fetches;
       if (arrives) {
         Check("a line goes back when another one of its set has come", 0, SetOf(addr), SetOf(coming));
@@ -706,7 +706,7 @@ void Cycle(const Mix& mix) {
       came_at = cycle;
       news.push_back(cycle);
     }
-    filling = writing = reading = false;
+    filling = reading = false;
   }
   if (dut->whole_o) {
     Comes(gathers);

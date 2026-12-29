@@ -423,8 +423,11 @@ presented beat): `req_addr`, `req_write`, `req_len` (beats-1),
 `req_wdata`, `req_be`, `req_last`, `req_inst` (instruction
 fetch, like AXI `ARPROT[2]`). A read is one request beat
 answered by `len+1` response beats; a write is `len+1` request
-beats (each with its own address) answered by one response
-beat. Response channel: `rsp_valid` (no ready — the master is
+beats (each with its own address). A written single beat is
+answered by one response beat, a written line not at all: it is
+over for the master when its last beat is taken (#178). Memory performs
+requests in the order in which it takes them, so a read behind a
+written line gets the new data. Response channel: `rsp_valid` (no ready — the master is
 always waiting), `rsp_rdata`, `rsp_last`. Line transfers are
 `LINE_BYTES/8` incrementing 64-bit beats from the line base.
 This maps 1:1 onto AXI4 (AR/R; AW+W/B with RREADY=BREADY=1) or
@@ -456,11 +459,11 @@ memory bus from an AXI4 master (`slop_mbus_axi4`: single beats as
 narrow 8-byte transfers, line bursts as INCR bursts of 64- to 512-bit
 beats); see `docs/FPGA_F2.md` (F1).
 
-The bridge acks a written line in the cycle after its last beat and does not
-wait for DDR4 (#178). Up to 4 writes may be open there. AXI keeps the order of
+The bridge takes the next request while a written line is on its way to DDR4 (#178).
+Up to 4 writes may be open there. AXI keeps the order of
 writes among themselves, but not that of a write and a read, so a read of a line
 whose write is open waits until DDR4 has answered it. A single uncached beat waits for
-all writes before it, and a written one is acked only when it is there.
+all writes before it, and a written one is answered only when it is there.
 Up to 4 line reads may be open there, too. Their answers come in the order of the
 requests, without a gap between two lines. The core asks for one line at a time today, so
 this saves no cycle yet.
