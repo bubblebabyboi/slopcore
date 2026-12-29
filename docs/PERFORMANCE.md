@@ -200,8 +200,8 @@ What to know when building the rest:
 ## CoreMark over time
 
 One row per merged core change: 20 iterations in simulation, `soc`
-memory, same binary throughout. Release notes quote this table. The cycles are as the
-program counts them; `make perf` shows 40 more, those of its markers.
+memory, same binary throughout. Release notes quote this table. The cycles come
+from the program's own counter. The simulator also counts the measurement markers.
 
 | Change | Cycles | CoreMark/MHz | Step |
 |---|---:|---:|---:|
@@ -216,13 +216,26 @@ program counts them; `make perf` shows 40 more, those of its markers.
 | Four tables for branches, with histories of up to 130 (#171) | 3,502,471 | 5.71 | 1.013x |
 | Keep the block address and wait for the direction after a redirect (#171) | 3,501,077 | 5.71 | 1.0004x |
 
-The last row is from 2026-12-29, 1.50 instructions per cycle. It depends on the
-[length of the longest history](CORE.md#direction-predictor), which real programs hardly notice.
-The vector unit makes no difference to it. GCC 16.2 built the binary and computes the checksum in it with carry-less
-multiplies; a binary without them gains nothing from #240. To run it:
+Two runs on 2026-12-29 with the combined memory and predictor changes
+(#450, #453, #455 and #456) reproduced the last row. Both retired 5,246,401
+instructions in 3,501,077 cycles (1.499 instructions per cycle) and matched the
+host CRC `0x4983`. Including the markers, `make perf` counted 3,501,111 cycles
+and 5,246,413 instructions. Enabling the vector unit and rerunning the same
+scalar binary gave identical counts and CRC. The SoC memory model bypasses
+the optional L2.
+
+The rate is 20 × 1,000,000 / 3,501,077 = **5.71 CoreMark/MHz**, up 1.35%
+from 3,548,283 cycles. At the port's 62.5 MHz clock the run represents 0.056
+seconds. It is a simulation comparison below the
+[10-second reporting threshold](../sw/bench/coremark/README.md#the-10-second-rule).
+
+The result depends on the [longest branch history](CORE.md#direction-predictor).
+GCC 16.2 uses carry-less multiplies for the checksum. A binary without them
+gains nothing from #240. The two runs used Verilator 5.044 and a scalar image
+with SHA-256 prefix `440a528888f16f8c`. To repeat them, run
 
 ```sh
-make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc
+make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc CONFIG=default VECTOR=0 REPEAT=2
 ```
 
 ## Contents
