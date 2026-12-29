@@ -17,7 +17,9 @@
 //     mtval 2^56, mepc 2^56-2.
 // 10: jump to 2^56 -> 1, mtval = mepc = 2^56.
 // Exit value: bit i set = case i failed (0 = pass); 99 = unexpected trap.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .text
     .globl _start
 .equ EXIT, 0x10000000
@@ -97,6 +99,7 @@ _start:
     FAILIF beq, a3, x0, 4
     ld a4, 0(a2)
     FAILIF beq, a4, a1, 4
+#if SLOP_VECTOR
     // 5: vle64 element 2 at 2^56
     LOGCLR
     li t1, 0x1111
@@ -141,6 +144,7 @@ _start:
     FAILIF bne, t1, x0, 7
     li t3, 2
     FAILIF bne, a5, t3, 7
+#endif
     // 8: MPRV, MPP = S, Bare
     LOGCLR
     csrw satp, x0
@@ -204,7 +208,11 @@ handler:
     sd t1, 0(t2)
     csrr t3, mtval
     sd t3, 8(t2)
+#if SLOP_VECTOR
     csrr t3, vstart
+#else
+    li t3, 0
+#endif
     sd t3, 16(t2)
     csrr t3, mepc
     sd t3, 24(t2)

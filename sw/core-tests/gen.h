@@ -20,6 +20,16 @@ string cat(const T&... part) {
   return s.str();
 }
 
+// The core has the vector unit (SLOP_VECTOR). Each program takes it as its first
+// argument, 0 or 1, and writes no vector instruction with 0.
+inline bool vectors;
+inline bool is_vector(const Code& code) {
+  for (const string& insn : code)
+    if (insn[0] == 'v') return true;
+  return false;
+}
+inline const char* enable_vectors() { return vectors ? "    .option arch, +v\n" : ""; }
+
 // Prints one line.
 template <class... T>
 void out(const T&... part) {

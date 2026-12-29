@@ -8,7 +8,11 @@
 // The trap handler snapshots mcause (s8), fflags (s9) and ft5
 // (s10), counts traps (s11), clears vstart and skips the
 // trapping instruction.
+// Without the vector unit the older load is a scalar one: it faults at once in test 2 and
+// misses in the D$ in test 3.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc  // norvc last: gas .option arch resets it
     .text
     .globl _start
@@ -57,10 +61,16 @@ _start:
     fmv.d.x ft5, s5
     fsflags zero
     li s11, 0
+#if SLOP_VECTOR
     li a1, 8
     vsetvli a0, a1, e64, m1, ta, ma
+#endif
     li a3, 0x00FFFFFFFFFFFFE0     // elements 4..7 are at PA >= 2^56
+#if SLOP_VECTOR
     vle64.v v1, (a3)              // 4 elements, then access fault
+#else
+    ld a1, 32(a3)
+#endif
     fdiv.d ft5, fs0, fs1          // killed mid-computation, replayed
     li a2, 1
     bne s11, a2, fail
@@ -84,11 +94,22 @@ _start:
     //      accrued exactly once; int result feeding an int
     //      consumer; a fast op (fsgnjn) parked from IDLE.
     li t0, 3
+#if SLOP_VECTOR
     li a1, 64
     vsetvli a0, a1, e64, m8, ta, ma
     la a3, vbuf
-    fsflags zero
+.macro HOLD_MEM
     vle64.v v16, (a3)
+.endm
+#else
+    li a3, 0x200000               // lines nothing has touched
+.macro HOLD_MEM
+    addi a3, a3, 64
+    ld a0, 0(a3)
+.endm
+#endif
+    fsflags zero
+    HOLD_MEM
     fadd.d ft6, fs0, fs1          // 4.0, done during the stall
     fmul.d ft7, ft6, fs1          // 12.0
     fmv.x.d a1, ft7
@@ -96,12 +117,14 @@ _start:
     bne a1, a2, fail
     frflags a1
     bnez a1, fail
+#if SLOP_VECTOR
     vmv.x.s a1, v16
     li a2, 0x1111
     bne a1, a2, fail
+#endif
     li t0, 10
     fsflags zero
-    vle64.v v16, (a3)
+    HOLD_MEM
     fdiv.d ft8, fs4, fs1          // 7/3, NX, parked
     frflags a1
     li a2, 1
@@ -110,18 +133,19 @@ _start:
     li a2, 0x4002AAAAAAAAAAAB
     bne a1, a2, fail
     li t0, 11
-    vle64.v v16, (a3)
+    HOLD_MEM
     fcvt.w.d a4, fs4              // 7, parked
     addi a5, a4, 1
     li a2, 8
     bne a5, a2, fail
     li t0, 12
-    vle64.v v16, (a3)
+    HOLD_MEM
     fneg.d ft9, fs1               // fast op, parked from IDLE
     fmv.x.d a1, ft9
     li a2, 0xC008000000000000
     bne a1, a2, fail
 
+#if SLOP_VECTOR
     // ---- 4: operands of an instruction held in EX by
     //      ex_hold (here vec_ex_stall) stay correct after their producer
     //      retires (held-EX operand refresh).
@@ -145,6 +169,7 @@ _start:
     vmv.x.s a1, v3
     li a2, 0x4018000000000000
     bne a1, a2, fail
+#endif
 
     // ---- 5: FP ops in a taken branch / jump shadow never
     //      execute; FP results feed branches; FP op as target.
@@ -217,6 +242,7 @@ _start:
     li a2, 3
     bne a1, a2, fail
 
+#if SLOP_VECTOR
     // ---- 13: vector ops interleaved with multi-cycle FP ops:
     //      a vector op waits in ID while fdiv.d holds EX, then
     //      consumes its result (.vf scalar); the next fdiv.d
@@ -250,6 +276,7 @@ _start:
     fmv.x.d a1, ft9
     li a2, 0x40052A7FA9D2F8EA     // sqrt(7)
     bne a1, a2, fail
+#endif
 
 pass:
     li t1, 0x10000000
@@ -265,7 +292,9 @@ handler:
     csrr s9, fflags
     fmv.x.d s10, ft5
     addi s11, s11, 1
+#if SLOP_VECTOR
     csrw vstart, zero
+#endif
     csrr s7, mepc
     addi s7, s7, 4
     csrw mepc, s7

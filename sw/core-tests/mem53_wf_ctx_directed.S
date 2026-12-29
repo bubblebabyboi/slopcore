@@ -14,9 +14,13 @@
 //     (bit 18), load: the CSR instruction presents that VA in MEM too,
 //     so only the end of the FF load ends the record.
 // Each runs twice; the first pass warms the I$.
+// Without the vector unit a load of the VA takes the place of the vector load. It traps,
+// and the walk-fault record must not outlive that trap.
 // Traps go to M, which records mcause, clears MPRV (MRET would leave
 // MPP=U) and skips the instruction. t0 = test number, exit 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -59,14 +63,26 @@
     li a0, \va - 8
     li a1, \va
     li a3, 0
+#if SLOP_VECTOR
     vsetivli x0, 2, e64, m1, tu, mu
+#endif
     MPRV_S
     sfence.vma                     // element 1 must walk
     .rept 8
     nop
     .endr
     ld a6, -0x100(a0)
+#if SLOP_VECTOR
     vle64ff.v v1, (a0)
+#else
+    ld a4, 0(a1)                   // traps; the handler clears MPRV
+    la a5, trap_cause
+    ld a6, 0(a5)
+    li a4, 13
+    bne a6, a4, fail
+    sd x0, 0(a5)
+    MPRV_S
+#endif
 .endm
 
 _start:
@@ -128,9 +144,11 @@ _start:
     csrc mstatus, s4
     ld a3, 0(a1)
     call check_no_trap
+#if SLOP_VECTOR
     csrr a4, vl
     li a5, 1
     bne a4, a5, fail
+#endif
     li a5, 0x6A01
     bne a3, a5, fail
     addi s1, s1, -1

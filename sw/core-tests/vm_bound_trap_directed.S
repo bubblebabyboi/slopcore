@@ -15,7 +15,9 @@
 //     0x40_0000_0000, mepc = 0x3F_FFFF_FFFE.
 // Exit value: bit i set = case i failed (0 = pass); 1000 + mcause =
 // an unexpected trap.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .text
     .globl _start
 .equ EXIT,   0x10000000
@@ -131,6 +133,7 @@ s_code:
     LOG1 15, s1, 0, 3
     li t3, 0x77
     FAILIF bne, a0, t3, 3
+#if SLOP_VECTOR
     // 4: vle64 crossing into non-canonical
     LOGCLR
     vsetivli x0, 4, e64, m1, tu, mu
@@ -162,6 +165,7 @@ s_code:
     FAILIF bne, t1, x0, 5
     li t3, 2
     FAILIF bne, a5, t3, 5
+#endif
     // 6: jump to non-canonical
     LOGCLR
     la ra, 1f
@@ -205,7 +209,11 @@ handler:
     sd t1, 0(t2)
     csrr t3, mtval
     sd t3, 8(t2)
+#if SLOP_VECTOR
     csrr t3, vstart
+#else
+    li t3, 0
+#endif
     sd t3, 16(t2)
     csrr t3, mepc
     sd t3, 24(t2)

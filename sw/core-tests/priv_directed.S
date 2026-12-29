@@ -6,17 +6,27 @@
 // (trap_halt_i=0): handlers record cause/epc/tval and skip the
 // trapping instruction; the main flow asserts in line.
 // Convention as before: t0 = test number, exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc                  // norvc last: gas 13 .option arch resets it
 
 .equ FS,    (3 << 13)
 .equ VS,    (3 << 9)
+#if SLOP_VECTOR
 .equ CLEAN, (2 << 13) | (2 << 9)
+#else
+.equ CLEAN, (2 << 13)               // and VS reads 0, whatever is written
+#endif
 
 // Run \insn with FS = VS = Clean, then FS, VS and SD must read \want.
 .macro FROM_CLEAN want, insn:vararg
     csrc mstatus, s2               // s2 = the FS, VS and SD bits
     csrs mstatus, s3               // s3 = CLEAN
+#if !SLOP_VECTOR
+    li a0, VS
+    csrs mstatus, a0
+#endif
     \insn
     csrr a0, mstatus
     and a0, a0, s2
@@ -171,7 +181,11 @@ _start:
     // 2: identity CSRs
     li t0, 2
     csrr a1, misa
+#if SLOP_VECTOR
     li a2, 0x800000000034112F      // MXL=2, I M A B C F D V S U
+#else
+    li a2, 0x800000000014112F      // the same without V
+#endif
     bne a1, a2, fail
     csrr a1, mhartid
     bne a1, x0, fail
@@ -501,7 +515,9 @@ resume_m6:
     WARL 18, menvcfg, 0x2000000000000001    // ADUE, FIOM
     li s3, CLEAN
     csrs mstatus, s3
+#if SLOP_VECTOR
     WARL 19, vstart, 511                    // VLEN = 512
+#endif
 
     // 20-26: FS and VS become Dirty by CSR instructions
     li s6, 1
@@ -512,10 +528,12 @@ resume_m6:
     STATE_CSR 20, fflags, FS
     STATE_CSR 21, frm, FS
     STATE_CSR 22, fcsr, FS
+#if SLOP_VECTOR
     STATE_CSR 23, vstart, VS
     STATE_CSR 24, vxsat, VS
     STATE_CSR 25, vxrm, VS
     STATE_CSR 26, vcsr, VS
+#endif
 
     // 27: an FP instruction with an integer result makes FS Dirty if it
     // sets a flag, and only then.
@@ -539,6 +557,7 @@ resume_m6:
     FP_FLAGS 0x10, fcvt.w.d a1, f0
     FP_FLAGS 0x01, fcvt.w.d a1, f2     // NX
 
+#if SLOP_VECTOR
     // 28: a vector store makes VS Dirty if it changes vstart, that is
     // if it faults or starts at vstart != 0, and only then.
     li t0, 28
@@ -563,6 +582,7 @@ resume_m6:
     FROM_VSTART vs1r.v v8, (a3)
     FROM_VSTART vle64.v v9, (a3)
     FROM_VSTART vmv.x.s a1, v8
+#endif
 
 pass:
     li t1, 0x10000000

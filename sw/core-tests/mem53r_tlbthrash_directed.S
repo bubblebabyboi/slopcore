@@ -15,7 +15,9 @@
 //  3: the vector copies.
 //  4: every data PTE has A and D again.
 // t0 = check number; exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -224,13 +226,25 @@ visit_b:
     sd t1, 0(a0)
     addi t2, a0, 8
     amoadd.d x0, s5, (t2)
+#if SLOP_VECTOR
     vsetivli x0, 2, e64, m1, ta, ma
+#endif
     li t2, 0xFF0
     add t2, t2, a0
+#if SLOP_VECTOR
     vle64.v v8, (t2)
+#else
+    ld t1, 0(t2)
+    ld t3, 8(t2)
+#endif
     li t2, 0x7F0
     add t2, t2, a0
+#if SLOP_VECTOR
     vse64.v v8, (t2)
+#else
+    sd t1, 0(t2)
+    sd t3, 8(t2)
+#endif
     jalr x0, 0(ra)
 
     .balign 4096

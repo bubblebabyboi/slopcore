@@ -9,7 +9,9 @@
 // M-mode with MPRV, so only loads and stores are translated. The table is mapped, too.
 // Meant for the "same" list (sim/ooo_tests.txt). t0 = test number; exit store 0 = pass.
     .option norvc
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .text
     .globl _start
 
@@ -116,8 +118,10 @@ _start:
     li a5, 0
     li a2, 0
     li a6, 8
+#if SLOP_VECTOR
     vsetivli x0, 4, e32, m1, ta, ma
     vmv.v.i v1, 3
+#endif
     fcvt.d.l fa0, a4
 
     li t0, 1
@@ -136,9 +140,11 @@ _start:
     sc.d a5, a4, (s2)
     CASE 0, 2, nop, sc.d a5, a4, (s2)
     CASE 0, 2, nop, sc.w x0, a4, (s2)
+#if SLOP_VECTOR
     li t0, 5
     CASE 0, 1, nop, vse32.v v1, (s2)
     CASE 0, 1, nop, vsse32.v v1, (s2), a6
+#endif
     li t0, 6
     CASE 3, 1, nop, sd a4, 0(s5)
     CASE 3, 1, nop, amoadd.d a5, a4, (s5)
@@ -157,9 +163,11 @@ _start:
     .irp f, "fence r, r", "fence rw, rw", "fence.tso"
     CASE_A "\f", lr.d a5, (s2)
     CASE_A "\f", lr.w.aq x0, (s2)
+#if SLOP_VECTOR
     CASE_A "\f", vle32.v v1, (s2)
     CASE_A "\f", vlse32.v v1, (s2), a6
     CASE_A "\f", vle32ff.v v1, (s2)
+#endif
     .endr
     li t0, 0
 fail:

@@ -31,7 +31,9 @@
 .endm
 
 .option norvc
+#if SLOP_VECTOR
 .option arch, +v
+#endif
 .text
 .globl _start
 _start:
@@ -44,7 +46,9 @@ _start:
     csrw pmpcfg0, t1
     li t1, (1 << 13) | (1 << 9)     // FP and vector unit on
     csrs mstatus, t1
+#if SLOP_VECTOR
     vsetivli x0, 4, e64, m1, ta, ma
+#endif
     la s1, buffer
 
     // 1
@@ -67,9 +71,11 @@ _start:
     sd   a0, 8(s1)
     lw   a0, 16(s1)
     fadd.d fa0, fa0, fa0
+#if SLOP_VECTOR
     vadd.vv v1, v1, v1
     vxor.vv v2, v1, v1
     vadd.vi v3, v1, 1
+#endif
     jal  x0, 2f
 2:
     jal  x0, 3f
@@ -86,7 +92,11 @@ _start:
     expect 5, 200
     expect 6, 100
     expect 7, 100
+#if SLOP_VECTOR
     expect 8, 300
+#else
+    expect 8, 0
+#endif
     expect 9, 2
     expect 10, 0
 
@@ -223,9 +233,11 @@ _start:
     .rept 6
     fadd.d fa1, fa0, fa0
     .endr
+#if SLOP_VECTOR
     .rept 6
     vadd.vv v4, v1, v1
     .endr
+#endif
     .rept 6
     bnez x0, fail
     .endr
@@ -242,7 +254,11 @@ _start:
     expect 5, 120
     expect 6, 120
     expect 7, 120
+#if SLOP_VECTOR
     expect 8, 120
+#else
+    expect 8, 0
+#endif
 
     // 8: 128 pages, twice. M-mode loads with the page table of S-mode.
     li t0, 8

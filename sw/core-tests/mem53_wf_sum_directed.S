@@ -16,8 +16,12 @@
 //  3: FF trim on an X-only page (MXR=0), addi, csrs MXR, ld.
 //  4: unmasked element 0 of an FF load faults (traps), then the
 //     same VA after SUM is set loads (control for the trap path).
+// Without the vector unit a load of the VA takes the place of the vector load in 1 to 3.
+// It traps, and the record of the walk must not outlive that trap.
 // Convention: t0 = test number, exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -30,6 +34,35 @@
 .equ VA_S2,  0x202000          // -> PA 0x182000 RW (S page)
 .equ VA_X,   0x203000          // -> PA 0x183000 X only
 .equ VA_U2,  0x204000          // -> PA 0x184000 RW U
+
+// Element 1 of the load, at a0 + 8, faults; TRIMMED checks that it did.
+#if SLOP_VECTOR
+.macro FF_SETUP
+    vsetivli x0, 2, e64, m1, tu, mu
+.endm
+.macro FF_LOAD
+    vle64ff.v v1, (a0)
+.endm
+.macro TRIMMED
+    csrr a4, vl
+    li a5, 1
+    bne a4, a5, fail_s             // trimmed to 1
+    call check_no_trap
+.endm
+#else
+.macro FF_SETUP
+    li a3, 0
+.endm
+.macro FF_LOAD
+    ld a6, 8(a0)
+.endm
+.macro TRIMMED
+    la a4, trap_cause
+    ld a5, 0(a4)
+    li a6, 13
+    bne a5, a6, fail_s             // (a second trap leaves a3 = 0)
+.endm
+#endif
 
 .macro PTEW tbl, idx, pa, flags
     li t1, \pa
@@ -104,7 +137,7 @@ s_main:
 1:  call clear_trap
     li a0, VA_U - 8
     li s6, VA_S2 + 0x800
-    vsetivli x0, 2, e64, m1, tu, mu
+    FF_SETUP
     li t2, (1 << 18)
     li a3, 0
     sfence.vma                     // element 1 must miss in the TLB
@@ -114,15 +147,12 @@ s_main:
     ld s5, 0(s6)                   // TLB miss: MEM stalls while the
                                    // front end fills, so what follows
                                    // the vector load runs back to back
-    vle64ff.v v1, (a0)
+    FF_LOAD
     addi a1, a0, 8                 // = VA_U (MEM keeps that VA)
     csrs sstatus, t2               // SUM = 1
     ld a3, 0(a1)
     csrc sstatus, t2
-    csrr a4, vl
-    li a5, 1
-    bne a4, a5, fail_s             // trimmed to 1
-    call check_no_trap
+    TRIMMED
     li a5, 0x5101
     bne a3, a5, fail_s
     addi s1, s1, -1
@@ -133,14 +163,18 @@ s_main:
     call clear_trap
     li a0, VA_U - 8
     li a1, VA_U
-    vsetivli x0, 2, e64, m1, tu, mu
+    FF_SETUP
     li t2, (1 << 18)
     sfence.vma
-    vle64ff.v v1, (a0)
+    FF_LOAD
     csrs sstatus, t2
     ld a3, 0(a1)
     csrc sstatus, t2
+#if SLOP_VECTOR
     call check_no_trap
+#else
+    TRIMMED
+#endif
     li a5, 0x5101
     bne a3, a5, fail_s
 
@@ -150,7 +184,7 @@ s_main:
 1:  call clear_trap
     li a0, VA_X - 8
     li s6, VA_S + 0x800
-    vsetivli x0, 2, e64, m1, tu, mu
+    FF_SETUP
     li t2, (1 << 19)
     li a3, 0
     sfence.vma
@@ -158,15 +192,12 @@ s_main:
     nop
     .endr
     ld s5, 0(s6)
-    vle64ff.v v1, (a0)
+    FF_LOAD
     addi a1, a0, 8                 // = VA_X
     csrs sstatus, t2               // MXR = 1
     ld a3, 0(a1)
     csrc sstatus, t2
-    csrr a4, vl
-    li a5, 1
-    bne a4, a5, fail_s
-    call check_no_trap
+    TRIMMED
     li a5, 0x5201
     bne a3, a5, fail_s
     addi s1, s1, -1
@@ -176,10 +207,14 @@ s_main:
     li t0, 4
     call clear_trap
     li a0, VA_U2
-    vsetivli x0, 2, e64, m1, tu, mu
+    FF_SETUP
     li t2, (1 << 18)
     sfence.vma
+#if SLOP_VECTOR
     vle64ff.v v1, (a0)             // traps, handler skips it
+#else
+    ld a6, 0(a0)
+#endif
     addi a1, a0, 0
     csrs sstatus, t2
     ld a3, 0(a1)

@@ -64,7 +64,8 @@ RISCV_PREFIX ?= $(shell command -v riscv64-unknown-elf-gcc >/dev/null 2>&1 \
                   && echo riscv64-unknown-elf- || echo riscv64-elf-)
 RISCV_GCC     := $(RISCV_PREFIX)gcc
 RISCV_OBJCOPY := $(RISCV_PREFIX)objcopy
-SWFLAGS       := -march=rv64imafdc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh_zicsr_zifencei -mabi=lp64 -nostdlib -T $(ROOT)/sw/core-tests/link.ld
+SWFLAGS       := -march=rv64imafdc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh_zicsr_zifencei -mabi=lp64 -nostdlib -T $(ROOT)/sw/core-tests/link.ld \
+                 -DSLOP_VECTOR=$(VECTOR) -Werror=undef
 
 # The MMU: the 32 entries, the walker, and the second level of the TLB.
 MMU_RTL  := $(RTL)/slop_tlb2.sv $(RTL)/slop_mmu.sv
@@ -99,7 +100,7 @@ CPU_RTL  := $(CPU_PKG) \
             $(filter-out $(CPU_PKG),$(CORE_RTL) $(CACHE_RTL)) $(RTL)/slop_cpu.sv \
             $(ROOT)/tb/sv/slop_ooo_checks.sv
 INORDER  := +define+SLOP_INORDER
-TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed csr_window_directed mode_edges_directed vec_atomic_directed sc_fp_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
+TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed csr_window_directed mode_edges_directed vec_atomic_directed sc_fp_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed no_vec_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
             viota_vstart_directed viota_overlap_directed vstart_illegal_directed \
             vm_directed \
             trap_illegal trap_misalign trap_ecall trap_ebreak \
@@ -144,7 +145,7 @@ TESTS    += big_pages_directed wait_cycles_directed
         axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
         fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples \
         crypto-lib crypto-lib-files crypto-lib-secrets
-all: alu muldiv muldiv_mc decoder regfile csr plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-ds1 core-single core-mdcomb core-xinit srammacro axibridge l2cache fpgatop-l2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop-f2-examples fpgaocl-quick \
+all: alu muldiv muldiv_mc decoder regfile csr plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc $(if $(filter 1,$(VECTOR)),vec vec-xinit) icache dcache core core-ds1 core-single core-mdcomb core-xinit srammacro axibridge l2cache fpgatop-l2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop-f2-examples fpgaocl-quick \
      examples crypto-header crypto-lib fpgatop-example-hello fpgatop-example-timer_irq coverage
 
 ## ---- Stage gate: upstream riscv-tests (not part of `all`) -------------
@@ -162,10 +163,10 @@ RANDOM_SRC := $(wildcard $(ROOT)/tools/random-programs/*.cpp) \
 BUILDS ?= core_tb core_tb_single core_tb_fpga
 .PHONY: random-programs random-directed
 random-programs: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
-	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1-20) jobs=$(JOBS) out=$(BUILD)/../random-programs \
+	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1-20) jobs=$(JOBS) out=$(ROOT)/build/random-programs$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) $(filter-out $<,$^)
 random-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
-	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1) jobs=$(JOBS) out=$(BUILD)/../random-directed \
+	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1) jobs=$(JOBS) out=$(ROOT)/build/random-directed$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) directed=$(ROOT)/tools/random-programs/directed $(filter-out $<,$^)
 $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs/*.h $(ROOT)/tools/core-model/*.h) | $(BUILD)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -pthread $(RANDOM_SRC) -o $@
@@ -663,12 +664,13 @@ $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/c
 	  -o $(abspath $@) $(CPU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 ooo-lint_core:
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(CPU_RTL)
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_cpu $(SRAM_DEF_fpga) $(CPU_RTL)
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -I$(RTL) --top-module slop_cpu +define+SYNTHESIS \
-	  $(SRAM_DEF_fpga) $(CPU_RTL)
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) --top-module slop_fpga_top $(SRAM_DEF_fpga) \
-	  $(FPGA_RTL)
+	for v in 0 1; do \
+	  lint="$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) +define+SLOP_VECTOR=$$v" && \
+	  $$lint --top-module slop_cpu $(CPU_RTL) && \
+	  $$lint --top-module slop_cpu $(SRAM_DEF_fpga) $(CPU_RTL) && \
+	  $$lint -Wno-UNUSEDSIGNAL --top-module slop_cpu +define+SYNTHESIS $(SRAM_DEF_fpga) $(CPU_RTL) && \
+	  $$lint --top-module slop_fpga_top $(SRAM_DEF_fpga) $(FPGA_RTL) || exit 1; \
+	done
 .PHONY: ooo-lint_core
 ooo-lint: ooo-lint_core
 # With SLOP_VECTOR=0 nothing of the vector unit may be left. This lint does not get its files,
@@ -710,7 +712,7 @@ ooo-levels_cpu:
 .PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
 ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
 ooo-riscv-tests: $(BUILD)/core_tb_ooo
-	CORE_TB=build/sim/core_tb_ooo bash $(ROOT)/sim/run_riscv_tests.sh
+	CORE_TB=$(SIM_BUILD)/core_tb_ooo bash $(ROOT)/sim/run_riscv_tests.sh
 ooo-alone ooo-open ooo-fpga: ooo-riscv-tests directed-bins $(BUILD)/core_tb
 ooo-alone:
 	CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh alone +slop_slower=ff
@@ -719,9 +721,16 @@ ooo-open:
 ooo-fpga: $(BUILD)/core_tb_ooo_fpga
 	CORE_TB=./core_tb_ooo_fpga JOBS=$(JOBS) bash run_ooo.sh fpga $(CORE_RAND_ARGS) \
 	  +slop_slower_random +verilator+seed+1
+# Only the programs that use the vector unit. A pull request runs this with VECTOR=1, and
+# everything else with VECTOR=0.
+.PHONY: ooo-vector
+ooo-vector: directed-bins $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga)
+	ONLY=vector CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh vector $(CORE_RAND_ARGS)
+	ONLY=vector CORE_TB=./core_tb_ooo_fpga JOBS=$(JOBS) bash run_ooo.sh vector-fpga $(CORE_RAND_ARGS) \
+	  +slop_slower_random +verilator+seed+1
 ooo-random: $(addprefix $(BUILD)/,core_tb core_tb_ooo core_tb_ooo_fpga random-programs)
 	RISCV_GCC=$(RISCV_GCC) $(BUILD)/random-programs seeds=$(or $(SEEDS),1-10) jobs=$(or $(JOBS),2) \
-	  out=$(BUILD)/../random-ooo $(BUILD)/core_tb "$(BUILD)/core_tb_ooo +slop_slower=ff" "$(BUILD)/core_tb_ooo +slop_slower=1f" \
+	  out=$(ROOT)/build/random-ooo$(VDIR) vector=$(VECTOR) $(BUILD)/core_tb "$(BUILD)/core_tb_ooo +slop_slower=ff" "$(BUILD)/core_tb_ooo +slop_slower=1f" \
 	  $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga
 
 ## ---- RVC decompressor unit test --------------------------------------------
@@ -1235,7 +1244,7 @@ fpgatop: fpgatop-quick fpgatop-examples
 # HTIF tohost store -- is an AXI transaction.
 # FPGA_RVTESTS_CSV=path writes a per-test CSV.
 fpgatop-rvtests: $(BUILD)/fpga_top_tb$(L2X)
-	FPGA_TB=build/sim/fpga_top_tb$(L2X) FPGA_TB_ARGS="$(FPGA_AXI_ARGS)" \
+	FPGA_TB=$(SIM_BUILD)/fpga_top_tb$(L2X) FPGA_TB_ARGS="$(FPGA_AXI_ARGS)" \
 	  bash $(ROOT)/sim/run_riscv_tests.sh $(FPGA_RVTESTS_CSV)
 
 # OpenSBI fw_jump + DTB + S-mode payload through the FPGA top
@@ -1314,7 +1323,18 @@ slop-host-sim: $(BUILD)/$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin
 	cd $(BUILD) && ./$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin $$(($(L2_KIB) + 256)) $(FPGA_AXI_ARGS)
 endif
 
-$(BUILD)/%.bin: $(ROOT)/sw/core-tests/%.S $(ROOT)/sw/core-tests/link.ld | $(BUILD)
+# The programs of vector_tests.txt that need the vector unit, or must not have it.
+NO_TEST  := $(filter-out $(TESTS),$(shell awk '/^(with|both|without) / { print $$2 }' $(ROOT)/sim/vector_tests.txt))
+$(if $(NO_TEST),$(error vector_tests.txt: no such program: $(NO_TEST)))
+LEFT_OUT := $(shell awk -v word=$(if $(filter 1,$(VECTOR)),without,with) '$$1 == word { print $$2 }' $(ROOT)/sim/vector_tests.txt)
+TESTS    := $(filter-out $(LEFT_OUT),$(TESTS))
+# The value that this folder was built with: the run scripts read it, and the programs are
+# built again when the default changes.
+.PHONY: vector-value
+$(BUILD)/vector: vector-value | $(BUILD)
+	@echo $(VECTOR) | cmp -s - $@ || echo $(VECTOR) > $@
+
+$(BUILD)/%.bin: $(ROOT)/sw/core-tests/%.S $(ROOT)/sw/core-tests/link.ld $(BUILD)/vector | $(BUILD)
 	$(RISCV_GCC) $(SWFLAGS) $< -o $(BUILD)/$*.elf
 	$(RISCV_OBJCOPY) -O binary $(BUILD)/$*.elf $@
 
@@ -1323,11 +1343,11 @@ $(BUILD)/amo_window_directed.bin $(BUILD)/csr_window_directed.bin: $(ROOT)/sw/co
 # Tests written by a program (sw/core-tests/gen_*.cpp) are generated here,
 # not kept in git. The output is the same on every run (fixed seeds).
 GEN_S := $(BUILD)/gen
-GEN_mem53r_race_directed            := gen_mem53r_race
-GEN_pipe53_page_hazard_directed     := gen_page_hazard
-GEN_pipe53_page_rand_1_directed     := gen_page_rand 1 250
-GEN_pipe53_page_rand_2_directed     := gen_page_rand 2 250
-GEN_pipe53_page_rand_user_1_directed := gen_page_rand 1 200 --user
+GEN_mem53r_race_directed            := gen_mem53r_race $(VECTOR)
+GEN_pipe53_page_hazard_directed     := gen_page_hazard $(VECTOR)
+GEN_pipe53_page_rand_1_directed     := gen_page_rand $(VECTOR) 1 250
+GEN_pipe53_page_rand_2_directed     := gen_page_rand $(VECTOR) 2 250
+GEN_pipe53_page_rand_user_1_directed := gen_page_rand $(VECTOR) 1 200 --user
 GEN_vm_walk_overlap_directed        := gen_walk_race root0
 GEN_TESTS := mem53r_race_directed pipe53_page_hazard_directed \
              pipe53_page_rand_1_directed pipe53_page_rand_2_directed \
@@ -1339,9 +1359,9 @@ $(GEN_S)/gen_%: $(ROOT)/sw/core-tests/gen_%.cpp $(wildcard $(ROOT)/sw/core-tests
 	$(HOST_CXX) -std=c++17 -O1 -Wall -Wextra -Werror -o $@ $<
 # Each file is written again when its own generator changes.
 $(foreach t,$(GEN_TESTS),$(eval $(GEN_S)/$(t).S: $(GEN_S)/$(firstword $(GEN_$(t)))))
-$(addprefix $(GEN_S)/,$(addsuffix .S,$(GEN_TESTS))): $(GEN_S)/%.S:
+$(addprefix $(GEN_S)/,$(addsuffix .S,$(GEN_TESTS))): $(GEN_S)/%.S: $(BUILD)/vector
 	$(GEN_S)/$(GEN_$*) > $@.tmp && mv $@.tmp $@
-$(addprefix $(BUILD)/,$(addsuffix .bin,$(GEN_TESTS))): $(BUILD)/%.bin: $(GEN_S)/%.S $(ROOT)/sw/core-tests/link.ld | $(BUILD)
+$(addprefix $(BUILD)/,$(addsuffix .bin,$(GEN_TESTS))): $(BUILD)/%.bin: $(GEN_S)/%.S $(ROOT)/sw/core-tests/link.ld $(BUILD)/vector | $(BUILD)
 	$(RISCV_GCC) $(SWFLAGS) $< -o $(BUILD)/$*.elf
 	$(RISCV_OBJCOPY) -O binary $(BUILD)/$*.elf $@
 
@@ -1387,9 +1407,9 @@ MDCOMB_RUNS := rv64i_directed.bin rv64m_directed.bin md_directed.bin md_kill_dir
   "trap_ebreak.bin 100000 --expect-trap 3" "trap_store_misalign.bin 100000 --expect-trap 6" \
   "trap_younger_store.bin 100000 --expect-trap 4" trap_younger_csr.bin \
   irq_seip_rmw.bin irq_mip_rmw_variants.bin \
-  counter_time_directed.bin no_hyp_directed.bin vec_directed.bin \
-  fpvec_directed.bin "vec_trap_directed.bin --irq-timer-after 2000" \
-  "trap_pa_fetch.bin 100000 --expect-trap 1" "trap_pa_load.bin 100000 --expect-trap 5"
+  counter_time_directed.bin no_hyp_directed.bin \
+  "trap_pa_fetch.bin 100000 --expect-trap 1" "trap_pa_load.bin 100000 --expect-trap 5" \
+  $(if $(filter 1,$(VECTOR)),vec_directed.bin fpvec_directed.bin "vec_trap_directed.bin --irq-timer-after 2000")
 $(BUILD)/core_tb_mdcomb: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core_mdcomb --top-module slop_cpu $(INORDER) \
 	  +define+SLOP_MULDIV_COMB \
@@ -1497,7 +1517,7 @@ $(addprefix $(BUILD)/soc_rtl_tb_,inorder $(SRAM_MACROS)): $(BUILD)/soc_rtl_tb_%:
 # All directed-test binaries (used by vendor_model_check.sh).
 directed-bins: $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS)))
 
-srammacro: $(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS)) $(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)) \
+srammacro: $(if $(filter 1,$(VECTOR)),$(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS))) $(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)) \
            $(addprefix $(BUILD)/soc_rtl_tb_,$(SRAM_MACROS)) \
            $(foreach c,icache dcache,$(foreach w,$(CACHE_TB_WAYS),$(BUILD)/$(c)_tb_oreg_w$(w) $(BUILD)/$(c)_tb_fpga_w$(w))) \
            $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS))) $(SOCFW)/cpu_soc_test.bin
@@ -1506,8 +1526,10 @@ srammacro: $(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS)) $(addprefix $(BUILD)/cor
 	  tail -1 srammacro.log | sed "s/$$/ [$$b, $$w ways]/"; \
 	done; done; done; \
 	for m in $(SRAM_MACROS); do \
-	  ./vec_tb_$$m > srammacro.log 2>&1 || { cat srammacro.log; exit 1; }; \
-	  tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
+	  if [ $(VECTOR) = 1 ]; then \
+	    ./vec_tb_$$m > srammacro.log 2>&1 || { cat srammacro.log; exit 1; }; \
+	    tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
+	  fi; \
 	  CORE_TB=./core_tb_$$m COV_PREFIX=nocov bash $(abspath $(ROOT))/sim/run_directed.sh $$m $(CORE_RAND_ARGS) \
 	    > srammacro_core_$$m.log 2>&1 || { tail -40 srammacro_core_$$m.log; exit 1; }; \
 	  echo "CORE TB PASS: $$(grep -c 'CORE TB PASS' srammacro_core_$$m.log) directed runs, 0 FAIL [SRAM macro $$m]"; \
@@ -1539,10 +1561,11 @@ core-single: $(BUILD)/core_tb_single $(addprefix $(BUILD)/,$(addsuffix .bin,$(TE
 	QUICK=1 JOBS=$(CORE_JOBS) CORE_TB=./core_tb_single COV_PREFIX=cov_single \
 	  bash $(ROOT)/sim/run_directed_par.sh single $(CORE_RAND_ARGS)
 
-core-ds1: $(BUILD)/core_tb_ds1 $(BUILD)/fp_directed.bin $(BUILD)/fp_stall_directed.bin $(BUILD)/fp_irq_directed.bin $(BUILD)/fpvec_directed.bin
+core-ds1: $(BUILD)/core_tb_ds1 $(BUILD)/fp_directed.bin $(BUILD)/fp_stall_directed.bin $(BUILD)/fp_irq_directed.bin \
+          $(if $(filter 1,$(VECTOR)),$(BUILD)/fpvec_directed.bin)
 	cd $(BUILD) && ./core_tb_ds1 fp_directed.bin $(CORE_RAND_ARGS)
 	cd $(BUILD) && ./core_tb_ds1 fp_stall_directed.bin $(CORE_RAND_ARGS)
-	cd $(BUILD) && ./core_tb_ds1 fpvec_directed.bin $(CORE_RAND_ARGS)
+	$(if $(filter 1,$(VECTOR)),cd $(BUILD) && ./core_tb_ds1 fpvec_directed.bin $(CORE_RAND_ARGS))
 	cd $(BUILD) && for o in $$(seq 100 3 172); do \
 	  ./core_tb_ds1 fp_irq_directed.bin --irq-timer-after $$o $(CORE_RAND_ARGS) \
 	    > fp_irq_ds1_$$o.log 2>&1 || { cat fp_irq_ds1_$$o.log; exit 1; }; \

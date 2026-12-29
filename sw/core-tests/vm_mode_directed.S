@@ -10,8 +10,11 @@
 //  6: a PMP entry, set and cleared
 // An access that must not happen has to trap with the right cause, tval and
 // epc, and must neither write its register nor memory.
+// Without the vector unit ld and sd take the places of the vector loads and stores.
 // t0 = test number; exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc  // norvc last: gas 13 .option arch resets it
     .text
     .globl _start
@@ -64,6 +67,7 @@
     lr.d a3, (a1)
     bne a3, a2, \bad
 .endm
+#if SLOP_VECTOR
 .macro GOOD_VLE bad
     vmv.v.i v8, 0
     vle64.v v8, (a1)
@@ -74,6 +78,15 @@
     vmv.v.x v9, a2
     vse64.v v9, (a1)
 .endm
+#else
+.macro GOOD_VLE bad
+    ld a3, 0(a1)
+    bne a3, a2, \bad
+.endm
+.macro GOOD_VSE bad
+    sd a2, 0(a1)
+.endm
+#endif
 .macro BAD_AMO who, cause, bad
     li a3, 0x5555
 771: amoadd.d a3, a1, (a1)
@@ -84,6 +97,7 @@
 772: lr.d a3, (a1)
     TRAPPED \who, \cause, 772b, \bad
 .endm
+#if SLOP_VECTOR
 .macro BAD_VLE who, cause, bad
     li a3, 0x5555
     vmv.v.x v8, a3
@@ -99,6 +113,18 @@
     csrwi vstart, 0
     TRAPPED \who, \cause, 774b, \bad
 .endm
+#else
+.macro BAD_VLE who, cause, bad
+    li a3, 0x5555
+773: ld a3, 0(a1)
+    TRAPPED \who, \cause, 773b, \bad
+.endm
+.macro BAD_VSE who, cause, bad
+    li a3, 0x5555
+774: sd a3, 0(a1)
+    TRAPPED \who, \cause, 774b, \bad
+.endm
+#endif
 
 _start:
     la sp, main_stack_top
@@ -119,7 +145,9 @@ _start:
     csrw pmpcfg2, t1
     li t1, (1 << 9)             // VS = Initial
     csrs mstatus, t1
+#if SLOP_VECTOR
     vsetivli x0, 1, e64, m1, ta, ma
+#endif
     // Zero the six table pages.
     li t1, ROOT_A
     li t2, ROOT_A + 0x6000
@@ -343,11 +371,16 @@ f5b: lr.d a3, (a1)
     GOOD_VLE fail_mprv
     csrc mstatus, a5
     li a3, 0x5555
+#if SLOP_VECTOR
     vmv.v.x v8, a3
 f5c: vle64.v v8, (a1)
     csrc mstatus, a4
     csrwi vstart, 0
     vmv.x.s a3, v8
+#else
+f5c: ld a3, 0(a1)
+    csrc mstatus, a4
+#endif
     TRAPPED m, 13, f5c, fail
     addi s0, s0, -1
     bnez s0, mpp_again
