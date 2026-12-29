@@ -985,22 +985,25 @@ L2_RTL     := $(FPGADIR)/slop_l2_ram.sv $(FPGADIR)/slop_l2cache.sv
 FPGA_RTL   := $(SOC_RTL) $(FPGADIR)/slop_fifo.sv $(BRIDGE_RTL) $(L2_RTL) \
               $(FPGADIR)/slop_axi_memeng.sv $(FPGADIR)/slop_fpga_top.sv
 AXI_TB_H   := $(ROOT)/tb/cpp/axi4_slave_model.h
-AXIB_WIDTHS := 64 128 512
-# Bridge unit TB at each AXI data width (window 64 KiB, AXI base
-# 0x4_0000: must match the constants in axi_bridge_tb.cpp).
+AXIB_WIDTHS := 64 128 256 512
+# Bridge unit TB at each AXI data width (window 1 MiB, AXI base
+# 0x40_0000: must match the constants in axi_bridge_tb.cpp).
 $(BUILD)/axi_bridge_tb_%: $(ROOT)/tb/cpp/axi_bridge_tb.cpp $(AXI_TB_H) $(BRIDGE_RTL) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/axib_$* --top-module slop_mbus_axi4 \
-	  -GAXI_DATA_W=$* "-GMEM_SIZE=64'h10000" "-GAXI_BASE=64'h40000" \
+	  -GAXI_DATA_W=$* "-GMEM_SIZE=64'h100000" "-GAXI_BASE=64'h400000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DAXI_DW_BYTES=$$(($*/8)) \
 	  -o $(abspath $@) $(BRIDGE_RTL) $(abspath $(ROOT)/tb/cpp/axi_bridge_tb.cpp)
 
 # Part of `all` (core-test): seconds. Per width: ideal slave, then
-# DDR-like latency with R gaps and AW/W/AR backpressure at two seeds.
+# DDR-like latency with R gaps and AW/W/AR backpressure at two seeds, then
+# a slave that reads fast and answers writes late.
 AXIB_SLOW := --axi-lat 1:24 --axi-gap 3 --axi-ready 60
+AXIB_LATE := --axi-lat 1:20 --axi-wlat 10:60
 axibridge: $(addprefix $(BUILD)/axi_bridge_tb_,$(AXIB_WIDTHS))
 	cd $(BUILD) && for w in $(AXIB_WIDTHS); do \
 	  ./axi_bridge_tb_$$w --txns 20000 || exit 1; \
 	  for s in 1 2; do ./axi_bridge_tb_$$w --txns 20000 $(AXIB_SLOW) --axi-seed $$s || exit 1; done; \
+	  ./axi_bridge_tb_$$w --txns 20000 $(AXIB_LATE) || exit 1; \
 	done
 
 # Second-level cache unit TB: <KiB>_<ways>_<DATA_LAT>, on the F2's 80 GiB

@@ -88,6 +88,7 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 |---|---|
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | transactions of the two caches never mix; every answer goes to the cache that asked |
+| `slop_mbus_axi4`, the bridge to DDR4 | every request becomes the right AXI transaction, once; a read gets what the last write before it wrote, although a written line is acked before DDR4 has it; `idle_o` comes exactly when nothing is open on either side; every error is counted, and the first one is reported with its address, also if two come in one cycle |
 | `slop_dcache`, of the reference core | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` in the reference core | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch, and of the counters the one for the directions of the two branches before it |
 | `slop_bpred` in the core, with 16 branches | the same when they turn out wrong in any order, one inside the other; a branch that commits trains with its real direction and its own address ([what is assumed](#the-direction-predictor-with-16-branches)) |

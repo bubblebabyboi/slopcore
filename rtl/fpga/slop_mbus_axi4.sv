@@ -3,28 +3,37 @@
 // external RAM port (slop_soc_top mem_*) from an AXI4 slave such
 // as the AWS F2 Shell DDR4 interface.
 //
-// Transaction mapping (one mbus transaction at a time, so all AXI
-// transactions are in order on a single ID, AXI_ID):
+// Transaction mapping (a single ID, AXI_ID):
 //   mbus read, len = 0   -> AR, ARLEN 0, ARSIZE 3 (8 bytes) at the
 //                           8-byte-aligned address; the response
 //                           beat is the addressed 64-bit lane.
-//   mbus read, len = L   -> AR INCR burst, ARSIZE = log2(DATA_W/8),
-//                           ARLEN = (L+1)/RATIO - 1; every wide R
+//   mbus read, len = 7   -> AR INCR burst, ARSIZE = log2(DATA_W/8),
+//                           ARLEN = 8/RATIO - 1; every wide R
 //                           beat is returned as RATIO 64-bit mbus
 //                           beats, lowest lane first.
 //   mbus write, len = 0  -> AW (ARLEN 0, size 3) + one W beat with
 //                           req_be on the addressed lane, then B
 //                           -> one ack beat.
-//   mbus write, len = L  -> AW INCR burst as for reads; the L+1
+//   mbus write, len = 7  -> AW INCR burst as for reads; the 8
 //                           request beats (each with its own beat
 //                           address) are packed RATIO per W beat,
-//                           WLAST on the last; B -> one ack beat.
+//                           WLAST on the last; one ack beat in the
+//                           cycle after the last request beat.
 // RATIO = AXI_DATA_W/64. Bursts are the L1 line refills/write-
 // backs (64-byte lines, line-aligned, 8 beats), so for
 // AXI_DATA_W up to 512 they are a whole number of wide beats from
 // a DATA_W-aligned address: 64 -> 8 beats, 128 -> 4, 256 -> 2,
 // 512 -> 1 (the F2 Shell DDR4 width). Simulation checks flag any
-// burst that is not.
+// other burst.
+//
+// Open writes (#178): the ack of a line does not wait for B, so up to
+// OPEN writes may be on their way to memory. AXI keeps the order of
+// writes with the same ID, but not that of a write and a read. So a
+// read of a line with an open write waits (ARVALID stays low) until
+// the B of the last such write is here; a single-beat read waits for
+// all writes that were open when it came. Only bits 17:6 of the
+// addresses are compared: another line with the same bits costs time,
+// nothing else. A single-beat write is acked after its own B.
 //
 // Address map: requests in the RAM window [MEM_BASE, MEM_BASE +
 // MEM_SIZE) go to AXI address AXI_BASE + (addr - MEM_BASE), truncated
@@ -42,22 +51,26 @@
 // err_clr_i pulse (or reset) is captured: err_addr_o = SoC address of
 // the transaction, err_info_o = {valid, write, out_of_window,
 // id_mismatch, xRESP[1:0], 2'b0, req_len[7:0], response ID[15:0]}.
-// The data/ack is still returned.
+// The data/ack is still returned. The error of a written line comes
+// after its ack. Of two errors in one cycle the B is captured.
 //
-// Handshakes: every AXI output is a flop (no combinational path
-// from the AXI slave to the mbus or back). RREADY/BREADY are high
-// whenever a response can be taken (RREADY drops only while a
-// wide beat is being unpacked); req_ready is high in idle and,
-// during a write burst, whenever the W holding register is free
-// (64-bit AXI: one beat every two cycles; DDR latency dominates).
+// Handshakes: no combinational path from the AXI slave to the mbus or
+// back; every AXI output is a flop, ARVALID one LUT behind flops.
+// BREADY is always high, RREADY whenever a beat can be taken (it drops
+// only while a wide beat is being unpacked). req_ready is high in idle,
+// for a write only if OPEN - 1 or fewer are open and AW and W of the
+// one before have left; during a write burst whenever the W holding
+// register is free (64-bit AXI: one beat every two cycles).
 // AW and W are offered independently (AXI forbids a slave from
 // waiting for W before AW and vice versa is allowed, so no
 // deadlock).
 //
 // quiesce_i: stop accepting new mbus requests (the transaction in
-// progress completes); idle_o is high when none is in progress.
+// progress completes); idle_o is high when none is in progress and
+// memory has every write, so no AXI response is still to come.
 // The FPGA top uses this to put the SoC in reset only between
-// transactions, so the AXI side never sees a torn burst.
+// transactions, so the AXI side never sees a torn burst, and the host
+// reads memory only after that.
 `default_nettype none
 module slop_mbus_axi4 #(
     parameter int unsigned AXI_ID_W   = 16,
@@ -140,6 +153,7 @@ module slop_mbus_axi4 #(
   localparam int unsigned LANE_W = (RATIO > 1) ? RSH : 1;
   localparam logic [2:0] SIZE_WIDE = 3'(LB);
   localparam logic [2:0] SIZE_NARROW = 3'd3;
+  localparam logic [7:0] LINE_LEN = 8'(8 / RATIO - 1);
   localparam int unsigned DW = AXI_DATA_W;
   localparam int unsigned SW = AXI_DATA_W / 8;
 
@@ -148,30 +162,17 @@ module slop_mbus_axi4 #(
   state_e st_q;
 
   // Request decode.
-  logic        req_fire, req_burst, req_inwin;
+  logic        req_fire, req_first, req_line, req_inwin;
   logic [63:0] req_off;
   logic [AXI_ADDR_W-1:0] req_axaddr;
-  logic [7:0]  req_axlen;
-  logic [2:0]  req_axsize;
-  logic [8:0]  req_beats;
   logic [LANE_W-1:0] req_lane;
 
   assign req_fire = req_valid_i && req_ready_o;
-  assign req_burst = (req_len_i != 8'd0);
+  assign req_first = st_q == S_IDLE;
+  assign req_line = (req_len_i != 8'd0);
   assign req_inwin = (req_addr_i >= MEM_BASE) && ((req_addr_i - MEM_BASE) < MEM_SIZE);
   assign req_off = AXI_BASE + (req_addr_i - MEM_BASE);
-  assign req_beats = {1'b0, req_len_i} + 9'd1;
-  always_comb begin
-    if (req_burst) begin
-      req_axaddr = AXI_ADDR_W'({req_off[63:LB], LB'(0)});
-      req_axlen = 8'((req_beats >> RSH) - 9'd1);
-      req_axsize = SIZE_WIDE;
-    end else begin
-      req_axaddr = AXI_ADDR_W'({req_off[63:3], 3'd0});
-      req_axlen = 8'd0;
-      req_axsize = SIZE_NARROW;
-    end
-  end
+  assign req_axaddr = AXI_ADDR_W'({req_off[63:3], 3'd0});
   // 64-bit lane of the beat address within a wide AXI beat.
   if (RATIO > 1) begin : g_lane
     assign req_lane = req_addr_i[LB-1:3];
@@ -179,55 +180,63 @@ module slop_mbus_axi4 #(
     assign req_lane = 1'b0;
   end
 
-  // AXI address channels (registered).
+  // AXI address channels.
   logic                  arvalid_q, awvalid_q;
-  logic [AXI_ADDR_W-1:0] axaddr_q;
-  logic [7:0]            axlen_q;
-  logic [2:0]            axsize_q;
+  logic [AXI_ADDR_W-1:0] araddr_q, awaddr_q;
+  logic                  rd_line_q, wr_line_q;
   logic                  inst_q;
   // W holding register + gather of 64-bit beats into a wide beat.
   logic          wvalid_q, wlast_q;
   logic [DW-1:0] wdata_q, gdata_q, gdata_n;
   logic [SW-1:0] wstrb_q, gstrb_q, gstrb_n;
-  logic          wr_burst_q, w_complete;
-  logic          bgot_q;
+  logic          w_complete;
   // Read unpacking.
-  logic              rd_burst_q;
   logic [LANE_W-1:0] rd_lane_q;
   logic [DW-1:0]     rbuf_q;
   logic [RSH:0]      rcnt_q;    // 64-bit pieces left in rbuf_q
   logic              rlast_q;   // rbuf_q holds the RLAST beat
   logic              ack_q;
-  logic              err_q;
   // Out-of-window read beats still to return.
-  logic [8:0]        ocnt_q;
-  // Transaction being served (for the error capture).
-  logic [63:0]       txn_addr_q;
-  logic [7:0]        txn_len_q;
-  logic [63:0]       cap_addr_q;
-  logic [31:0]       cap_info_q, err_cnt_q;
-  // Error event this cycle (at most one source per cycle: B, R and
-  // a new request are mutually exclusive in time for one transaction).
-  logic              ev;
-  logic [63:0]       ev_addr;
-  logic [31:0]       ev_info;
+  logic [3:0]        ocnt_q;
 
-  logic r_fire, b_fire;
+  // Writes that are taken and whose B has not come, a ring in the order of
+  // the requests. The B of the oldest one comes first.
+  localparam int unsigned OPEN = 4;
+  localparam int unsigned OPEN_W = $clog2(OPEN);
+  typedef logic [OPEN_W-1:0] place_t;
+  logic [OPEN-1:0]       open_q;
+  place_t                put_q, oldest_q;    // the next one goes here; the oldest one
+  logic [OPEN-1:0][11:0] open_line_q;        // bits 17:6 of its address
+  // The read in araddr_q waits for these. A write that comes later is not
+  // among them, so none is ever added.
+  logic [OPEN-1:0]       wait_q, near;
+  logic                  b_fire;
+  logic [OPEN-1:0]       left;               // open, and its B does not come now
+  assign b_fire = m_axi_bvalid && m_axi_bready && open_q[oldest_q];
+  always_comb begin
+    for (int unsigned i = 0; i < OPEN; i++) begin
+      left[i] = open_q[i] && !(b_fire && (oldest_q == place_t'(i)));
+      near[i] = left[i] && (!req_line || (open_line_q[i] == req_addr_i[17:6]));
+    end
+  end
+
+  // For the error report: address and length of each open write (upper half
+  // 0) and of the request that is being served.
+  (* ram_style = "distributed" *) logic [64:0] txn_ram [2*OPEN];
+  logic [64:0]  txn;
+
+  logic r_fire;
   assign r_fire = m_axi_rvalid && m_axi_rready;
-  assign b_fire = m_axi_bvalid && m_axi_bready;
 
   always_comb begin
-    req_ready_o = ((st_q == S_IDLE) && !quiesce_i) ||
+    req_ready_o = ((st_q == S_IDLE) && !quiesce_i &&
+                   !(req_write_i && ((&open_q) || awvalid_q || wvalid_q))) ||
                   ((st_q == S_WR) && !wvalid_q) || (st_q == S_OWR);
-    idle_o = (st_q == S_IDLE) && !ack_q;
-    err_o = err_q;
-    err_addr_o = cap_addr_q;
-    err_info_o = cap_info_q;
-    err_count_o = err_cnt_q;
+    idle_o = (st_q == S_IDLE) && !ack_q && (open_q == '0);
     rsp_valid_o = (rcnt_q != '0) || ack_q || (st_q == S_ORD);
     rsp_rdata_o = (st_q == S_ORD) ? 64'd0 : rbuf_q[63:0];
     rsp_last_o = ack_q || ((rcnt_q == (RSH + 1)'(1)) && rlast_q) ||
-                 ((st_q == S_ORD) && (ocnt_q == 9'd1));
+                 ((st_q == S_ORD) && (ocnt_q == 4'd1));
     // Gather the accepted write beat into its 64-bit lane.
     gdata_n = gdata_q;
     gstrb_n = gstrb_q;
@@ -235,40 +244,47 @@ module slop_mbus_axi4 #(
     gstrb_n[8*req_lane +: 8] = req_be_i;
     // A wide W beat is complete on a single-beat write, on the
     // top lane, or on the last beat of the burst.
-    w_complete = !(st_q == S_WR ? wr_burst_q : req_burst) ||
-                 (req_lane == LANE_W'(RATIO - 1)) || req_last_i;
+    w_complete = (req_lane == LANE_W'(RATIO - 1)) || req_last_i;
   end
 
-  // Error events: an out-of-window request, or a B / R beat with an
-  // error response or a foreign ID.
-  logic b_bad, r_bad;
+  // Error events: an out-of-window request (one cycle after its first
+  // beat), or a B / R beat with an error response or a foreign ID. Only
+  // the B can come together with one of the others.
+  logic        out_q, out_write_q;
+  logic        b_bad, r_bad, ev;
+  logic [31:0] ev_info;
+  logic        err_q;
+  logic [63:0] cap_addr_q;
+  logic [31:0] cap_info_q, err_cnt_q;
+  logic [32:0] err_cnt;
   assign b_bad = b_fire && (m_axi_bresp != 2'b00 || m_axi_bid != AXI_ID);
   assign r_bad = r_fire && (m_axi_rresp != 2'b00 || m_axi_rid != AXI_ID);
+  assign ev = b_bad || r_bad || out_q;
+  assign txn = txn_ram[b_bad ? {1'b0, oldest_q} : {!(out_q && out_write_q), put_q}];
   always_comb begin
-    ev = 1'b0;
-    ev_addr = txn_addr_q;
-    ev_info = 32'd0;
-    if (req_fire && st_q == S_IDLE && !req_inwin) begin
-      ev = 1'b1;
-      ev_addr = req_addr_i;
-      ev_info = {1'b1, req_write_i, 1'b1, 1'b0, 2'b11, 2'b00, req_len_i, 16'd0};
-    end else if (b_bad) begin
-      ev = 1'b1;
+    if (b_bad) begin
       ev_info = {1'b1, 1'b1, 1'b0, m_axi_bid != AXI_ID, m_axi_bresp, 2'b00,
-                 txn_len_q, 16'(m_axi_bid)};
-    end else if (r_bad) begin
-      ev = 1'b1;
+                 {8{1'b0}}, 16'(m_axi_bid)};
+    end else if (out_q) begin
+      ev_info = {1'b1, out_write_q, 1'b1, 1'b0, 2'b11, 2'b00, 8'd0, 16'd0};
+    end else begin
       ev_info = {1'b1, 1'b0, 1'b0, m_axi_rid != AXI_ID, m_axi_rresp, 2'b00,
-                 txn_len_q, 16'(m_axi_rid)};
+                 8'd0, 16'(m_axi_rid)};
     end
+    ev_info[23:16] = txn[64] ? 8'd7 : 8'd0;
+    err_cnt = {1'b0, err_clr_i ? 32'd0 : err_cnt_q} + 33'(b_bad) + 33'(r_bad || out_q);
+    err_o = err_q;
+    err_addr_o = cap_addr_q;
+    err_info_o = cap_info_q;
+    err_count_o = err_cnt_q;
   end
 
   // AXI outputs.
   always_comb begin
     m_axi_awid = AXI_ID;
-    m_axi_awaddr = axaddr_q;
-    m_axi_awlen = axlen_q;
-    m_axi_awsize = axsize_q;
+    m_axi_awaddr = awaddr_q;
+    m_axi_awlen = wr_line_q ? LINE_LEN : 8'd0;
+    m_axi_awsize = wr_line_q ? SIZE_WIDE : SIZE_NARROW;
     m_axi_awburst = 2'b01;      // INCR
     m_axi_awlock = 1'b0;
     m_axi_awcache = 4'b0011;    // normal, non-cacheable, bufferable
@@ -279,19 +295,25 @@ module slop_mbus_axi4 #(
     m_axi_wstrb = wstrb_q;
     m_axi_wlast = wlast_q;
     m_axi_wvalid = wvalid_q;
-    m_axi_bready = (st_q == S_WR) || (st_q == S_WB);
+    m_axi_bready = 1'b1;
     m_axi_arid = AXI_ID;
-    m_axi_araddr = axaddr_q;
-    m_axi_arlen = axlen_q;
-    m_axi_arsize = axsize_q;
+    m_axi_araddr = araddr_q;
+    m_axi_arlen = rd_line_q ? LINE_LEN : 8'd0;
+    m_axi_arsize = rd_line_q ? SIZE_WIDE : SIZE_NARROW;
     m_axi_arburst = 2'b01;
     m_axi_arlock = 1'b0;
     m_axi_arcache = 4'b0011;
     m_axi_arprot = {inst_q, 2'b00};
     m_axi_arqos = 4'd0;
-    m_axi_arvalid = arvalid_q;
+    m_axi_arvalid = arvalid_q && (wait_q == '0);
     m_axi_rready = (st_q == S_RD) &&
                    ((rcnt_q == '0) || (rcnt_q == (RSH + 1)'(1)));
+  end
+
+  // A free place is written in every idle cycle, so nothing waits for
+  // req_valid_i.
+  always_ff @(posedge clk_i) begin
+    if ((st_q == S_IDLE) && req_ready_o) txn_ram[{!req_write_i, put_q}] <= {req_line, req_addr_i};
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -299,9 +321,10 @@ module slop_mbus_axi4 #(
       st_q <= S_IDLE;
       arvalid_q <= 1'b0;
       awvalid_q <= 1'b0;
-      axaddr_q <= '0;
-      axlen_q <= 8'd0;
-      axsize_q <= 3'd0;
+      araddr_q <= '0;
+      awaddr_q <= '0;
+      rd_line_q <= 1'b0;
+      wr_line_q <= 1'b0;
       inst_q <= 1'b0;
       wvalid_q <= 1'b0;
       wlast_q <= 1'b0;
@@ -309,113 +332,114 @@ module slop_mbus_axi4 #(
       wstrb_q <= '0;
       gdata_q <= '0;
       gstrb_q <= '0;
-      wr_burst_q <= 1'b0;
-      bgot_q <= 1'b0;
-      rd_burst_q <= 1'b0;
       rd_lane_q <= '0;
       rbuf_q <= '0;
       rcnt_q <= '0;
       rlast_q <= 1'b0;
       ack_q <= 1'b0;
+      ocnt_q <= 4'd0;
+      open_q <= '0;
+      put_q <= '0;
+      oldest_q <= '0;
+      open_line_q <= '0;
+      wait_q <= '0;
+      out_q <= 1'b0;
+      out_write_q <= 1'b0;
       err_q <= 1'b0;
-      ocnt_q <= 9'd0;
-      txn_addr_q <= 64'd0;
-      txn_len_q <= 8'd0;
       cap_addr_q <= 64'd0;
       cap_info_q <= 32'd0;
       err_cnt_q <= 32'd0;
     end else begin
       ack_q <= 1'b0;
-      // Error status: a clear, then this cycle's event (an event in
+      // Error status: a clear, then this cycle's events (an event in
       // the clearing cycle is kept).
+      out_q <= req_fire && req_first && !req_inwin;
+      out_write_q <= req_write_i;
+      err_cnt_q <= err_cnt[32] ? 32'hFFFF_FFFF : err_cnt[31:0];
       if (err_clr_i) begin
         err_q <= 1'b0;
         cap_info_q <= 32'd0;
-        err_cnt_q <= 32'd0;
       end
       if (ev) begin
         err_q <= 1'b1;
         if (!err_q || err_clr_i) begin
-          cap_addr_q <= ev_addr;
+          cap_addr_q <= txn[63:0];
           cap_info_q <= ev_info;
         end
-        if (err_clr_i) err_cnt_q <= 32'd1;
-        else if (err_cnt_q != 32'hFFFF_FFFF) err_cnt_q <= err_cnt_q + 32'd1;
       end
       if (m_axi_arvalid && m_axi_arready) arvalid_q <= 1'b0;
       if (m_axi_awvalid && m_axi_awready) awvalid_q <= 1'b0;
       if (m_axi_wvalid && m_axi_wready) wvalid_q <= 1'b0;
+      open_q <= left;
+      if (b_fire) oldest_q <= oldest_q + 1'b1;
+      wait_q <= wait_q & left;
 
       // Request beats (IDLE: first beat of any request; WR: the
-      // remaining beats of a write burst).
-      if (req_fire && st_q == S_IDLE) begin
-        txn_addr_q <= req_addr_i;
-        txn_len_q <= req_len_i;
+      // remaining beats of a written line).
+      if (req_fire && req_first) begin
+        if (req_write_i) begin
+          awaddr_q <= req_axaddr;
+          wr_line_q <= req_line;
+          open_line_q[put_q] <= req_addr_i[17:6];
+        end else begin
+          araddr_q <= req_axaddr;
+          rd_line_q <= req_line;
+          rd_lane_q <= req_lane;
+          inst_q <= req_inst_i;
+          wait_q <= near;
+        end
       end
-      if (req_fire && (st_q == S_OWR || (st_q == S_IDLE && !req_inwin))) begin
+      if (req_fire && (st_q == S_OWR || (req_first && !req_inwin))) begin
         // Out of the RAM window: no AXI transaction.
         if (req_write_i) begin
-          if (req_last_i) begin
-            ack_q <= 1'b1;
-            st_q <= S_IDLE;
-          end else begin
-            st_q <= S_OWR;
-          end
+          ack_q <= req_last_i;
+          st_q <= req_last_i ? S_IDLE : S_OWR;
         end else begin
-          ocnt_q <= {1'b0, req_len_i} + 9'd1;
+          ocnt_q <= req_line ? 4'd8 : 4'd1;
           st_q <= S_ORD;
         end
+      end else if (req_fire && !req_write_i) begin
+        arvalid_q <= 1'b1;
+        st_q <= S_RD;
       end else if (req_fire) begin
-        if (st_q == S_IDLE) begin
-          axaddr_q <= req_axaddr;
-          axlen_q <= req_axlen;
-          axsize_q <= req_axsize;
-          inst_q <= req_inst_i;
-        end
-        if (!req_write_i) begin
-          arvalid_q <= 1'b1;
-          rd_burst_q <= req_burst;
-          rd_lane_q <= req_lane;
-          st_q <= S_RD;
+        if (req_first) awvalid_q <= 1'b1;
+        if (w_complete) begin
+          wvalid_q <= 1'b1;
+          wdata_q <= gdata_n;
+          wstrb_q <= gstrb_n;
+          wlast_q <= req_last_i;
+          gdata_q <= '0;
+          gstrb_q <= '0;
         end else begin
-          if (st_q == S_IDLE) begin
-            awvalid_q <= 1'b1;
-            wr_burst_q <= req_burst;
-          end
-          if (w_complete) begin
-            wvalid_q <= 1'b1;
-            wdata_q <= gdata_n;
-            wstrb_q <= gstrb_n;
-            wlast_q <= req_last_i;
-            gdata_q <= '0;
-            gstrb_q <= '0;
-          end else begin
-            gdata_q <= gdata_n;
-            gstrb_q <= gstrb_n;
-          end
-          st_q <= req_last_i ? S_WB : S_WR;
+          gdata_q <= gdata_n;
+          gstrb_q <= gstrb_n;
+        end
+        st_q <= S_WR;
+        if (req_last_i) begin
+          open_q[put_q] <= 1'b1;
+          put_q <= put_q + 1'b1;
+          // A line is acked now, a single beat waits for its B.
+          ack_q <= !req_first;
+          st_q <= req_first ? S_WB : S_IDLE;
         end
       end
 
-      // Write response: one ack beat once B is in (B can only
-      // follow the AW handshake and the WLAST beat).
-      if (b_fire) bgot_q <= 1'b1;
-      // Out-of-window read: zero beats, one per cycle.
-      if (st_q == S_ORD) begin
-        ocnt_q <= ocnt_q - 9'd1;
-        if (ocnt_q == 9'd1) st_q <= S_IDLE;
-      end
-      if (st_q == S_WB && bgot_q) begin
-        bgot_q <= 1'b0;
+      // The single beat is the youngest write: its B is the last one.
+      if (st_q == S_WB && open_q == '0) begin
         ack_q <= 1'b1;
         st_q <= S_IDLE;
+      end
+      // Out-of-window read: zero beats, one per cycle.
+      if (st_q == S_ORD) begin
+        ocnt_q <= ocnt_q - 1'b1;
+        if (ocnt_q == 4'd1) st_q <= S_IDLE;
       end
 
       // Read data: load a beat when the unpack buffer is empty or
       // on its last piece; otherwise shift out the next piece.
       if (r_fire) begin
         rlast_q <= m_axi_rlast;
-        if (rd_burst_q) begin
+        if (rd_line_q) begin
           rbuf_q <= m_axi_rdata;
           rcnt_q <= (RSH + 1)'(RATIO);
         end else begin
@@ -424,7 +448,7 @@ module slop_mbus_axi4 #(
         end
       end else if (rcnt_q != '0) begin
         rcnt_q <= rcnt_q - 1'b1;
-        rbuf_q <= rbuf_q >> 64;
+        rbuf_q <= DW'({64'd0, rbuf_q} >> 64);
         if (rcnt_q == (RSH + 1)'(1) && rlast_q) st_q <= S_IDLE;
       end
     end
@@ -434,44 +458,32 @@ module slop_mbus_axi4 #(
   // Simulation-only protocol checks on the mbus side (the AXI
   // side is checked by the testbench slave model).
   logic chk_live_q;
-  logic [8:0] wbeat_q;
+  logic [3:0] wbeat_q;
   initial chk_live_q = 1'b0;
   always @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       chk_live_q <= 1'b0;
-      wbeat_q <= 9'd0;
+      wbeat_q <= 4'd0;
     end else begin
       chk_live_q <= 1'b1;
       if (req_fire && req_write_i) begin
-        wbeat_q <= req_last_i ? 9'd0 : wbeat_q + 9'd1;
+        wbeat_q <= req_last_i ? 4'd0 : wbeat_q + 4'd1;
       end
     end
   end
-  logic [8:0] wlen_q;
-  always @(posedge clk_i) begin
-    if (req_fire && st_q == S_IDLE) wlen_q <= {1'b0, req_len_i};
-  end
-  // Bursts must be a whole number of wide beats from a wide-aligned
-  // address (true for line bursts of >= DATA_W/8 bytes).
+  // A burst is a line of 64 bytes.
   a_burst_shape: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      (req_fire && st_q == S_IDLE && req_burst) |->
-        (((req_beats & 9'(RATIO - 1)) == 9'd0) &&
-         (req_off[LB-1:0] == '0)))
-    else $error("mbus_axi4: burst not a whole number of %0d-bit beats", AXI_DATA_W);
-  // A write burst's request beats walk the line in order and end
-  // with req_last on beat len.
+      (req_fire && req_first && req_line) |->
+        ((req_len_i == 8'd7) && (req_off[5:0] == '0)))
+    else $error("mbus_axi4: burst that is not a 64-byte line");
+  // The beats of a written line come in order, the last one with req_last.
   a_wlast: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (req_fire && req_write_i) |->
-        (req_last_i == ((st_q == S_IDLE ? 9'd0 : wbeat_q) ==
-                        (st_q == S_IDLE ? {1'b0, req_len_i} : wlen_q))))
+        (req_last_i == (wbeat_q == (req_line ? 4'd7 : 4'd0))))
     else $error("mbus_axi4: req_last on the wrong write beat");
-  // (Vivado 2025.2 xelab segfaults on the LB'() cast inside the
-  // property, so the beat's lane is computed outside it.)
-  logic [8:0] wbeat_lane;
-  assign wbeat_lane = 9'(req_addr_i[LB-1:0]) >> 3;
   a_wbeat_addr: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (req_fire && req_write_i && st_q == S_WR) |->
-        (wbeat_lane == (wbeat_q & 9'(RATIO - 1))))
+        (req_addr_i[5:3] == wbeat_q[2:0]))
     else $error("mbus_axi4: write burst beat address out of order");
 `endif
 endmodule
