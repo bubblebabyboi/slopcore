@@ -20,9 +20,10 @@
 // Writes complete when both the AW and all its W beats are in, in
 // AW order; W beats may arrive before their AW. Each beat reaches the
 // memory at a random time between then and the B, half of them only
-// with the B, as AXI allows. Reads see the memory as it is when the AR
-// is taken. So a master that reads before the B of a write to the same
-// place gets old data. Responses (R, B) come back in request order.
+// with the B, as AXI allows. Half of the R beats show the memory as it
+// is when the AR is taken, the others as it is when they are offered. So
+// a master that reads before the B of a write to the same place gets old
+// data. Responses (R, B) come back in request order.
 //
 // Protocol checks on the master (any violation is fatal, exit 4):
 //   - AW/W/AR: once VALID is high it stays high, with every
@@ -199,7 +200,8 @@ class Axi4SlaveModel {
       s.bresp = bq_.front().resp;
     }
     if (!rq_.empty() && rq_.front().ready_at <= now_) {
-      const RBeat& r = rq_.front();
+      RBeat& r = rq_.front();
+      if (r.late) Sample(r);
       s.rvalid = true;
       s.rid = r.id;
       s.rresp = r.resp;
@@ -251,9 +253,9 @@ class Axi4SlaveModel {
         const uint64_t a = BeatAddr(m.araddr, m.arsize, i);
         const uint64_t blk = a & ~uint64_t(dw_ - 1);
         b.resp = InMem(blk) ? 0 : 3;
-        for (int k = 0; k < dw_; ++k) {
-          b.data[k] = InMem(blk + k) ? MemRead(blk + k) : 0;
-        }
+        b.block = blk;
+        b.late = late_rng_() % 2;
+        if (!b.late) Sample(b);
         b.ready_at = at;
         at = 0;  // later beats: set when the previous one retires
         rq_.push_back(b);
@@ -315,7 +317,8 @@ class Axi4SlaveModel {
     uint32_t id;
     uint8_t resp;
     bool last;
-    uint64_t ready_at;
+    bool late;           // reads the memory when it is offered
+    uint64_t ready_at, block;
     uint8_t data[64];
   };
   struct BResp {
@@ -348,6 +351,10 @@ class Axi4SlaveModel {
     if (cfg_.wlat_min != 0) return;
     cfg_.wlat_min = cfg_.lat_min;
     cfg_.wlat_max = cfg_.lat_max;
+  }
+  void Sample(RBeat& r) {
+    for (int k = 0; k < dw_; ++k) r.data[k] = r.resp == 0 ? MemRead(r.block + k) : 0;
+    r.late = false;
   }
   void ApplyOldest() {
     const Late& w = late_.front();

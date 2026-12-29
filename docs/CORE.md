@@ -461,8 +461,11 @@ wait for DDR4 (#178). Up to 4 writes may be open there. AXI keeps the order of
 writes among themselves, but not that of a write and a read, so a read of a line
 whose write is open waits until DDR4 has answered it. A single uncached beat waits for
 all writes before it, and a written one is acked only when it is there.
-`idle_o` of the bridge, which a SoC reset waits for, comes when none is open: only then
-may the host read the memory.
+Up to 4 line reads may be open there, too. Their answers come in the order of the
+requests, without a gap between two lines. The core asks for one line at a time today, so
+this saves no cycle yet.
+`idle_o` of the bridge, which a SoC reset waits for, comes when no read and no write is
+open: only then may the host read the memory.
 
 ### Second-level cache
 
@@ -558,8 +561,8 @@ this is built, but nothing here has to be undone for it:
 - *The arrays already fit.* A line needs one access to the data array and
   eight cycles on the bus, so the array is free seven cycles of eight. An
   UltraRAM has a second port that fills can use.
-- *The bridge* passes the number on as the AXI ID. Written lines overlap there
-  today, reads do not.
+- *The bridge* passes the number on as the AXI ID. Today it uses one ID: 4 written
+  lines and 4 line reads may be open there, answered in order.
 - *More cores and devices that write memory* (#60) become further masters
   in front of this cache. Whatever goes through it sees the same data;
   keeping the L1 caches coherent is a separate matter. The host's DMA goes

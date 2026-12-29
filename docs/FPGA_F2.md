@@ -106,7 +106,8 @@ What exists now (Verilator-proven, not yet synthesized in Vivado):
   virtual-UART ports.
 - `rtl/fpga/slop_mbus_axi4.sv` — mbus → AXI4 master bridge.
   `AXI_DATA_W` 64/128/256/512 (`AXI_ID_W`, `AXI_ADDR_W`, `AXI_ID`
-  parameters; one fixed ID, so everything is in order). Single-beat
+  parameters; one fixed ID, so answers come in order). Up to 4 writes and 4 line
+  reads are open at once ([CORE.md](CORE.md#soc-integration)). Single-beat
   accesses (uncached, 8 bytes) become narrow `AxSIZE=3`, `AxLEN=0`
   transfers with `WSTRB` on the addressed lane; L1 line refills and
   write-backs (64-byte, line-aligned, 8 × 64-bit beats) become INCR
@@ -156,7 +157,8 @@ Verilator proof (`evidence`):
 `tb/cpp/axi4_slave_model.h` stands in for the Shell DDR4 (seeded
 latency, R gaps, AW/W/AR backpressure; checks VALID/payload stability,
 WLAST, burst shape, 4 KiB, WSTRB lanes). A write gets into its memory at a
-random time up to its B, so whoever reads too early gets old data. `make -C sim axibridge` (in
+random time up to its B, and half of the read beats show the memory only when they are
+offered, so whoever reads too early gets old data. `make -C sim axibridge` (in
 core-test) runs the bridge alone against a reference memory at 64,
 128, 256 and 512 bits; `make -C sim fpgatop-quick` (in core-test) and
 `fpgatop` run firmware through `slop_fpga_top` at 64- and 512-bit AXI
@@ -624,8 +626,8 @@ when the host holds the SoC (`CTRL.soc_reset_req`), and only then
   only in the L1 at that moment is lost, with or without a second-level cache.
 - If the bit does not come within 10 s, `slop_host` ends with exit status 1
   and does not touch the `--save` files. At 62.5 MHz, the slowest core clock,
-  a full cache of 4 MiB needs 0.06 s and the largest one, 8 MiB, 0.12 s
-  (simulated, about 55 cycles per line; the memory answers after 38 cycles,
+  a full cache of 4 MiB needs about 0.014 s and the largest one, 8 MiB, 0.03 s
+  (13.4 cycles per line, simulated with 1 MiB; the memory answers after 38 cycles,
   about as on the F2).
 - If memory answered any access since the release with an error, these last
   writes included, `slop_host` ends with exit status 1 and never writes over an
