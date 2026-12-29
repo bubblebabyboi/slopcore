@@ -222,9 +222,9 @@ module slop_l2cache #(
     end
   end
 
-  // A hit in a different set may start its data read while older
-  // misses are outstanding. S_RD holds the result until its turn.
-  // Writes, dirty replacements and uncached accesses use the original
+  // A read hit in a different set, even a single uncached beat, may start
+  // while older misses are outstanding. S_RD holds the result until its turn.
+  // Writes, dirty replacements and uncached read misses use the original
   // serial path. A fill always wins the single data port.
   assign act = clean_read && !flush_q ? !same_set_q && !(&valid_q) :
                !install_q && (!pending || (hit_q && !r_write_q && !same_set_q));

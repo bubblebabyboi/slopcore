@@ -604,17 +604,18 @@ int main(int argc, char** argv) {
   dut->flush_i = 0;
   cfg.lat_min = cfg.lat_max = 64;
   reset();
-  auto line_read = [&](uint64_t addr, bool inst) {
+  auto directed_read = [&](const Op& request) {
     CHECK(room(), "no room for a directed read");
-    start({false, true, inst, addr, 0xFF, {}});
+    start(request);
     for (uint64_t n = 0; offered; ++n) {
       cycle();
       if (n > kSets + 300) {
-        CHECK(false, "directed read at 0x%llx never accepted", U(addr));
+        CHECK(false, "directed read at 0x%llx never accepted", U(request.addr));
         std::exit(1);
       }
     }
   };
+  auto line_read = [&](uint64_t addr, bool inst) { directed_read({false, true, inst, addr, 0xFF, {}}); };
   auto clean_miss = [&](uint64_t addr) {
     const uint64_t before = bus->bursts();
     line_read(addr, (addr & 64) != 0);
@@ -660,18 +661,27 @@ int main(int argc, char** argv) {
   }
   CHECK(bus->bursts() == filled, "a filled line did not stay in the cache");
 
-  // The hit on set 0 must survive installs on the other sets and
-  // follow the last fill without a bubble. Memory sends contiguous lines.
-  flush_and_reopen();
-  clean_miss(kBase);
-  finish();
-  clean_miss(kBase + 64);
-  const uint64_t stream = g_cycle - 1 + cfg.lat_min;
-  for (unsigned i = 2; i < open; ++i) clean_miss(kBase + i * 64);
-  line_read(kBase, true);
-  CHECK(owed.size() == open && g_cycle <= stream, "hit did not start while fills were pending");
-  finish();
-  CHECK(g_cycle == stream + 8 * open, "hit did not follow the last fill immediately");
+  // A hit on set 0 must survive installs on the other sets and follow
+  // their contiguous fills without a bubble. Try a whole instruction
+  // line and an uncached data read of word 5 in the resident line.
+  // The latter stresses the cache in isolation. The SoC arbiter waits
+  // for all demand responses before offering a single beat.
+  for (bool line : {true, false}) {
+    flush_and_reopen();
+    clean_miss(kBase);
+    finish();
+    clean_miss(kBase + 64);
+    const uint64_t stream = g_cycle - 1 + cfg.lat_min;
+    for (unsigned i = 2; i < open; ++i) clean_miss(kBase + i * 64);
+    const uint64_t bursts = bus->bursts(), hits = dut->hits_o;
+    if (line) line_read(kBase, true);
+    else directed_read({false, false, false, kBase + 5 * 8, 0xFF, {}});
+    CHECK(owed.size() == open && g_cycle <= stream, "hit did not start while fills were pending");
+    finish();
+    CHECK(bus->bursts() == bursts && dut->hits_o == hits + 1, "resident read was not a hit");
+    CHECK(g_cycle == stream + 8 * (open - 1) + (line ? 8 : 1),
+          "%s hit did not follow the last fill immediately", line ? "line" : "single-beat");
+  }
 
   // A line write can arrive in full while its victim lookup waits for
   // the earlier read. With DATA_LAT > 2 the dirty victim's data is not

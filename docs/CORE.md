@@ -533,11 +533,13 @@ in order. Each beat goes straight to the L1 and into a shared line buffer.
 On the cycle after the last beat, that buffer writes the data array, even
 if the next answer has already started.
 
-The next tag lookup can run while those reads are pending. A hit on a
-different set can read the data array and hold its result until the older
-answers have passed. Another access to a reserved set waits through the
-fill, so it cannot read stale data or fetch the same line twice. Writes,
-dirty replacements and uncached requests wait for pending reads to drain.
+The next tag lookup can run while those reads are pending. A read hit on
+a different set can read the data array and hold its result until the older
+answers have passed. This also works for a single uncached beat in the L2
+unit test. In the SoC the [bus arbiter](#memory-bus-mbus) offers such a
+beat only when no answer is owed. Another access to a reserved set waits
+through the fill, so it cannot read stale data or fetch the same line twice.
+Writes, dirty replacements and uncached read misses wait for pending reads.
 The data array still has one port. A fill has priority over a read.
 
 `flush_i` drains the reads, writes dirty lines back and empties the cache.
