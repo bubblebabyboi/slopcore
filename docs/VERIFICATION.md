@@ -28,7 +28,9 @@ subset. The job `Plan` in
 change and adds the SDK examples, the crypto library, the second-level cache or more of
 the reference core. The proofs of a unit run when it changes, and all of them when the
 proof flow does. If only documents change, no
-core is built.
+core is built. When the installation script or `make test` changes, both run on an Ubuntu
+24.04 with nothing installed, as the README says
+([`clean-install.yml`](../.github/workflows/clean-install.yml)).
 
 **Every night** everything runs on `main`: all of the above, the large sizes of the proofs,
 random programs against Spike, and the full regression. The schedule says 1:47 UTC, but
