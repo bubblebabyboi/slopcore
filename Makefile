@@ -54,6 +54,8 @@ SRAM_MODELS_SKY130 := $(addprefix flow/designs/sky130hd/slop_soc/sram/,\
   sky130_sram_1rw1r_64x256_8.v sky130_sram_1rw1r_128x256_8.v sky130_sram_1rw1r_44x64_8.v)
 
 lint: ## Verilator lint on all synthesizable RTL
+	@# Vivado makes registers of a RAM of structs, or of vectors with two dimensions, and says so only in its log.
+	@! grep -rnE 'ram_style *= *[^)]*\) *([a-z_]+_t\b|logic *([[][^]]*[]] *){2,}[a-z_]+ *[[])' rtl | grep -vE '\) *(tag|bank)_t ' || { echo 'lint: these RAMs need plain vectors'; exit 1; }
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_core $(CORE_RTL)
