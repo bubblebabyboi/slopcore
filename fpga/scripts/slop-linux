@@ -13,6 +13,7 @@
 # 4. Boots OpenSBI + Linux with the disk in the pmem window and your
 #    terminal as the console, with the device tree for the AFI
 #    (slop_host --info): *-f2.dtb at 62.5 MHz, *-f2-100.dtb at 100 MHz,
+#    *-300.dtb at 300 MHz, *-322.dtb at 322.265625 MHz,
 #    and *-v.dtb if it has the vector unit. Log in as slop / slop.
 # 5. After `sudo poweroff` in Debian, copies the pmem window back into
 #    the disk file, so the next run continues where you left off.
@@ -114,6 +115,8 @@ esac
 IMAGE=$NAME-debian-13-riscv64.ext4.zst
 DTB_BASE=$NAME-f2.dtb
 DTB_100=$NAME-f2-100.dtb  # 100 MHz AFIs; releases since #53 have it
+DTB_300=$NAME-f2-300.dtb
+DTB_322=$NAME-f2-322.dtb
 FILES=(fw_jump.bin Image "$DTB_BASE" "$IMAGE")
 # Keep using the disk saved by the pre-rename sigil-linux.
 if [ "$DISK" = "$HOME/slop-disk.ext4" ] && [ ! -e "$DISK" ] && [ -e "$HOME/sigil-disk.ext4" ]; then  # pre-rename
@@ -155,7 +158,8 @@ verify() {  # check FILES against SHA256SUMS
   return "${PIPESTATUS[0]}"
 }
 fetch SHA256SUMS
-for f in "$DTB_100" "${DTB_BASE%.dtb}-v.dtb" "${DTB_100%.dtb}-v.dtb"; do
+for f in "$DTB_100" "$DTB_300" "$DTB_322" "${DTB_BASE%.dtb}-v.dtb" \
+         "${DTB_100%.dtb}-v.dtb" "${DTB_300%.dtb}-v.dtb" "${DTB_322%.dtb}-v.dtb"; do
   if awk -v f="$f" '$2 == f || $2 == "*" f { ok = 1 } END { exit !ok }' "$DL/SHA256SUMS"; then
     FILES+=("$f")
   fi
@@ -203,16 +207,28 @@ fi
 info=$(sudo "$HOST" --info 2> /dev/null || true)
 khz=$(sed -n 's/^core_clk_khz=//p' <<<"$info")
 vector_bits=$(sed -n 's/^vector_bits=//p' <<<"$info")
-DTB=$DTB_BASE
-if [ "$khz" = 100000 ]; then DTB=$DTB_100; fi
-if [ ! -s "$DL/$DTB" ]; then
+case "$khz" in
+  100000) DTB=$DTB_100 ;;
+  300000) DTB=$DTB_300 ;;
+  322266) DTB=$DTB_322 ;;
+  *) DTB=$DTB_BASE ;;
+esac
+# Select only files we checked against this release's manifest.
+has_tree() {
+  local f
+  for f in "${FILES[@]}"; do
+    if [ "$f" = "$1" ] && [ -s "$DL/$f" ]; then return 0; fi
+  done
+  return 1
+}
+if ! has_tree "$DTB"; then
   say "note: $TAG has no $DTB: booting $DTB_BASE, slop_host sets its timebase to the core clock"
   DTB=$DTB_BASE
 fi
 # In a release that has *-v.dtb, the other trees name no vectors. An older one
 # has only trees that do: they fit every AFI of its time, and slop_host
 # refuses them on an AFI without the vector unit.
-if [ "${vector_bits:-0}" != 0 ] && [ -s "$DL/${DTB%.dtb}-v.dtb" ]; then DTB=${DTB%.dtb}-v.dtb; fi
+if [ "${vector_bits:-0}" != 0 ] && has_tree "${DTB%.dtb}-v.dtb"; then DTB=${DTB%.dtb}-v.dtb; fi
 say "core clock ${khz:-?} kHz, vector registers of ${vector_bits:-?} bits: device tree $DTB"
 
 # ---- 4. boot ---------------------------------------------------------------

@@ -34,3 +34,18 @@ Before closing #430, inspect the routed checkpoints for the slowest paths
 of units missing from the table and for any vector-only registers left in
 the vector-off design. The hierarchy check only tests for `slop_ooo_vec`.
 Report the comparison in #430 and #424 and the vector-off paths in #150.
+
+## Two-lane target for #149
+
+After the 3.75 ns comparison, use a new directory for the 3.103 ns
+constraint (rounded down from 512/165 ns). Run only on a Vivado host
+with any compute expenses approved.
+
+```sh
+vivado -mode batch -source fpga/f0/f0_ooc.tcl -tclargs build/f0-322-v0 3.103 SLOP_VECTOR=0
+```
+
+Record the commit, vector setting, strategy, worst setup and hold slack,
+total violations and utilization. This times the SoC alone. The
+[fixed MMCM profile](../../docs/FPGA_F2.md#experimental-322265625-mhz-core-clock-149)
+also needs a routed Shell build and a board check.

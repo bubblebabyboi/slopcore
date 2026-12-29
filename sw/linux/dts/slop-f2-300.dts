@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /*
- * AWS F2 target for a 300 MHz core clock (#162). mtime ticks once per
+ * Intermediate AWS F2 clock of 300 MHz (#162). mtime ticks once per
  * core cycle. Use this timebase only if slop_host --info reports
  * core_clk_khz=300000.
  */

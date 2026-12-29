@@ -4,7 +4,7 @@
 // docs/FPGA_F2.md; memory map: docs/LINUX_PLATFORM.md.
 //
 //   Shell SDA ---------------------------> AWS_CLK_GEN (clock recipes)
-//                                            | clk_extra_b1 = core clock
+//                                            | clk_extra_b1 = default core clock
 //                                            | clk_hbm_axi  = HBM AXI (recipe H0, 250 MHz)
 //   Shell OCL (clk_main_a0) -> AXI-Lite clock converter
 //                            -> slop_fpga_ocl.s_axil (core clock)
@@ -26,9 +26,9 @@
 // 0x14_7FFF_FFFF; PCIS (AppPF BAR4) offset = AXI address.
 //
 // Clock domains: clk_main_a0 (250 MHz: Shell interfaces, SmartConnect,
-// DDR controller AXI), the core clock clk_extra_b1 from AWS_CLK_GEN
-// group B (recipe B1 = 62.5 MHz interim; B5 = 100 MHz once #53
-// closes timing), and the HBM clocks (clk_hbm_axi, clk_hbm_ref). The
+// DDR controller AXI), the core clock and the HBM clocks (clk_hbm_axi,
+// clk_hbm_ref). The core uses AWS_CLK_GEN group B (clk_extra_b1)
+// unless SLOP_MMCM_322 selects a local MMCM fed by clk_main_a0. The
 // only crossings are the Xilinx AXI clock converters (incl. the one in
 // the HBM SmartConnect), the HBM wrapper's own XPM cells and XPM CDC
 // cells.
@@ -39,11 +39,16 @@
 // converters' two sides are reset together; cl_rst_b1_n stays
 // asserted after AFI load until the host calls
 // aws_clkgen_deassert_resets() (fpga/host/ does), which waits for
-// the MMCMs to lock. The SoC itself is additionally held by the
+// the AWS MMCMs to lock. The optional local MMCM holds the same
+// two resets until it locks as well. The SoC itself is held by the
 // OCL CTRL.soc_reset_req bit (resets to 1) until the host has
 // loaded DDR.
 `ifndef SLOP_CORE_CLK_KHZ
-  `define SLOP_CORE_CLK_KHZ 62500
+  `ifdef SLOP_MMCM_322
+    `define SLOP_CORE_CLK_KHZ 322266
+  `else
+    `define SLOP_CORE_CLK_KHZ 62500
+  `endif
 `endif
 // AWS_CLK_GEN HBM-group recipe of the build (H0 = 250 MHz clk_hbm_axi).
 `ifndef SLOP_HBM_RECIPE
@@ -83,7 +88,7 @@ module cl_slop
 
   // All four MMCM groups are enabled (as in the HDK cl_mem_perf
   // example) so the SDK's fpga_clkgen calls, which program and poll
-  // every group, work unchanged. Only clk_extra_b1 has loads.
+  // every group, work unchanged even with a local core clock.
   aws_clk_gen #(
     .CLK_GRP_A_EN (1),
     .CLK_GRP_B_EN (1),
@@ -133,7 +138,9 @@ module cl_slop
   );
 
   logic clk_core;
+`ifndef SLOP_MMCM_322
   assign clk_core = gen_clk_extra_b1;
+`endif
 
   logic main_rst_n;        // main-domain fabric (PCIS slice, SmartConnect)
   logic core_rst_n;        // core domain + converter core-side
@@ -146,7 +153,20 @@ module cl_slop
     .dest_arst (main_rst_n)
   );
 
+`ifdef SLOP_MMCM_322
+  if (`SLOP_CORE_CLK_KHZ != 322266) begin : g_bad_core_clock
+    $error("SLOP_MMCM_322 requires SLOP_CORE_CLK_KHZ=322266");
+  end
+  slop_mmcm_322 CORE_MMCM (
+    .clk_main_i  (clk_main_a0),
+    .rst_main_ni (rst_main_sync_n),
+    .sdk_rst_ni  (gen_rst_b1_n & gen_rst_main_n),
+    .clk_core_o  (clk_core),
+    .rst_src_no  (core_rst_src_n)
+  );
+`else
   assign core_rst_src_n = gen_rst_b1_n & gen_rst_main_n;
+`endif
 
   xpm_cdc_async_rst CDC_RST_CORE (
     .src_arst  (core_rst_src_n),
@@ -298,6 +318,9 @@ module cl_slop
     .RAM_SIZE     (RAM_SIZE),                 // docs/LINUX_PLATFORM.md
     .DDR_BASE     (64'h0),                    // SoC 0x8000_0000 -> AXI 0x0
     .CORE_CLK_KHZ (32'(`SLOP_CORE_CLK_KHZ)),
+`ifdef SLOP_MMCM_322
+    .CORE_CLK_HZ  (32'd322265625),
+`endif
     .HBM_PRESENT  (EN_HBM != 0),
     .HBM_RECIPE   (4'(`SLOP_HBM_RECIPE))
   ) SLOP (
