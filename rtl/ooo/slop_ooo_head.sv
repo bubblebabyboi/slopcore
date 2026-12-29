@@ -23,7 +23,8 @@
 //                    the other, on the way of MEM
 //   HELD   X again for a vector instruction that has read its operands ahead:
 //                    while it was the oldest one in the queue. A load or store
-//                    goes to VLS at once, but behind a vset*
+//                    goes to VLS at once, but behind a vset*. Without a vector unit
+//                    (slop_pkg::HAS_V) nothing gets into VEC, VLS and HELD
 //   BOOK   book_o    a result goes through the load pipe. That reads it four
 //                    cycles later, so the FPU books before it is done
 //   LOOK             a CSR instruction may have made an interrupt possible that already
@@ -39,7 +40,7 @@
 // change.
 `default_nettype none
 module slop_ooo_head
-  import slop_ooo_pkg::*, slop_vec_pkg::vrule_t;
+  import slop_ooo_pkg::*, slop_vec_pkg::vrule_t, slop_pkg::HAS_V;
 (
     input  wire                                 clk_i,
     input  wire                                 rst_ni,
@@ -229,12 +230,16 @@ module slop_ooo_head
     put[NUM_LANES] = p;
   end
   for (genvar l = 0; l < int'(NUM_LANES); l++) begin : g_rule
-    slop_vrule u_rule (
-        .ctrl_i(ctrl_i[l]), .instr_i(uop_i[l].d.insn), .imm_i(uop_i[l].d.konst[7:0]), .rd_i(uop_i[l].d.insn[11:7]),
-        .rule_o(rule[l]),
-        /* verilator lint_off PINCONNECTEMPTY */
-        .vstart0_o());
-        /* verilator lint_on PINCONNECTEMPTY */
+    if (HAS_V) begin : g_vec
+      slop_vrule u_rule (
+          .ctrl_i(ctrl_i[l]), .instr_i(uop_i[l].d.insn), .imm_i(uop_i[l].d.konst[7:0]), .rd_i(uop_i[l].d.insn[11:7]),
+          .rule_o(rule[l]),
+          /* verilator lint_off PINCONNECTEMPTY */
+          .vstart0_o());
+          /* verilator lint_on PINCONNECTEMPTY */
+    end else begin : g_no_vec
+      assign rule[l] = '0;
+    end
   end
 
   // What an operand still waits for. A bet of the load pipe counts for one cycle:
@@ -321,7 +326,7 @@ module slop_ooo_head
   state_e starts_in;
   assign first_ls = first.c.mem_read || first.c.mem_write;
   assign starts_in = direct ? EXEC : (ahead_q == NOT_YET) ? READ : (ahead_q == IN_G) ? OPND
-                   : (first.c.vset || first.atomic || first.c.csr) ? EXEC
+                   : (first.c.vset || first.atomic || first.c.csr || !HAS_V) ? EXEC
                    : (!first_ls || (state_q == EXEC)) ? HELD : VLS;   // behind a vset* vl is new one cycle later
 
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -449,7 +454,7 @@ module slop_ooo_head
   // read here, by the MMU, or by rename. For the MMU younger loads and stores wait, and the
   // small TLB knows for which mode its pages are. For rename see LOOK. A kernel changes SIE
   // all the time, and the firmware MPRV.
-  localparam logic [63:0] STEERING = 64'h0000_6600;
+  localparam logic [63:0] STEERING = HAS_V ? 64'h0000_6600 : 64'h0000_6000;
   logic [63:0] csr_src, changes;      // the bits that change
   assign csr_src = c.csr_imm ? {59'd0, run_q.insn[19:15]} : a_q;
   always_comb
@@ -662,7 +667,7 @@ module slop_ooo_head
 
   // ---- Vectors ----
   logic vec_ls, waits;
-  assign vec_ls = c.mem_read || c.mem_write;
+  assign vec_ls = HAS_V && (c.mem_read || c.mem_write);
   assign insn_o = run_q.insn;
   assign konst_o = run_q.konst;
   assign opnd_o = {b_q, a_q};
@@ -676,8 +681,8 @@ module slop_ooo_head
   assign vec_wait_o = waits;
   assign vec_set_o = (state_q == EXEC) && c.vset && !vec_illegal_i && !waits;
   assign vset_last = vec_set_o && !(run_q.writes && book_taken_i);
-  assign vec_start_o = (state_q inside {OPND, HELD}) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
-  assign vec_access_o = (state_q == VLS) && !vec_illegal_i;
+  assign vec_start_o = HAS_V && (state_q inside {OPND, HELD}) && c.vec && !c.vset && !vec_ls && !vec_illegal_i;
+  assign vec_access_o = HAS_V && (state_q == VLS) && !vec_illegal_i;
   assign vec_last = (state_q == VEC) ? vec_done_i && !run_q.writes : vec_access_o && vec_over_i && !removes;
 
   // ---- What becomes of it ----

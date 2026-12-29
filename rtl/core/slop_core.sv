@@ -1808,7 +1808,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic [25:0] hw_ev;
   assign hw_ev = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss_i) << 20);
 
-  slop_csr #(.FPGA_TIMING(FPGA_TIMING)) u_csr (
+  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .HAS_V(HAS_V)) u_csr (
       .ev_i          (hw_ev),
       .ev_two_i      ('0),          // lane 1 has none of the counted kinds
       .clk_i         (clk_i),

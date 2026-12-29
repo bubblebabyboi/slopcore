@@ -16,7 +16,7 @@
 `default_nettype none
 module slop_ooo_core
   import slop_ooo_pkg::*, slop_cache_pkg::FPGA_TIMING, slop_cache_pkg::TLB2_SETS,
-         slop_cache_pkg::pma_cacheable, slop_cache_pkg::DOP_STORE;
+         slop_cache_pkg::pma_cacheable, slop_cache_pkg::DOP_STORE, slop_pkg::HAS_V;
 #(
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
@@ -203,6 +203,11 @@ module slop_ooo_core
   logic [1:0]  vec_fpu_aux, vec_mul_sgn;
   logic [63:0] vec_mul_a, vec_mul_b;
   logic [127:0] vec_mul_prod;
+`ifndef SYNTHESIS
+  logic        vrf_we;                         // into the vector registers, for the trace
+  logic [7:0]  vrf_wa, vrf_wbe;
+  logic [63:0] vrf_wd;
+`endif
   assign data_priv = ((priv == 2'b11) && mstatus[17]) ? mstatus[12:11] : priv;  // MPRV
   assign trap_o = trap || trap_halted;
   assign trap_cause_o = trap_cause;
@@ -244,7 +249,7 @@ module slop_ooo_core
     fpu_flags_q <= fpu_flags;
     vec_flags_q <= vec_flags;
   end
-  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .WR_LEGAL(1'b1)) u_csr (
+  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .WR_LEGAL(1'b1), .HAS_V(HAS_V)) u_csr (
       .clk_i, .rst_ni,
       .addr_i(csr_addr), .rdata_o(csr_read), .rmw_rdata_o(csr_rmw_read), .illegal_o(csr_bad),
       .wr_en_i(csr_we), .wr_intent_i(csr_intent), .wdata_i(csr_wdata),
@@ -506,7 +511,7 @@ module slop_ooo_core
   // The head runs one instruction at a time, so the FPU is the vector unit's as
   // long as that works. It takes every result at once. Both read it one cycle
   // later, from the registers of the FPU.
-  slop_fpu u_fpu (
+  slop_fpu #(.STREAM(HAS_V)) u_fpu (
       .clk_i, .rst_ni, .req_i(vec_busy ? vec_fpu_req : fpu_req), .ack_i(vec_busy || fpu_ack),
       .kill_i(1'b0), .done_o(fpu_ready),
       .op_i(vec_busy ? vec_fpu_op : head_ctrl.fpu_op), .fmt_d_i(vec_busy ? vec_fpu_fmt_d : head_ctrl.fmt_d),
@@ -518,27 +523,49 @@ module slop_ooo_core
       /* verilator lint_on PINCONNECTEMPTY */
       .late_o(fpu_result), .flags_o(fpu_flags),
       .strm_i(vec_fpu_strm), .strm_done_o(vec_fpu_sdone));
-  slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
-      .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
-      .scalar_i(opnd[0]), .held_i(vec_held), .opnd_i(head_opnd), .next_i(vec_next),
-      .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_rule_i(next_rule), .next_starts_i(head_gone),
-      .illegal_o(vec_illegal), .vset_i(vec_set),
-      .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
-      .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
-      .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype), .vset_vill_i(new_vill),
-      .vset_keep_o(keep_vl), .vset_max_o(max_vl), .dirty_o(vec_dirty), .vstart_we_o(vstart_we),
-      .vstart_o(new_vstart), .vl_we_o(vl_we), .vl_o(new_vl), .sat_o(vec_sat), .fflags_we_o(vec_flags_we),
-      .fflags_o(vec_flags),
-      .fpu_req_o(vec_fpu_req), .fpu_strm_o(vec_fpu_strm), .fpu_sdone_i(vec_fpu_sdone),
-      .fpu_op_o(vec_fpu_op), .fpu_fmt_d_o(vec_fpu_fmt_d), .fpu_rm_o(vec_fpu_rm),
-      .fpu_opnd_o(vec_fpu_opnd), .fpu_aux_o(vec_fpu_aux), .fpu_done_i(fpu_ready),
-      .fpu_result_i(fpu_result), .fpu_flags_i(fpu_flags),
-      .mul_req_o(vec_mul_req), .mul_sgn_o(vec_mul_sgn), .mul_a_o(vec_mul_a), .mul_b_o(vec_mul_b),
-      .mul_prod_i(vec_mul_prod),
-      .access_o(vec_tell), .access_req_o(vec_req), .access_done_o(vec_over), .access_fault_o(vec_fault),
-      .then_o(head_then), .then_addr_o(head_then_addr),
-      .pa_ok_i(head_pa_ok), .pa_i(head_pa), .pa_allow_i(head_allow),
-      .pa_fault_i(head_fault), .rsp_i(head_rsp), .rsp_data_i(side_data));
+  if (HAS_V) begin : g_vec
+    slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
+        .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),
+        .scalar_i(opnd[0]), .held_i(vec_held), .opnd_i(head_opnd), .next_i(vec_next),
+        .next_ctrl_i(next_ctrl), .next_insn_i(next_insn), .next_rule_i(next_rule), .next_starts_i(head_gone),
+        .illegal_o(vec_illegal), .vset_i(vec_set),
+        .start_i(vec_start), .access_i(vec_access), .busy_o(vec_busy), .wait_i(vec_wait), .done_o(vec_done),
+        .scalar_o(vec_scalar), .vtype_i(vtype), .vl_i(vl), .vstart_i(vstart), .vxrm_i(vxrm), .vs_i(vs),
+        .fs_i(fs), .frm_i(frm), .vset_o(new_vtype_we), .vset_avl_o(new_avl), .vset_vtype_o(new_vtype), .vset_vill_i(new_vill),
+        .vset_keep_o(keep_vl), .vset_max_o(max_vl), .dirty_o(vec_dirty), .vstart_we_o(vstart_we),
+        .vstart_o(new_vstart), .vl_we_o(vl_we), .vl_o(new_vl), .sat_o(vec_sat), .fflags_we_o(vec_flags_we),
+        .fflags_o(vec_flags),
+        .fpu_req_o(vec_fpu_req), .fpu_strm_o(vec_fpu_strm), .fpu_sdone_i(vec_fpu_sdone),
+        .fpu_op_o(vec_fpu_op), .fpu_fmt_d_o(vec_fpu_fmt_d), .fpu_rm_o(vec_fpu_rm),
+        .fpu_opnd_o(vec_fpu_opnd), .fpu_aux_o(vec_fpu_aux), .fpu_done_i(fpu_ready),
+        .fpu_result_i(fpu_result), .fpu_flags_i(fpu_flags),
+        .mul_req_o(vec_mul_req), .mul_sgn_o(vec_mul_sgn), .mul_a_o(vec_mul_a), .mul_b_o(vec_mul_b),
+        .mul_prod_i(vec_mul_prod),
+        .access_o(vec_tell), .access_req_o(vec_req), .access_done_o(vec_over), .access_fault_o(vec_fault),
+        .then_o(head_then), .then_addr_o(head_then_addr),
+        .pa_ok_i(head_pa_ok), .pa_i(head_pa), .pa_allow_i(head_allow),
+        .pa_fault_i(head_fault), .rsp_i(head_rsp), .rsp_data_i(side_data));
+`ifndef SYNTHESIS
+    assign {vrf_we, vrf_wa, vrf_wbe, vrf_wd} = {u_vec.vrf_we, u_vec.vrf_wa, u_vec.vrf_wbe, u_vec.vrf_wd};
+`endif
+  end else begin : g_no_vec
+    // No vector unit: it never does anything, and the decoder never sends it anything.
+    assign {vec_busy, vec_done, vec_illegal, vec_scalar} = '0;
+    assign {new_vtype_we, new_avl, new_vtype, keep_vl, max_vl, vec_dirty, vstart_we, new_vstart, vl_we, new_vl, vec_sat,
+            vec_flags_we, vec_flags} = '0;
+    assign {vec_fpu_req, vec_fpu_strm, vec_fpu_op, vec_fpu_fmt_d, vec_fpu_rm, vec_fpu_opnd, vec_fpu_aux} = '0;
+    assign {vec_tell, vec_req, vec_over, vec_fault, head_then, head_then_addr} = '0;
+    // The multiplier always gets its own operands, so there is nothing to choose.
+    assign {vec_mul_req, vec_mul_sgn, vec_mul_a, vec_mul_b} = {3'd0, slow_opnd[0], slow_opnd[1]};
+`ifndef SYNTHESIS
+    assign {vrf_we, vrf_wa, vrf_wbe, vrf_wd} = '0;
+`endif
+    // What only the unit reads.
+    logic unused;
+    assign unused = &{head_ctrl, head_insn, head_konst, head_opnd, next_ctrl, next_insn, next_rule, vec_next, vec_held,
+                      vec_wait, vec_set, vec_start, vec_access, vtype, vl, vstart, vxrm, vs, new_vill, vec_fpu_sdone,
+                      vec_mul_prod};
+  end
 
   // ------------------------------------------------------------
   // Data cache, commit
@@ -804,10 +831,10 @@ module slop_ooo_core
         tr[head_runs.rob[ROB_W-1:0]].csr_no = 12'h001;
         tr[head_runs.rob[ROB_W-1:0]].csr_value = {59'd0, u_csr.fflags_q | vec_flags};
       end
-      if (u_vec.vrf_we) begin
+      if (vrf_we) begin
         for (int b = 0; b < 8; b++)
-          if (u_vec.vrf_wbe[b]) tr_vec[u_vec.vrf_wa][8*b +: 8] = u_vec.vrf_wd[8*b +: 8];
-        tr_vec_rows[u_vec.vrf_wa[7:3]] = 1'b1;
+          if (vrf_wbe[b]) tr_vec[vrf_wa][8*b +: 8] = vrf_wd[8*b +: 8];
+        tr_vec_rows[vrf_wa[7:3]] = 1'b1;
       end
       if (vec_done || (vec_access && vec_over)) begin
         tr_vecs[head_runs.rob[ROB_W-1:0]] = "";
