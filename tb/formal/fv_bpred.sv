@@ -24,7 +24,7 @@
 //     branch that was guessed taken in the same cycle
 `default_nettype none
 module fv_bpred #(
-    parameter int unsigned IW = 11
+    parameter int unsigned IW = 13
 ) (
     input wire        clk_i,
     input wire        rst_ni,

@@ -286,8 +286,8 @@ waiting for memory. The chosen sizes are in
 [PERFORMANCE.md](PERFORMANCE.md#sizes-for-real-programs).
 
 The preset `today` has the caches from before #176: 8 KiB for code and 16 KiB for data.
-In the RTL it is 32 KiB for each now, and lines are replaced in another way (`used=1`).
-The presets and the tables do not have that yet, except where they say so.
+In the RTL it is 64 KiB for code and 32 KiB for data now, and lines are replaced in another
+way (`used=1`). The presets and the tables do not have that yet, except where they say so.
 
 ### Misses of real programs
 
@@ -299,7 +299,7 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 | Instruction cache, 8 KiB, 2 ways (`today`) | 9.87 | 31.3 | 37.0 | 1.39 | 13.5 | 18.6 | 17.9 | 19.1 |
 | 16 KiB, 8 ways | 6.57 | 20.7 | 16.4 | 0.83 | 8.02 | 10.5 | 10.3 | 11.2 |
 | **32 KiB, 8 ways** | 4.49 | 14.2 | 6.91 | 0.39 | 5.94 | 6.39 | 5.51 | 6.27 |
-| 64 KiB, 8 ways | 2.91 | 8.84 | 2.42 | 0.14 | 4.21 | 3.70 | 2.74 | 3.25 |
+| 64 KiB, 8 ways (as built since #171) | 2.91 | 8.84 | 2.42 | 0.14 | 4.21 | 3.70 | 2.74 | 3.25 |
 | Data cache, 8 KiB, 8 ways | 53.3 | 38.8 | 44.8 | 48.8 | 25.4 | 42.2 | 37.5 | 42.0 |
 | 16 KiB, 4 ways (`today`) | 41.9 | 24.9 | 29.2 | 38.8 | 15.1 | 30.0 | 25.9 | 28.4 |
 | **32 KiB, 8 ways** | 34.6 | 13.8 | 14.2 | 27.1 | 8.49 | 19.6 | 15.3 | 17.0 |
@@ -322,7 +322,8 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 | `ahead:2048`, before #328 | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 | 8.68 | 10.1 |
 | `ahead:16384` | 4.19 | 11.8 | 4.77 | 9.20 | 5.06 | 7.00 | 6.50 | 7.46 |
 | **`ahead:2048+4096`** | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 | 5.79 | 6.67 |
-| **`ahead:2048+early` (as built)** | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 | 5.88 | |
+| `ahead:2048+early`, before #171 | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 | 5.88 | |
+| **`ahead:8192+early` (as built)** | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | 5.30 | | |
 | `tage:1024` | 3.75 | 10.0 | 4.12 | 8.49 | 4.89 | 6.25 | 5.78 | 6.61 |
 | `tage:4096` | 2.67 | 6.18 | 3.02 | 8.25 | 2.97 | 4.62 | 4.39 | 5.09 |
 | Return stack, 4 entries | 0.48 | 1.02 | 0.73 | 0.11 | 0.65 | 0.60 | 0.59 | 0.62 |
@@ -335,7 +336,8 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 The RTL replaces lines in another way since #176 (`used=1`): 5.87 misses instead of 6.39
 in the instruction cache of 32 KiB, and 17.8 instead of 19.6 in the data cache. That makes
 all programs together 5 to 6% faster without a second-level cache, and 1 to 2% with all
-chosen sizes.
+chosen sizes. With the 64 KiB that the instruction cache has since #171 there are 3.30
+misses instead of 3.70.
 
 A large second-level cache is still nearly empty after 3.3 million instructions, so
 for it only the long windows count. Behind L1 caches of 32 KiB:
@@ -357,7 +359,9 @@ What stands out:
   is better than with tables of 65,536 entries, and as good as `tage:1024`. But the model
   reads these in the cycle of the guess, which block RAM cannot do. The RTL looks up
   [8,192 counters early](CORE.md#counters-for-large-programs), picked by the way that
-  leads to the branch (`ahead:2048+early`, #328), and is nearly as good.
+  leads to the branch (`ahead:2048+early`, #328), and is nearly as good. Behind these counters
+  larger tables do help: with everything four times as large (`ahead:8192+early`, #171) there
+  are 17% fewer wrong guesses, in gcc 26%.
 - **Target buffer.** The one of the reference core holds code, so every trap, every
   return from one, `fence.i`, SFENCE.VMA and writes to `satp` or the PMP empty it. With
   4,096 entries that causes two thirds of the misses. A second level that holds only
@@ -385,7 +389,7 @@ changes most with 4 lanes.
 | TLB of 32 entries, emptied by SFENCE.VMA | -7.2% | -5.1% | -5.6% | -7.0% | Python -14% |
 | Target buffer of 16, 1 way, holds code in `today` | -3.3% | -2.3% | -4.8% | -8.1% | Python -14% |
 | Direction `ahead:2048` | -1.2% | -3.3% | -3.6% | -5.0% | gcc -11% |
-| `ahead:2048+early` (as built) | | -0.2% | | | |
+| `ahead:2048+early` (#328) | | -0.2% | | | |
 | **Other sizes:** | | | | | |
 | Instruction cache 16 KiB, 8 ways | -3.8% | -3.6% | -5.1% | -5.2% | Python -12% |
 | 64 KiB | +2.7% | +2.5% | +3.6% | +3.8% | gcc +8% |

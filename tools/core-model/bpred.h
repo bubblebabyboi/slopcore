@@ -72,7 +72,7 @@ struct Bpred {
 
   // any_order: it starts one block earlier. early = false: without the rows of
   // counters, as before #328.
-  explicit Bpred(size_t entries = 2048, bool any_order = false, size_t counters = 64, bool early = true)
+  explicit Bpred(size_t entries = 8192, bool any_order = false, size_t counters = 64, bool early = true)
       : fast(counters, 1), block(any_order ? 0 : 1), moved(any_order) {
     for (auto& t : table) t.resize(entries);
     if (early) counts.resize(entries);

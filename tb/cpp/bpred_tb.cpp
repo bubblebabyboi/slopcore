@@ -70,7 +70,7 @@ static uint64_t hash(uint64_t x) {
 struct Bench {
   Vslop_bpred* dut;
   VerilatedContext* ctx;
-  Bpred ref{2048, kAnyOrder};
+  Bpred ref{8192, kAnyOrder};         // 2**IW
   Rates rates;
   uint64_t code = 0;                  // which made-up code
   uint64_t size = 0;                  // of the code in bytes

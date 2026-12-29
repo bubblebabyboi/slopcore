@@ -32,7 +32,7 @@
 // number: g_any_order.
 `default_nettype none
 module slop_bpred #(
-    parameter int unsigned IW = 11,     // 2**IW entries in each table
+    parameter int unsigned IW = 13,     // 2**IW entries in each table
     parameter bit          ANY_ORDER = 1'b0,
     // Branches on their way at a time, with ANY_ORDER = 1 branches and JALR
     parameter int unsigned BRANCHES = ANY_ORDER ? 16 : 4,

@@ -101,7 +101,8 @@ string synthesize(const string& top, const vector<string>& params, const string&
   for (const string& flow : flows) {
     // rename: ABC forgets the names of many registers, but not those of the cells.
     // sv2v writes lists of signals behind always @ that Yosys cannot read.
-    const string run = "sv2v -DSYNTHESIS" + files + " > " + dir + "/raw.v && sed -E '/always @\\((pos|neg)edge/!"
+    // SLOP_RANDOM_TABLES: no start values for the large tables. They take Yosys minutes.
+    const string run = "sv2v -DSYNTHESIS -DSLOP_RANDOM_TABLES" + files + " > " + dir + "/raw.v && sed -E '/always @\\((pos|neg)edge/!"
                        "s/always @\\([^)]*\\)/always @*/' " + dir + "/raw.v > " + v + " && yosys -q -p '" + script + flow +
                        map + " -run begin:map_luts; rename -wire t:FD*; " + map + " -run map_luts:" +
                        (blocks ? "; flatten; opt_clean" : "") +

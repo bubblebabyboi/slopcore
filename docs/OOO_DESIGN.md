@@ -53,11 +53,11 @@ are named. (m): measured with the core model or Yosys, (e): an
 | Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.474
-instructions per cycle, 5.62 CoreMark/MHz.** Quicksort is slower per cycle than on the
+That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.479
+instructions per cycle, 5.64 CoreMark/MHz.** Quicksort is slower per cycle than on the
 reference core, because a wrong guess costs 9 cycles instead of 3. **The larger part must
 come from the clock.** Each part alone has at most 8 LUT levels between two registers (m),
-as many as 300 MHz allows (#149), only the front end 9. Joined, [one path has 9](#size-and-longest-paths),
+as many as 300 MHz allows (#149). Joined, [one path has 9](#size-and-longest-paths),
 and the divider had 10 before it counted leading zeros a cycle earlier; the whole core has 11. **And real programs need the
 [second-level cache](CORE.md#second-level-cache),** because at a fast clock they mostly
 wait for memory. It exists, but no F2 image has it yet (#160).
@@ -230,7 +230,7 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-In the RTL 20 iterations of CoreMark take **3,558,484** cycles, that is 5.62 CoreMark/MHz.
+In the RTL 20 iterations of CoreMark take **3,548,283** cycles, that is 5.64 CoreMark/MHz.
 Measured in #336, before the early wakeup, with `slop_fetch` in this core and with this front
 end:
 
@@ -653,8 +653,8 @@ branches.
 
 LUTs as Yosys counts them for the F2's FPGA (`make -C sim ooo-levels`). Registers without
 those that only the test puts around a block. The script that counts has changed since most of
-these circuits were made: with the one before, the same files gave one level less for decode,
-rename and the front end.
+these circuits were made: with the one before, the same files gave one level less for decode
+and rename.
 
 | Part | LUTs + as RAM | Registers | Levels |
 |---|---:|---:|---:|
@@ -668,7 +668,7 @@ rename and the front end.
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
 | Head, with its queue | 5,445 | 2,441 | 7 |
 | D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 5,737 + 1,472 | 3,935 with those around it | 8 |
-| Front end with its predictors and tables, and 28 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
+| Front end with its predictors and tables, and 44 block RAMs of 18 Kb | 5,654 + 1,344 | 2,362 | 8 |
 | For comparison `slop_fetch` with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 
 Vector unit, FPU, CSRs and MMU are not in the table; the reference core has the same.

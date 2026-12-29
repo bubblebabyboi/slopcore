@@ -22,7 +22,7 @@
 // meanwhile.
 `default_nettype none
 module fv_bpred_16 #(
-    parameter int unsigned IW = 11,
+    parameter int unsigned IW = 13,
     parameter int unsigned BRANCHES = 16,
     localparam int unsigned BW = $clog2(BRANCHES)
 ) (

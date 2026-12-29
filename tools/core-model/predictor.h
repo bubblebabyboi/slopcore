@@ -17,7 +17,7 @@ struct PredictorConfig {
   // what they do not know, all looked up early. ahead:N has 64 counters by the
   // address of the branch instead of these rows, as before #328, and ahead:N+M has M
   // of them, read in the cycle of the guess, which block RAM cannot do.
-  std::string direction = "ahead:2048+early";
+  std::string direction = "ahead:8192+early";
   // Indirect jumps: 0 not predicted, 1 last target, 2 path history, no limits
   // of a real circuit, 3 rtl/core/slop_jpred.sv.
   int indirect = 3;

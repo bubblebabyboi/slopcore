@@ -48,11 +48,11 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Memory queue and load pipe | 8 places, 128 pages, 32 blocks of 2 MiB | 8 / 3,351 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,646 | | | |
 | Head | 4 places | 7 / 5,445 | | | |
-| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | **9** / 5,246 | | | |
+| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 6,998 | | | |
 | Data cache | 32 KiB, 8 ways | 8 / 7,209 | | | |
 
 Until the script behind the command changed, the same files gave one level less for
-Rename, Decode and the front end.
+Rename and Decode.
 
 LUTs used as RAM are included. The circuits in the rows with "before" are gone; commit
 e0c63a6 has them. The command gives only the values for two lanes. For three and four
@@ -64,8 +64,7 @@ The one queue handed through 16 bits per instruction, the new queues also the co
 mapped with a simpler script, because the usual one fails on it. That script gave one
 level more for the queue of 16 for four lanes, so 8 may be one too many here.
 
-**What this says.** With two lanes every circuit but the slow units and the front end,
-measured alone, stays within the 7 to 8 levels that 300 MHz allows. Joined, the ALU loop keeps
+**What this says.** With two lanes every circuit, measured alone, stays within the 7 to 8 levels that 300 MHz allows. Joined, the ALU loop keeps
 its 8, but [the way of a load has 9](#registers-alus-and-branches). With three
 or four lanes the ALU loop has 9 by itself. Two things brought the first version with
 four lanes to 8. One was to build the four lanes as two pairs, which also made the one

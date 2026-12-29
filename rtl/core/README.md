@@ -34,8 +34,8 @@ carry-less multiply (`slop_clmul.sv`), `xperm` and bit counting; it
 is built like the multiplier (#207).
 
 Direction predictor: `slop_bpred.sv` guesses branches from the directions of
-the branches before them, with two tables and 8,192 counters in block RAM (#180, #328,
-`docs/CORE.md`, "Direction predictor"). `tools/core-model/bpred.h` is the
+the branches before them, with two tables of 8,192 entries and 32,768 counters in block RAM
+(#180, #328, #171, `docs/CORE.md`, "Direction predictor"). `tools/core-model/bpred.h` is the
 same predictor in C++.
 
 Jump predictor: `slop_jpred.sv` guesses where returns go, with a stack of 8

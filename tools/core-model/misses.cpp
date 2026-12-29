@@ -174,7 +174,7 @@ Machine MakeMachine() {
       m.dcaches.push_back(MakeL1("dcache", kib, ways));
     }
   // With the replacement of the RTL since #176.
-  m.icaches.push_back(MakeL1("icache", 32, 8, true));
+  for (int kib : {32, 64}) m.icaches.push_back(MakeL1("icache", kib, 8, true));
   m.dcaches.push_back(MakeL1("dcache", 32, 8, true));
   // Behind today's L1 caches, and behind the larger ones planned in #176.
   for (int small : {1, 0}) {
@@ -204,7 +204,8 @@ Machine MakeMachine() {
   for (const char* pred :
        {"counters:64", "counters:4096", "ahead:512", "ahead:1024", "ahead:2048", "ahead:4096",
         "ahead:8192", "ahead:16384", "ahead:65536", "ahead:2048+1024", "ahead:2048+4096",
-        "ahead:8192+4096", "ahead:2048+early", "tage:1024", "tage:4096", "tagebig:4096", "tagebig:16384"})
+        "ahead:8192+4096", "ahead:2048+early", "ahead:8192+early", "tage:1024", "tage:4096",
+        "tagebig:4096", "tagebig:16384"})
     m.guessers.push_back({{std::string("direction.") + pred}, kDirections, MakePredictor({pred, 0, 8})});
   for (int returns : {4, 8, 16, 32, 64})
     m.guessers.push_back({{"return." + std::to_string(returns)}, kReturns,
