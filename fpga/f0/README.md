@@ -1,0 +1,36 @@
+# Vector timing comparison (#430)
+
+From the repository root, print the four Vivado 2025.2 commands and their
+source checks. This step is offline.
+
+```sh
+mkdir -p build
+bash fpga/f0/vector_reports.sh --plan > build/plan.sh
+cat build/plan.sh
+```
+
+Only after the owner approves AWS costs, run `bash build/plan.sh build/clock-430`
+on the Vivado host from a clean checkout. It builds the SoC alone at 3.75 ns,
+with `SLOP_VECTOR=0` and `1`, each with normal (`iter`) and high (`closure`)
+effort. The output directory must be new. Each run records the Git commit
+after Vivado succeeds and the source check passes.
+
+To check saved reports offline, keep each run's directory (`iter-v0`,
+`iter-v1`, `closure-v0`, `closure-v1`) with its `commit`, `vivado.log`,
+`impl_timing.rpt`, `impl_util_hier.rpt` and `impl_fail_endpoints.tsv`.
+
+```sh
+bash fpga/f0/vector_reports.sh build/clock-430
+```
+
+The checker prints Markdown only after all four reports agree with their
+settings and share one commit. MHz is estimated from routed setup slack.
+Area is for `u_cpu/u_core`. Each reported unit gets the worst failing path
+that lists it in the TSV's `through` column. Wiring is the net delay divided
+by total datapath delay. The TSV has just one setup path per failing endpoint.
+Passing paths and other paths to the same endpoint need separate inspection.
+
+Before closing #430, inspect the routed checkpoints for the slowest paths
+of units missing from the table and for any vector-only registers left in
+the vector-off design. The hierarchy check only tests for `slop_ooo_vec`.
+Report the comparison in #430 and #424 and the vector-off paths in #150.
