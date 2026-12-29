@@ -12,8 +12,14 @@
 //   - the entries for branch n+2 are read, and
 //   - those for branch n+1, read by block n-1, are compared with a tag.
 // So the guess for a branch waits in known_ram, for both directions of the
-// branch before it, long before IF gets there. Without an entry that
-// knows the branch, one of 64 two-bit counters guesses.
+// branch before it, long before IF gets there.
+//
+// Large programs have more branches than the tables know. For those there are 2**IW
+// rows of two-bit counters in block RAM, looked up together with the tables: the
+// address where block n starts picks the row for branch n+2, and the directions of
+// the two branches before it pick one of four counters. If that one knows nothing
+// either, or the lookup is not done, one of 64 counters guesses, picked by the
+// address of the branch.
 //
 // Guesses are hints: EX checks each one. A redirect (a wrong guess, a
 // trap, xRET, FENCE.I, ...) takes the branch numbers and the history back
@@ -88,6 +94,9 @@ module slop_bpred #(
     logic          match;               // and whether it was
     entry_t        e;
   } seen_t;
+  // Two-bit counters, by the directions of the two branches before, the older one
+  // first: 0 is not taken, 3 is taken, and 1 and 2 do not know yet.
+  typedef logic [3:0][1:0] counts_t;
   typedef struct packed {               // history
     logic [H0-2:0] h0;                  // the newest directions
     logic [IW-1:0] fi;                  // the last H1, folded
@@ -346,34 +355,34 @@ module slop_bpred #(
     end
   end
 
-  logic [1:0][IW-1:0] index;
+  logic [2:0][IW-1:0] index;            // 2: the row of counters
   logic [1:0][TW-1:0] tag;
   always_comb begin
-    index = {fi, {IW{1'b0}}};
+    index = {{IW{1'b0}}, fi, {IW{1'b0}}};
     tag = {ft, {TW{1'b0}}};
     for (int i = 0; i < int'(H0); i++) begin
       index[0][i % IW] ^= h0[i];
       tag[0][i % TW] ^= h0[i];
     end
-    for (int t = 0; t < 2; t++) begin
-      index[t] ^= start[IW:1];
-      tag[t] ^= start[TW:1] ^ {start[15:12], 4'd0};
-    end
+    for (int t = 0; t < 3; t++) index[t] ^= start[IW:1];
+    for (int t = 0; t < 2; t++) tag[t] ^= start[TW:1] ^ {start[15:12], 4'd0};
   end
 
   // By branch: the entries read for it, and what they said.
-  (* ram_style = "distributed" *) logic [2*IW-1:0] index_ram [NUMS];
+  (* ram_style = "distributed" *) logic [3*IW-1:0] index_ram [NUMS];
   (* ram_style = "distributed" *) logic [2*$bits(seen_t)-1:0] seen_ram [NUMS];
   num_t               index_no;
-  logic [1:0][IW-1:0] index_rd, raddr;
+  logic [2:0][IW-1:0] index_rd, raddr;
   seen_t [1:0]        seen;
   logic [1:0]         sure;
+  counts_t            counts_q;         // the row just read
   assign index_rd = index_ram[index_no];
   assign raddr = replay_q ? index_rd : index;
   always_comb begin
-    known_d = 4'd0;
+    // A counter in the middle does not know yet.
+    for (int a = 0; a < 2; a++)
+      known_d[2 * a +: 2] = {counts_q[{dir, 1'(a)}] inside {2'd0, 2'd3}, counts_q[{dir, 1'(a)}][1]};
     for (int t = 0; t < 2; t++) begin
-      // A counter in the middle does not know yet.
       sure[t] = seen[t].match && (seen[t].e.ctr != 3'b000) && (seen[t].e.ctr != 3'b111);
       if (sure[t]) known_d[2 * seen[t].e.after +: 2] = {1'b1, !seen[t].e.ctr[2]};
     end
@@ -392,9 +401,11 @@ module slop_bpred #(
   // The entry with the longest history that knows the branch learns. After a
   // wrong guess, a table with a longer one gets a new entry, in place of one
   // that was not useful the last time. If there is none, all of them lose
-  // their protection. A replay needs index_ram first; if the next branch
-  // retires in that cycle, this one is not learned (it hardly matters).
+  // their protection. A counter learns if no entry knows the branch. A replay
+  // needs index_ram first; if the next branch retires in that cycle, this one is not
+  // learned (it hardly matters).
   logic        train_q, train_taken_q, train_wrong_q, train_after_q, train;
+  logic        train_before_q;          // direction of the branch two before
   num_t        train_no_q;
   seen_t [1:0] was;
   logic [1:0]  knows, hit, we, we_tag;
@@ -416,6 +427,7 @@ module slop_bpred #(
       train_taken_q <= 1'b0;
       train_wrong_q <= 1'b0;
       train_after_q <= 1'b0;
+      train_before_q <= 1'b0;
     end else begin
       train_q <= retire || (train_q && replay_q);
       if (retire) begin
@@ -423,6 +435,7 @@ module slop_bpred #(
         train_taken_q <= old_taken;
         train_wrong_q <= old_wrong;
         train_after_q <= old_q[0];
+        train_before_q <= old_q[1];
       end
     end
   end
@@ -463,6 +476,38 @@ module slop_bpred #(
         entry_q <= entry_ram[raddr[t]];
       end
     end
+  end
+
+  // The counters. Many branches may have changed a row since it was read for the
+  // guess. So it is read again to learn, and written one cycle later.
+  (* ram_style = "block" *) logic [$bits(counts_t)-1:0] counts_ram [2**IW];
+`ifndef SLOP_RANDOM_TABLES
+  initial begin
+    for (int i = 0; i < 2**IW; i++) counts_ram[i] = {4{2'd1}};
+    counts_q = {4{2'd1}};
+  end
+`endif
+  logic          learn_q, learn_taken_q;
+  logic [1:0]    learn_at_q;
+  logic [IW-1:0] learn_row_q;
+  counts_t       learn_counts_q, learn_counts;
+  always_comb begin
+    learn_counts = learn_counts_q;
+    if (learn_taken_q && (learn_counts_q[learn_at_q] != 2'd3))
+      learn_counts[learn_at_q] = learn_counts_q[learn_at_q] + 2'd1;
+    if (!learn_taken_q && (learn_counts_q[learn_at_q] != 2'd0))
+      learn_counts[learn_at_q] = learn_counts_q[learn_at_q] - 2'd1;
+  end
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) learn_q <= 1'b0;
+    else learn_q <= train && (hit == 2'b00);
+  always_ff @(posedge clk_i) begin
+    learn_taken_q <= train_taken_q;
+    learn_at_q <= {train_before_q, train_after_q};
+    learn_row_q <= index_rd[2];
+    if (learn_q) counts_ram[learn_row_q] <= learn_counts;
+    learn_counts_q <= counts_ram[index_rd[2]];
+    if (look || replay_q) counts_q <= counts_ram[raddr[2]];
   end
 `ifndef SLOP_RANDOM_TABLES   // core-xinit
   initial begin

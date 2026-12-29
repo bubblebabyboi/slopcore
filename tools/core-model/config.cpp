@@ -15,7 +15,7 @@ const std::vector<Preset> kPresets = {
      "width=4 fetch=32 jumps=2 window=64 iqint=16 iqmem=16 iqmul=4 lq=16 sq=16 snaps=12 "
      "pregs=96 alus=4 branches=2 mems=2"},
     {"design", "the core of docs/OOO_DESIGN.md, 2 lanes", true,
-     "pred=ahead:2048 indirect=3 iqmul=3 lq=32 snaps=16 misses=1 victim=1 lag=4 flush=2 split=1 "
+     "pred=ahead:2048+early indirect=3 iqmul=3 lq=32 snaps=16 misses=1 victim=1 lag=4 flush=2 split=1 "
      "hold=1 turn=2 slow=2 head=1 fp=1 utlb=64 clmul=5 clmulbusy=4 sure=1 learn=1"},
 };
 

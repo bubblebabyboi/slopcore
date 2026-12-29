@@ -37,19 +37,27 @@ struct Bpred {
     int8_t counter = 0;    // -4..3, taken if >= 0
     bool useful = false;   // its last guess was right
   };
+  // Two-bit counters, 0..3, by the directions of the two branches before:
+  // 2 * the older one + the newer one. 1 and 2 do not know yet.
+  struct Counts { uint8_t of[4] = {1, 1, 1, 1}; };
   // The code between two branches: block n ends with branch n. What was
   // looked up when it started is for the branch after its own.
   struct Block {
     uint32_t index[kTables] = {};  // read for branch n + 2
+    uint32_t place = 0;            // and the row of counters
+    Counts counts;                 // the row for branch n + 1, by block n - 1
+    bool before = false;           // direction of branch n - 1
     Entry read[kTables];           // read for branch n + 1, by block n - 1
     uint8_t tag[kTables] = {};     // the tag it should have
     bool match[kTables] = {};      // and whether it has it: not before the first lookup
   };
 
   std::vector<Entry> table[kTables];
+  std::vector<Counts> counts;      // rows by the address where a block starts
   std::vector<uint8_t> fast;       // two-bit counters by address, 0..3
   Block blocks[kRing];
   Entry row[kTables];              // what the tables have just read
+  Counts counts_row;               // and the counters
 
   int64_t next = 0;                // the branch IF hands over next
   int64_t ex = 0, mem = 0;         // the branches that leave EX and MEM next
@@ -59,11 +67,15 @@ struct Bpred {
   bool moved;                      // a branch or a redirect in the last cycle
   bool replay = false;             // a redirect in the last cycle
   struct { bool valid = false, taken = false, wrong = false; } in_mem, train;
+  // A row that has been read to learn. It is written one cycle later.
+  struct Learning { bool valid = false; uint32_t place = 0; Counts counts; } learn;
 
-  // any_order: it starts one block earlier.
-  explicit Bpred(size_t entries = 2048, bool any_order = false, size_t counters = 64)
+  // any_order: it starts one block earlier. early = false: without the rows of
+  // counters, as before #328.
+  explicit Bpred(size_t entries = 2048, bool any_order = false, size_t counters = 64, bool early = true)
       : fast(counters, 1), block(any_order ? 0 : 1), moved(any_order) {
     for (auto& t : table) t.resize(entries);
+    if (early) counts.resize(entries);
   }
 
   Block& At(int64_t n) { return blocks[size_t(n) % kRing]; }
@@ -76,8 +88,8 @@ struct Bpred {
     return r;
   }
 
-  // The tables' guess for branch n when the one before went `after`, if they
-  // have one they trust.
+  // The guess for branch n when the one before went `after`: that of the tables, if
+  // they have one they trust, or else that of its counter, if that one knows.
   bool Known(int64_t n, bool after, bool* taken) const {
     const Block& b = At(n - 1);
     for (int i = kTables - 1; i >= 0; i--) {
@@ -86,7 +98,9 @@ struct Bpred {
       *taken = e.counter >= 0;
       return true;
     }
-    return false;
+    const uint8_t c = b.counts.of[2 * b.before + after];
+    *taken = c == 3;
+    return (c == 0 || c == 3) && !counts.empty();
   }
 
   // The guess for a branch at pc that IF has now. `second`: it comes in the
@@ -120,11 +134,17 @@ struct Bpred {
       b.index[i] = (pc ^ Fold(h, kIndexHistory[i], width)) & mask;
       row[i] = table[i][b.index[i]];
     }
+    if (!counts.empty()) {
+      b.counts = counts_row;
+      b.before = h & 1;
+      b.place = pc & mask;
+      counts_row = counts[b.place];
+    }
     block++;
   }
 
-  // Branch n has retired. An entry that knows it learns; after a wrong guess
-  // a table with a longer history gets an entry for it.
+  // Branch n has retired. An entry that knows it learns, or without one its counter;
+  // after a wrong guess a table with a longer history gets an entry for it.
   void Train(int64_t n, bool after, bool taken, bool wrong) {
     const Block& b = At(n - 1);
     const Block& idx = At(n - 2);
@@ -138,6 +158,10 @@ struct Bpred {
       Write(i, idx.index[i], e, false);
       from = i + 1;
       break;
+    }
+    if (from == 0 && !counts.empty()) {
+      learn = {true, idx.place, counts[idx.place]};
+      Count(&learn.counts.of[2 * b.before + after], taken);
     }
     if (!wrong) return;
     for (int i = from; i < kTables; i++) {
@@ -157,11 +181,16 @@ struct Bpred {
     table[i][index] = e;
   }
 
-  void TrainFast(uint64_t pc, bool taken) {
-    uint8_t& c = fast[pc >> 1 & (fast.size() - 1)];
-    if (taken && c < 3) c++;
-    if (!taken && c > 0) c--;
+  // The end of Train(), one cycle later.
+  void Finish(const Learning& l) {
+    if (l.valid) counts[l.place] = l.counts;
   }
+
+  static void Count(uint8_t* c, bool taken) {
+    if (taken && *c < 3) ++*c;
+    if (!taken && *c > 0) --*c;
+  }
+  void TrainFast(uint64_t pc, bool taken) { Count(&fast[pc >> 1 & (fast.size() - 1)], taken); }
 
   // The part of a clock edge that does not depend on what comes back from EX.
   // pc: the next instruction IF hands to ID.
@@ -170,15 +199,19 @@ struct Bpred {
     const bool training = train.valid && !replay;
     const int64_t trained = mem - 1;
     const bool after = path >> (next - trained) & 1;
+    const Learning last = learn;
+    learn.valid = false;
     if (replay) {
       // Fetch the entries again that the wrong path has pushed out.
       for (int i = 0; i < kTables; i++) row[i] = table[i][At(block - 1).index[i]];
+      if (!counts.empty()) counts_row = counts[At(block - 1).place];
     } else if (block <= next) {
       LookUp();
     }
     // A replay comes first; the next branch may then take the place of this one.
     if (training) Train(trained, after, train.taken, train.wrong);
     if (!replay) train.valid = false;
+    Finish(last);         // what was read in this cycle, was read before that
     moved = replay = false;
   }
 
