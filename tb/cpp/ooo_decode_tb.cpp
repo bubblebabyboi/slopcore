@@ -20,6 +20,10 @@
 #include "Vslop_ooo_decode_top.h"
 #include "ooo_tb.h"
 
+#ifndef SLOP_VECTOR
+#define SLOP_VECTOR 1  // 0: the core without the vector unit
+#endif
+
 // ---- slop_ooo_pkg ----
 constexpr int kLanes = 2;
 enum Unit { kAlu, kBranch, kSlow, kLoad, kStore, kHead, kStop, kNone };
@@ -609,6 +613,8 @@ static void ReadManual() {
       if (width[0] == '0') reserved.push_back({std::string(nf) + "0000" + low + "100111", kHead, 0, "1zvm"});
     }
   listing.insert(listing.end(), reserved.begin(), reserved.end());  // the first one that fits counts
+  if (!SLOP_VECTOR)
+    listing.erase(std::remove_if(listing.begin(), listing.end(), [](const Insn& x) { return x.Has("v"); }), listing.end());
   for (Insn& x : listing) Parse(x.bits.c_str(), 32, &x.mask, &x.match);
   for (const Insn& x : listing)
     for (uint32_t f3 = 0; f3 < 8; f3++)
