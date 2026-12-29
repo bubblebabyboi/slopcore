@@ -214,6 +214,7 @@ program counts them; `make perf` shows 40 more, those of its markers.
 | 8,192 more branch counters, in block RAM (#328) | 3,558,484 | 5.62 | 1.007x |
 | Four times as large tables and counters for branches (#171) | 3,548,283 | 5.64 | 1.003x |
 | Four tables for branches, with histories of up to 130 (#171) | 3,502,471 | 5.71 | 1.013x |
+| Keep the block address and wait for the direction after a redirect (#171) | 3,501,077 | 5.71 | 1.0004x |
 
 The last row is from 2026-12-29, 1.50 instructions per cycle. It depends on the
 [length of the longest history](CORE.md#direction-predictor), which real programs hardly notice.

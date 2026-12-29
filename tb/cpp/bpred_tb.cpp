@@ -92,6 +92,7 @@ struct Bench {
   bool interrupt = false;
   int on_their_way = 0;               // branches given by IF, not yet out of MEM or thrown away
   long five = 0;                      // traps with five of them
+  long busy = 0;                      // two blocks waiting for lookup
   Window<Op> window;                  // kAnyOrder: instead of id to wb
 
   uint64_t H(uint64_t at) const { return hash(at ^ code << 40); }
@@ -147,6 +148,11 @@ struct Bench {
     const Kind one = What(pc), two = What(pc2);
     bool guess1, guess2;
     Compare(pc2, &guess1, &guess2);
+    // Keep handing over branches even when busy, to exercise back-to-back
+    // delayed lookups. Fetch itself waits for the tables in this case.
+    const bool waits = ref.block < ref.next;
+    if (dut->busy_o != waits) Fail("lookup busy", pc, dut->busy_o, waits);
+    busy += waits;
     // A restart is a JALR here, and every other jump, too.
     const auto numbered = [&](Kind k, uint64_t at) {
       return k == kBranch || k == kRestart || (k == kJump && (H(at) >> 60 & 1));
@@ -383,7 +389,7 @@ int main(int argc, char** argv) {
   if (cov_path) context.coveragep()->write(cov_path);
   if (kAnyOrder) b.traps = b.window.traps;
   const bool reached = b.pairs > 10000 && b.restarts > 10000 &&
-                       (kAnyOrder ? b.window.Reached() : b.traps > 10000 && b.five > 1000);
+                       (kAnyOrder ? b.window.Reached() && b.busy > 1000 : b.traps > 10000 && b.five > 1000);
   std::printf("BPRED TB %s: %ld cycles, %ld branches, %ld guessed wrong, %ld pairs, %ld traps "
               "(%ld with five branches on their way), %ld restarts, %ld fails\n",
               b.fails || !reached ? "FAIL" : "PASS", b.cycles, b.branches, b.wrong, b.pairs, b.traps,

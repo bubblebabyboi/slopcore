@@ -227,6 +227,10 @@ module fv_bpred_16 #(
     row_q <= dut.index_ram[row_t'(train_no_q)][TABLES*IW +: IW];
   end
 
+  // When two blocks are waiting, the older one began one cycle ago.
+  logic [15:1] previous_pc_q;
+  always_ff @(posedge clk_i) previous_pc_q <= pc_i;
+
   // ---- What must hold ----
   function automatic logic [FOLDED-1:0][IW-1:0] fold_i(input logic [HL-1:0] dirs);
     fold_i = '0;
@@ -252,6 +256,7 @@ module fv_bpred_16 #(
     if (retires) a_address:   assert (dut.old_pc == pc_q[0]);
     if (dut.look) begin
       a_history: assert ((dut.h0 == past[HD-1:0]) && (dut.fi == fold_i(past)) && (dut.ft == fold_t(past)));
+      if (block != next_no) a_start: assert (dut.start == previous_pc_q);
       a_read:    assert (is_for(read_q, block + 7'd1));
     end
     if (dut.have1) a_guess: assert (is_for(known_q[row_t'(next_no)], next_no));
@@ -348,6 +353,7 @@ module fv_bpred_16 #(
                        !(redirect_q && (dut.wait_q[1] || given_q || (ahead == '0))) &&
                        (few_t'(dut.wait_q) <= open_q + few_t'(1)));
     if (!dut.replay_q) h_ahead: assert (dut.ahead_q == row_t'(dut.block_q - dut.mem_q));
+    if (dut.replay_q || dut.wait_q[1]) h_moved: assert (dut.moved_q);
     if (dut.wait_q[1]) h_dirs: assert (dut.dirs_q[1] == ways[open_q][1]);
     h_old:     assert (dut.old_q == done_q);
     h_folded:  assert (&folded);

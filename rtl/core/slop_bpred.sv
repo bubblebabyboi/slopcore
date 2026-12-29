@@ -55,6 +55,7 @@ module slop_bpred #(
     input  wire        br_i,            // the first one is a branch
     output wire        taken_o,
     output wire [1:0]  taken2_o,
+    output wire        busy_o,          // tables for the next branch ready next cycle
     input  wire        give_i,          // a branch goes to ID: the first one,
     input  wire        give2_i,         // the second one,
     input  wire        give2_taken_i,   // with this guess
@@ -291,6 +292,7 @@ module slop_bpred #(
   logic have1, have2;
   assign have1 = !wait_q[1] && guess1[1];
   assign have2 = (wait_q == 2'd0) && guess2[1];
+  assign busy_o = ANY_ORDER && wait_q[1];
   logic       fast1;
   logic [1:0] fast2;
   assign fast1 = fast_ram[pc_i[6:1]][1];
@@ -312,7 +314,10 @@ module slop_bpred #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic [15:1] start_q, start;          // a small table leaves out some bits
   /* verilator lint_on UNUSEDSIGNAL */
-  assign start = moved_q ? pc_i : start_q;
+  // A branch may leave fetch during replay. The two blocks then waiting
+  // have different starts: pc_i belongs to the newer one. Look up the
+  // older one with its saved address, and save pc_i for the next lookup.
+  assign start = (moved_q && !busy_o) ? pc_i : start_q;
   // History up to the block before it, and with the branch in between. The short
   // ones as they are; of the long ones folds (exclusive-or of groups), where a new
   // direction comes in at bit 0 and the oldest one goes out.
