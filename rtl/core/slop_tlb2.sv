@@ -196,7 +196,7 @@ module slop_tlb2 #(
   // The block RAMs, with their output registers
   // ------------------------------------------------------------
   for (genvar w = 0; w < 4; w++) begin : g_way
-    (* ram_style = "block" *) entry_t ram [SETS];
+    (* ram_style = "block" *) logic [$bits(entry_t)-1:0] ram [SETS];
     entry_t read_q;
     always_ff @(posedge clk_i) begin
       if (we_q[w]) ram[set_q] <= entry_q;

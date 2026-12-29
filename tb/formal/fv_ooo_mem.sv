@@ -96,13 +96,23 @@ module fv_ooo_mem
 
   // ---- What comes in ----
   localparam int VPN_W = 27;               // of Sv39
+  typedef struct packed {                  // entry_t of the small TLB, a vector in its RAM
+    logic [5:0]                     who;
+    logic [VPN_W-$clog2(PAGES)-1:0] tag;
+    logic [43:0]                    page;
+    logic                           load_ok, store_ok, store_no;
+  } tlb_t;
+  tlb_t [PAGES-1:0] tlb;
+  for (genvar p = 0; p < PAGES; p++) begin : g_tlb
+    assign tlb[p] = dut.tlb_q[p];
+  end
   // The small TLB allows it, in any mode.
   function automatic logic in_tlb(input logic [51:0] vpage, input logic store);
     logic yes;
     yes = 1'b0;
     for (int p = 0; p < PAGES; p++)
-      yes |= dut.tlb_valid_q[p] && ({dut.tlb_q[p].tag, $clog2(PAGES)'(p)} == VPN_W'(vpage)) &&
-             (store ? dut.tlb_q[p].store_ok : dut.tlb_q[p].load_ok);
+      yes |= dut.tlb_valid_q[p] && ({tlb[p].tag, $clog2(PAGES)'(p)} == VPN_W'(vpage)) &&
+             (store ? tlb[p].store_ok : tlb[p].load_ok);
     return yes;
   endfunction
   localparam int CW = $clog2(PLACES + 1), SW = $clog2(STORES + 1);
@@ -727,7 +737,7 @@ module fv_ooo_mem
     end
     pages = 1'b1;
     for (int p = 0; p < PAGES; p++)
-      if (dut.tlb_valid_q[p]) pages &= !(dut.tlb_q[p].store_ok && dut.tlb_q[p].store_no);
+      if (dut.tlb_valid_q[p]) pages &= !(tlb[p].store_ok && tlb[p].store_no);
     room = used_q == CW'($countones(dut.u_queue.valid_q));
     clock = (dut.u_queue.timer_q == clock_q) && (dut.again_q == again_last_q) && (!dut.data_won_q || sent_q) &&
             !(dut.m2_q.booked && dut.allowed_q) && (dut.wrote_q == wrote_q) &&

@@ -42,7 +42,7 @@ module slop_ooo_pages #(
     logic [63:12+AW] tag;
     logic [43:0]     page;
   } entry_t;
-  (* ram_style = "distributed" *) entry_t ram [2*PAGES];
+  (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] ram [2*PAGES];
   logic [2*PAGES-1:0] valid_q;
   logic [AW:0]        at, at_q;         // {write, page}
   entry_t             e;
@@ -104,7 +104,7 @@ module slop_ooo_pages #(
       allow_q      <= allow_i && !high;
       fault_page_q <= fault_page_i;
     end
-    if (keep_q) ram[at_q] <= '{mode: mode_i, tag: va_q[63:12+AW], page: pa_q[55:12]};
+    if (keep_q) ram[at_q] <= entry_t'{mode: mode_i, tag: va_q[63:12+AW], page: pa_q[55:12]};
   end
 
 `ifndef SYNTHESIS
