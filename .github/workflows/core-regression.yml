@@ -29,8 +29,10 @@ permissions:
 # COV=0: no coverage counters (nothing here reads them; they made the
 # simulations many times slower). BJOBS: compile the generated C++ on every core
 # but verilate on one thread, since apt Verilator 5.020 intermittently
-# aborts with "attempted to destroy locked Thread Pool" otherwise.
+# aborts with "attempted to destroy locked Thread Pool" otherwise. With make -j all
+# simulators of a job share those processes (VERILATOR in sim/Makefile).
 env:
+  COMPILER: clang  # builds faster than GCC, and the simulations are faster
   COV: "0"
   BJOBS: "4"
   # Verilator runs the C++ compiler through ccache: the testbenches share
@@ -212,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j2 random-programs JOBS=4 2>&1 | tee build-ci-random.log
+          make -C sim -j4 random-programs JOBS=4 2>&1 | tee build-ci-random.log
           grep "^random programs" build-ci-random.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the programs that failed
@@ -233,16 +235,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Make targets; PART splits the longest list. ooo-vector is the one job of a pull
-        # request with the vector unit; at night the whole lists run with it, too.
+        # Make targets; PART splits the longest lists. ooo-vector is what a pull request
+        # runs with the vector unit; at night the whole lists run with it, too.
         part: >-
           ${{ fromJSON(github.event_name == 'pull_request' &&
-          '["ooo-random", "ooo-open", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4"]' ||
-          '["ooo-random", "ooo-open", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4", "ooo-alone"]') }}
+          '["ooo-open ooo-random", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4"]' ||
+          '["ooo-open ooo-random", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4", "ooo-alone"]') }}
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
         include: >-
           ${{ fromJSON(github.event_name == 'pull_request' &&
-          '[{"part": "ooo-vector vec ooo-random SEEDS=1-4", "vector": 1}]' || '[]') }}
+          '[{"part": "ooo-vector PART=1/3", "vector": 1}, {"part": "ooo-vector PART=2/3 vec", "vector": 1}, {"part": "ooo-vector PART=3/3 ooo-random SEEDS=1-4", "vector": 1}]' || '[]') }}
     env:
       VECTOR: ${{ matrix.vector }}
     steps:
@@ -281,7 +283,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j2 ${{ matrix.part }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
+          make -C sim -j4 ${{ matrix.part }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
           grep -E "^(directed tests of|riscv-tests|random programs|VEC TB PASS)" build-ci-ooo.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload what failed
@@ -333,7 +335,6 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          make -C sim ../build/sim-v$VECTOR/soc_rtl_tb
           make -C sim -j4 --output-sync=target examples socrtl socrtl-ram-range crypto-header \
             2>&1 | tee build-ci-sdk.log
           grep -E "EXAMPLE|SOC RTL TB PASS" build-ci-sdk.log >> "$GITHUB_STEP_SUMMARY"
@@ -387,10 +388,8 @@ jobs:
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
         include:
           - part: answers
-            simulators: soc_rtl_tb
             targets: crypto-lib-1 crypto-lib-2 crypto-lib-3
           - part: timing
-            simulators: soc_rtl_tb soc_rtl_tb_fpga fpga_top_tb_fpga fpga_top_tb_ooo_fpga
             targets: crypto-lib-secrets fpgatop-aes-reset
     env:
       VECTOR: ${{ matrix.vector }}
@@ -424,7 +423,6 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          for tb in ${{ matrix.simulators }}; do make -C sim ../build/sim-v$VECTOR/$tb; done
           make -C sim -j4 --output-sync=target ${{ matrix.targets }} \
             2>&1 | tee build-ci-cryptolib.log
           grep -E "crypto_|FPGA TOP TB PASS" build-ci-cryptolib.log >> "$GITHUB_STEP_SUMMARY"
@@ -463,10 +461,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The three with the second-level cache only if the change concerns it.
+        # Those with the second-level cache only if the change concerns it.
         target: >-
           ${{ fromJSON(needs.plan.outputs.l2 == 'true' &&
-          '["fpga-image", "fpgatop-l2-16", "fpgatop-l2-1024", "fpgatop-l2-f2"]' || '["fpga-image"]') }}
+          '["fpga-image", "fpgatop-l2-16", "fpgatop-l2-1024", "fpgatop-l2-f2", "slop-host-l2"]' || '["fpga-image"]') }}
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
     env:
       VECTOR: ${{ matrix.vector }}
@@ -496,7 +494,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j3 --output-sync=target BJOBS=2 ${{ matrix.target }} \
+          make -C sim -j4 --output-sync=target ${{ matrix.target }} \
             2>&1 | tee build-ci-l2.log
           grep -E "TB PASS|EXAMPLE PASS|^L2: " build-ci-l2.log >> "$GITHUB_STEP_SUMMARY"
 

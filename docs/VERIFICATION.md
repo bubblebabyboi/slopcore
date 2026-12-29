@@ -52,7 +52,7 @@ version, random programs, the directed programs on the reference core, and a ris
 subset. The job `Plan` in
 [`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
 change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. All this runs without the vector unit; one more job runs the programs
+the reference core. All this runs without the vector unit. Three more jobs run the programs
 that use vectors, the test of the unit and a few random programs with it. The proofs of a
 unit run when it changes, and all of them when the proof flow does. If only documents
 change, no core is built. When the installation script or `make test` changes, both run on
@@ -61,6 +61,10 @@ an Ubuntu 24.04 with nothing installed, as the README says
 Linux files change, the released Debian boots in QEMU with the new device trees and
 examples, as on a core without vectors and on one with them
 ([`debian-qemu.yml`](../.github/workflows/debian-qemu.yml)).
+
+CI builds the simulators of whole cores with clang (`COMPILER=clang`), the testbenches of single
+modules with GCC, both without coverage (`COV=0`), and `make -j4` shares its four processes among
+all simulators of a job. The coverage report is only in `make core-test`, which CI does not run.
 
 **Every night** everything runs on `main`, without the vector unit and with it: all of the
 above, the large sizes of the proofs, random programs against Spike, and the full
@@ -506,13 +510,19 @@ the build scripts make it now. Resets in the middle of AES
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request, ooo-alone at night
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
+make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as one job of CI runs it
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
   programs, and only grows. [`run_ooo.sh`](../sim/run_ooo.sh) runs each of them on both
   cores: they must retire the same instructions with the same results, only at other
   times. The first difference is the bug. A few programs read the clock or are
-  interrupted from outside; those only have to pass.
+  interrupted from outside; those only have to pass. The log has a line for every run, with
+  its options, seed and cycles, so two runs of CI can be compared.
+- **Parts**: with `PART=2/4` a job runs a quarter of the list, with the same seeds. Every run is
+  in exactly one part (`sim/test_run_ooo.sh` checks this in each pull request), and the parts are
+  equally long, because [`sim/ooo_cycles.txt`](../sim/ooo_cycles.txt) knows the long programs. A
+  new program need not be there: it counts as a short one.
 - **Atomics and CSR instructions close to loads and stores**: `amo_window_directed` and
   `csr_window_directed`, about 1,700 short sequences that the assembler picks at random,
   the same ones in every run. Same bytes, same offset in another page, uncached memory,

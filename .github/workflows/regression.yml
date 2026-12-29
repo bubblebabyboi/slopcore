@@ -11,10 +11,14 @@ name: RTL regression
 permissions:
   contents: read
 
+# Nothing here reads coverage; make test on its own (clean-install.yml) still builds the
+# testbenches with it. BJOBS: compile the C++ on every core.
 # Single-threaded Verilator builds (sim/Makefile VJOBS): apt Verilator
 # 5.020 intermittently aborts with "attempted to destroy locked Thread
 # Pool" when verilating with -j 0.
 env:
+  COV: "0"
+  BJOBS: "4"
   VJOBS: "1"
   # Verilator runs the C++ compiler through ccache: unchanged
   # RTL generates the same C++.

@@ -20,6 +20,7 @@ permissions:
 
 # As in core-regression.yml.
 env:
+  COMPILER: clang
   COV: "0"
   BJOBS: "4"
   OBJCACHE: ccache
@@ -38,7 +39,7 @@ jobs:
         # run, on it and on its FPGA version, with L1 caches on and random memory
         # timing and with caches off, and with random values in every register at
         # the start.
-        suite: ${{ fromJSON(inputs.suites == 'all' && '["core-par-rand", "core-par-nocache", "core-par-fpga", "core-par-fpga-nocache", "core-xinit"]' || inputs.suites == 'quick' && '["core-quick"]' || '["core-quick", "core-quick-fpga"]') }}
+        suite: ${{ fromJSON(inputs.suites == 'all' && '["core-par-rand", "core-par-nocache", "core-par-fpga", "core-par-fpga-nocache", "core-xinit"]' || inputs.suites == 'quick' && '["core-quick"]' || '["core-quick core-quick-fpga"]') }}
         vector: ${{ fromJSON(inputs.vector) }}
     env:
       VECTOR: ${{ matrix.vector }}
@@ -72,7 +73,7 @@ jobs:
         run: |
           set -o pipefail
           ccache -z
-          make -C sim "$SUITE" 2>&1 | tee build-ci-core.log
+          make -C sim -j4 $SUITE 2>&1 | tee build-ci-core.log
           grep -E "directed suite" build-ci-core.log >> "$GITHUB_STEP_SUMMARY"
           ccache -s
 
