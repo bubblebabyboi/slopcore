@@ -43,6 +43,16 @@ default changes no test.
 - **ACT.** With `VECTOR=0` V is missing in the configuration of the core and in Sail's. The
   shards `vector-*` need `VECTOR=1`.
 - **Unit tests.** The decoder, decode and the CSRs are tested in both forms every time.
+- **Memory timing.** `make -C sim srammacro` enables the vector unit and runs the vector
+  testbench, the directed programs on the reference core with random bus latency and the
+  SoC firmware in three builds. `oreg` registers cache and vector register file reads,
+  `vrforeg` registers only vector reads, and `fpga` adds the F2 timing options to `vrforeg`.
+  The I$ and D$ unit tests also run with `oreg` and `fpga` at each tested way count.
+- **Branch prediction.** `make -C sim bpred_16` includes `bpred_small` to exercise two
+  tables of 32 entries in addition to the full-size predictor.
+- **Page translation.** `make -C sim mmu` runs the normal and FPGA timing builds with 512
+  second-level TLB sets. It also runs `mmu_tb_no_tlb2` with `TLB2_SETS=0` to test the page
+  walker without a second-level TLB.
 
 ## What runs when
 
@@ -146,6 +156,20 @@ make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
 ```
 
+Before running the proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
+memory inference with the same pinned Yosys. Run it from the repository root after
+`scripts/install_formal.sh`.
+
+```sh
+deps/oss-cad-suite/bin/yosys -Q fpga/test/ram.ys
+```
+
+The script synthesizes six small examples for UltraScale+. It checks for block RAM
+(`RAMB18E2` or `RAMB36E2`) in both data caches, the shared instruction cache, a vector
+register bank and a slice of the L2 tags. A slice of the L2 data array must use UltraRAM
+(`URAM288`). This checks primitive selection. Measuring clock frequency requires a
+[routed FPGA build](FPGA_F2.md).
+
 | Unit | Proven for every input sequence |
 |---|---|
 | `slop_icache`, both cores | A cached fetch returns the watched word from a read since the last FENCE.I, even across a refill interrupted by a fence. Each completed uncached fetch made exactly one read of the requested 32-bit half of the bus. Speculative requests cannot reach a device. |
@@ -210,15 +234,19 @@ lines in RAM. Memory answers in order, with arbitrary stalls and data.
 The proof checks the fill queue from the memory request to the data RAM port.
 Hit detection, victim selection, write-back and progress are outside its scope.
 
-What the proofs do not say: they hold for the sizes in `run.cpp` (the L1 data cache
-has 2 sets, 2 ways and 16-byte lines there, that of the reference core and that of the
-core, the latter with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
-rename has a window of 8 places and 40 registers of each kind in a pull request,
-and its real size, 32 and 64, only at night; `slop_bpred` with 16 branches has four tables of 32
-entries and histories of 3 to 24 branches in a pull request, and the sizes of the chips and of the
-core only at night; all others have their real size, but the small TLB of the memory queue has only 2
-pages there, and its table for 2 MiB 2 blocks), and only simulation checks that the neighbours keep to the
-assumptions. The L1 data caches with registered SRAM outputs
+The proofs cover the sizes in `run.cpp`. Both L1 data caches use 2 sets, 2 ways and
+16-byte lines there. In the out-of-order core, 2 tag bits pick the way instead of 8.
+The FIFO has up to 1,024 entries. The small TLB in the memory queue has just 2 pages
+and its table for 2 MiB pages has 2 blocks.
+
+- **Rename.** Pull requests use an 8-place window and 40 registers of each kind.
+  Nightly runs also check the real sizes of 32 and 64.
+- **Direction predictor.** For `slop_bpred` with 16 branches, pull requests use four
+  tables of 32 entries and histories of 3 to 24 branches. The nightly proofs add two
+  cases, one with two 32-entry tables and one with full-size tables.
+
+All other units use their real sizes. Only simulation checks that the neighbours
+keep to the assumptions. The L1 data caches with registered SRAM outputs
 (`SLOP_SRAM_OREG`) have no proof.
 
 ### The direction predictor with 16 branches
@@ -540,7 +568,7 @@ in their names what they hold:
 |---|---|
 | `soc_rtl_tb`, `soc_tb`, `fpga_top_tb`, `fpga_top_tb_w512`, `fpga_top_tb_f2`, `fpga_ocl_tb`, `slop_host_tb` | out-of-order |
 | `core_tb`, `core_tb_...`, `soc_rtl_tb_inorder`, `fpga_top_tb_inorder`, `slop_host_tb_inorder` | reference |
-| `..._fpga`, `..._sky130`, `..._fakeram45` | reference, as in the public F2 image and the chips; also `..._oreg` |
+| `..._fpga`, `..._oreg`, `..._vrforeg` | reference, with the F2 timing options, registered SRAM outputs or registered vector reads respectively |
 | `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga`, `fpga_top_tb_ooo_fpga`, `fpga_top_tb_f2_ooo_fpga` | out-of-order, all but the first with the structures of the F2 build |
 | `fpga_ocl_tb_image` | out-of-order: the [files and defines](FPGA_F2.md#checking-the-build-without-vivado) that Vivado gets for the F2 image |
 

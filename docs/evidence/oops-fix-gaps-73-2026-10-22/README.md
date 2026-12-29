@@ -32,7 +32,7 @@ is now in core-test too.
 - `27a8b76`, `b06ecfb` tests: the review's 9 tests plus
   `ptw_svadu_race_hyp_directed`, a VS-guest variant of the Svadu sweep
   (`PTW_SVADU_HYP`). All 10 are added to `TESTS` and `run_directed.sh`
-  (rand, nocache, xinit, SRAM macros). CORE.md is updated.
+  (rand, nocache, xinit, srammacro builds). CORE.md is updated.
 - `efe871d` `tb/sv/sigil_ptw_inv.sv` (PTWINV/PTWCOV) is bound in the
   oops testbenches. `make -C sim -f Makefile.oops oops-ptw-walker` runs
   all 13 walker race tests at the three oops timings.
@@ -66,7 +66,7 @@ plus checkers, and nocache with core_tb.
   - lint is clean with Verilator 5.048, 5.020 and 5.044 (macOS).
   - core-test rc=0: 293 TB PASS lines, 0 FAIL, 0 assertion failures.
     The 10 new tests pass in rand, nocache, xinit1 and xinit3, and each
-    SRAM-macro build passes 50/50 directed runs.
+    srammacro build passes 50/50 directed runs.
   - riscv-tests: 123/123.
 - Linux 6.12 initramfs boot on soc_rtl_tb from efe871d, with the same
   artifacts and command as the fix gate: `SIGIL_LINUX_BOOT_OK` in

@@ -5,7 +5,9 @@ should point here or to a GitHub Actions run.
 
 Raw logs, tool reports and result tables are not kept. File names below
 that have no link were removed on 2026-12-26; git history before that
-date still has them.
+date still has them. The tables here cover the simulation and FPGA builds.
+The [original reports](https://github.com/bubblebabyboi/slopcore/tree/b2b6a82108241e7003187b7265ea9df8ccc680ca/docs/evidence)
+preserve the full historical comparisons.
 
 FPGA build backups moved: files listed here under
 `s3://sigil-fpga-afi-891612553438/` are now under
@@ -208,7 +210,7 @@ FPGA build backups moved: files listed here under
 
 ## ISA verification sweep — F/D + A (2026-10-12, branch `isa-verify-sweep`, issue #7)
 
-Pre-GDS sweep ordered ahead of B3. Directed float lists are
+Directed float lists are
 CVA6 `ci/riscv-fp-tests.list` ("fp"); ACT suites are generated
 with the B2.4 DUT config (`sw/act4-cva6/`).
 
@@ -459,43 +461,6 @@ with the B2.4 DUT config (`sw/act4-cva6/`).
   f32_sub/f64_sub rounding is covered at RNE and shares
   the adder rounding path; not separately run per mode.
 
-## B3 — OpenROAD closure, slop_crypto nangate45 (2026-10-13, branch `b3-openroad`, issue #3)
-
-- Artifact: `b3-openroad-nangate45-2026-10-13.log`
-  (metrics + liberty signoff extract); GDS published as
-  the GitHub release asset `b3-nangate45-2026-10-13`
-  (`6_final.gds`, 61 MB, not in git).
-- Commands: `./scripts/openroad_docker.sh` then
-  `./scripts/orfs_liberty_check.sh` (both Dockerized;
-  config in `flow/designs/nangate45/slop_crypto/`).
-- Baseline (pre-fix run): detail-route DRC 0, antenna 0,
-  setup/hold TNS 0 (+5.13/+0.038 ns @ 10 ns), GDS
-  written, but 51 post-route max-capacitance violations
-  vs liberty (0 at every pre-route stage; final routed
-  parasitics exceed estimates by up to 22%).
-- Fix (three measured iterations): `EARLY_SIZING_CAP_RATIO
-  = 0.8` alone changed nothing (buffering decisions key
-  on the full limit); an SDC `set_max_capacitance` repair
-  guardband is honored by the resizer at every stage —
-  42 fF left 9 liberty violators, 21 fF (26.05/1.223,
-  tightest violator class over worst observed growth)
-  left 5, all weakest PMOS-stack gates; `DONT_USE_CELLS`
-  (with `override` — the platform config is included
-  after the design config and otherwise clobbers the
-  list) bans NOR3_X1/NOR4_X1/NOR4_X2.
-- Final result: **detail-route DRC 0, antenna 0, liberty
-  max-cap/slew/fanout violations 0, setup WS +4.52 ns,
-  hold WS +0.039 ns, TNS 0/0**; 61,590 stdcells,
-  95,431 µm² stdcell area in a 296,867 µm² core (32.1%
-  utilized), 20.16 mW total. The 21 fF SDC value is a
-  repair target only; signoff is liberty limits via
-  `scripts/orfs_liberty_check.sh` (the flow finish
-  report counts 2,979 pins over the 21 fF guardband by
-  design). Hold margin (+39 ps) is positive but thin —
-  recorded, not waived. sky130hd deltas live in
-  `flow/designs/sky130hd/slop_crypto/README.md`; no
-  sky130hd run is claimed.
-
 ## Ara RVV integration — model build + vector smoke (2026-10-13, branch `9-ara-rvv`, issue #9)
 
 - Artifact: `ara-smoke-2026-10-13.log`;
@@ -614,8 +579,7 @@ with the B2.4 DUT config (`sw/act4-cva6/`).
   fixable in test code without invalidating the
   evidence). Vector compliance is not claimed.
   Resolution: #9 closed as merged with both items
-  explicitly descoped; synthesis closure is tracked by
-  #11, the ACT requirement by #18.
+  explicitly descoped. The ACT requirement moved to #18.
 
 ## In-house core stage 1 — RV64I (2026-10-13, issue #18 branch)
 
@@ -1107,7 +1071,7 @@ stages 4c/5:
   reports `kvm [1]: hypervisor extension available`,
   `using Sv39x4 G-stage page table format`, and `VMID 14
   bits available`. The embedded `/init`
-  ([`sw/linux/kvm_smoke.c`](../../sw/linux/kvm_smoke.c),
+  (`sw/linux/kvm_smoke.c`,
   built with `SLOP_INIT_SRC=sw/linux/kvm_smoke.c
   SLOP_IMAGE_OUT=build/linux/Image-kvm
   scripts/build_linux_kernel.sh`) opens `/dev/kvm`,
@@ -1222,14 +1186,7 @@ stages 4c/5:
   `ALL PHASE-0 KATs PASS` (iverilog `-g2012` against
   the unchanged `tb/*.v` benches); `make lint` and
   `make core-test` green.
-- Synthesis: local Yosys `read_verilog -sv` clean, and
-  the ORFS synth stage re-ran on the `.sv` sources via
-  `scripts/openroad_docker.sh
-  results/nangate45/slop_crypto_top/base/1_2_yosys.v`
-  (exit 0, no synth-log errors). The full P&R flow was
-  **not** re-run for the `.sv` sources; the b3 GDS
-  evidence above remains the P&R record for this
-  (behavior-identical) design.
+- Synthesis: local Yosys `read_verilog -sv` clean.
 - Remainder of #19: migrating the `tb/*.v` benches to
   Verilator/cocotb is still open.
 
@@ -1282,32 +1239,6 @@ stages 4c/5:
   differential coverage already comes from
   riscv-tests, ACT vs Sail, and the unit TBs.
 
-## OpenROAD P&R rerun on current .sv sources (2026-10-14, #31)
-
-- Full ORFS rerun of the nangate45 `slop_crypto_top`
-  macro on the current `.sv` sources. This supersedes
-  the #19 note above ("full P&R was not re-run"): it
-  has now been re-run. Scope is the crypto macro
-  only — GDS generated / place-and-route complete,
-  not a tapeout, not full-SoC closure (#11), and no
-  core-timing claim. Full log with the b3 comparison
-  table:
-  `openroad-nangate45-31-2026-10-14.log`.
-- Rerun 1 (b3 cell ban) closed timing but liberty
-  signoff (`scripts/orfs_liberty_check.sh`) found 3
-  new max-capacitance violators, all AOI221_X1
-  (13.81 fF limit) or OAI221_X1 (22.16 fF).
-  `flow/designs/nangate45/slop_crypto/config.mk`
-  now also bans those two cells.
-- Rerun 2 (released): setup WS 4.34 ns, hold WS
-  0.039 ns, setup/hold TNS 0 at the 10 ns
-  (100 MHz) constraint; ORFS fmax estimate
-  176.7 MHz; 63,474 stdcells, die 308,436 um2,
-  utilization 0.321, total power 0.0211 W; route
-  DRC 0, antenna 0, liberty max-cap/max-slew/
-  max-fanout violators 0. `6_final.gds` (60 MB) is
-  published as a GitHub release asset, not in git.
-
 ## Synthesizable RTL SoC: core + fabric + crypto (2026-10-15, #4)
 
 - `rtl/soc/slop_soc_top.sv` now integrates the
@@ -1317,7 +1248,7 @@ stages 4c/5:
   behind a scalar-MMIO→AXI4-Lite bridge; the core
   gains `dmem_stall_i` to park MEM during AXI
   transactions. RAM is external at the `mem_*` ports
-  (simulation model here; ASIC SRAM wrapper / FPGA
+  (simulation model here, FPGA
   BRAM-DDR later). Full log:
   `soc-rtl-4-2026-10-15.log`.
 - On-core crypto proof (`make -C sim socrtl`,
@@ -1333,8 +1264,7 @@ stages 4c/5:
   and enters the S-mode payload: `HELLO FROM S-MODE`,
   `SOC RTL TB PASS` at 5,978,097 cycles. This is
   not a Linux boot on the RTL SoC — Linux evidence
-  remains the `soc_tb` C++ platform above; ASIC
-  timing is #11, FPGA hardware is #32.
+  remains the `soc_tb` C++ platform above. FPGA hardware is #32.
 
 ## Shallow AES S-box in slop_bext (2026-10-15, branch `aes-sbox-shallow`)
 
@@ -1355,25 +1285,8 @@ stages 4c/5:
   SubBytes/InvSubBytes and also serving aes64ks1i (lanes
   0-3), instead of 16 (+4 ks1i) S-box instances. Still
   single-cycle, combinational.
-- Why not a 256-entry table per direction: per lane, table
-  pair 793 um2 / 8 levels / 0.52 ns vs tower 313 um2 / 17
-  levels / 1.07 ns; at unit level the critical path differs
-  by 0.04 ns (2.461 vs 2.497 ns, buffered) because
-  MixColumns and the result mux share the path, while tables
-  cost +3,800 um2 (+17%).
-- Synthesis (Yosys 0.68 + OpenSTA from `openroad/orfs:latest`,
-  Nangate45 typical, 10 ns virtual clock), full log with
-  method and critical paths:
-  `bext-sbox-synth-2026-10-15.log`.
-  Baseline = original RTL with the while loop hand-unrolled
-  (the original itself does not synthesize):
-
-  | slop_bext | cells | area um2 | ltp levels | STA (buffered) | Yosys wall |
-  |---|---|---|---|---|---|
-  | original | — | — | — | Yosys error | — |
-  | original, unrolled | 45,293 | 55,156 | 89 | 6.961 ns (87 cells) | 15:53 |
-  | this change | 18,795 | 22,786 | 60 | 2.497 ns (32 cells) | 1:17 |
-
+- The original RTL failed Yosys synthesis. Unrolling the loop by
+  hand gave 89 logic levels. This implementation reduced that to 60.
   The new ltp of 60 is the 64-bit ripple-carry `+` (Zba),
   not the AES path. Other loops in the unit (clmul, clz/ctz,
   cpop, MixColumns `gf_mul` by constants, SHA sigma) are
@@ -1536,16 +1449,6 @@ stages 4c/5:
   mip fix and the element-serial vector unit, the same FPU
   boots Linux to `SLOP_LINUX_BOOT_OK` at 502,782,909
   cycles.
-- Synthesis (`scripts/synth_fpu.sh`):
-  - Flow: sv2v v0.0.13 → Yosys → OpenROAD
-    repair_design/repair_timing + OpenSTA, Nangate45 typical,
-    no wire parasitics, Yosys ripple-carry adders.
-  - **44,416 µm²** (35,546 cells, 1,388 flops), register-to-
-    register min period **5.34 ns (187 MHz)**. Inputs and
-    outputs are unconstrained. The critical path is the 2-step
-    div/sqrt recurrence.
-  - With `FPU_DS_BITS = 1` (div/sqrt 30/59 cycles):
-    43,325 µm², 3.73 ns (268 MHz).
 
 ## Multi-cycle M unit (2026-10-16, #32)
 
@@ -1558,9 +1461,7 @@ stages 4c/5:
   riscv-tests 123/123, ACT 2,577/2,578 regenerated in-tree
   (`act-core-muldiv-multicycle-upstream-2026-10-16.csv`,
   only the known `PMPSm_cfg_A_tor_zero-00` waiver), Verilator 5.020,
-  `socrtl` + OpenSBI on `soc_rtl_tb`. Block synthesis: 28.6k µm²,
-  4.69 ns reg→reg, against 49.8k µm² and 115.8 ns combinational for
-  the old unit. Not run on this base: SoC `read_slang` and the Linux
+  `socrtl` + OpenSBI on `soc_rtl_tb`. Not run on this base: SoC `read_slang` and the Linux
   boot (combinational vector unit too slow; see the log).
 
 ## L1 I$/D$ + latency-tolerant core memory interface (2026-10-16, #32)
@@ -1598,9 +1499,6 @@ stages 4c/5:
   #41's CSV, uncached 3.64x; ACT 3.14x (uncached 3.81x) against
   #43's CSV; `soc_rtl_tb` crypto 1.70x and OpenSBI hello 1.87x
   against #43.
-- Synthesis, `scripts/synth_caches.sh` (Yosys + Nangate45, arrays as
-  black boxes): I$ 2,928 um2, D$ 13,796 um2, arbiter 259 um2
-  (`log`).
 - Verilator 5.020 (Docker ubuntu:24.04): lint clean, unit TBs PASS,
   `make -C sim core` PASS, `soc_tb` / `soc_rtl_tb` build,
   riscv-tests smoke 26/26.
@@ -1694,7 +1592,6 @@ stages 4c/5:
     `sim/`. That bug is pre-existing and was worked around by
     running the binary by hand.
   - Yosys `read_slang` elaboration of the full SoC file list
-    from `flow/designs/nangate45/slop_soc/config.mk`:
     clean in 13 s.
 - ACT, full core set (I/M, priv, A/F/D/B/K/Zicond, C, Vx8-64,
   Vls8-64, Vf32/Vf64; 2,578 ELFs):
@@ -1717,24 +1614,6 @@ stages 4c/5:
   the old single-cycle-per-instruction unit (element-serial by
   design); the scalar suites take about 5% more (the ACT
   prologue initializes vector registers).
-- Synthesis
-  (`scripts/synth_vec.sh`: Yosys + OpenROAD STA from
-  `openroad/orfs:latest`, Nangate45 typical, 10 ns, Kogge-Stone
-  carry networks, ORFS `abc_speed`, sv2v v0.0.13 pinned).
-  `fp_eval`/`fp_estimate` are black-boxed in both designs by
-  `flow/vec-synth/fpu_stub_pkg.sv`, and the VRF RAM replicas
-  are black-boxed as SRAM macros. Log:
-  `vec-serial-synth-2026-10-15.log`.
-
-  | Block | Before | After |
-  |---|---|---|
-  | `slop_vec` | Yosys did not finish elaboration (killed at 141 GiB after ~4 h; 512-way unrolled loops with 22 `*`/`/`/`%` and 15 `fp_eval`/`fp_estimate` sites per element) | **52,735 um^2**, 1,371 flops, depth **76** generic gates, worst path **3.29 ns** (inputs at 0 delay) |
-  | `slop_vregfile` | **603,640 um^2** (16,384 flops + 3x4096-bit muxes), depth 18 | **5,254 um^2** logic + 3x 256x64 1R1W SRAM (fakeram45_512x64 is 17,302 um^2, an upper bound for each), depth 6 |
-
-  In the ORFS SoC flow, which has no SRAM macros configured,
-  the three RAM replicas synthesize as flops (49,152 bits,
-  about 3x the old flat VRF's flop count) unless they are
-  mapped to `fakeram45` macros.
 - Linux (`soc_tb`, OpenSBI v1.9 + Linux 6.6): this RTL does not
   change the scalar pipeline when no vector instruction runs,
   and the boot runs no vector instruction. The boot livelocks
@@ -1745,40 +1624,21 @@ stages 4c/5:
   separate `mip` CSRRS/CSRRC pin-latching fix is applied; that
   fix is upstreamed in its own PR.
 
-## SoC synthesis with all large arrays on SRAM macros (2026-10-16, branch `soc-sram-synth`)
+## Vector register file read/write collisions (2026-10-16)
 
-- ORFS synthesis of the whole `slop_soc_top`, measured on the
-  development tree CantelopePeel/museRISC at b634ffc (this stack plus
-  #45, #48 and #35). All
-  15 large arrays are macros: 3 VRF banks, 6 L1 data ways and 6 L1 tag
-  ways.
-  - On Nangate45 the macros are fakeram45, partly generated.
-  - On sky130hd they are the OpenRAM macros prebuilt in ORFS.
-- Flat results:
-  - Nangate45: 504,350 µm² std cells + 158,051 µm² macros, 26,447
-    flops.
-  - sky130hd: 2,364,368 µm² + 6,225,284 µm², 26,453 flops.
-- Unrepaired fmax (period bisection in OpenSTA):
-  - Nangate45: 162 MHz.
-  - sky130hd: 12.3 MHz. It is set by the OpenRAM half-cycle reads: 18.4
-    MHz with the VRF outputs registered, 23.0 MHz with all 15
-    registered.
-- The rough sky130 placed core size is 11.8–13.5 mm².
-- The VRF never presents a same-address read and write to a macro:
-  S3 write combining, a full-word bypass, and a retry for partial
-  writes. The `srammacro` models return whole-word garbage for that
-  mode, permanently.
-- Summary: [`../SOC_AREA.md`](../SOC_AREA.md). Runs, timing, collision
-  statistics, mutations, gates and the vendor-model check:
-  `soc-sram-synth-2026-10-16.log`,
-  with stat and STA reports in `soc-sram-synth-*-2026-10-16.*`.
+- The vector testbench at `b634ffc` recorded 136,168 collisions. Every
+  one bypassed a full-word write. Out of 378,358 element writes, 375,165
+  wrote a full word. The 12 retries raised the cycle count from 13,232,156
+  to 13,232,168. With write combining disabled, retries added 1.07%
+  overall and about 48% on single-cycle integer operations.
+- The reference core reads `boot_pc_i` through the first PC update after
+  reset. Keeping this input stable preserved behavior and cycle counts.
 - Gates:
   - lint (5.048, and Docker 5.020 run non-root);
   - test;
   - core-test, including `srammacro`;
   - riscv-tests 123/123;
   - `socrtl` and OpenSBI hello, cached and uncached;
-  - vendor OpenRAM model run;
   - ACT 2,577/2,578
     (`act-core-soc-sram-synth-2026-10-16.csv`),
     with only the `PMPSm_cfg_A_tor_zero-00` waiver failing.
@@ -1834,10 +1694,7 @@ now waits for AWREADY/ARREADY).
   CI-parity Verilator 5.020 Docker lint (Docker daemon unavailable
   locally); CI `regression.yml` covers it.
 - Core gate: `hash-stream-core-test-2026-10-20.log`
-  — `make core-test` (extract), 1456 s wall, exit 0, including
-  `srammacro` (SoC crypto firmware `SOC RTL TB PASS` at 18,851,904
-  cycles on both fakeram45 and sky130 SRAM-macro builds, i.e. legacy
-  SHA-256/field users unchanged through the modified bridge).
+  — `make core-test` (extract), 1456 s wall, exit 0.
 - RTL SoC: `hash-stream-soc-rtl-2026-10-20.log`
   — `make -C sim sochash` (builds `soc_rtl_tb`, runs
   `sw/hash-tests/hash_soc_test.c` on the in-house core): SHA-512
@@ -1853,7 +1710,7 @@ now waits for AWREADY/ARREADY).
   through the bridge in the SoC. Functional only, not a
   side-channel claim (see SPEC security note). Full standalone
   `make -C sim socrtl` (EC firmware, ~25 min) not rerun separately;
-  the same firmware passed inside `srammacro` above.
+  the same firmware passed as part of the core gate.
 
 ## On-core Ed25519 + secp256k1 verify on the RTL SoC (2026-10-20, #4, branch `4-ed25519-soc`)
 
@@ -1888,39 +1745,11 @@ now waits for AWREADY/ARREADY).
 - Negative control: a scratch copy with one byte of TEST 1's R
   flipped prints `SOC CRYPTO FAIL stage 3` and times out (rc=2).
 - Gates: `make lint` (4 s), `make test` (14 s) and `make core-test`
-  (1,565 s) pass. `core-test` includes `srammacro`, which runs the
-  changed `crypto_soc_test` on both SRAM-macro builds (27,689,496
-  cycles each). Not run: the Docker Verilator 5.020 lint. This change
+  (1,565 s) pass. Not run: the Docker Verilator 5.020 lint. This change
   touches no RTL or testbench.
 - Functional proof only: the firmware is variable-time, not
   constant-time (W2/W4). Full log:
   `soc-rtl-ed25519-4-2026-10-20.log`.
-
-## #11: full-SoC ORFS synthesis completes on both platforms (2026-10-20)
-
-Full log:
-`soc-synth-full-11-2026-10-20.log`.
-The ORFS `synth` target for the whole SoC (15 SRAM macros), run on
-the merged PR stack (pre-rename tree `8c3013e`) with the pinned
-`openroad/orfs` image on an r7i.4xlarge:
-
-| | nangate45 | sky130hd |
-|---|---:|---:|
-| Wall time | 50 min | 43 min |
-| Peak memory (Yosys step) | 2.6 GB | 2.5 GB |
-| Synthesized area | 0.662 mm² (662,401 µm²) | 8.590 mm² (8,589,652 µm²) |
-| Cells (incl. macros) | 296,459 | 260,033 |
-| `synth_check` | 0 problems | 0 problems |
-
-Area and cell counts are identical to the #50 figures in
-`docs/SOC_AREA.md`, so they hold on the full merged stack (including
-the #36 mip, #45 CSR/PLIC timing and #48 PLIC changes). For contrast,
-the 2026-10-15 attempt on the pre-refactor tree
-(`soc-openroad-synth-11-2026-10-15.log`)
-died in slang canonicalize at the 7.65 GiB Docker limit, and on #38's
-test host at 201 GB. This is synthesis only: no floorplan, placement,
-routing, timing signoff or GDS for the SoC follows from it (#11 stays
-open for P&R).
 
 ## Post-merge gates: W3, W1 and the Sigil rename (2026-10-20, pre-rename)
 
@@ -1940,42 +1769,39 @@ Yosys `synth_xilinx -family xcup` of the whole `slop_soc_top` (main
 9 RAMB36 — roughly 8–9% of the VU47P's LUTs. Estimate only (no AWS
 Shell/DDR, not Vivado); feasibility notes in `docs/FPGA_F2.md`.
 
-## W7.1 + W7.2: registered SRAM outputs, reset synchronizer, sky130 4 KiB L1 (#11, 2026-10-20)
+## Registered SRAM outputs and reset synchronizer (2026-10-20)
 
-Full log: `w7-sram-oreg-2026-10-20.log`.
-Branch `11-sky130-sram-reg`, local macOS (Homebrew Verilator 5.044):
+Local macOS (Homebrew Verilator 5.044)
 
 - **Registered SRAM read outputs** (`slop_cache_pkg::SRAM_OREG`, on
-  for `SLOP_SRAM_SKY130`, or any build with `+define+SLOP_SRAM_OREG`):
+  with `+define+SLOP_SRAM_OREG`):
   every L1 data/tag way and VRF port read is captured in a
   rising-edge register before any logic. Cache hits and VRF reads take
-  one more cycle. Off for nangate45/FPGA/default simulation: on the
-  same cache geometry it costs +46.8 % cycles on the RTL SoC crypto
-  firmware and +34.7 % on the cached directed tests.
+  one more cycle. These measurements compare the two settings of
+  `SLOP_SRAM_OREG` with the same default cache geometry.
+
+  | Workload | One-cycle reads | Registered reads | Change |
+  |---|---:|---:|---:|
+  | RTL SoC crypto firmware | 27,689,496 | 40,648,793 | +46.8% |
+  | 34 cached directed tests with random latency | 150,889 | 203,312 | +34.7% |
+  | Vector testbench | 13,232,168 | 13,280,622 | +0.37% |
+
 - **Reset synchronizer** in `slop_soc_top` (async assert, two-flop
   synchronous release).
-- **sky130 config:** 4 KiB direct-mapped I$ and D$ (`IC_WAYS=1
-  DC_WAYS=1`): 7 OpenRAM macros, 2.914 mm² (was 15, 6.225 mm²).
 - Gates: `make lint` clean (5 s), `make test` pass (17 s), `make
   core-test` pass (1,630 s; 217 TB PASS, 0 fail, `srammacro` with
-  fakeram45, sky130 and the new behavioural `oreg` family, plus the
-  I$/D$ unit tests with `SRAM_OREG`), riscv-tests **123/123** on the
-  default, sky130 and oreg core builds, `socrtl` (both images) and
+  the new behavioural `oreg` family, plus the I$/D$ unit tests with `SRAM_OREG`), riscv-tests **123/123** on the
+  default and oreg core builds, `socrtl` (both images) and
   `sochash` pass.
-- Not run here: CI-parity lint (Verilator 5.020, Docker), ACT, ORFS
-  synthesis/STA/P&R and `vendor_model_check.sh`. Re-measured sky130
-  fmax and area are pending that synthesis run.
+- Not run here: CI-parity lint (Verilator 5.020, Docker) and ACT.
 
-## sky130 RTL prep merged: gates (2026-10-21)
+## Registered SRAM outputs merged (2026-10-21)
 
-`sky130-prep-gates-2026-10-21.log`
-(tree `73a681a`, merged to `main` as `560463e`): lint clean on Verilator
+Tree `73a681a`, merged to `main` as `560463e`. Lint clean on Verilator
 5.048 and CI's 5.020, `make test`, `make core-test` (217 TB PASS incl.
-the sky130 and oreg `srammacro` families), riscv-tests **123/123**, both
-`socrtl` images and `SOC HASH PASS`; full ACT **2,577/2,578** on both
-the default `core_tb` and `core_tb_sky130` (registered SRAM reads,
-4 KiB direct-mapped L1s), only the PA0 waiver failing; the vendor
-OpenRAM model check passes with 0 same-address read/write warnings.
+the oreg `srammacro` family), riscv-tests **123/123**, both
+`socrtl` images and `SOC HASH PASS`. Full ACT **2,577/2,578** on the
+default `core_tb`, only the PA0 waiver failing.
 
 ## #51 FPGA F0: Vivado OOC implementation of the whole SoC (2026-10-21)
 
@@ -2029,7 +1855,7 @@ on `core_tb_vrforeg`, lint clean on Verilator 5.044/5.048/5.020.
 
 `fpga-timing-53-gates-2026-10-22.log`:
 branch `53-mem-stage-pipeline` at `871b2dd` (after the merge of `main`
-`9da0006`), with `SLOP_FPGA_TIMING` off (default/ASIC) and on (FPGA:
+`9da0006`), with `SLOP_FPGA_TIMING` off (default) and on (FPGA:
 plus `SLOP_VRF_OREG`), on clean worktrees of the pushed commit. Lint
 clean on Verilator 5.048, 5.020 and 5.044 (31 configurations each),
 CI-parity lint/unit/core/riscv-tests on 5.020; `make test`,
@@ -2046,7 +1872,7 @@ and SRAM_OREG), `slop_csr`, `slop_mmu`, `slop_dcache` and
 `scripts/fpga_timing_stat.sh` puts the elaborated netlists in canonical
 form: identical to `main`'s, and so are the `synth -flatten` cell
 counts, for `slop_core` (default, SRAM_OREG) and `slop_soc_top`
-(default, SRAM_OREG, the nangate45 and sky130 macro configs). That
+(default, SRAM_OREG). That
 check found the off path's VLS clear condition re-associated (same
 function, other netlist), fixed in `871b2dd`. Vivado F0 at 10 ns on
 `871b2dd`: WNS +0.690 ns, TNS 0. Round 1 (`116c4a4`) is in git history.
@@ -2085,58 +1911,6 @@ peels families with the cut steps in `fpga/f0/f0_cuts.tcl`. The MEM
 data translate (D-TLB + PMP in one cycle, −4.226 ns) hides almost every
 endpoint; under it fail the fetch translate/PMP path (−3.857 / −2.307),
 the Bext EX path (−2.163) and nine smaller families (−1.43 … −0.48 ns).
-
-## #11: whole-SoC place-and-route on nangate45 — GDS generated (2026-10-21)
-
-`soc-pnr-nangate45-11-2026-10-21/`
-(summary in `summary.log`, overview image `final_all.jpg`). The whole
-`slop_soc_top` — in-house RV64GCV core with vector unit and L1 caches,
-crypto/hash engine, CLINT/PLIC/UART/boot ROM, 15 fakeram45 macros —
-through the full ORFS flow to `6_final.gds`:
-
-| | nangate45 |
-|---|---:|
-| Clock / setup | 10 ns met, worst slack +0.74 ns, TNS 0 (fmax 107.9 MHz) |
-| Hold | met |
-| Route DRC (OpenROAD) | 0 |
-| Antenna (OpenROAD ANT) | 0 net / 0 pin |
-| Power connectivity (PSM) | clean |
-| Die / std-cell area | 2,020 × 2,020 µm (4.08 mm²) / 0.934 mm², 23% util |
-| Power | 0.129 W |
-
-KLayout `make drc` with the FreePDK45 deck reports 179 markers (176
-antenna per that deck's model, 2 `WELL.4`, 1 `METAL1.5` inside library
-cell `OAI221_X4`) that OpenROAD's own checks do not flag; earlier
-nangate45 releases reported only the OpenROAD checks. Runs 1–2 failed the
-6_report power-connectivity check (45 cells on a rail segment in a 22 µm
-macro gap with no metal4 strap); fixed with full 60 µm macro channels
-(`RTLMP_MIN_CHANNEL_SIZE`, `RTLMP_PIN_AWARE_CHANNELS 0`). Wording: GDS
-generated / place-and-route complete — not a tapeout.
-
-## W7 / #11: whole-SoC sky130hd place & route in the Caravel user area (2026-10-21) — not routed
-
-Full log: `w7-sky130-pnr-2026-10-21.log`.
-Branch `11-sky130-pnr`, ORFS image `openroad/orfs@sha256:63981d1a…`,
-config `flow/designs/sky130hd/slop_soc/`:
-
-- **Done:** synthesis (5.92 mm², 312k cells, 7 OpenRAM macros),
-  floorplan in a 2900 × 3500 µm die (inside the 2920 × 3520 µm Caravel
-  user area), a design PDN (`pdn.tcl`) that connects the OpenRAM
-  met3 `vdd`/`gnd` pins through met4 straps (the platform PDN failed
-  with PDN-0217), placement, CTS and global routing. Setup WNS at
-  40 ns (25 MHz): +3.68 ns after placement, +3.51 after CTS, +1.76
-  after global routing (period_min 38.2 ns, ~26 MHz); no hold
-  violations; estimated power 0.76 W.
-- **Not done:** detailed routing does not converge (1,036,832
-  violations after iteration 0, 842,148 after iteration 1, mostly
-  signal-signal met1/met2 shorts). No GDS, DRC, antenna or post-route
-  timing.
-- **Cause:** routing demand. At the ORFS sky130hd default derating
-  (0.5), global routing needs 122 % of the met2 capacity in the
-  Caravel die; it only fits at 0.1, which detailed routing cannot
-  realize. A 3700 × 4400 µm (16.3 mm²) run still had ~20,000
-  overflowed gcells. An owner decision on the sky130 configuration
-  (smaller design, larger die or hierarchical P&R) is needed.
 
 ## #54 / FPGA F3: AWS F2 CL wrapper, virtual UART, host runtime (2026-10-21)
 
@@ -2200,7 +1974,7 @@ on a real `f2.6xlarge`, built on the instance with Ubuntu GCC 13.2.
 
 [`perf-dhrystone-56-2026-10-22/`](perf-dhrystone-56-2026-10-22/report.md):
 `report.md`, `results.csv`, `results.json` (every counter plus
-metadata), `runs/` (UART log and `SLOP_PERF` record of all 32 runs),
+metadata), `runs/` (UART log and `SLOP_PERF` record per run),
 the build logs with the full compiler command lines,
 `synth-view-diff.log`, `cross-sim-5.020.log` and `gates.log`. Method:
 [`docs/PERFORMANCE.md`](../PERFORMANCE.md).
@@ -2209,14 +1983,14 @@ the build logs with the full compiler command lines,
   Harness commit `534f846` (branch `56-perf-harness`) adds only
   `` `ifndef SYNTHESIS`` code. `scripts/synth_view_diff.sh eeaa332
   534f846` shows the preprocessed RTL is byte-identical under
-  `SYNTHESIS` alone and with `SLOP_SRAM_FAKERAM45`,
-  `SLOP_SRAM_SKY130`, `SLOP_SRAM_OREG` and `SLOP_VRF_OREG`
+  `SYNTHESIS` alone and with `SLOP_SRAM_OREG` and `SLOP_VRF_OREG`
   (`synth-view-diff.log`).
-- **Run.** `make -C sim perf BENCHES=dhrystone CONFIG="default sky130
-  oreg fpga" MEM="soc axi" JOBS=4 REPEAT=2 VJOBS=4` on sigil-verify
+- **Run.** The configurations shown here were measured at `534f846` with
+  `make -C sim perf BENCHES=dhrystone CONFIG="default oreg fpga"
+  MEM="soc axi" JOBS=4 REPEAT=2 VJOBS=4` on sigil-verify
   (c7i.8xlarge, Ubuntu 24.04), results written 2026-10-22T08:34:51Z, with Verilator 5.048
-  and riscv64-unknown-elf-gcc 16.1.0 (`deps/`). The 8 testbench builds
-  plus 32 simulations took 4 min 33 s. Earlier runs at `623c576` and
+  and riscv64-unknown-elf-gcc 16.1.0 (`deps/`). The full original run
+  took 4 min 33 s. Earlier runs at `623c576` and
   `e3b40fc` (same counter logic) gave byte-identical records.
 - **Benchmark.** Dhrystone 2.1 (netlib `dhry-c`, ported:
   `sw/bench/dhrystone/README.md`), 2000 runs. Flags: `sdk.mk` (`-O2
@@ -2229,7 +2003,7 @@ the build logs with the full compiler command lines,
   - `soc`: `soc_rtl_tb`, fixed 1-cycle first-beat latency.
   - `axi`: `fpga_top_tb`, through the 64-bit `slop_mbus_axi4` bridge,
     with a fixed 24-cycle AXI latency.
-- **Validation.** 32/32 runs valid:
+- **Validation.** All 24 retained runs valid:
   - the program self-checked every final value;
   - `cycles` = `mcycle` delta and `instret` = `minstret` delta;
   - the accounting sums to `cycles`;
@@ -2239,12 +2013,12 @@ the build logs with the full compiler command lines,
 DMIPS/MHz (= 2000 / cycles × 10^6 / 1757, over the `Number_Of_Runs`
 loop):
 
-| Variant | Memory | default | sky130 | oreg | fpga (VRF_OREG) |
-|---|---|---:|---:|---:|---:|
-| **scalar** | soc | **0.371** | **0.216** | 0.225 | **0.371** |
-| scalar | axi | 0.371 | 0.201 | 0.225 | 0.371 |
-| sdk (V) | soc | 0.327 | 0.191 | 0.202 | 0.317 |
-| sdk (V) | axi | 0.327 | 0.173 | 0.202 | 0.317 |
+| Variant | Memory | default | oreg | fpga (VRF_OREG) |
+|---|---|---:|---:|---:|
+| **scalar** | soc | **0.371** | 0.225 | **0.371** |
+| scalar | axi | 0.371 | 0.225 | 0.371 |
+| sdk (V) | soc | 0.327 | 0.202 | 0.317 |
+| sdk (V) | axi | 0.327 | 0.202 | 0.317 |
 
 Scalar, default, soc: 3,070,244 cycles and 1,036,022 instructions,
 IPC 0.337, 1,535 cycles per Dhrystone. The cycles break down as:
@@ -2264,10 +2038,7 @@ Observations:
 - **Fetch dominates.** The core issues one fetch per 2 cycles (3 with
   `SRAM_OREG`) and refetches the word for the second compressed half.
   Fetch costs 49.5% of cycles, at 1.45 I$ accesses per instruction.
-- **`SRAM_OREG` alone costs +65% cycles.** On top of that, the sky130
-  4 KiB direct-mapped D$ adds 4 conflict misses per Dhrystone: +4.1%
-  of cycles at 1-cycle memory, +12.0% behind the AXI model. sky130 is
-  the only configuration where Dhrystone is memory-latency sensitive.
+- **`SRAM_OREG` alone costs +65% cycles.**
 - **V code generation is slower here.** GCC turns the 56-byte record
   copy into `vle8`/`vse8`, which takes 19.3% of cycles on the
   element-serial vector LS. The `sdk` build is 13.4% slower than
@@ -2331,7 +2102,7 @@ CRC references), `long-1000/` (10 s rule), `flag-sweep/` (`-O2` vs
   printed `Correct operation validated`.
 - `-O3` is 19% slower than `-O2` here (more straddling fetches), so
   `-O2` is the headline.
-- Only the default configuration was measured; sky130, oreg and fpga
+- Only the default configuration was measured; oreg and fpga
   are still to run.
 
 ## #56: vector and FP kernels, C vs RVV (2026-10-22)
@@ -2657,11 +2428,11 @@ How closely the hardware matches the simulation:
   is closer to `default`: for example, `vse8` at vl=512 takes 1,537.8
   cycles, against 2,049.8 with `VRF_OREG`.
 
-## #56: deterministic simulation baseline of main `eeaa332`, three configurations (2026-10-22)
+## #56: deterministic simulation baseline of main `eeaa332` (2026-10-22)
 
 [`perf-baseline-56-2026-10-22/`](perf-baseline-56-2026-10-22/README.md):
 `headline.md` (cross-configuration tables), and per configuration
-(`default/`, `sky130/`, `fpga/`) `results.csv`, `report.md`
+(`default/` and `fpga/`) `results.csv`, `report.md`
 (`scripts/perf_report.py`), `results.json`, `runs/`, `build-logs/` and
 `perf-run.log`. Also `env.log`, `synth-view-diff.log`, `tb-build.log`,
 `compare-prior-evidence.log`, `micro_table.md`, `kernels_report.md`,
@@ -2674,32 +2445,28 @@ against which #53 and later changes are compared.
 - **Run.** `run_baseline.sh` at `8d15410` on sigil-verify,
   2026-10-22T11:20:07Z–11:40:57Z, Verilator 5.048,
   riscv64-unknown-elf-gcc 16.1.0. Fresh testbench builds, then `make
-  -C sim perf CONFIG=<default|sky130|fpga> MEM="soc axi" REPEAT=2
-  JOBS=12`. Every benchmark and variant: 14 images, 168 simulations.
+  -C sim perf CONFIG=<default|fpga> MEM="soc axi" REPEAT=2
+  JOBS=12`. The retained configurations cover 14 images and 112 simulations.
 - **Validation.**
-  - 2136/2136 region results valid, every program self-checked
+  - 1424/1424 region results valid, every program self-checked
     (CRCs, known answers, `hashlib`).
   - Both repeats identical in every counter.
-  - The 14 images are bit-identical across the three builds.
+  - The 14 images are bit-identical across both builds.
   - `default` is identical to `perf-suite-56-2026-10-22` (712/712) and
-    to the branch evidence. The `sky130`/`fpga` Dhrystone results are
+    to the branch evidence. The `fpga` Dhrystone results are
     identical to `perf-dhrystone-56-2026-10-22`.
 - **Headline** (`soc` / `axi`):
 
-  | | default | sky130 | fpga (VRF_OREG) |
-  |---|---:|---:|---:|
-  | Dhrystone `scalar` DMIPS/MHz | 0.371 / 0.371 | 0.216 / 0.201 | 0.371 / 0.371 |
-  | CoreMark `scalar` CoreMark/MHz | 1.395 / 1.395 | 0.868 / 0.867 | 1.395 / 1.395 |
-  | SHA-256 cycles/hash: C, Zknh, RVV ×16, accel block (`soc`) | 9,918 / 6,753 / 4,642 / 572 | 15,634 / 10,747 / 4,949 / 792 | 9,918 / 6,753 / 4,855 / 572 |
+  | | default | fpga (VRF_OREG) |
+  |---|---:|---:|
+  | Dhrystone `scalar` DMIPS/MHz | 0.371 / 0.371 | 0.371 / 0.371 |
+  | CoreMark `scalar` CoreMark/MHz | 1.395 / 1.395 | 1.395 / 1.395 |
+  | SHA-256 cycles/hash: C, Zknh, RVV ×16, accel block (`soc`) | 9,918 / 6,753 / 4,642 / 572 | 9,918 / 6,753 / 4,855 / 572 |
 
 - **`fpga`** changes only vector code. Regions with no vector
   instruction have identical counters. Vector arithmetic costs 1 more
   cycle per instruction and unit-stride stores 1 more cycle per
   element (Dhrystone `sdk` +3.2%, SHA-256 RVV +4.6%, memset RVV +29%).
-- **`sky130`** is 1.58–1.85x slower on scalar code. The fetch issue gap
-  is 3 cycles instead of 2, a load takes 5 cycles instead of 2.5, and
-  the 4 KiB direct-mapped D$ misses on every access from an 8 KiB
-  working set.
 
 ## #56 / #10: where the cycles go and ranked upgrade candidates (2026-10-22)
 
@@ -2730,7 +2497,7 @@ Results: [`docs/PERFORMANCE.md`](../PERFORMANCE.md) §12–14.
 - **Validation.**
   - The model of today's core reproduces the RTL cycle counts to within
     +0.0002% for CoreMark, +0.0014% for Dhrystone and +0.0001% for
-    SHA-256 C and Zknh. On sky130 it is within +0.005%.
+    SHA-256 C and Zknh.
   - `ic_access`, `br_taken`, `jal_redir`, `jalr_redir` and
     `muldiv_busy` match the RTL counters exactly.
   - Every (region, variant) pair present in several output sets is
@@ -2774,15 +2541,15 @@ on sigil-verify, from a fresh worktree, on 2026-10-22 from 13:45 to
     to a main `eeaa332` core-test on the same host, cycle counts
     included. All 1,440 of its coverage files are byte-identical to
     main's, so coverage is 55.00% (3491/6252) on both.
-  - riscv-tests 123/123; `srammacro` passes (fakeram45, sky130, oreg,
+  - riscv-tests 123/123; `srammacro` passes (oreg,
     vrforeg); all 7 SDK examples pass.
   - ACT 2,577/2,578 (Vx 821/821, Vls 1,051/1,051, Vf 162/162, scalar and
     priv 543/544). Only the `PMPSm_cfg_A_tor_zero-00` waiver fails. All
     2,578 verdicts and cycle counts equal
     `act-core-w0-stack-2026-10-20.csv`.
 - **Baseline reproduced.** The baseline was rerun from a clean worktree
-  with `make -C sim perf CONFIG=<config> MEM="soc axi"` for `default`,
-  `sky130` and `fpga`, 356 region results each. Every image sha256 and
+  with `make -C sim perf CONFIG=<config> MEM="soc axi"` for `default`
+  and `fpga`, 356 region results each. Every image sha256 and
   every counter equals `perf-baseline-56-2026-10-22`.
 - **How-to commands.** The `docs/PERFORMANCE.md` §1, §5 and §8 commands
   work as written, with one exception. The documented quick smoke,
@@ -3232,7 +2999,7 @@ assertion stops all three tests.
 5.020 and 5.044. `make core-test` passes with 253 TB PASS, 0 fail and no
 assertion failures. That is the 241 of the release gate plus the three
 tests in rand, uncached, xinit1 and xinit3, and 40/40 directed runs on
-each SRAM-macro build. riscv-tests pass 123/123. `soc_rtl_tb` boots Linux
+each srammacro build. riscv-tests pass 123/123. `soc_rtl_tb` boots Linux
 6.12 (`Image-initramfs`) to `SLOP_LINUX_BOOT_OK` at 261,247,447 cycles,
 the same count as the release gate, so the race did not occur in that
 boot.

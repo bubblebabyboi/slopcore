@@ -1,10 +1,10 @@
 # #56 analysis: memory hierarchy and load/store unit
 
-Recorded as written on 2026-10-22, before reconciliation. `docs/PERFORMANCE.md` sections 12-14 reconcile the three analyses and drop the claims the counters do not support; where this file and PERFORMANCE.md differ, PERFORMANCE.md is the result.
+Simulation and FPGA results from 2026-10-22, before reconciliation. `docs/PERFORMANCE.md` sections 12-14 reconcile the three analyses and drop the claims the counters do not support; where this file and PERFORMANCE.md differ, PERFORMANCE.md is the result.
 
 ## Where the cycles go
 
-Lens: memory hierarchy and LSU. Sources, read-only: branch 56-perf-harness at de21e4b, docs/evidence/perf-baseline-56-2026-10-22/ ({default,sky130,fpga}/results.csv and headline.md), perf-f2-56-2026-10-22/README.md, docs/SOC_AREA.md, docs/evidence/fpga-f0-2026-10-21/impl_util_hier.rpt, and the RTL files rtl/core/sigil_icache.sv, sigil_dcache.sv and sigil_core.sv (VLS sequencer at about L1232-1460). I read the #53 plan without checking anything out (git show origin/53-mem-stage-pipeline:docs/FPGA_TIMING_53.md). I ran no new simulations and changed nothing in the repo.
+Lens: memory hierarchy and LSU. Sources, read-only: branch 56-perf-harness at de21e4b, docs/evidence/perf-baseline-56-2026-10-22/ ({default,fpga}/results.csv and headline.md), perf-f2-56-2026-10-22/README.md, docs/evidence/fpga-f0-2026-10-21/impl_util_hier.rpt, and the RTL files rtl/core/sigil_icache.sv, sigil_dcache.sv and sigil_core.sv (VLS sequencer at about L1232-1460). I read the #53 plan without checking anything out (git show origin/53-mem-stage-pipeline:docs/FPGA_TIMING_53.md). I ran no new simulations and changed nothing in the repo.
 
 HEADLINE: In default/fpga, cache misses cost almost nothing on the headline benchmarks.
 - CoreMark scalar: 39 I$ + 11 D$ misses = 1,494 of 14,337,806 cycles on axi.
@@ -19,17 +19,15 @@ Nearly all of the memory-side cost is L1 hit bandwidth and hit latency.
   - CoreMark: 2 x 6,806,626 / 14,337,806 = 94.9%
   - Dhrystone: 2 x 1,502,031 / 3,070,244 = 97.8%
   - SHA-256 C 98.9%, Zknh 97.4%, accel block 78.3%, bulk accel 72.4%
-  - sky130 CoreMark: 3 x 6,699,401 / 23,030,662 = 87.3%
 - I$ accesses per retired instruction: CoreMark 1.30, Dhrystone 1.45, SHA C 1.35.
-- stk_fetch_lat + stk_fetch_straddle as % of cycles: CoreMark 45.8 (40.4 + 5.4), Dhrystone scalar 49.5, SHA C 57.3, Zknh 51.6, accel block 36.7, bulk accel 30.2, scalar C kernels 29-56. sky130: CoreMark 63.7, SHA C 70.8.
+- stk_fetch_lat + stk_fetch_straddle as % of cycles: CoreMark 45.8 (40.4 + 5.4), Dhrystone scalar 49.5, SHA C 57.3, Zknh 51.6, accel block 36.7, bulk accel 30.2, scalar C kernels 29-56.
 
 2) D$ HIT LATENCY
 - Every load/store holds MEM one extra cycle (two with SRAM_OREG). stk_dc_lat equals dc_load + dc_store exactly:
   - CoreMark 1,365,092 = 1,082,027 + 283,065 = 9.5% of cycles
   - Dhrystone 390,006 = 12.7%; SHA C 4.7%; Zknh 6.9%; C kernels 7-16%
-  - sky130: 2 cycles per access = 11.9-14.8%
-- In default only about 0.5 cycle per access is actually exposed: the frozen MEM cycle overlaps the 2-cycle fetch gap (ld_indep and st both 2.525 vs alu 2.028 cycles/op). In sky130 all 2 cycles are exposed (ld 5.04 vs alu 3.05).
-- Dependent load-to-load (ld_dep) is 3.0 cycles (5.0 sky130). Load-use pairs are fetch-bound today: ld_use1 = 4.02 = 2 instructions x 2 cycles.
+- In default only about 0.5 cycle per access is actually exposed: the frozen MEM cycle overlaps the 2-cycle fetch gap (ld_indep and st both 2.525 vs alu 2.028 cycles/op).
+- Dependent load-to-load (ld_dep) is 3.0 cycles. Load-use pairs are fetch-bound today: ld_use1 = 4.02 = 2 instructions x 2 cycles.
 
 3) VECTOR LS PORT
 - The VLS sequencer moves one element per D$ access at 3 cycles (VLS_RD + D$ accept + lookup), 4 for stores with VRF_OREG. stk_vls per access is 2.91-3.12 on every RVV kernel.
@@ -52,12 +50,6 @@ Nearly all of the memory-side cost is L1 hit bandwidth and hit latency.
 - micro_dmem working sets above 16 KiB: 14.1 soc / 39.1 axi / 40.6 F2 cycles per dependent load. stream_ld 4.26 / 7.39 / 7.63; stream_st 6.23 / 13.00 / 11.95.
 - micro_imem code above 8 KiB: 2.47-2.61 (soc) and 3.51-3.98 (axi) cycles/instr, vs 2.03.
 - Write-backs are serialised before the refill (WB_RD 9 + WB_BUS 8 + wait for B). They add 15.8 cycles/line on soc and 44.9 on axi (stream_st vs stream_ld), and about 10 fewer on F2.
-
-SKY130
-- The SRAM_OREG cycle on every I$ access causes most of the 1.58-1.85x scalar slowdown (CoreMark fetch_lat 40.4% -> 60.6%).
-- The 4 KiB direct-mapped D$ adds conflict misses only to Dhrystone: 8,004 misses + 6,004 write-backs over 2000 runs (default: 2 + 1). That is 4.0% soc / 10.7% axi; a dirty miss costs 27.3 / 77.0 cycles.
-- It adds capacity misses to kernels above 4 KiB (dgemm C on axi: 55.6% stk_dc_miss).
-- I$ misses (CoreMark 1,187) cost 0.1-0.2%.
 
 FPGA (VRF_OREG)
 - Scalar code is identical to default.
@@ -104,13 +96,10 @@ Redirects = br_taken + jal_redir + jalr_redir.
 - Bulk SHA-512 accelerator (soc): 66,472 + 3.5 x 16,460 + 32,879 + 65,636 + 10,050 + 4,925 = 237,572 vs 274,480 -> 1.16x.
 - RVV-bound regions: under 4% (their fetch_lat is 0.5-4%).
 - Option 1b, pipelined I$ (accept a new request in S_LOOKUP on a hit): removes the 0.5-per-redirect term. CoreMark 9,544,841 -> 1.50x; Dhrystone 2,042,826 -> 1.50x.
-- sky130 (3-cycle access, so 2.67 B/cycle supply against 2.97 B/instr demand), rough: 5,246,413 x 1.112 + 5 x 744,296 + 2,730,184 + 375,840 + 2 x 0.3 x 1,082,027 + 0.5 x 744,296 = about 13.7M vs 23.03M -> about 1.68x. This is for a respin, not the in-flight GDS.
 
 **Estimated cost.**
 
-Area (nangate45):
-- About 260 flops (2 x (64 data + 61 VA tag + valid)) at about 13-15 um2 per flop including its logic. Calibration from SOC_AREA: I$ logic 9,221 - 2 x 2,628 tag = 3,965 um2 for 270 flops; D$ 16,293 um2 for 1,299 flops.
-- Total about 3,400-4,000 um2 = +0.5% of the 689,218 um2 SoC. The I$ also loses its 32-bit half-select mux.
+- About 260 flops (2 x (64 data + 61 VA tag + valid)). The I$ also loses its 32-bit half-select mux.
 
 FPGA:
 - About +300 FF and +400-600 LUT. For scale: I$ today is 481 LUT / 354 FF / 2 BRAM36; the SoC is 78,699 LUT = 6.0% of the VU47P. Negligible.
@@ -164,10 +153,7 @@ Store buffer alone (no EX launch), stores x 0.5 now / x 1 after candidate 1:
 
 **Estimated cost.**
 
-Area (nangate45):
-- Store buffer: about 140 flops (index 9 + way 2 + data 64 + byte enables 8 + 44-bit tag for forwarding + valid), about 1,800 um2.
-- Forward/merge mux, compare and control: about 700 um2.
-- Total about 2,500 um2 = +0.4% (D$ logic today is 26,805 um2).
+- The store buffer uses about 140 flops (index 9 + way 2 + data 64 + byte enables 8 + 44-bit tag for forwarding + valid), a forward/merge mux, compare and control logic.
 
 FPGA: about +150 FF and +300 LUT (D$ today is 2,883 LUT / 1,477 FF / 4 BRAM36).
 
@@ -219,9 +205,7 @@ No gain on scalar CoreMark, scalar Dhrystone or the SHA C/Zknh chains. CoreMark 
 
 **Estimated cost.**
 
-Area (nangate45):
-- Byte rotator (64 x 8:1) about 1,500 um2, plus chunk and byte-enable logic and about 100 flops.
-- Total about 2,500-3,000 um2 = +0.4%.
+A byte rotator (64 x 8:1), chunk and byte-enable logic and about 100 flops.
 
 FPGA: about +100 FF and +400-600 LUT.
 
@@ -261,7 +245,7 @@ Removes the 4 io cycles of each uncached store whenever the loop body (at least 
 
 **Estimated cost.**
 
-Area (nangate45): 2 x (56-bit PA + 64 data + 8 byte enables + valid) = about 260 flops = about 3,400 um2 (+0.5%). One entry is about 1,700 um2.
+Two entries of 56-bit PA + 64 data + 8 byte enables + valid need about 260 flops.
 
 FPGA: about +260 FF and +150 LUT.
 
@@ -290,7 +274,7 @@ Verification: medium.
 
 **Estimated speedup.**
 
-- soc model: about 1.00x (an on-chip refill costs about the same as copying the buffered line in).
+- soc model: about 1.00x (a local refill costs about the same as copying the buffered line in).
 - Bulk accel on axi: 33,690 - 10,944 = 22,746 cycles saved -> 297,276 -> 274,530 -> 1.08x (F2 about 1.09x). At 100 MHz: (54 - 12) x 894 = 37.5K of about 312K -> about 1.14x.
 - stream_ld on axi: 7.388 -> about 4.26 -> 1.73x.
 - RVV vadd kernels on axi: up to about 5%.
@@ -298,7 +282,7 @@ Verification: medium.
 
 **Estimated cost.**
 
-Area (nangate45): about 570 flops (512 data + tag + state), about 7,400 um2 (+1.1%).
+About 570 flops (512 data + tag + state).
 
 FPGA: about +570 FF (or 11 LUTRAMs) and +300 LUT.
 
@@ -318,9 +302,6 @@ Verification: medium. Cases: stores to a buffered line (update or invalidate), F
 
 - Today a dirty miss runs WB_RD (9) -> WB_BUS (8) -> wait for B (24 in the axi model) -> refill.
 - stream_st vs stream_ld: +15.8 cycles/line on soc, +44.9 on axi. F2 is about 10 cycles cheaper per write-back.
-- sky130 Dhrystone: 6,004 write-backs.
-  - soc: (218,128 - 8,004 x 13) / 6,004 = 19.0 extra cycles per write-back.
-  - axi: (616,360 - 8,004 x 38) / 6,004 = 52.0.
 - default: Dhrystone has 1-2 write-backs in total.
 
 **Estimated speedup.**
@@ -330,13 +311,9 @@ default:
 - dgemm C on axi: 483 x ~42 = 20K of 2,936,230 -> 1.007x.
 - stream_st on axi: about 12.997 -> 7.4 per store.
 
-sky130:
-- Dhrystone axi: 6,004 x ~42 = 252K of 5,670,943 -> 1.046x.
-- Dhrystone soc: 6,004 x ~9.5 = 57K -> 1.011x.
-
 **Estimated cost.**
 
-Area: linebuf_q (8 x 64 flops) already exists. About +60 flops (victim address and state), about 800 um2 (+0.1%).
+linebuf_q (8 x 64 flops) already exists. About +60 flops (victim address and state).
 
 FPGA: about +60 FF and +100 LUT.
 
@@ -346,39 +323,7 @@ Verification: medium. Cases: a miss or uncached access to the line held in lineb
 
 **Risk.**
 
-Small payoff outside sky130 and kernels larger than the D$.
-
-### 7. sky130 respin only: remove the 4 KiB direct-mapped D$ conflict misses with a 2-line victim buffer (or 2 x 2 KiB ways)
-
-**Evidence.**
-
-- sky130 Dhrystone: 8,004 D$ misses + 6,004 write-backs over 2000 runs (default: 2 + 1).
-- stk_dc_miss: 210,124 (4.0%) soc / 608,356 (10.7%) axi.
-- CoreMark has 18 misses.
-- chase_rand at 8 KiB misses on every access (17.2 / 42.2 cycles per load).
-
-**Estimated speedup.**
-
-- Dhrystone sky130 soc: 5,272,386 - 210,124 = 5,062,262 -> 1.04x.
-- Dhrystone sky130 axi: 5,670,943 - 608,356 -> 1.12x (0.201 -> 0.225 DMIPS/MHz).
-- CoreMark: about 1.00x.
-- Capacity-bound kernels such as dgemm C (137,875 misses) are not fixed by a victim buffer.
-
-**Estimated cost.**
-
-2-way 4 KiB:
-- 4 more macros: 2.914 -> 3.664 mm2 of macro area (+0.75 mm2, +26%).
-- The W7 floorplan already fails detail routing at about 2x demand, so this is prohibitive now.
-
-Victim buffer:
-- About 1,130 flops at about 54 um2 per flop including logic on sky130 (D$ there: 69,953 um2 / 1,299 flops), about 0.06 mm2.
-- About 14,700 um2 on nangate45.
-
-Verification: medium.
-
-**Risk.**
-
-Do not disturb the in-flight GDS. This is next-tapeout material only.
+Small payoff outside kernels larger than the D$.
 
 ### 8. Not recommended now: larger L1s, non-blocking D$ with MSHRs, HBM instead of DDR4, critical-word-first / wider refills, changing the line size
 
@@ -400,7 +345,6 @@ Do not disturb the in-flight GDS. This is next-tapeout material only.
 
 **Estimated cost.**
 
-- One extra D$ way: fakeram45_512x64 17,735 + tag 2,628 = about 20,400 um2 (+3%).
 - MSHRs plus scoreboarded loads: a large redesign.
 - HBM: platform rework.
 - Critical-word-first: WRAP bursts in sigil_mbus_axi4.

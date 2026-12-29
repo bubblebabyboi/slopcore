@@ -18,16 +18,15 @@ multi-cycle units"). Its arithmetic lives in
 reference). The vector unit runs its FP element sub-steps on
 the same FPU instance, so scalar and vector FP share one
 definition and one datapath. Build with
-`-I rtl/core` (the Makefiles do). Synthesis check:
-`scripts/synth_fpu.sh` (sv2v + Yosys + OpenSTA, Nangate45).
+`-I rtl/core` (the Makefiles do). Check logic depth with
+`make -C sim ooo-levels_fpu`.
 
 M unit: `slop_mul_pipe.sv` is the multiplier, which takes a new
 multiply every cycle (#135). `slop_muldiv_mc.sv` is
 the multi-cycle divider on the same handshake as the FPU (radix-4,
 early-terminating). The
 combinational `slop_muldiv.sv` stays as its `COMB=1` mode and
-as the simulation cross-check reference. Block synthesis:
-`scripts/synth_unit_nangate45.sh`.
+as the simulation cross-check reference.
 
 Crypto: `slop_crypto_pipe.sv` has AES (`slop_aes.sv`), SHA,
 carry-less multiply (`slop_clmul.sv`), `xperm` and bit counting; it
@@ -62,14 +61,11 @@ write-back + write-allocate), + `slop_icache` (64 KiB, 8-way) + `slop_bus_arb`,
 exposing one memory-bus master port. With the reference core `slop_dcache` stands beside
 it. The fetch port is request/response (one request in flight, response no
 earlier than the next cycle). The arrays of `slop_icache` and `slop_dcache` are
-`slop_sram_sp` single-port synchronous SRAMs (macro/BRAM friendly), and
-`slop_cache_pkg` holds the data-port opcodes, the
-cacheability (PMA) function and `SRAM_OREG` (registered SRAM read
-outputs: two-cycle cache and VRF reads; on for the sky130 macro
-build). The sky130hd SoC builds 4 KiB direct-mapped caches, the
-nangate45 SoC 8 KiB (2-way) and 16 KiB (4-way). Protocol, cacheable windows and
+`slop_sram_sp` single-port synchronous SRAMs. `slop_cache_pkg` holds the
+data-port opcodes, the cacheability (PMA) function and `SRAM_OREG`,
+which registers SRAM outputs for two-cycle cache and VRF reads.
+`VRF_OREG` also allows registering just the VRF outputs. Protocol, cacheable windows and
 FENCE.I/SFENCE.VMA/atomics/walker rules:
 [`docs/CORE.md`](../../docs/CORE.md#memory-interface-and-l1-caches).
 Unit TBs: `tb/cpp/icache_tb.cpp`, `tb/cpp/dcache_tb.cpp`; bus
-slave model: `tb/cpp/mbus_model.h`; synthesis check:
-`scripts/synth_caches.sh`.
+slave model: `tb/cpp/mbus_model.h`.

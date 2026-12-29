@@ -175,7 +175,7 @@ ahead ([direction predictor](CORE.md#direction-predictor)). The first
 version used two tables of 2,048 entries (`ahead:2048`). #328 added counters
 (`ahead:2048+early`). #171 enlarged the tables to 8,192 entries each
 (`ahead:8192+early`) and then added two more (`ahead4:8192+early`, see
-[Real programs](#real-programs)). The small ASIC builds keep two tables.
+[Real programs](#real-programs)).
 On the original reference core, correcting a fast guess a cycle later
 would have brought only 0.7% on CoreMark. The out-of-order cores lost
 about 1% with `ahead:2048`, because wrong guesses cost them more.

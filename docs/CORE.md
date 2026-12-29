@@ -305,26 +305,20 @@ like the old one. If this chain shows up after place and route, it can be writte
 | Replacement | first empty way, else one that was not used lately ([below](#which-line-has-to-go)) | the same, but first the line whose tag has the same 8 bits that pick the way |
 | Arrays | per way: data 1,024 x 64 b, tag 128 x 43 b | 8 RAMs of 512 x 64 b with 8 byte lanes; tags in LUT RAM |
 
-The chip builds have smaller caches: 4 KiB each with one way for sky130hd, 8 KiB (2 ways) and
-16 KiB (4 ways) for nangate45, all with 64 sets, the size of the SRAM macros. They have the
-reference core with its own data cache, `slop_dcache`; `slop_ooo_dcache` needs as many ways as
-there are words in a line.
+The reference core has its own data cache, `slop_dcache`.
+`slop_ooo_dcache` needs as many ways as there are words in a line.
 
 Parameters on `slop_cpu`: `IC_SETS`, `IC_WAYS`, `DC_SETS`,
 `DC_WAYS`, `LINE_BYTES` (power of two, 16..2048), and the
 cacheable windows below. `slop_soc_top` passes its own
-`IC_SETS/IC_WAYS/DC_SETS/DC_WAYS` (same defaults) through; the
-ASIC flows and their simulation builds set smaller caches
-(`SLOP_SOC_PARAMS_SKY130` and `SLOP_SOC_PARAMS_NANGATE45` in
-`rtl/slop_soc_files.mk`; see `docs/SOC_AREA.md`).
+`IC_SETS/IC_WAYS/DC_SETS/DC_WAYS` (same defaults) through.
 
 **I$.** Its arrays are
 `slop_sram_sp` instances: single-port, synchronous read, per-lane
-write mask, no read-during-write forwarding needed — i.e. an SRAM
-macro or a BRAM in NO_CHANGE mode. Read latency is one cycle, or two
-with registered SRAM outputs (`slop_cache_pkg::SRAM_OREG`: always
-on for the sky130 macro build, `+define+SLOP_SRAM_OREG` elsewhere;
-off by default). Hit latency is one cycle after acceptance (two with
+write mask, no read-during-write forwarding needed. A BRAM in NO_CHANGE
+mode fits. Read latency is one cycle, or two with registered SRAM outputs
+(`+define+SLOP_SRAM_OREG` sets `slop_cache_pkg::SRAM_OREG`, off by default).
+Hit latency is one cycle after acceptance (two with
 `SRAM_OREG`: an `S_RD` wait state before the lookup); a miss adds a
 line refill (one burst) and a one-cycle replay.
 Uncached responses are registered in the cache (one extra
@@ -426,7 +420,6 @@ error although the program did nothing wrong (#276). The windows of our builds, 
 | `fpga_top_tb*`, `fpga_ocl_tb` | 128 MiB (`_f2`: 80 GiB) | the same, `RAM_SIZE` |
 | `soc_rtl_tb*`, `oops_soc_rtl_tb*`, `soc_tb` | 128 MiB | the same, `SOC_RAM` in `sim/Makefile` |
 | `core_tb` | every address, made on first use | 2 GiB |
-| ASIC flows | none | 2 GiB, the default |
 
 `RAM_SIZE` is one number for the caches, the second-level cache and the
 AXI bridge. `ram_range_test` (`make -C sim fpgatop-ram-range
@@ -634,7 +627,8 @@ because `tohost` is cacheable and may never be written back.
 on and random latency, and again uncached.
 
 The reset PC is `boot_pc_i` (`0` for
-the directed binaries, the ELF entry in HTIF mode); `trap_o`
+the directed binaries, the ELF entry in HTIF mode). Keep it stable through the first
+PC update after reset on the reference core. `trap_o`
 pulses with `trap_cause_o`/`trap_pc_o` when a trap is taken,
 and `trap_halt_i` freezes on the first trap for the
 `--expect-trap` tests. Directed tests run from PA 0 and end
@@ -717,9 +711,6 @@ stop a walk, and leave the pages where they are. Entries carry their address spa
 **Cost** in the F2 build, Yosys: 436 LUTs, 508 registers and the 12 block RAMs, and no level
 more in the longest path. Real programs gain
 [3 to 12%](PERFORMANCE.md#sizes-for-real-programs). Both were measured with the reference core.
-
-**Not in the ASIC builds.** They have no memory macro for it; `TLB2_SETS` is 0 there and
-the MMU is the one from before.
 
 **Seeing it work.** Event 25 counts misses of the 32 entries that were found here; events 21
 and 22 count all misses. In simulation `tlb2_hit` is a counter of
@@ -824,11 +815,7 @@ CoreMark's gain belongs to CoreMark alone.
 between them. Then different places in a program can look the same, and the tags do not tell
 them apart, because they cover only the last 32 directions.
 
-**Size.** The ASIC builds have no memory macro for the tables and get two of 32
-entries, with 11 and 64 directions, and 32 rows of counters, made of flip-flops
-(`BPRED_IW` and `BPRED_TABLES` in `slop_cache_pkg.sv`).
-
-Tests: `bpred_tb.cpp` (with the sizes of the core and of the chips), `bpred_directed.S`
+Tests: `bpred_tb.cpp` (full and small predictor configurations), `bpred_directed.S`
 (branches with traps, interrupts, FENCE.I and faults between them; it counts the wrong
 guesses), `bpred_long_directed.S` (loops of 10, 40 and 100 rounds, of which each needs a table
 with a longer history to guess its last round) and `bpred_irq_directed.S` (an interrupt at
@@ -1076,9 +1063,7 @@ is the same predictor in C++. `make -C sim jpred` compares it with the RTL in
 every cycle.
 
 **Size.** Three block RAMs, and the LUTs and registers
-[above](#with-16-branches-in-any-order). The ASIC builds have no
-memory macro for the tables and leave them out (`JPRED_IW` in
-`slop_cache_pkg.sv`); they only have the return stack.
+[above](#with-16-branches-in-any-order).
 
 Tests: `jpred_tb.cpp`; `return_stack_directed.S` (calls 8 deep without one
 wrong guess, deeper calls, functions left without a return) and
@@ -1106,7 +1091,7 @@ and none takes longer for some operands than for others.
   in `slop_ooo_decode.sv` (`slow`). With `LATE = 1`, as here, the others wait one cycle,
   so all are ready in the same one.
 - **AES S-box.** `slop_aes` has two versions, chosen by `FPGA_TIMING`.
-  Chips and the default simulation compute the S-box. The FPGA
+  The default simulation computes the S-box. The FPGA
   looks it up in block RAM (#208): four 18 Kb blocks, each for two bytes
   per cycle. A block samples its address together with the operands and loads its
   output register one cycle later, so both versions have the same
@@ -1203,15 +1188,6 @@ operation including the done hold); exact latency is checked on
 every op. Verilator line and toggle coverage of
 `slop_muldiv_mc.sv` is 100% (COMB=0 and COMB=1 builds merged).
 
-Block synthesis of 2026-10-16 (`scripts/synth_unit_nangate45.sh`, Yosys `synth
--booth` + ABC, OpenSTA at 10 ns, no placement/buffering; evidence in
-`docs/evidence/muldiv-multicycle-upstream-2026-10-16.log`):
-
-| unit | cell area | flops | worst path |
-|------|-----------|-------|------------|
-| `slop_muldiv` (combinational) | 49,787 µm² | 0 | 115.8 ns in→out (1,758 cells) |
-| `slop_muldiv_mc` | 28,566 µm² | 274 | 4.69 ns reg→reg (MUL1 partial products, 70 cells); 4.25 ns reg→`result_o` (MUL2 sum); divider ITER step 3.3 ns |
-
 ## With or without the vector unit
 
 The vector unit is an option of the build, **off by default**. The Verilog define
@@ -1238,7 +1214,6 @@ What a program sees on a core without the unit:
   opcodes with vector loads and stores.
 
 The reference core of the tests behaves the same without the unit, but it keeps the circuits.
-The [chip layouts](SOC_AREA.md) have the unit, whatever the default is.
 
 What the unit costs (`slop_cpu` with the settings of the F2 build, Yosys, not placed, #421):
 
@@ -1260,7 +1235,8 @@ from a 32x512 flop VRF). It is now element-serial over a
 can close timing.
 
 **VRF read latency.** One cycle by default; two with
-`slop_cache_pkg::SRAM_OREG` (sky130), where each read port has an
+`slop_cache_pkg::VRF_OREG` (set by `SLOP_VRF_OREG` or `SLOP_SRAM_OREG`),
+where each read port has an
 output register after its replica, loaded under the consumer's
 `ld_*` enable. The vector unit then inserts a stage **R** between S0
 and S1 (the slot whose reads are in flight; R and S1 stall together,
@@ -1277,16 +1253,15 @@ the slot is in R).
 read (address sampled when `re` is high, output held while
 low), one per read port: A (vs2 / index), B (vs1), C (old vd
 / store data); every write goes to all three. Each replica
-maps to one SDP BRAM (or LUTRAM) on FPGA or a 1R1W
-byte-masked SRAM macro on ASIC. A replica never sees a read
-of the word written in the same cycle (SRAM macros leave it
-undefined): a read that collides with a full-word write is
+maps to one SDP BRAM (or LUTRAM) on FPGA. A replica never reads
+the word written in the same cycle. A read that collides with
+a full-word write is
 served from the write data (one-cycle write-first bypass), and
 a read that would collide with a partial write is illegal
 (asserted in simulation). The vector unit's S3 write combining
 makes almost every element write full-word, and S0/gather
-retry a read that would hit a partial write one cycle later
-(see docs/SOC_AREA.md). v0 is mirrored in a 512-bit shadow register so any
+retry a read that would hit a partial write one cycle later.
+v0 is mirrored in a 512-bit shadow register so any
 element's mask bit is available without a read port. The
 load/store sequencer has the ports while a vector load or store
 runs, the vector unit otherwise (they never overlap).
