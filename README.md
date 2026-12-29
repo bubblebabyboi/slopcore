@@ -28,9 +28,9 @@ As of 2026-12-29.
 |---|---|---|
 | **CoreMark** | **5.62 per MHz** in simulation, without the vector unit, compiled with GCC 16.2 | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| **RISC-V ACT** (official architecture tests) | 2,720 of 2,729, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| **Own core tests** | 1,014 of 1,014 runs pass, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
-| **Linux 6.12 in simulation** | boots without kernel errors in 74.2 million cycles, 74.6 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`sw/linux`](sw/linux/README.md) |
+| **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
+| **Own core tests** | 975 of 975 runs pass, and 1,022 of 1,022 with the vector unit, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
+| **Linux 6.12 in simulation** | boots without kernel errors in 69.6 million cycles, 69.8 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`sw/linux`](sw/linux/README.md) |
 | **Debian 13 on AWS F2** | login prompt after 3 min 58 s, 25 of 25 checks, files on the disk survive a power-off | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 | **FPGA image for AWS F2** | 100 MHz measured, 64 GiB of DDR4 and 16 GiB of HBM tested without an error, 131,424 LUTs (10.1% of the chip) | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 | **Chip layout** (nangate45) | 100 MHz met (up to 107.9 MHz), 0 routing errors in OpenROAD's check; KLayout's rules mark 179 places | [log](docs/evidence/README.md) |

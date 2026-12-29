@@ -66,9 +66,9 @@ before it, `docs/evidence/linux-debian-73-2026-10-22/soc-rtl-linux-6.12-boot.log
 On 2026-12-26 an earlier core took 113,212,299 cycles, and its FPGA
 version 116,552,296, with the kernel of release `slop-linux-f2-2026-12-26`
 ([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52010507922)).
-On 2026-12-28 the core took 74,248,030 cycles with the same kernel, and its FPGA
-version 74,620,640
-([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796) of `e2c1c6d`):
+On 2026-12-29 the core took 69,618,281 cycles with the same kernel, and its FPGA
+version 69,844,188. With the vector unit it was 69,733,009 and 69,966,257
+([run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606) of `5444064`):
 
 ```bash
 make -C sim COV=0 ../build/sim/soc_rtl_tb    # or soc_rtl_tb_inorder, or soc_rtl_tb_fpga: the F2 build

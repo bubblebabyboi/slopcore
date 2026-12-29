@@ -2,14 +2,14 @@
 
 "Compliant" here means: passes the named public test suite with a
 stored report. Anything else is marked **not yet claimed**.
-Last updated: 2026-10-22 (#20 close-out: in-house FPU TestFloat level-2 mulAdd and the ACT Zalrsc-sc case-level probe; in-house core stages 1–8 since 2026-10-14: RV64 IMABC FD SU + Sv39/PMP, B/Zicond/scalar crypto, Linux boot and integer V).
+Last updated: 2026-12-29. Before that: 2026-10-22 (#20 close-out: in-house FPU TestFloat level-2 mulAdd and the ACT Zalrsc-sc case-level probe; in-house core stages 1–8 since 2026-10-14: RV64 IMABC FD SU + Sv39/PMP, B/Zicond/scalar crypto, Linux boot and integer V).
 
 The rows named "Earlier core" are records of October 2026. The reference core is the
 one that the tests compare with ([`VERIFICATION.md`](VERIFICATION.md#the-tests-of-the-out-of-order-core)).
 
 | Block | Suite | Status |
 |---|---|---|
-| **The core** (2026-12-28) | riscv-tests (rv64ui, um, ua, uf, ud, uc, mi, si) and all claimed ACT suites (the shards of `sw/act4-core/suites.txt`), each on `core_tb_ooo` and `core_tb_ooo_fpga`; Linux 6.12 on `soc_rtl_tb` | PASS — riscv-tests 123/123 and ACT 2,720/2,729 on each, with 9 [waivers](../sw/act4-core/waivers.txt); Linux to user space in 74,248,030 cycles, 74,620,640 with the F2 settings (all in one [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796) of `e2c1c6d`) |
+| **The core** (2026-12-29) | riscv-tests (rv64ui, um, ua, uf, ud, uc, mi, si) and all claimed ACT suites (the shards of `sw/act4-core/suites.txt`), each on `core_tb_ooo` and `core_tb_ooo_fpga`, without the vector unit (the default) and with it; Linux 6.12 on `soc_rtl_tb` and `soc_rtl_tb_ooo_fpga` | PASS — riscv-tests 123/123 in all four; ACT 665/670 without the vector unit and 2,720/2,729 with it, each with the normal and with the F2 settings, with 5 and 9 [waivers](../sw/act4-core/waivers.txt); Linux to user space in 69,618,281 cycles, 69,844,188 with the F2 settings (69,733,009 and 69,966,257 with the vector unit). ACT and Linux are from one [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606) of `5444064`. The run is marked as failed for two other reasons: a wrong check in the simulation of the FPU, which `core-xinit` found (#441), and a Linux boot of the reference core that was cut off by the time limit |
 | Cryptography on the CPU | `sw/soc-tests/cpu_soc_test.c` on `soc_rtl_tb`: SHA-256 (FIPS 180-4, Zknh), AES-128 (FIPS 197, Zkne), X25519 (RFC 7748) | PASS cached and uncached (`make -C sim socrtl`); functional only, no side-channel review |
 | SDK crypto library (`slop_crypto_lib.h`) | Examples from FIPS 180-4, FIPS 197, SP 800-38A, RFC 4231 and the GCM specification, and random messages against OpenSSL: 1,592 cases on `soc_rtl_tb`, 6,492 in QEMU | PASS in CI (`make -C sim crypto-lib`); our own checks of branches, addresses and time against secrets, no independent side-channel review |
 | ACT4 harness | The self-checking ELFs of riscv-arch-test ACT4, RV64I, on Sail itself (`make compliance`) | 51/51 PASS on Sail — harness validation, **not** a hardware claim |
