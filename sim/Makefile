@@ -90,8 +90,8 @@ CACHE_RTL := $(RTL)/slop_cache_pkg.sv $(RTL)/slop_sram_sp.sv \
              $(RTL)/slop_bus_arb.sv
 # slop_cpu with both cores, packages first: the out-of-order one, or with
 # $(INORDER) the in-order one. That is the reference for the traces
-# (sim/ooo_tests.txt) and what the F2 and the chips have (rtl/slop_soc_files.mk).
-# The last file is no part of the core: its checks, in every simulation of it.
+# (sim/ooo_tests.txt) and what the public F2 image and the chips have (rtl/slop_soc_files.mk).
+# The last file is no part of the core: its checks, in every simulation with these files.
 OOO_RTL  := $(ROOT)/rtl/ooo
 CPU_PKG  := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_vec_pkg.sv
 CPU_RTL  := $(CPU_PKG) \
@@ -950,7 +950,8 @@ crypto-header:
 # needs OpenSSL's C library and zlib); and, without cases and with the
 # caches off, whether the time, the branches or the addresses depend on
 # secrets: one simulation for each set of secrets, then a comparison. The
-# time is that of one core, so on the default one and on that of the F2 image.
+# time is that of one core, so on the default one and on that of the public F2 image.
+# No job asks the out-of-order core with the FPGA structures: CRYPTO_LIB_TBS=soc_rtl_tb_ooo_fpga.
 CRYPTO_LIB_CASES ?= 100
 CRYPTO_LIB_PARTS := 1 2 3
 CRYPTO_LIB_KEYS  := 0 1 2 3

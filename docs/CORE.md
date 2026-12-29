@@ -258,7 +258,7 @@ Linux needs few permissions but much memory. Its firmware sets seven PMP entries
 of the memory lies in one large region. So it pays to let an entry of the table cover more,
 not to have more entries (#327). Python on the simulated F2, 8 million instructions, before
 the second level of the TLB was there. These numbers and all others in this section are of
-the reference core, which the F2 build has:
+the reference core, which the public F2 image has:
 
 | Table for each of code, data and page walks | Answers missing per 1,000 instructions | Instructions per cycle | LUTs | Registers |
 |---|---:|---:|---:|---:|
@@ -485,8 +485,8 @@ that memory is up to date. `slop_fpga_top` uses it for every SoC reset.
 `fence.i` only writes back the L1 and does not reach this cache: the
 instruction cache reads through it too, so code is always up to date.
 
-Simulated on the F2 build, 1 MiB and 8 ways, in cycles. That build has the reference
-core, so the numbers here are not those of the out-of-order core. The memory answers
+Simulated on the F2 build with the reference core, 1 MiB and 8 ways, in cycles. So the
+numbers here are not those of the out-of-order core. The memory answers
 after 24 cycles (the harness's default) or after 38, which gives the 52
 cycles per L1 miss that are close to the F2 at 100 MHz:
 
