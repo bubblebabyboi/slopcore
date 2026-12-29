@@ -464,11 +464,20 @@ core, that question took 12 levels.
   missing line, stores of whole words for it are taken all the same. They wait in the
   register that the line comes into, and the words of memory do not overwrite them. If they
   write all eight, the line goes in without memory. Most of the time the bus is busy with
-  the last old line for as long as that takes. If the bus is free, it waits when stores
-  have written a line like that just before, one word after the other. Lines of loads in between
-  do not matter, so a loop that copies fetches only what it reads. It ends that at the first
-  other store, after eight cycles without one, and when it has waited for as long as the last
-  fetched line took. If that was in vain twice in a row, only every 33rd such line tries it again.
+  the last old line for as long as that takes. When the bus is free, the cache predicts
+  whether it pays to wait. `row_q` records word offsets of full-word stores since the
+  last store to offset zero. They can belong to different lines, and intervening loads
+  leave the prediction intact. Only stores to the missing line count towards `have_q`,
+  so a bad prediction can delay a fetch but can never suppress a needed one.
+  The wait ends on a conflicting store, after eight cycles without another word, or
+  when the refill time measured on the last read runs out (at most 63 cycles). After
+  two failed waits, the cache skips 32 eligible stores before trying again.
+
+  In the regular copy loop of `micro_dmem`, timing 32 KiB with two 128 KiB buffers
+  on the simulated F2 (#178, 38-cycle reads, 22-cycle write responses), D-cache
+  fills fell from 1,028 to 516. Cycles fell from 60,325 to 41,206 without L2 and
+  from 27,391 to 24,694 with 1 MiB of L2. The gain depends on the store pattern.
+  With L2 a loop copying nine words at a time took 2.2% more cycles.
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place. Stores are written meanwhile, but not between the two halves
   of an AMO, and not between the walker's look at an entry and its write. A walk for
