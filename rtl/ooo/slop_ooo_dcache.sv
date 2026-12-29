@@ -61,11 +61,10 @@
 // Stores for the line that is missing. Until memory is asked for it, those of whole words
 // are taken all the same (joins): they go into fill_q, and what memory has of these words
 // does not count (have_q). If they write all of the line, memory is never asked (enters).
-// If the bus is free, it waits for them (hold_q) if stores have written a line like that
-// just now, one word after the other (row_q). A line that loads fetch in between does not
-// matter: a copy has one for each line that it writes. The next word has to come within 8
-// cycles, and all of them in the time that the last fetched line took (took_q). If the cache
-// waited in vain twice in a row, only every 33rd such line tries it again (trust_q).
+// If the bus is free, only a miss on word zero can start a wait (hold_q). A copy writes
+// every word offset (row_q) again and again, with a line that loads fetch in between.
+// The next word has to come within 8 cycles, and all of them in the time that the last
+// fetched line took (took_q). If that fails often, try less often (skip_q).
 //
 // Bus: one transaction at a time, as in slop_dcache. An old line that was written
 // goes to memory in the cycle behind the new one, before anything else. Accesses to
@@ -684,14 +683,16 @@ module slop_ooo_dcache
   ways_t      have, joining;
   logic [2:0] idle_q;                             // so many cycles without one: there is none, or the head has its turn
   ways_t      row, row_q;                         // what stores have written since the last first word of a line
-  logic       next_q;                             // the store that misses comes behind a line that was written whole
-  logic [5:0] trust_q;                            // 32 and more: then the next line will be, too
-  logic       held_q;                             // for this line it was so
+  logic       candidate, next_q;                  // a first word after stores to every offset
+  logic [4:0] skip_q, penalty_q;                  // candidates to skip now and after the next failed wait
+  logic       held_q;                             // this line started with a wait
   logic [5:0] time_q, took_q;                     // cycles for this step of the line; the last one from memory took so many
   assign have = (line_q == PICK) ? '0 : have_q;
   assign joining = ways_t'(1) << put_i.addr[3+:WORD_W];
   assign row = !((w_q || joined_q) && (&w_bytes_q)) ? row_q
              : (w_at_q[WORD_W-1:0] == '0) ? ways_t'(1) : row_q | (ways_t'(1) << w_at_q[WORD_W-1:0]);
+  assign candidate = (line_q == IDLE) && put_looks && (&put_i.bytes) && (put_i.addr[3+:WORD_W] == '0) &&
+                     (&row) && !load_misses;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       have_q   <= '0;
@@ -700,19 +701,26 @@ module slop_ooo_dcache
       joined_q <= 1'b0;
       row_q    <= '0;
       next_q   <= 1'b0;
-      trust_q  <= '1;
+      skip_q   <= '0;
+      penalty_q <= '0;
       took_q   <= '1;
       held_q   <= 1'b0;
     end else begin
       joined_q <= joins;
       row_q    <= row;
-      next_q   <= (line_q == IDLE) && put_looks && (&put_i.bytes) && (&row) && !load_misses;
+      next_q   <= candidate;
       if (line_q == PICK) begin
         held_q <= hold_q;
-        if (next_q && !hold_q) trust_q <= trust_q + 1'b1;
+        if (next_q && !hold_q) skip_q <= skip_q - 5'd1;
       end else if (held_q && (line_q inside {FILL, SWAP})) begin
-        held_q  <= 1'b0;
-        trust_q <= (line_q == SWAP) ? '1 : (trust_q == '1) ? 6'd32 : '0;
+        held_q <= 1'b0;
+        // Skip 0, 1, 3, ... up to 31 candidates on repeated failures.
+        // One success halves the penalty: a single fast line can be a fluke.
+        if (line_q == SWAP) penalty_q <= penalty_q >> 1;
+        else begin
+          skip_q    <= penalty_q;
+          penalty_q <= {penalty_q[3:0], 1'b1};
+        end
       end
       if ((line_q == FILL) && bus_rsp_valid_i && last_word) took_q <= time_q;
       if (line_q inside {PICK, ASK}) begin
@@ -721,7 +729,7 @@ module slop_ooo_dcache
         hold_q  <= hold_q && !missed_q && (time_q < took_q) && (joins || (!put_may && (idle_q != '1)));
       end else begin
         whole_q <= 1'b0;
-        hold_q  <= (line_q == IDLE) && put_looks && (&put_i.bytes) && (&row) && !load_misses && trust_q[5];
+        hold_q  <= candidate && (skip_q == '0);
       end
     end
   always_ff @(posedge clk_i) begin

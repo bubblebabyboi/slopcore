@@ -876,6 +876,14 @@ void Copy(const MbusConfig& config, int gap, int most) {
       for (int i = 0; i < gap; i++) Cycle({0, 0, 0, 0});
     }
   };
+  // CLEAN compares every dirty word with the reference memory before a reset
+  // can discard it. Keep this outside the cycle and traffic measurements.
+  const auto verify = [] {
+    soon = Access();
+    soon.on = true;
+    soon.op = CLEAN;
+    Drain();
+  };
   long before = n.fetches - n.whole;
   u64 since = cycle;
   for (int i = 0; i <= lines; i++) {
@@ -918,6 +926,34 @@ void Copy(const MbusConfig& config, int gap, int most) {
     Drain();
     fresh += 3;
   }
+  verify();
+
+  // After a whole line, a store that starts in the middle of the next line
+  // should ask for it at once. There is no write-back to occupy the bus.
+  Reset(config);
+  Drain();
+  store(0, 0, WAYS);
+  Drain();
+  before = n.waited;
+  store(1, 1, 1);
+  Drain();
+  Check("cycles waiting for a line that starts at word one", 0, n.waited - before, 0);
+
+  // Two lines whose first word comes far ahead of the others, then four
+  // written in full. Recover in time to avoid most of those four reads.
+  for (int i = 2; i < 4; i++) {
+    before = n.waited;
+    store(u64(i), 0, 1);
+    Drain();
+    Check("waited for the rest of the slow line", 0, n.waited > before, 1);
+    store(u64(i), 1, WAYS - 1);
+    Drain();
+  }
+  before = n.whole;
+  for (int i = 4; i < 8; i++) store(u64(i), 0, WAYS);
+  Drain();
+  Check("whole lines after two failed waits", 0, n.whole - before >= 3, 1);
+  verify();
   Check("the cache goes on", 0, patient != 0, 1);
   steady = one_by_one = false;
 }

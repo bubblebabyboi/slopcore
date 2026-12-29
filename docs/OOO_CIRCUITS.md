@@ -465,19 +465,28 @@ core, that question took 12 levels.
   register that the line comes into, and the words of memory do not overwrite them. If they
   write all eight, the line goes in without memory. Most of the time the bus is busy with
   the last old line for as long as that takes. When the bus is free, the cache predicts
-  whether it pays to wait. `row_q` records word offsets of full-word stores since the
-  last store to offset zero. They can belong to different lines, and intervening loads
+  whether it pays to wait. Only a full-word store that misses at word zero can start a
+  wait. The cache looks for stores to every word offset since the last full-word store
+  at offset zero (`row_q`). They can belong to different lines, and intervening loads
   leave the prediction intact. Only stores to the missing line count towards `have_q`,
   so a bad prediction can delay a fetch but can never suppress a needed one.
   The wait ends on a conflicting store, after eight cycles without another word, or
-  when the refill time measured on the last read runs out (at most 63 cycles). After
-  two failed waits, the cache skips 32 eligible stores before trying again.
+  when the counter reaches the previous read's refill time. The counter saturates
+  at 63, so the wait lasts at most 64 cycles including the first cycle in `PICK`.
+  On repeated failures the cache skips 0, 1, 3, 7, 15, then 31 eligible misses before
+  trying again. A successful wait halves the penalty for the next failure. That lets
+  a short copy recover quickly after a few isolated stores.
 
-  In the regular copy loop of `micro_dmem`, timing 32 KiB with two 128 KiB buffers
-  on the simulated F2 (#178, 38-cycle reads, 22-cycle write responses), D-cache
-  fills fell from 1,028 to 516. Cycles fell from 60,325 to 41,206 without L2 and
-  from 27,391 to 24,694 with 1 MiB of L2. The gain depends on the store pattern.
-  With L2 a loop copying nine words at a time took 2.2% more cycles.
+  The F2 simulator counted 38,454 cycles, 1,027 D-cache misses and 515 fill requests
+  in each copy region of `micro_dmem` (#178, 38-cycle reads, 22-cycle write
+  responses, no L2). The test times 32 KiB after copying the entire buffer once.
+  The two buffers together occupy 256 KiB or 2 MiB.
+
+  A separate test of the same loop with two 128 KiB buffers compared the cache
+  before and after this change. Fill requests fell from 1,028 to 517 and cycles
+  from 60,325 to 41,256 without L2 and from 27,391 to 24,711 with 1 MiB of L2.
+  The gain depends on the store pattern. With L2, copying nine words at a time
+  saved 1.1% while two loads for every store cost 0.2% more.
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place. Stores are written meanwhile, but not between the two halves
   of an AMO, and not between the walker's look at an entry and its write. A walk for
