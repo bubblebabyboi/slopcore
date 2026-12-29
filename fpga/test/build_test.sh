@@ -20,7 +20,7 @@ copy=$(cd "$out/copy" && pwd -P)
 rm -rf "$copy"/fpga/cl_slop/build/{checkpoints,reports,src_post_encryption} "$copy"/fpga/cl_slop/build/scripts/build_*.tcl
 
 fail() { echo "build_test: $*" >&2; exit 1; }
-same() { [ "$2" = "$3" ] || fail "$1"$'\n'"  expected: $2"$'\n'"  got:      $3"; }
+same() { [ "$2" = "$3" ] || fail "$1"$'\n'"  expected: $3"$'\n'"  got:      $2"; }  # what, got, expected
 
 # The HDK, or as much of it as build_cl_slop.sh and synth_cl_slop.tcl need.
 if [ -n "$hdk" ]; then
