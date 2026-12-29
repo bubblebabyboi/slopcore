@@ -3,12 +3,13 @@
 Thirteen small compute kernels, each measured as portable C and as RVV
 1.0 C intrinsics (Zve64d, VLEN-agnostic code; VLEN 512 on Slopcore), and
 each checked bit for bit against a scalar reference whose output is
-itself checked against a host-computed known answer. Run by the
+itself checked against a host-computed known answer. They need a core with the
+vector unit, and are built with `VECTOR=1`. Run by the
 performance harness ([`docs/PERFORMANCE.md`](../../../docs/PERFORMANCE.md)):
 
 ```sh
-make -C sim perf BENCHES=kernels [CONFIG=...] [MEM=...] [REPEAT=2]
-build/sim/benchmarks kernels build/perf/run md=kernels.md csv=kernels.csv
+make -C sim perf VECTOR=1 BENCHES=kernels [CONFIG=...] [MEM=...] [REPEAT=2]
+build/sim-v1/benchmarks kernels build/perf/run md=kernels.md csv=kernels.csv
 ```
 
 The harness tabulates every region on its own (cycles, IPC,
@@ -112,7 +113,7 @@ catch wrong results: it builds seven copies of the benchmark, each with
 one injected fault (a wrong KAT, a short vector store, one wrong C
 element, a wrong RVV operand, a memcpy overrun into the guard band, one
 wrong reference element, a short last strip in a widening MAC), runs
-each on `soc_rtl_tb` and requires every run to fail (GNU sed; run on
+each on `build/sim-v1/soc_rtl_tb` and requires every run to fail (GNU sed; run on
 Linux).
 
 The known answers come from [`kernels_model.cpp`](kernels_model.cpp), an

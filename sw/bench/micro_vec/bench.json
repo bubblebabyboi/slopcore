@@ -6,6 +6,7 @@
   "expect": [
     "MICRO CHECK OK micro_vec iterations={iterations} regions=39"
   ],
+  "variants": {"default": {"make": {"VECTOR": "1"}}},
   "units": "vector instructions per region (cycles/iter = cycles per vector instruction)",
   "window_region": 1,
   "regions": {

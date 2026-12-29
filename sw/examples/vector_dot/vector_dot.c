@@ -3,6 +3,9 @@
  * The core implements RVV 1.0 with VLEN = 512 bits and ELEN = 64
  * (docs/CORE.md, "Vector unit"). Code written with vsetvl strip-mining
  * is VLEN-agnostic: the same binary runs on any RVV 1.0 machine.
+ * The core has them only if it was built with the vector unit, so this
+ * example is built with VECTOR=1. On a core without the unit it stops in the
+ * startup code (sw/sdk/lib/crt0.S) and says why.
  * Checks:
  *   1. vlenb = 64 (VLEN 512) and vsetvlmax(e32, m1) = 16 elements
  *   2. int32 dot product (64-bit accumulation, vwmacc) == scalar C for

@@ -64,7 +64,8 @@ the ground rules require. The SDK's `slop_perf_*` helpers are
 - **`scalar`** is the DMIPS/MHz headline:
   `SLOP_MARCH=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`,
   the SDK ISA without V.
-- **`sdk`** uses the SDK default `-march` (with V). GCC's RISC-V
+- **`vector`** (called `sdk` in older results) is built with `VECTOR=1`, so with V,
+  and needs a core with the vector unit. GCC's RISC-V
   backend expands the 56-byte record assignment in `Proc_1`
   (`structassign`) into a `vsetvli/vle8.v/vse8.v` loop, and SLP
   vectorizes two stores in `Proc_8`. On the element-serial

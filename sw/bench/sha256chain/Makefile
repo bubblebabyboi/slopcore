@@ -4,6 +4,7 @@
 # on soc_rtl_tb. gen_kat.cpp runs on the host: it computes the expected
 # chain values for this hash count.
 PROG      := sha256chain
+NEEDS_VECTOR := 1
 SLOP_SDK := ../../sdk
 OUT       ?= build
 SRCS      := sha256chain.c sha256_sw.c sha256_rvv.c sha256_kat.c

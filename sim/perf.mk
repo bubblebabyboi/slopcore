@@ -23,6 +23,8 @@
 #            (srammacro family "sky130", SLOP_SOC_PARAMS_SKY130)
 #   oreg     SRAM_OREG on the default arrays and cache geometry
 #   fpga     the F2 build: SLOP_VRF_OREG and SLOP_FPGA_TIMING (srammacro family "fpga")
+# VECTOR=1 or 0: all of them with or without the vector unit (sim/Makefile). The
+# variants that are built for vectors are left out without it.
 # MEM (testbench + external memory model; deterministic):
 #   soc      soc_rtl_tb: memory-bus RAM model, PERF_SOC_ARGS (default a
 #            fixed 1-cycle first-beat latency, 1 beat/cycle, always ready)
@@ -76,7 +78,7 @@ $(patsubst %,$(BUILD)/fpga_top_tb_%$(L2X),inorder $(filter-out fpga,$(SRAM_MACRO
 perf: $(PERF_TB_FILES) $(BUILD)/benchmarks
 	cd $(ROOT) && $(abspath $(BUILD)/benchmarks) run out=$(PERF_OUT) benches="$(BENCHES)" variants="$(VARIANTS)" \
 	  iterations=$(ITER) max_cycles=$(MAX_CYCLES) jobs=$(JOBS) repeat=$(REPEAT) clock_mhz="$(CLOCK_MHZ)" \
-	  riscv_prefix=$(RISCV_PREFIX) soc_args="$(PERF_SOC_ARGS)" axi_args="$(PERF_AXI_ARGS)" \
+	  riscv_prefix=$(RISCV_PREFIX) vector=$(VECTOR) soc_args="$(PERF_SOC_ARGS)" axi_args="$(PERF_AXI_ARGS)" \
 	  $(foreach m,$(MEM),$(foreach c,$(CONFIG),$m:$c=$(abspath $(call perf_tb,$m,$c))))
 $(BUILD)/benchmarks: $(wildcard $(ROOT)/tools/benchmarks/*) | $(BUILD)
 	$(HOST_CXX) -std=c++17 -O2 -Wall -Wextra -Werror -pthread $(filter %.cpp,$^) -o $@

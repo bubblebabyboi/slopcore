@@ -28,7 +28,7 @@ const std::map<string, Command> kCommands = {
     {"micro", {{"md"}, 1}},
     {"kernels", {{"md", "csv"}, 1}},
     {"run",
-     {{"out", "benches", "variants", "iterations", "max_cycles", "jobs", "repeat", "clock_mhz", "riscv_prefix",
+     {{"out", "benches", "variants", "iterations", "max_cycles", "jobs", "repeat", "clock_mhz", "riscv_prefix", "vector",
        "soc_args", "axi_args"},
       0}}};
 

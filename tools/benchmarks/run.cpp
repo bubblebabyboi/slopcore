@@ -34,6 +34,7 @@ struct Region {
 };
 struct Variant {
   string name, description, make;  // make: VAR=value ...
+  bool needs_vector;               // VECTOR=1: only for a core with the vector unit
   vector<int64_t> regions;         // that it measures
   vector<string> expect;
 };
@@ -163,9 +164,12 @@ Bench ReadBench(const fs::path& dir) {
   const Json variants = json.find("variants") ? json["variants"] : Object({{"default", Object({})}});
   check(variants.kind == Json::kObject && !variants.items.empty(), "\"variants\" must be an object with a variant");
   for (const auto& [name, v] : variants.items) {
-    Variant variant = {name, v.get("description"), "", {}, expect};
+    Variant variant = {name, v.get("description"), "", false, {}, expect};
     if (const Json* make = v.find("make"))
       for (const auto& [variable, value] : make->items) variant.make += " " + Quote(variable + "=" + value.text);
+    // Said for every program, because make hands its own VECTOR down to the SDK.
+    variant.needs_vector = v.find("make") && v["make"].get("VECTOR") == "1";
+    if (!variant.needs_vector) variant.make += " VECTOR=0";
     for (const string& line : strings(v, "expect")) variant.expect.push_back(line);
     const vector<string> only = strings(v, "regions");
     check(!v.find("regions") || !only.empty(), "\"regions\" of the variant " + name + " is empty");
@@ -295,6 +299,8 @@ int RunBenchmarks(const std::map<string, string>& options) {
   const int64_t iterations = number("iterations"), max_cycles = number("max_cycles");
   const int64_t threads = Positive(option("jobs"), "jobs"), repeat = Positive(option("repeat"), "repeat");
   const vector<string> selected = Words(option("variants"));
+  const string vector_unit = option("vector");
+  if (vector_unit != "0" && vector_unit != "1") Fail("vector must be 0 or 1, not \"" + vector_unit + "\"");
   const vector<double> clocks = Clocks(option("clock_mhz"));
   const Json mem_args = Object({{"soc", option("soc_args")}, {"axi", option("axi_args")}});
   vector<Testbench> testbenches;
@@ -342,6 +348,10 @@ int RunBenchmarks(const std::map<string, string>& options) {
   for (const Bench& b : benches) {
     about.items.push_back({b.name, b.json});
     for (const Variant& v : b.variants) {
+      if (v.needs_vector && vector_unit == "0") {
+        std::printf("benchmarks: %s[%s] left out: it needs the vector unit (VECTOR=1)\n", b.name.c_str(), v.name.c_str());
+        continue;
+      }
       const string n = to_string(iterations ? iterations : b.iterations);
       std::printf("benchmarks: build %s[%s], %s iterations\n", b.name.c_str(), v.name.c_str(), n.c_str());
       std::fflush(stdout);
@@ -375,6 +385,7 @@ int RunBenchmarks(const std::map<string, string>& options) {
     }
   }
 
+  if (jobs.empty()) Fail("nothing to run");
   std::printf("benchmarks: %zu runs, %d at a time\n", jobs.size(), int(threads));
   std::fflush(stdout);
   vector<std::promise<vector<Result>>> done(jobs.size());
@@ -429,6 +440,7 @@ int RunBenchmarks(const std::map<string, string>& options) {
        {"host", string(host.nodename) + " " + host.sysname + " " + host.release + " " + host.machine},
        {"repeat", repeat},
        {"jobs", threads},
+       {"vector_unit", vector_unit},
        {"iterations_override", iterations ? Json(iterations) : Json()},
        {"max_cycles_override", max_cycles ? Json(max_cycles) : Json()},
        {"variants_selected", selected.empty() ? Json() : List({selected.begin(), selected.end()})},

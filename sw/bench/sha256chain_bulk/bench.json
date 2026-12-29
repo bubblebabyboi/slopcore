@@ -16,9 +16,9 @@
     "2": {"label": "sha256 RVV x16 (16 segments)", "baseline": 0}
   },
   "variants": {
-    "sdk": {
-      "description": "SDK default -march (rv64gcv + B, Zbc, Zcb, Zicond, Zbk*, Zkn*): every implementation is in the one image",
-      "make": {}
+    "vector": {
+      "description": "SDK -march of VECTOR=1 (rv64gcv + B, Zbc, Zcb, Zicond, Zbk*, Zkn*): every implementation is in the one image",
+      "make": {"VECTOR": "1"}
     }
   }
 }

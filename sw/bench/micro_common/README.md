@@ -34,6 +34,8 @@ make -C sim perf BENCHES="micro_pipe micro_units micro_dmem micro_imem micro_vec
 build/sim/benchmarks micro build/perf/run      # per-op tables (markdown)
 ```
 
+`micro_vec` needs a core with the vector unit (`VECTOR=1`), and is left out without one.
+
 `benchmarks micro` ([`micro.cpp`](../../../tools/benchmarks/micro.cpp))
 reads `results.json` and prints, per benchmark and region: cycles per
 operation for every configuration and memory model, the same net of the

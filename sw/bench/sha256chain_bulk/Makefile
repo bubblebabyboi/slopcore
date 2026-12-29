@@ -5,6 +5,7 @@
 # ../sha256chain/gen_kat.cpp runs on the host: it computes the expected
 # digests for this buffer size.
 PROG      := sha256chain_bulk
+NEEDS_VECTOR := 1
 SLOP_SDK := ../../sdk
 OUT       ?= build
 COMMON    := ../sha256chain

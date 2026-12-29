@@ -9,7 +9,10 @@
 # what soc_rtl_tb --load and slop_host --bin take) and .dis
 # (disassembly). `make run` builds the RTL SoC simulator if needed and
 # runs the image to its PASS/FAIL line. Variables you can override:
-#   OUT=dir            build directory (default ./build)
+#   OUT=dir            build directory (default ./build, with VECTOR=1 build/vector)
+#   VECTOR=1           for a core with the vector unit (SLOP_VECTOR=1): compiles
+#                      with V, and `make run` takes a simulator that has it.
+#                      Without it no vector instruction may be in the program.
 #   OPT=-O2            optimisation level
 #   EXTRA_CFLAGS=...   added to CFLAGS (e.g. -DFOO)
 #   STACK_SIZE=65536   stack bytes (link.ld default 64 KiB)
@@ -28,20 +31,26 @@ OBJCOPY := $(RISCV_PREFIX)objcopy
 OBJDUMP := $(RISCV_PREFIX)objdump
 SIZE    := $(RISCV_PREFIX)size
 
-# What the core implements (docs/CORE.md; misa = RV64IMAFDCBV + SU):
-# RV64GC + V (RVV 1.0, VLEN 512, ELEN 64) + B (Zba/Zbb/Zbs) + Zbc + Zcb
-# + Zicond + scalar crypto Zbkb/Zbkx/Zkne/Zknd/Zknh.
-SLOP_MARCH ?= rv64gcv_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh
+# What the core implements (docs/CORE.md): RV64GC + B (Zba/Zbb/Zbs) + Zbc +
+# Zcb + Zicond + scalar crypto Zbkb/Zbkx/Zkne/Zknd/Zknh. With VECTOR=1 also V
+# (RVV 1.0, ELEN 64). A program that cannot do without says NEEDS_VECTOR := 1
+# in its Makefile. SLOP_SIM: the folder of the simulator, as in sim/Makefile.
+SLOP_SIM := build/sim$(if $(filter undefined,$(origin VECTOR)),,-v$(VECTOR))
+VECTOR ?= 0
+ifeq ($(filter 0 1,$(VECTOR)),)
+$(error VECTOR must be 0 or 1, not "$(VECTOR)")
+endif
+SLOP_MARCH ?= rv64gc$(if $(filter 1,$(VECTOR)),v)_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh
 SLOP_MABI  ?= lp64d
 
 comma := ,
-OUT  ?= build
+OUT  ?= build$(if $(filter 1,$(VECTOR)),/vector)
 OPT  ?= -O2
 SRCS ?= $(wildcard *.c *.S)
 
 SDK_SRCS := $(addprefix $(SLOP_SDK)/lib/,crt0.S runtime.c slop_crypto_lib.c)
 SDK_DEPS := $(SDK_SRCS) $(wildcard $(SLOP_SDK)/include/*.h) \
-            $(SLOP_SDK)/link.ld $(SLOP_SDK)/sdk.mk
+            $(addprefix $(SLOP_SDK)/,link.ld sdk.mk no_vector.sh)
 
 # -mstrict-align: misaligned loads/stores trap on this core.
 CFLAGS := -march=$(SLOP_MARCH) -mabi=$(SLOP_MABI) -mcmodel=medany \
@@ -49,7 +58,7 @@ CFLAGS := -march=$(SLOP_MARCH) -mabi=$(SLOP_MABI) -mcmodel=medany \
           -ffreestanding -fno-common -ffunction-sections -fdata-sections \
           -fno-asynchronous-unwind-tables -fno-math-errno \
           -I$(SLOP_SDK)/include \
-          -DSLOP_PROG='"$(PROG)"' $(EXTRA_CFLAGS)
+          -DSLOP_PROG='"$(PROG)"' $(if $(filter 1,$(VECTOR)),-DSLOP_NEEDS_VECTOR) $(EXTRA_CFLAGS)
 LDFLAGS := -nostdlib -nostartfiles -static -T $(SLOP_SDK)/link.ld \
            -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
            $(if $(STACK_SIZE),-Wl$(comma)--defsym=__stack_size=$(STACK_SIZE))
@@ -63,9 +72,15 @@ all: $(BIN) $(OUT)/$(PROG).dis
 # Single compile+link step: the SDK is a handful of files, so it is
 # built with each program (no separate library to keep in sync). The
 # linker leaves out every function that the program does not use.
+# A program without VECTOR=1 must run on a core without the vector unit.
 $(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) | $(OUT)
+ifneq ($(VECTOR)$(NEEDS_VECTOR),01)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SDK_SRCS) $(SRCS) -lgcc -o $@
+	$(if $(filter 0,$(VECTOR)),@bash $(SLOP_SDK)/no_vector.sh $(RISCV_PREFIX) $@ || { rm -f $@; exit 1; })
 	@$(SIZE) $@
+else
+	@echo "$(PROG) needs a core with the vector unit: make VECTOR=1 (docs/PROGRAMMING.md)" >&2; exit 1
+endif
 
 $(BIN): $(ELF)
 	$(OBJCOPY) -O binary $< $@
@@ -77,12 +92,12 @@ $(OUT):
 	mkdir -p $@
 
 # ---- run on the RTL SoC simulator (sim/Makefile `soc_rtl_tb`) ----
-SOC_RTL_TB := $(SLOP_ROOT)/build/sim/soc_rtl_tb
+SOC_RTL_TB := $(SLOP_ROOT)/$(SLOP_SIM)/soc_rtl_tb
 MAX_CYCLES ?= 200000000
 SIM_ARGS   ?=
 
 run: $(BIN)
-	$(MAKE) -C $(SLOP_ROOT)/sim ../build/sim/soc_rtl_tb
+	$(MAKE) -C $(SLOP_ROOT)/sim ../$(SLOP_SIM)/soc_rtl_tb
 	$(SOC_RTL_TB) $(MAX_CYCLES) $(SIM_ARGS) --load 0x80000000=$(abspath $(BIN)) \
 	  --exit-string "SLOP TEST PASS $(PROG)" --fail-string "SLOP TEST FAIL"
 
