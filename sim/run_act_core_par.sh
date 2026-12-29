@@ -4,14 +4,14 @@
 # worker writes its own result file; the CSV is merged at the end and
 # checked for exactly one row per ELF.
 #
-# Usage: run_act_core_par.sh <core_tb> <out.csv> [elf-dir] [jobs]
+# Usage: run_act_core_par.sh <core_tb> <out.csv> <elf-dir> [jobs]
 # Exit status: 0 only if every ELF passed or is in sw/act4-core/waivers.txt,
 # and the row set is complete.
 set -u
 : > "$2"  # macOS: readlink -f needs the file
 TB=$(readlink -f "$1"); OUT=$(readlink -f "$2")
 cd "$(dirname "$0")/.."
-ELF_DIR=${3:-third_party/riscv-arch-test/work/slop-core/elfs}
+ELF_DIR=$3
 JOBS=${4:-24}
 [ -x "$TB" ] || { echo "no core_tb at $TB"; exit 1; }
 # SHA256SUMS lists what was generated: all of it must be here, and run.

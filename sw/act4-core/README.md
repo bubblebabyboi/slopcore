@@ -7,8 +7,8 @@ the in-house RV64 core in `rtl/ooo/` and `rtl/core/` (issue #18 stage 3d).
 `tb/cpp/core_tb.cpp` (ELF/HTIF mode).
 
 - `slop-core.yaml` — UDB configuration. Every value was
-  read out of the RTL (citations inline). It declares all the
-  core has: RV64 IMAFDCBV, scalar crypto, M/S/U, Sv39, 16 PMP
+  read out of the RTL (citations inline). It declares all that the
+  core with the vector unit has: RV64 IMAFDCBV, scalar crypto, M/S/U, Sv39, 16 PMP
   entries, eight event counters.
 - `sail.json` — Sail reference configuration, derived from the
   one we had for the CVA6 core (`sw/act4-cva6/sail.json` in
@@ -38,14 +38,19 @@ the in-house RV64 core in `rtl/ooo/` and `rtl/core/` (issue #18 stage 3d).
   out of the build.
 - `waivers.txt` — tests that may fail on the core, with the reason.
 
+For a core without the vector unit (`VECTOR=0`) the build script takes V out of copies of
+the first two files, in `build/act4-core-v0`: no `V`, `Zve*` and `Zvl*`, no parameters of
+vectors, and `mstatus.VS` is always 0. Only the shard `scalar` fits such a core.
+
 Build and run one shard, or some suites with `EXTENSIONS=Zba,Zbb` instead
 of `SHARD`:
 
 ```bash
+export VECTOR=1                                # or 0: without the vector unit
 SHARD=vector-fp ./scripts/build_act4_core.sh
-make -C sim COV=0 ../build/sim/core_tb       # or core_tb_fpga
-bash sim/run_act_core_par.sh build/sim/core_tb act.csv \
-  third_party/riscv-arch-test/work/slop-core/elfs 4
+make -C sim COV=0 ../build/sim-v1/core_tb       # or core_tb_fpga
+bash sim/run_act_core_par.sh build/sim-v1/core_tb act.csv \
+  third_party/riscv-arch-test/work/slop-core-v1/elfs 4
 ```
 
 The `full-regression.yml` workflow does this for every shard on the core
