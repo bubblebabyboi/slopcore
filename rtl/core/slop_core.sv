@@ -704,7 +704,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic        vfpu_req, vfpu_fmt_d, vfpu_strm, vfpu_sdone;
   logic [4:0]  vfpu_op;
   logic [2:0]  vfpu_rm;
-  logic [63:0] vfpu_a, vfpu_b, vfpu_c;
+  logic [63:0] vfpu_a, vfpu_b, vfpu_c, vfpu_result;
   logic [1:0]  vfpu_aux;
   logic        vec_busy;
   logic        vmul_req;
@@ -729,6 +729,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .c_i       (vec_busy ? vfpu_c : ex_frs3),
       .aux_i     (vec_busy ? vfpu_aux : idex_ctrl_q.fpu_aux),
       .result_o  (fpu_result),
+      .late_o    (vfpu_result),
       .flags_o   (fpu_flags)
   );
   // FP instructions need FS != Off; dynamic rounding mode must
@@ -1072,7 +1073,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
       .fpu_c_o      (vfpu_c),
       .fpu_aux_o    (vfpu_aux),
       .fpu_done_i   (fpu_done),
-      .fpu_result_i (fpu_result),
+      .fpu_result_i (vfpu_result),
       .fpu_flags_i  (fpu_flags)
   );
 

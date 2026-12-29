@@ -213,6 +213,25 @@
     return {x < y, x == y};
   endfunction
 
+  // Is there a special result? One LUT for each kind of operation, so that this is
+  // known early.
+  function automatic logic fp_hits(input logic [4:0] op, input unpacked_t ua,
+                                   input unpacked_t ub, input unpacked_t uc);
+    logic a, b, c;
+    a = ua.is_nan || ua.is_inf;
+    b = ub.is_nan || ub.is_inf;
+    c = uc.is_nan || uc.is_inf;
+    unique case (op)
+      FPU_ADD, FPU_SUB, FPU_MUL:            return a || b;
+      FPU_DIV:                              return a || b || ua.is_zero || ub.is_zero;
+      FPU_SQRT:                             return a || ua.is_zero || ua.sign;
+      FPU_FMA, FPU_FMS, FPU_FNMS, FPU_FNMA: return a || b || c;
+      FPU_F2F:                              return a;
+      FPU_F2I, FPU_I2F:                     return 1'b0;
+      default:                              return 1'b1;
+    endcase
+  endfunction
+
   // ---------------------------------------------------------
   // Special cases and the compare-class ops, from unpacked
   // operands. For FPU_F2F, ua is the operand unpacked in the
@@ -227,7 +246,7 @@
     fp_special_t s;
     logic sb, sp, sc, blt, beq, anan, a0inf;
     logic [9:0] cls;
-    s.hit = 1'b1;
+    s.hit = fp_hits(op, ua, ub, uc);
     s.result = fp_canon(d);
     s.flags = 5'd0;
     sb = ub.sign ^ (op == FPU_SUB);
@@ -260,8 +279,6 @@
           s.flags[4] = 1'b1;
         else if (ua.is_inf || ub.is_inf)
           s.result = fp_inf(d, ua.is_inf ? ua.sign : sb);
-        else
-          s.hit = 1'b0;
       end
       FPU_MUL: begin
         if (anan)
@@ -270,8 +287,6 @@
           s.flags[4] = 1'b1;
         else if (ua.is_inf || ub.is_inf)
           s.result = fp_inf(d, ua.sign ^ ub.sign);
-        else
-          s.hit = 1'b0;
       end
       FPU_DIV: begin
         if (anan) begin
@@ -284,8 +299,6 @@
           s.flags[3] = ub.is_zero && !ua.is_inf;   // DZ
         end else if (ub.is_inf || ua.is_zero) begin
           s.result = fp_zero(d, ua.sign ^ ub.sign);
-        end else begin
-          s.hit = 1'b0;
         end
       end
       FPU_SQRT: begin
@@ -297,8 +310,6 @@
           s.result = fp_inf(d, 1'b0);
         else if (ua.is_zero)
           s.result = fp_zero(d, ua.sign);
-        else
-          s.hit = 1'b0;
       end
       FPU_FMA, FPU_FMS, FPU_FNMS, FPU_FNMA: begin
         if (anan || uc.is_nan || a0inf)
@@ -309,16 +320,12 @@
           s.result = fp_inf(d, sp);
         else if (uc.is_inf)
           s.result = fp_inf(d, sc);
-        else
-          s.hit = 1'b0;
       end
       FPU_F2F: begin
         if (ua.is_nan)
           s.flags[4] = ua.is_snan;
         else if (ua.is_inf)
           s.result = fp_inf(d, ua.sign);
-        else
-          s.hit = 1'b0;
       end
       FPU_MINMAX: begin
         s.flags[4] = ua.is_snan | ub.is_snan;
@@ -340,7 +347,7 @@
                         (aux == 2'd1) ? blt : (blt | beq);
       end
       FPU_CLASS: s.result = {54'd0, cls};
-      FPU_F2I, FPU_I2F: s.hit = 1'b0;
+      FPU_F2I, FPU_I2F: ;
       // Undefined op codes (the decoder emits none; fast ops
       // never get here): zero result, no flags.
       default: s.result = 64'd0;
@@ -649,16 +656,18 @@
   // Round and pack. rm: 0 RNE, 1 RTZ, 2 RDN, 3 RUP, 4 RMM,
   // 5 ROD (vfncvt.rod); 6/7 never reach here from the core
   // and behave as RTZ.
+  // Whether a result is rounded up is known last. So there are both, and who
+  // takes them can choose one cycle later.
   // ---------------------------------------------------------
-  function automatic fp_eval_result_t fp_round(input fp_rnd_t ri, input logic d,
-                                               input logic [2:0] rm);
-    fp_eval_result_t r;
+  function automatic fp_rounded_t fp_round(input fp_rnd_t ri, input logic d,
+                                           input logic [2:0] rm);
+    fp_rounded_t r;
     logic signed [15:0] emax;
-    logic [63:0] x, big, high, down;
+    logic [63:0] x, big;
     logic [63:0] moves;
     logic [62:0] f, up;
     logic sub, far, lost, guard, rest, lsb, inexact, round_up;
-    logic near, away, over, ovf, ones, guard0, rest0, promoted;
+    logic near, away, over, ovf, ones, guard0, rest0, up0;
     emax = d ? 16'sd1023 : 16'sd127;
     near = (rm == 3'b000) || (rm == 3'b100);
     away = ((rm == 3'b010) && ri.sign) || ((rm == 3'b011) && !ri.sign);
@@ -673,6 +682,9 @@
     for (int i = 0; i < 64; i++) moves[i] = (i == 0) || (ri.below[5:0] >= 6'(i));
     lost = sub && (far || (d ? (|(ri.sig[63:10] & moves[53:0])) : (|(ri.sig[63:39] & moves[24:0]))));
     rest = rest0 | lost;
+    guard0 = d ? ri.sig[10] : ri.sig[39];
+    inexact = rest0 | guard0 | (sub && (far || (d ? (|(ri.sig[63:11] & moves[52:0]))
+                                                  : (|(ri.sig[63:40] & moves[23:0])))));
     // Exponent field and fraction in one number: a carry out of the fraction
     // makes the next binade, also the first normal one from a subnormal, and
     // infinity from the largest one. A single lies at the top, and the ones below
@@ -681,34 +693,29 @@
     lsb = d ? x[11] : x[40];
     f = {sub ? 11'd0 : 11'(ri.exp + emax), x[62:40], d ? x[39:11] : {29{1'b1}}};
     up = f + 63'd1;
-    inexact = guard | rest;
     round_up = away ? inexact :
                (rm == 3'b000) ? guard & (rest | lsb) :      // RNE
                (rm == 3'b100) ? guard :                     // RMM
                (rm == 3'b101) && inexact && !lsb;           // ROD, else RTZ
     // Too large for the format before rounding, or then: with only ones, where
-    // nothing has moved.
+    // nothing has moved. up0: such a number is rounded up.
     over = ri.exp > emax;
-    ones = (&ri.sig[62:40]) && (!d || (&ri.sig[39:11]));
-    ovf = over || ((ri.exp == emax) && ones && round_up);
+    ones = (&ri.sig[63:40]) && (!d || (&ri.sig[39:11]));
+    up0 = (near && guard0) || (away && (guard0 || rest0));
+    ovf = over || ((ri.exp == emax) && ones && up0);
     // Tininess, Berkeley-style "after rounding" (matches Sail): only
     // values headed subnormal can be tiny, and one binade below emin only
     // those that do not reach 2^emin when they are rounded there as if the
     // exponent had no limit.
-    guard0 = d ? ri.sig[10] : ri.sig[39];
-    promoted = (ri.below == 16'sd0) && (d ? (&ri.sig[63:11]) : (&ri.sig[63:40])) &&
-               ((near && guard0) || (away && (guard0 || rest0)));
-    // Whether it is rounded up is known last.
     big = ri.zero ? fp_zero(d, ri.sign) :
           (near || away) ? fp_inf(d, ri.sign) : fp_maxfin(d, ri.sign);
-    high = d ? {ri.sign, up} : {32'hFFFF_FFFF, ri.sign, up[59:29]};
-    down = d ? {ri.sign, f} : {32'hFFFF_FFFF, ri.sign, f[59:29]};
-    if (ri.zero || over) {high, down} = {2{big}};
-    r.result = round_up ? high : down;
+    r.up = round_up && !ri.zero && !over;
+    r.high = d ? {ri.sign, up} : {32'hFFFF_FFFF, ri.sign, up[59:29]};
+    r.low = (ri.zero || over) ? big : d ? {ri.sign, f} : {32'hFFFF_FFFF, ri.sign, f[59:29]};
     r.flags = 5'd0;
     if (!ri.zero) begin
       r.flags[0] = inexact || ovf;                          // NX
-      r.flags[1] = inexact && sub && !promoted;             // UF
+      r.flags[1] = inexact && sub && !((ri.below == 16'sd0) && ones && up0);  // UF
       r.flags[2] = ovf;                                     // OF
     end
     return r;

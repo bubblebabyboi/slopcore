@@ -191,7 +191,10 @@ module slop_vec_harness (
       .b_i       (f_b),
       .c_i       (f_c),
       .aux_i     (f_aux),
-      .result_o  (f_res),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .result_o  (),
+      /* verilator lint_on PINCONNECTEMPTY */
+      .late_o    (f_res),
       .flags_o   (f_flags)
   );
 endmodule

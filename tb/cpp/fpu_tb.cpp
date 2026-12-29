@@ -350,6 +350,20 @@ void scramble_inputs() {
              rng(), (int)(rng() & 3));
 }
 
+// late_o: the result of the last operation. It has to stay until the next one is in its
+// second cycle, also if that one is done at once and waits for ack_i.
+bool late_known = false;
+uint64_t late_want = 0;
+long late_checks = 0;
+void check_late(const char* when) {
+  if (!late_known) return;
+  late_checks++;
+  if (dut->late_o == late_want) return;
+  fails++;
+  std::printf("FAIL late_o %s: %016llx, not %016llx\n", when, (unsigned long long)dut->late_o,
+              (unsigned long long)late_want);
+}
+
 int ack_delay_pct = 25;   // % of ops whose ack is delayed
 bool scramble = true;
 
@@ -360,16 +374,17 @@ Res issue(int op, bool d, int rm, uint64_t a, uint64_t b, uint64_t c,
   // random idle gap (0 = back-to-back with the previous op)
   int gap = (rng() % 4 == 0) ? (int)(rng() % 3) : 0;
   dut->req_i = 0; dut->ack_i = 0; dut->kill_i = 0;
-  for (int i = 0; i < gap; i++) { scramble_inputs(); dut->eval(); tick(); }
+  for (int i = 0; i < gap; i++) { scramble_inputs(); dut->eval(); check_late("between two operations"); tick(); }
   set_inputs(op, d, rm, a, b, c, aux);
   dut->req_i = 1;
-  int n = 0;
+  int n = 0, cyc = 0;
   int hold = ((int)(rng() % 100) < ack_delay_pct) ? 1 + (int)(rng() % 3) : 0;
   bool seen = false;
   Res first{0, 0};
   while (true) {
     dut->ack_i = 0;
     dut->eval();
+    if (cyc++ < 2) check_late("during the next operation");
     if (dut->done_o) {
       Res now{dut->result_o, (uint8_t)dut->flags_o};
       if (!seen) { seen = true; first = now; *lat = n + 1; }
@@ -389,6 +404,9 @@ Res issue(int op, bool d, int rm, uint64_t a, uint64_t b, uint64_t c,
       tick();
       dut->ack_i = 0;
       dut->req_i = 0;
+      late_known = true;
+      late_want = first.v;
+      check_late("behind its result");
       return first;
     }
     tick();
@@ -619,6 +637,7 @@ void kill_scenarios() {
     uint64_t a = rnd_operand(d), b = rnd_operand(d), c = rnd_operand(d);
     if (op == OP_I2F) a = rnd_int();
     int stop = 1 + (int)(rng() % 30);
+    late_known = false;
     set_inputs(op, d, 0, a, b, c, 0);
     dut->req_i = 1; dut->ack_i = 0; dut->kill_i = 0;
     for (int i = 0; i < stop; i++) {
@@ -656,6 +675,7 @@ void run_stream(const char* cat, int op, bool d, int rm,
                 const std::vector<StrmOp>& v, int gap_pct, int kill_at = -1) {
   size_t in = 0, out = 0;
   int idle = 0;
+  late_known = false;
   dut->req_i = 0; dut->ack_i = 1; dut->kill_i = 0;
   for (int cyc = 0; out < v.size() && idle < 40; cyc++) {
     bool kill = cyc == kill_at;
@@ -665,6 +685,9 @@ void run_stream(const char* cat, int op, bool d, int rm,
     dut->strm_i = go;
     dut->kill_i = kill;
     dut->eval();
+    check_late("in a stream");
+    late_known = dut->strm_done_o;
+    late_want = dut->result_o;
     if (dut->strm_done_o && !kill) {
       if (out >= in) { fails++; std::printf("FAIL stream result without an op\n"); break; }
       report(cat, Res{dut->result_o, (uint8_t)dut->flags_o}, v[out].want, op, d,
@@ -677,6 +700,7 @@ void run_stream(const char* cat, int op, bool d, int rm,
     if (go) in++;
     tick();
     if (kill) {
+      late_known = false;
       dut->strm_i = 0; dut->kill_i = 0;
       for (int i = 0; i < 10; i++) {
         dut->eval();
@@ -852,6 +876,7 @@ int main(int argc, char** argv) {
     for (int t = 0; t < 40; t++) {
       set_inputs(OP_DIV, 1, 0, 0x4000000000000000ULL + rng() % 1000,
                  0x3FF8000000000000ULL, 0, 0);
+      late_known = false;
       dut->req_i = 1; dut->ack_i = 0;
       for (int i = 0; i <= t; i++) { dut->eval(); tick(); }
       dut->req_i = 0; dut->rst_ni = 0; dut->eval(); tick();
@@ -860,6 +885,7 @@ int main(int argc, char** argv) {
     }
   }
 
+  std::printf("checks[late_o] = %ld\n", late_checks);
   for (auto& kv : cat_checks)
     std::printf("checks[%s] = %ld%s\n", kv.first.c_str(), kv.second,
                 cat_fails.count(kv.first) ? " (FAILS)" : "");

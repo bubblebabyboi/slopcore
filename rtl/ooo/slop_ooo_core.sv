@@ -504,14 +504,19 @@ module slop_ooo_core
     else icache_inval_o <= cleaned;
   assign fpu_done = fpu_ready && fpu_ack;
   // The head runs one instruction at a time, so the FPU is the vector unit's as
-  // long as that works. It takes every result at once.
+  // long as that works. It takes every result at once. Both read it one cycle
+  // later, from the registers of the FPU.
   slop_fpu u_fpu (
       .clk_i, .rst_ni, .req_i(vec_busy ? vec_fpu_req : fpu_req), .ack_i(vec_busy || fpu_ack),
       .kill_i(1'b0), .done_o(fpu_ready),
       .op_i(vec_busy ? vec_fpu_op : head_ctrl.fpu_op), .fmt_d_i(vec_busy ? vec_fpu_fmt_d : head_ctrl.fmt_d),
       .rm_i(vec_busy ? vec_fpu_rm : fpu_rm), .aux_i(vec_busy ? vec_fpu_aux : head_ctrl.fpu_aux),
       .a_i(vec_busy ? vec_fpu_opnd[0] : opnd[0]), .b_i(vec_busy ? vec_fpu_opnd[1] : opnd[1]),
-      .c_i(vec_busy ? vec_fpu_opnd[2] : opnd[2]), .result_o(fpu_result), .flags_o(fpu_flags),
+      .c_i(vec_busy ? vec_fpu_opnd[2] : opnd[2]),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .result_o(),
+      /* verilator lint_on PINCONNECTEMPTY */
+      .late_o(fpu_result), .flags_o(fpu_flags),
       .strm_i(vec_fpu_strm), .strm_done_o(vec_fpu_sdone));
   slop_ooo_vec #(.C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)) u_vec (
       .clk_i, .rst_ni, .cache_en_i, .ctrl_i(head_ctrl), .insn_i(head_insn), .imm_i(head_konst),

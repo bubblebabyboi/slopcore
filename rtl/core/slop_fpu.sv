@@ -55,6 +55,10 @@
 //   ack_i  - EX advances this cycle and consumes the result.
 //            done without ack (e.g. an older access holds MEM)
 //            parks the result in HOLD until acked.
+//   late_o - result_o of the cycle before, from registers, if it was
+//            taken (done_o with ack_i, or strm_done_o). Rounding is the
+//            longest way to a result, so whoever can wait takes this one.
+//            It stays until the next operation has a result or is in EX1.
 //   kill_i - squash (trap/flush); dropping req_i also squashes.
 `default_nettype none
 module slop_fpu import slop_fpu_pkg::*; (
@@ -73,7 +77,8 @@ module slop_fpu import slop_fpu_pkg::*; (
     input  wire  [63:0] c_i,         // rs3 (FMA addend)
     input  wire  [1:0]  aux_i,       // sgnj/min-max/cmp select, cvt int size
     output logic        done_o,
-    output logic [63:0] result_o,    // fp result (boxed) or int result
+    output wire  [63:0] result_o,    // fp result (boxed) or int result
+    output wire  [63:0] late_o,      // the same, one cycle later
     output logic [4:0]  flags_o      // NV DZ OF UF NX
 );
 
@@ -104,15 +109,20 @@ module slop_fpu import slop_fpu_pkg::*; (
   fp_ds_t      ds_q, ds_next;
   fp_f2i_t     f2i_q;
   logic        ds_last;
-  logic [63:0] res_q;
+  logic [63:0] fast, fast_q;
+  logic        parked_q;               // in HOLD: a fast op, which is in fast_q
+  logic        up_q;                   // late_o is high_q, else low_q
+  logic [63:0] high_q, low_q;
   logic [4:0]  flg_q;
 
   fp_special_t     sp;
-  fp_eval_result_t rnd_out, f2i_out;
+  fp_rounded_t     rnd_out;
+  fp_eval_result_t f2i_out;
 
   assign sp      = fp_special(op_q, d_q, ua_q, ub_q, uc_q, aux_q, order_q);
   assign rnd_out = fp_round(rnd_q, d_q, rm_q);
   assign f2i_out = f2i_s2(f2i_q, aux_q);
+  assign fast    = fp_fastop(op_i, fmt_d_i, a_i, b_i, aux_i);
   // Multiply stages: sign and exponent of the product and the FMA
   // addend are computed in EX1 and move with the partial products.
   /* verilator lint_off UNUSEDSIGNAL */
@@ -230,29 +240,50 @@ module slop_fpu import slop_fpu_pkg::*; (
 
   // Completion and result select. Rounding is the longest way to a result, so its
   // result comes in last, and what else there may be is chosen before.
-  logic rounded;
+  logic        rounded;
+  logic [63:0] other, low;
   assign rounded = sv_round_q ? !sx_round_q.hit : (state_q == S_ROUND);
   always_comb begin
     done_o = 1'b0;
-    result_o = res_q;
-    flags_o = flg_q;
+    other = sx_round_q.result;
+    flags_o = sx_round_q.flags;
     unique case (state_q)
-      S_IDLE: if (req_i && fp_is_fast(op_i)) begin
-        done_o = 1'b1;
-        result_o = fp_fastop(op_i, fmt_d_i, a_i, b_i, aux_i);
+      S_IDLE: if (!sv_round_q) begin
+        done_o = req_i && fp_is_fast(op_i);
+        other = fast;
         flags_o = 5'd0;
       end
-      S_EX1: {done_o, result_o, flags_o} = sp;
+      S_EX1: {done_o, other, flags_o} = sp;
       S_F2I2: begin
         done_o = 1'b1;
-        result_o = f2i_out.result;
+        other = f2i_out.result;
         flags_o = f2i_out.flags;
       end
-      S_ROUND, S_HOLD: done_o = 1'b1;
+      S_HOLD: begin
+        done_o = 1'b1;
+        other = parked_q ? fast_q : late_o;
+        flags_o = parked_q ? 5'd0 : flg_q;
+      end
+      S_ROUND: done_o = 1'b1;
       default: ;
     endcase
-    if (sv_round_q) {result_o, flags_o} = {sx_round_q.result, sx_round_q.flags};
-    if (rounded) {result_o, flags_o} = rnd_out;
+    if (rounded) flags_o = rnd_out.flags;
+  end
+  assign low = rounded ? rnd_out.low : other;
+  assign result_o = (rounded && rnd_out.up) ? rnd_out.high : low;
+  assign late_o = up_q ? high_q : low_q;
+  // Both results go into registers, also those that ack_i does not take yet. But of a
+  // fast op only if it is taken: the result before it may still be needed.
+  always_ff @(posedge clk_i) begin
+    if (sv_round_q || (state_q inside {S_EX1, S_F2I2, S_ROUND, S_HOLD}) ||
+        ((state_q == S_IDLE) && req_i && ack_i)) begin
+      up_q   <= rounded && rnd_out.up;
+      high_q <= rnd_out.high;
+      low_q  <= low;
+      flg_q  <= flags_o;
+    end
+    if (state_q == S_IDLE) fast_q <= fast;
+    if (state_q != S_HOLD) parked_q <= state_q == S_IDLE;
   end
 
   always_comb begin
@@ -333,10 +364,6 @@ module slop_fpu import slop_fpu_pkg::*; (
       ds_q  <= ds_next;
       cnt_q <= cnt_q + 1'b1;
     end
-    if (done_o && !ack_i) begin
-      res_q <= result_o;
-      flg_q <= flags_o;
-    end
   end
 
 `ifndef SYNTHESIS
@@ -366,6 +393,17 @@ module slop_fpu import slop_fpu_pkg::*; (
       $error("slop_fpu: op %0d d=%0d rm=%0d a=%h b=%h c=%h: got %h/%h, fp_eval %h/%h",
              chk_op, chk_d, chk_rm, chk_a, chk_b, chk_c, result_o, flags_o,
              chk_ref.result, chk_ref.flags);
+  end
+  // late_o is the result that was taken in the cycle before.
+  logic        chk_taken;
+  logic [63:0] chk_last;
+  always @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) chk_taken <= 1'b0;
+    else         chk_taken <= !kill_i && (strm_done_o || (done_o && ack_i));
+  always_ff @(posedge clk_i) begin
+    chk_last <= result_o;
+    if (chk_taken && (late_o != chk_last))
+      $error("slop_fpu: %h is not the result of the cycle before, %h", late_o, chk_last);
   end
   // fp_eval rounds with the same source text. So here is the rounding as it is
   // defined, from exp alone and step by step.
@@ -413,9 +451,9 @@ module slop_fpu import slop_fpu_pkg::*; (
     if (chk_armed && !kill_i && ((state_q == S_ROUND) || (sv_round_q && !sx_round_q.hit))) begin
       if (rnd_q.below != (d_q ? -16'sd1023 : -16'sd127) - rnd_q.exp)
         $error("slop_fpu: op %0d d=%0d: exponent %0d is not %0d below", op_q, d_q, rnd_q.exp, rnd_q.below);
-      if (rnd_out != round_ref(rnd_q, d_q, rm_q))
-        $error("slop_fpu: rounds %h (exp %0d sticky %0d d=%0d rm=%0d) to %h", rnd_q.sig, rnd_q.exp,
-               rnd_q.sticky, d_q, rm_q, rnd_out);
+      if ({result_o, flags_o} != round_ref(rnd_q, d_q, rm_q))
+        $error("slop_fpu: rounds %h (exp %0d sticky %0d d=%0d rm=%0d) to %h/%h", rnd_q.sig, rnd_q.exp,
+               rnd_q.sticky, d_q, rm_q, result_o, flags_o);
     end
   // The order of two numbers, from the unpacked ones.
   logic [1:0] chk_order;
