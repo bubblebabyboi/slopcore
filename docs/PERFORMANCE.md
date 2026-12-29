@@ -896,8 +896,8 @@ auto-vectorization in brackets.
 | mac_i8 | 86,059 | 1.73x (1.40x) | 1.73x | 1.73x | 1.73x |
 | mac_i16 | 43,052 | 1.85x (1.66x) | 1.85x | 1.85x | 1.85x |
 
-The `e8` forms of memcpy and memset run at 0.29x to 0.49x of C
-everywhere. §12.4 explains why most of the RVV advantage is the
+In these simulations the `e8` versions of memcpy and memset reach 0.29x to 0.40x
+of the C versions’ throughput. §12.4 explains why most of the RVV advantage is the
 scalar code's fetch cost.
 
 ### 11.5 What changes between configurations
@@ -1074,8 +1074,9 @@ what removing that bubble would save. The front-end model and the
   are 16-bit, which the fetch refetches. The 2,000 divides cost 0.2%.
 - **Dhrystone `sdk`.** It runs the same scalar code, plus one 56-byte
   struct copy per run that GCC turns into `vle8`/`vse8`.
-  - Each of those instructions takes 168 cycles (3 per byte), which is
-    672,000 cycles or 19.3% on `default` and 21.8% on `fpga`.
+  - The 4,000 instructions take 168 cycles each on `default` (3 per byte),
+    for 672,000 cycles in total (19.3%). On `fpga` they average 196 cycles
+    each, for 784,000 cycles in total (21.8%).
   - The whole `sdk` build is 411,998 cycles slower than `scalar`. Hence
     0.327 against 0.371 DMIPS/MHz.
 - **SHA-256 C and Zknh** — see §13.3. Both are front-end bound
@@ -1307,7 +1308,7 @@ were dropped.
 | Keep `-falign-functions=64` on hot code | Without it, the SHA-512 chain takes 43% more cycles, SHA3 37% more and Zknh 6.8% more | measured |
 | `-O2`, not `-O3` | CoreMark `-O3` is 19% slower (more straddles) | measured |
 | Do not let GCC turn small struct copies into `vle8`/`vse8` (Dhrystone `sdk`) | `scalar` scores 0.371 DMIPS/MHz, against 0.327 for `sdk` | measured |
-| Use e64, not e8, for RVV memcpy/memset | e8 runs at 0.29–0.49x of C; e64 at 2.5–3.0x | measured |
+| Use e64 for RVV memcpy/memset | In simulation, e64 reaches 2.14–2.96x the throughput of C and e8 reaches 0.29–0.40x | measured |
 | Pack the `slop_sha256` byte API by word | 846 extra instructions per hash, measured. 2,793 → about 690 cycles/hash | estimate |
 
 ### 14.3 Roadmap items: branch predictor, superscalar, multithreading, multicore

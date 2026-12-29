@@ -6,7 +6,11 @@ variant is shown here in two RTL configurations (`default` and `fpga`)
 on both memory models (`soc`, `axi`). Every simulation runs twice.
 Method: [`docs/PERFORMANCE.md`](../../PERFORMANCE.md).
 
-## Files
+## Files from the original run
+
+The table describes the original archive. The [evidence index](../README.md)
+explains where to find files that have since been removed. The results
+shown below cover the four testbenches for `default` and `fpga`.
 
 | File | What |
 |---|---|
@@ -19,7 +23,7 @@ Method: [`docs/PERFORMANCE.md`](../../PERFORMANCE.md).
 | `<config>/perf-run.log` | `make perf` console output, with start and end times |
 | `env.log` | commit, rtl/ difference to `eeaa332`, tool versions, host |
 | `synth-view-diff.log` | `scripts/synth_view_diff.sh eeaa332 HEAD`: the synthesis views of rtl/ are byte-identical to main's |
-| `tb-build.log` | fresh Verilator builds of the six testbenches |
+| `tb-build.log` | fresh Verilator builds from the original run |
 | `compare-prior-evidence.log` | this run against the earlier #56 evidence sets, run by run |
 | `micro_table.md`, `kernels_report.md` | the benches' own report scripts (`sw/bench/micro_common/micro_table.py`, `sw/bench/kernels/kernels_report.py`) over the runs of both sets |
 | `run_baseline.sh` | the script that produced this run |
@@ -179,8 +183,8 @@ memory model. RVV intrinsics are first, then GCC auto-vectorization
 | mac_i8 | 86,059 | 1.73x / 1.40x | 1.73x / 1.40x | 1.73x / 1.38x | 1.73x / 1.38x |
 | mac_i16 | 43,052 | 1.85x / 1.66x | 1.85x / 1.66x | 1.85x / 1.65x | 1.85x / 1.65x |
 
-The `e8` forms of memcpy and memset are slower than C in every
-configuration: 0.29x to 0.49x (`headline.md`).
+Across both memory models and both builds, `e8` memcpy and memset reach
+0.29x to 0.40x the throughput of C ([results](headline.md)).
 
 ## What the counters show
 
