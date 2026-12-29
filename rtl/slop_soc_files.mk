@@ -2,9 +2,9 @@
 # shared by flow/designs/{nangate45,sky130hd}/slop_soc/config.mk.
 # It lives under rtl/ because openroad_docker.sh mounts this tree at
 # designs/src/slop_soc. Order matters for slang: packages first.
-# The FPGA scripts read it as well: the F2 image and the chips have the in-order core.
-# The out-of-order core, the default of slop_cpu, does not reach the clock of the F2
-# yet (#149, #194). So whoever takes these files also takes this define.
+# The chips have the reference core, so their flows take this define with the files.
+# The FPGA scripts take the files and add those of the out-of-order core
+# (fpga/scripts/rtl_files.tcl).
 SLOP_SOC_DEFINES = SLOP_INORDER
 SLOP_SOC_RTL = \
   core/slop_pkg.sv \

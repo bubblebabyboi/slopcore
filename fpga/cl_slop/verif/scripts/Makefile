@@ -13,6 +13,8 @@ ifndef HDK_COMMON_DIR
 endif
 
 AXI_MEMORY_MODEL ?= 1
+# REFERENCE_CORE=1: the reference core in place of the out-of-order one.
+DEFAULT_DEFINES += $(if $(REFERENCE_CORE),+define+SLOP_INORDER)
 # top.xsim.f is maintained by hand (the SoC RTL lives outside
 # $CL_DIR/design), so skip the HDK's file-list generator.
 export DONT_GENERATE_FILE_LIST = 1

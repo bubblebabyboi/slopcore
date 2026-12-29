@@ -6,7 +6,7 @@
 # Sources: the CL glue in $CL_DIR/design (copied to src_post_encryption
 # by encrypt.tcl; never encrypted -- the AFI is meant to be public and
 # rebuildable from this repository) plus the SoC RTL read straight
-# from the repository (rtl/slop_soc_files.mk + rtl/fpga).
+# from the repository (fpga/scripts/rtl_files.tcl + rtl/fpga).
 
 source ${HDK_SHELL_DIR}/build/scripts/synth_cl_header.tcl
 
@@ -32,23 +32,19 @@ if {![regexp {^H([0-9])$} $clock_recipe_hbm -> hbm_recipe]} {
   error "unknown clock_recipe_hbm $clock_recipe_hbm"
 }
 print "Slopcore HBM AXI clock: clk_hbm_axi, recipe $clock_recipe_hbm"
-# Extra Verilog defines from build_cl_slop.sh (SLOP_CL_DEFINES; with
-# --fpga-timing: SLOP_FPGA_TIMING SLOP_VRF_OREG, #53).
+# Verilog defines from build_cl_slop.sh: the FPGA settings, with --reference-core
+# also SLOP_INORDER.
 set slop_defines {}
 if {[info exists ::env(SLOP_CL_DEFINES)]} {
   set slop_defines [string trim $::env(SLOP_CL_DEFINES)]
 }
 set slop_define_args {}
 foreach d $slop_defines { lappend slop_define_args -verilog_define $d }
-print "Slopcore extra Verilog defines: [expr {[llength $slop_defines] ? $slop_defines : {none}}]"
+print "Slopcore Verilog defines: [expr {[llength $slop_defines] ? $slop_defines : {none}}]"
 
 print "Reading Slopcore SoC RTL from ${rtl_dir}"
-set fh [open ${rtl_dir}/slop_soc_files.mk r]; set mk [read $fh]; close $fh
-set soc_files {}
-foreach tok [regexp -all -inline {[A-Za-z0-9_/]+\.sv} $mk] { lappend soc_files ${rtl_dir}/$tok }
-# The in-order core (the file says why).
-regexp -line {^SLOP_SOC_DEFINES = (.*)$} $mk -> soc_defines
-foreach d $soc_defines { lappend slop_define_args -verilog_define $d }
+source ${repo_root}/fpga/scripts/rtl_files.tcl
+set soc_files [slop_rtl_files ${rtl_dir}]
 lappend soc_files \
   ${rtl_dir}/fpga/slop_fifo.sv \
   ${rtl_dir}/fpga/slop_mbus_axi4.sv \
@@ -128,7 +124,8 @@ synth_design -mode out_of_context \
              -part ${DEVICE_TYPE} \
              -keep_equivalent_registers
 
-report_utilization -hierarchical -hierarchical_depth 4 \
+# Down to the units of the core: SLOP, slop_fpga_top, SoC, CPU, core, unit.
+report_utilization -hierarchical -hierarchical_depth 7 \
   -file ${reports_dir}/${CL}.${TAG}.post_synth_util_hier.rpt
 
 source ${HDK_SHELL_DIR}/build/scripts/synth_cl_footer.tcl

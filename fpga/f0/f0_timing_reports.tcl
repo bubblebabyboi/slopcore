@@ -2,7 +2,7 @@
 # path. Sourced by f0_ooc.tcl after route_design (uses its $out), or run
 # standalone on a checkpoint from the repo root:
 #   vivado -mode batch -source fpga/f0/f0_timing_reports.tcl \
-#     -tclargs <dcp> <out_dir> [<cuts.tcl>, e.g. fpga/f0/f0_cuts.tcl]
+#     -tclargs <dcp> <out_dir> [<cuts.tcl>]
 # Writes into <out_dir>:
 #   impl_fail_paths.rpt      worst path to each failing endpoint (first 500)
 #   impl_fail_endpoints.tsv  every failing endpoint: slack, levels, delays,
