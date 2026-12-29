@@ -472,7 +472,8 @@ module slop_ooo_dcache
   assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
   // Tags and RAMs are read for the walker as soon as it might go: the PMP and the request of the
   // head are late. If it does not go, nothing was read ahead for the head or the next store.
-  assign walk_reads = side_free && walk_req_i && (walk_lock_i || !put_i.valid);
+  // This is side_free && ..., written so that it takes one LUT level less.
+  assign walk_reads = side_idle && (walk_req_i && (walk_lock_i || !put_i.valid) && !w_q);
   assign head_goes = head_wants && ((head_op_i != DOP_LOAD) || !load_reads);
 
   // The tags that are compared in the next cycle, or that of the line that goes.
