@@ -84,10 +84,18 @@ proc f0_fail_reports {out} {
       dp [get_property DATAPATH_DELAY $paths] dl [get_property DATAPATH_LOGIC_DELAY $paths] \
       dn [get_property DATAPATH_NET_DELAY $paths] \
       sp [get_property STARTPOINT_PIN $paths] ep [get_property ENDPOINT_PIN $paths] {
-    set sg [f0_reg_group [get_cells -of_objects $sp]]
-    set eg [f0_reg_group [get_cells -of_objects $ep]]
+    # For a single path the pin properties can arrive as names. Vivado
+    # requires objects for -of_objects. Keep the bulk query for large runs.
+    set start_pin $sp
+    set end_pin $ep
+    if {[llength $paths] == 1} {
+      set start_pin [get_pins [list $sp]]
+      set end_pin [get_pins [list $ep]]
+    }
+    set sg [f0_reg_group [get_cells -of_objects $start_pin]]
+    set eg [f0_reg_group [get_cells -of_objects $end_pin]]
     set owner [lrange [split $eg /] 0 end-1]
-    regsub {\[[0-9]+\]$} [get_property REF_PIN_NAME $ep] {} epin
+    regsub {\[[0-9]+\]$} [get_property REF_PIN_NAME $end_pin] {} epin
     append eg /$epin
     set thru [lsort -unique [get_property PARENT [get_cells -of_objects $p]]]
     # Nets that kept their RTL name (not synthesis-generated), in path order.
