@@ -8,7 +8,9 @@
 # PAYLOAD_DIR: fw/*.bin (make -C sim: cpu_soc_test fpga_smoke_test
 # f2_platform_test f2_memtest ram_range_test) +
 # fw/fpga_smoke_uart_in.txt, examples/*.bin (SDK examples), linux/
-# (fw_jump.bin, Image, *.dtb, s_hello.bin). Every step writes
+# (fw_jump.bin, Image, *.dtb, s_hello.bin). The examples come from make -C sim
+# examples-bins, with VECTOR=1 for an image with the vector unit and VECTOR=0
+# for one without. Every step writes
 # OUT_DIR/<step>.host (slop_host stderr) and OUT_DIR/<step>.uart, and
 # a line to OUT_DIR/results.txt.
 set -uo pipefail

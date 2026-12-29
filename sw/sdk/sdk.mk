@@ -35,7 +35,8 @@ SIZE    := $(RISCV_PREFIX)size
 # Zcb + Zicond + scalar crypto Zbkb/Zbkx/Zkne/Zknd/Zknh. With VECTOR=1 also V
 # (RVV 1.0, ELEN 64). A program that cannot do without says NEEDS_VECTOR := 1
 # in its Makefile. SLOP_SIM: the folder of the simulator, as in sim/Makefile.
-SLOP_SIM := build/sim$(if $(filter undefined,$(origin VECTOR)),,-v$(VECTOR))
+SIM_VECTOR := $(if $(filter undefined,$(origin VECTOR)),,VECTOR=$(VECTOR))
+SLOP_SIM := build/sim$(patsubst VECTOR=%,-v%,$(SIM_VECTOR))
 VECTOR ?= 0
 ifeq ($(filter 0 1,$(VECTOR)),)
 $(error VECTOR must be 0 or 1, not "$(VECTOR)")
@@ -73,7 +74,7 @@ all: $(BIN) $(OUT)/$(PROG).dis
 # built with each program (no separate library to keep in sync). The
 # linker leaves out every function that the program does not use.
 # A program without VECTOR=1 must run on a core without the vector unit.
-$(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) | $(OUT)
+$(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) $(OUT)/march | $(OUT)
 ifneq ($(VECTOR)$(NEEDS_VECTOR),01)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SDK_SRCS) $(SRCS) -lgcc -o $@
 	$(if $(filter 0,$(VECTOR)),@bash $(SLOP_SDK)/no_vector.sh $(RISCV_PREFIX) $@ || { rm -f $@; exit 1; })
@@ -91,13 +92,18 @@ $(OUT)/$(PROG).dis: $(ELF)
 $(OUT):
 	mkdir -p $@
 
+# What the program is built for. With another VECTOR it is built again, even in the same OUT.
+.PHONY: march-value
+$(OUT)/march: march-value | $(OUT)
+	@echo $(SLOP_MARCH) | cmp -s - $@ || echo $(SLOP_MARCH) > $@
+
 # ---- run on the RTL SoC simulator (sim/Makefile `soc_rtl_tb`) ----
 SOC_RTL_TB := $(SLOP_ROOT)/$(SLOP_SIM)/soc_rtl_tb
 MAX_CYCLES ?= 200000000
 SIM_ARGS   ?=
 
 run: $(BIN)
-	$(MAKE) -C $(SLOP_ROOT)/sim ../$(SLOP_SIM)/soc_rtl_tb
+	$(MAKE) -C $(SLOP_ROOT)/sim $(SIM_VECTOR) ../$(SLOP_SIM)/soc_rtl_tb
 	$(SOC_RTL_TB) $(MAX_CYCLES) $(SIM_ARGS) --load 0x80000000=$(abspath $(BIN)) \
 	  --exit-string "SLOP TEST PASS $(PROG)" --fail-string "SLOP TEST FAIL"
 
