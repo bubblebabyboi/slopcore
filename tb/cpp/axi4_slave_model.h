@@ -5,8 +5,9 @@
 //
 // Timing knobs (seeded, so runs reproduce):
 //   lat_min..lat_max  cycles from AR acceptance to the first R
-//                     beat, and from the last W beat (with its AW)
-//                     to the B response (>= 1)
+//                     beat (>= 1)
+//   wlat_min..max     cycles from the last W beat (with its AW) to the
+//                     B response; the same as for reads if not given
 //   gap_max           0..gap_max idle cycles before each further
 //                     R beat (RVALID low between beats)
 //   aw/w/ar_ready     probability (1..100) that AWREADY / WREADY /
@@ -17,8 +18,11 @@
 // [base, base+size) regions (the F2 map: DDR4 64 GiB at AXI 0 and HBM
 // 16 GiB at AXI 0x10_0000_0000; never-written bytes read as zero).
 // Writes complete when both the AW and all its W beats are in, in
-// AW order; W beats may arrive before their AW. Responses (R, B)
-// come back in request order.
+// AW order; W beats may arrive before their AW. Each beat reaches the
+// memory at a random time between then and the B, half of them only
+// with the B, as AXI allows. Reads see the memory as it is when the AR
+// is taken. So a master that reads before the B of a write to the same
+// place gets old data. Responses (R, B) come back in request order.
 //
 // Protocol checks on the master (any violation is fatal, exit 4):
 //   - AW/W/AR: once VALID is high it stays high, with every
@@ -90,25 +94,30 @@ struct AxiConfig {
   int lat_min = 1;
   int lat_max = 1;
   int gap_max = 0;
+  int wlat_min = 0;      // 0: as lat_min, lat_max
+  int wlat_max = 0;
   int aw_ready = 100;
   int w_ready = 100;
   int ar_ready = 100;
   uint64_t seed = 1;
 
-  // "--axi-lat A:B", "--axi-gap N", "--axi-ready P" (all three
-  // address/data channels), "--axi-seed S". Returns argv slots used.
+  // "--axi-lat A:B", "--axi-wlat A:B", "--axi-gap N", "--axi-ready P"
+  // (all three address/data channels), "--axi-seed S". Returns argv slots
+  // used.
   int Parse(int argc, char** argv, int i) {
     auto need = [&]() { return i + 1 < argc; };
     auto clamp = [](int p) { return p < 1 ? 1 : (p > 100 ? 100 : p); };
-    if (std::strcmp(argv[i], "--axi-lat") == 0 && need()) {
+    auto range = [&](int& lo, int& hi) {
       const char* s = argv[i + 1];
       const char* c = std::strchr(s, ':');
-      lat_min = std::atoi(s);
-      lat_max = c ? std::atoi(c + 1) : lat_min;
-      if (lat_min < 1) lat_min = 1;
-      if (lat_max < lat_min) lat_max = lat_min;
+      lo = std::atoi(s);
+      hi = c ? std::atoi(c + 1) : lo;
+      if (lo < 1) lo = 1;
+      if (hi < lo) hi = lo;
       return 2;
-    }
+    };
+    if (std::strcmp(argv[i], "--axi-lat") == 0 && need()) return range(lat_min, lat_max);
+    if (std::strcmp(argv[i], "--axi-wlat") == 0 && need()) return range(wlat_min, wlat_max);
     if (std::strcmp(argv[i], "--axi-gap") == 0 && need()) {
       gap_max = std::atoi(argv[i + 1]);
       return 2;
@@ -124,10 +133,11 @@ struct AxiConfig {
     return 0;
   }
   std::string Describe() const {
-    char b[160];
+    char b[160], w[40] = "";
+    if (wlat_min != 0) std::snprintf(w, sizeof(w), " (B %d:%d)", wlat_min, wlat_max);
     std::snprintf(b, sizeof(b),
-                  "axi lat %d:%d gap %d ready aw/w/ar %d/%d/%d%% seed %llu",
-                  lat_min, lat_max, gap_max, aw_ready, w_ready, ar_ready,
+                  "axi lat %d:%d%s gap %d ready aw/w/ar %d/%d/%d%% seed %llu",
+                  lat_min, lat_max, w, gap_max, aw_ready, w_ready, ar_ready,
                   static_cast<unsigned long long>(seed));
     return b;
   }
@@ -155,20 +165,24 @@ struct AxiS {
 
 class Axi4SlaveModel {
  public:
-  // Called for every W beat applied to memory: AXI byte address of
-  // the data-width-aligned block, its bytes and byte strobes.
+  // Called for every W beat when the slave has taken or refused it, which is before
+  // it reaches the memory: AXI byte address of the data-width-aligned block, its
+  // bytes and byte strobes.
   using WriteObserver =
       std::function<void(uint64_t block, const uint8_t* data, uint64_t strb)>;
 
   Axi4SlaveModel(const AxiConfig& cfg, int dw_bytes, uint64_t base,
                  std::vector<uint8_t>* mem)
-      : cfg_(cfg), dw_(dw_bytes), base_(base), mem_(mem), rng_(cfg.seed) {
+      : cfg_(cfg), dw_(dw_bytes), base_(base), mem_(mem), rng_(cfg.seed),
+        late_rng_(cfg.seed) {
+    Defaults();
     lb_ = 0;
     while ((1 << lb_) < dw_) lb_++;
   }
   Axi4SlaveModel(const AxiConfig& cfg, int dw_bytes, SparseMem* sparse)
       : cfg_(cfg), dw_(dw_bytes), base_(0), mem_(nullptr), sparse_(sparse),
-        rng_(cfg.seed) {
+        rng_(cfg.seed), late_rng_(cfg.seed) {
+    Defaults();
     lb_ = 0;
     while ((1 << lb_) < dw_) lb_++;
   }
@@ -244,9 +258,6 @@ class Axi4SlaveModel {
         at = 0;  // later beats: set when the previous one retires
         rq_.push_back(b);
       }
-      // Reads see memory as of acceptance: the bridge issues one
-      // transaction at a time, and B is only sent after the write
-      // is applied, so no read can overtake a write.
     }
     if (m.awvalid && s.awready) {
       CheckBurst("AW", m.awaddr, m.awlen, m.awsize, m.awburst);
@@ -263,15 +274,32 @@ class Axi4SlaveModel {
       w_beats_++;
     }
     DrainWrites();
+    // Behind the reads of this cycle: one that is taken in the cycle of the
+    // B may still be too early.
+    while (!late_.empty() && late_.front().at <= now_) ApplyOldest();
     last_ = s;
     last_m_ = m;
     now_++;
+  }
+  // The slave is reset together with its master. Of the writes that are
+  // complete, the older ones have reached the memory, the younger ones have not.
+  void Reset() {
+    for (uint64_t n = late_rng_() % (late_.size() + 1); n > 0; --n) ApplyOldest();
+    late_.clear();
+    rq_.clear();
+    bq_.clear();
+    awq_.clear();
+    wq_.clear();
+    cur_ = last_ = AxiS{};
+    last_m_ = AxiM{};
   }
 
   bool Idle() const {
     return rq_.empty() && bq_.empty() && awq_.empty() && wq_.empty();
   }
   uint8_t last_arprot() const { return last_arprot_; }
+  uint64_t b_count() const { return b_count_; }
+  uint64_t r_beats() const { return r_beats_; }
   std::string Stats() const {
     char b[320];
     std::snprintf(b, sizeof(b),
@@ -295,11 +323,17 @@ class Axi4SlaveModel {
     uint8_t resp;
     uint64_t ready_at;
   };
+  struct Late {          // a beat of a write on its way into the memory
+    uint64_t at;         // when it gets there
+    uint64_t block, strb;  // of the bytes that the slave does not refuse
+    uint8_t data[64];
+  };
   struct Aw {
     uint64_t addr;
     uint32_t id;
     uint8_t len, size;
     int beats_done;
+    std::vector<Late> beats = {};
     bool err = false;
   };
   struct WBeat {
@@ -309,6 +343,17 @@ class Axi4SlaveModel {
   };
   static unsigned long long U(uint64_t v) {
     return static_cast<unsigned long long>(v);
+  }
+  void Defaults() {
+    if (cfg_.wlat_min != 0) return;
+    cfg_.wlat_min = cfg_.lat_min;
+    cfg_.wlat_max = cfg_.lat_max;
+  }
+  void ApplyOldest() {
+    const Late& w = late_.front();
+    for (int k = 0; k < dw_; ++k)
+      if ((w.strb >> k) & 1) MemWrite(w.block + k, w.data[k]);
+    late_.pop_front();
   }
   [[noreturn]] void Fail(const char* what) const {
     std::fprintf(stderr, "AXI PROTOCOL ERROR at AXI cycle %llu: %s\n",
@@ -393,6 +438,7 @@ class Axi4SlaveModel {
       const uint64_t a = BeatAddr(aw.addr, aw.size, i);
       const uint64_t blk = a & ~uint64_t(dw_ - 1);
       const int lo = int(a - blk), n = 1 << aw.size;
+      uint64_t taken = 0;
       for (int k = 0; k < dw_; ++k) {
         if (!((w.strb >> k) & 1)) continue;
         if (k < lo || k >= lo + n) {
@@ -403,17 +449,22 @@ class Axi4SlaveModel {
                         U(w.strb), lo, lo + n, i, U(aw.addr), aw.size);
           Fail(b);
         }
-        if (InMem(blk + k)) {
-          MemWrite(blk + k, w.data[k]);
-        } else {
-          aw.err = true;
-        }
+        if (InMem(blk + k)) taken |= uint64_t(1) << k;
+        else aw.err = true;
       }
       if (obs_) obs_(blk, w.data, w.strb);
+      Late beat{0, blk, taken, {}};
+      std::memcpy(beat.data, w.data, size_t(dw_));
+      aw.beats.push_back(beat);
       if (++aw.beats_done > aw.len) {
         BResp r{aw.id, uint8_t(aw.err ? 3 : 0),
-                now_ + uint64_t(Rand(cfg_.lat_min, cfg_.lat_max))};
+                now_ + uint64_t(Rand(cfg_.wlat_min, cfg_.wlat_max))};
         bq_.push_back(r);
+        for (Late& b : aw.beats) {
+          b.at = late_rng_() % 2 ? r.ready_at : now_ + late_rng_() % (r.ready_at - now_ + 1);
+          if (!late_.empty() && b.at < late_.back().at) b.at = late_.back().at;
+          late_.push_back(b);
+        }
         awq_.pop_front();
       }
     }
@@ -434,11 +485,13 @@ class Axi4SlaveModel {
   std::vector<uint8_t>* mem_;
   SparseMem* sparse_ = nullptr;
   std::mt19937_64 rng_;
+  std::mt19937_64 late_rng_;  // its own, so the times on the bus do not depend on it
   WriteObserver obs_;
   std::deque<RBeat> rq_;
   std::deque<BResp> bq_;
   std::deque<Aw> awq_;
   std::deque<WBeat> wq_;
+  std::deque<Late> late_;
   AxiS cur_{}, last_{};
   AxiM last_m_{};
   uint8_t last_arprot_ = 0;

@@ -134,7 +134,7 @@ Interface for #54 (`slop_fpga_top` ports, all on `clk_i`):
 | Port | Dir | Meaning |
 |---|---|---|
 | `clk_i`, `rst_ni` | in | core clock; Shell reset for that domain (active low, synchronized inside) |
-| `soc_reset_req_i` | in | 1 = hold the SoC in reset. Map to an OCL control bit that **resets to 1**; the host loads DDR, then writes 0. Asserting it while running quiesces the bridge (no new requests), waits for the transaction in flight, then resets the SoC — the AXI side never sees a torn burst. With a second-level cache it is also written back first |
+| `soc_reset_req_i` | in | 1 = hold the SoC in reset. Map to an OCL control bit that **resets to 1**; the host loads DDR, then writes 0. Asserting it while running quiesces the bridge (no new requests), waits until nothing is open to DDR4 any more, then resets the SoC — the AXI side never sees a torn burst. With a second-level cache it is also written back first |
 | `soc_in_reset_o` | out | SoC is held in reset |
 | `boot_pc_i[63:0]` | in | reset PC (`0x1000` = boot ROM → OpenSBI at `0x8000_0000`, DTB `0x8300_0000`) |
 | `cache_en_i` | in | L1 strap, sampled during reset (1 for normal runs) |
@@ -155,9 +155,10 @@ passed through to `slop_soc_top`.
 Verilator proof (`evidence`):
 `tb/cpp/axi4_slave_model.h` stands in for the Shell DDR4 (seeded
 latency, R gaps, AW/W/AR backpressure; checks VALID/payload stability,
-WLAST, burst shape, 4 KiB, WSTRB lanes). `make -C sim axibridge` (in
+WLAST, burst shape, 4 KiB, WSTRB lanes). A write gets into its memory at a
+random time up to its B, so whoever reads too early gets old data. `make -C sim axibridge` (in
 core-test) runs the bridge alone against a reference memory at 64,
-128 and 512 bits; `make -C sim fpgatop-quick` (in core-test) and
+128, 256 and 512 bits; `make -C sim fpgatop-quick` (in core-test) and
 `fpgatop` run firmware through `slop_fpga_top` at 64- and 512-bit AXI
 with DDR-like latency (8–40 cycles): a D$-thrashing memory test with
 partial stores + a 170-byte virtual-UART RX line, mid-traffic SoC reset
@@ -771,8 +772,8 @@ sudo fpga/host/slop_host --memtest all                      # full-range DDR4 + 
   with the error capture checked); sochash on the 80 GiB window;
   `ram_range_test.c` (first and last byte of the RAM and the bytes next to
   them; `fpgatop-ram-range` runs it on 128 MiB).
-  `axibridge` adds out-of-window requests and error clears at 64/128/512
-  bits; `fpgaocl-quick` checks the v4 registers, drives the engine over OCL
+  `axibridge` adds out-of-window requests and error clears at each
+  width; `fpgaocl-quick` checks the v4 registers, drives the engine over OCL
   and drains the UART through `UART_TX_DATA3`.
 - XSIM (HDK testbench; the HBM IP needs VCS/Questa, so XSIM uses a
   behavioural memory for the HBM stack below the SLR slices,

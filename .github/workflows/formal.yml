@@ -24,6 +24,7 @@ name: Formal proofs
       - "rtl/core/slop_sram_sp.sv"
       - "rtl/core/slop_tlb2.sv"
       - "rtl/fpga/slop_fifo.sv"
+      - "rtl/fpga/slop_mbus_axi4.sv"
 
   workflow_dispatch:
   schedule:

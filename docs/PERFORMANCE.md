@@ -488,7 +488,8 @@ so every run of the same image gives identical counts (§6).
   port, in the AXI DDR model (`tb/cpp/axi4_slave_model.h`). The default
   `PERF_AXI_ARGS` is `--axi-lat 24:24 --axi-gap 0 --axi-ready 100
   --uart-pop 100`. The first R beat comes 24 cycles after AR acceptance
-  and B 24 cycles after the last W beat with its AW. There are no R
+  and B 24 cycles after the last W beat with its AW (`--axi-wlat 20:20` gives B a
+  latency of its own). There are no R
   gaps, AW/W/AR are always ready, and the host drains the virtual UART
   every cycle. The bridge's own cycles come on top of the 24. The
   regression's `--axi-lat 8:40` range is centred on this value; its

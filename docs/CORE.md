@@ -456,6 +456,14 @@ memory bus from an AXI4 master (`slop_mbus_axi4`: single beats as
 narrow 8-byte transfers, line bursts as INCR bursts of 64- to 512-bit
 beats); see `docs/FPGA_F2.md` (F1).
 
+The bridge acks a written line in the cycle after its last beat and does not
+wait for DDR4 (#178). Up to 4 writes may be open there. AXI keeps the order of
+writes among themselves, but not that of a write and a read, so a read of a line
+whose write is open waits until DDR4 has answered it. A single uncached beat waits for
+all writes before it, and a written one is acked only when it is there.
+`idle_o` of the bridge, which a SoC reset waits for, comes when none is open: only then
+may the host read the memory.
+
 ### Second-level cache
 
 `rtl/fpga/slop_l2cache.sv` (#160) sits on the memory bus between the SoC
@@ -550,7 +558,8 @@ this is built, but nothing here has to be undone for it:
 - *The arrays already fit.* A line needs one access to the data array and
   eight cycles on the bus, so the array is free seven cycles of eight. An
   UltraRAM has a second port that fills can use.
-- *The bridge* passes the number on as the AXI ID.
+- *The bridge* passes the number on as the AXI ID. Written lines overlap there
+  today, reads do not.
 - *More cores and devices that write memory* (#60) become further masters
   in front of this cache. Whatever goes through it sees the same data;
   keeping the L1 caches coherent is a separate matter. The host's DMA goes
