@@ -23,6 +23,8 @@
 `default_nettype none
 module fv_bpred_16 #(
     parameter int unsigned IW = 13,
+    parameter int unsigned TABLES = 4,       // 2: as in the chip builds
+    parameter bit          SHORT = 1'b0,     // shorter histories, for less state
     parameter int unsigned BRANCHES = 16,
     localparam int unsigned BW = $clog2(BRANCHES)
 ) (
@@ -43,7 +45,15 @@ module fv_bpred_16 #(
     input wire          trap_i
 );
   localparam int unsigned NUMS = 2 ** $clog2(BRANCHES + 4);
-  localparam int unsigned HL = 65;         // the longest history, and one more
+  localparam int unsigned TW = (TABLES == 2) ? 8 : 10;
+  localparam logic [3:0][7:0] HISTORY = (TABLES == 2) ? {8'd0, 8'd0, 8'd64, 8'd11} :
+                                        SHORT ? {8'd24, 8'd18, 8'd7, 8'd3} : {8'd130, 8'd47, 8'd17, 8'd6};
+  localparam int unsigned DIRECT = TABLES / 2;
+  localparam int unsigned FOLDED = TABLES - DIRECT;
+  localparam int unsigned HD = 32'(HISTORY[DIRECT-1]);    // longest history that is not folded,
+  localparam int unsigned LONG = 32'(HISTORY[TABLES-1]);  // longest of all,
+  localparam int unsigned HT = (HISTORY[DIRECT] < 8'd32) ? 32'(HISTORY[DIRECT]) : 32;  // in the tags
+  localparam int unsigned HL = LONG + 1;   // directions followed
   typedef logic [$clog2(NUMS)-1:0] row_t;  // number of a branch, as in the predictor,
   typedef logic [6:0] wide_t;              // and modulo 128
   typedef logic [BW:0] few_t;              // 0 to BRANCHES, and one more
@@ -85,7 +95,8 @@ module fv_bpred_16 #(
   assign found = wrong && branch_q[at_i];
   assign taken = found ? !way_q[BW'(before_q[at_i])] : jumps_i;
 
-  slop_bpred #(.IW(IW), .ANY_ORDER(1'b1), .BRANCHES(BRANCHES)) dut (
+  slop_bpred #(.IW(IW), .TABLES(TABLES), .TW(TW), .HISTORY(HISTORY), .ANY_ORDER(1'b1),
+               .BRANCHES(BRANCHES)) dut (
     .clk_i, .rst_ni, .pc_i, .pc2_i, .br_i, .taken_o, .taken2_o(),
     .give_i(give), .give2_i(give2), .give2_taken_i(guess2_i),
     .redirect_i(redirect), .trap_i(trap), .taken_i(taken),
@@ -213,18 +224,25 @@ module fv_bpred_16 #(
   logic [IW-1:0] row_q;
   always_ff @(posedge clk_i) begin
     taught_q <= done_q[2:0];
-    row_q <= dut.index_ram[row_t'(train_no_q)][2*IW +: IW];
+    row_q <= dut.index_ram[row_t'(train_no_q)][TABLES*IW +: IW];
   end
 
   // ---- What must hold ----
-  function automatic logic [IW-1:0] fold_i(input logic [HL-1:0] dirs);
+  function automatic logic [FOLDED-1:0][IW-1:0] fold_i(input logic [HL-1:0] dirs);
     fold_i = '0;
-    for (int i = 0; i < 64; i++) fold_i[i%IW] ^= dirs[i];
+    for (int f = 0; f < int'(FOLDED); f++)
+      for (int i = 0; i < int'(HISTORY[int'(DIRECT)+f]); i++) fold_i[f][i%IW] ^= dirs[i];
   endfunction
-  function automatic logic [7:0] fold_t(input logic [HL-1:0] dirs);
+  function automatic logic [TW-1:0] fold_t(input logic [HL-1:0] dirs);
     fold_t = '0;
-    for (int i = 0; i < 32; i++) fold_t[i%8] ^= dirs[i];
+    for (int i = 0; i < int'(HT); i++) fold_t[i%TW] ^= dirs[i];
   endfunction
+  // What the tables know about the branch that trains.
+  logic [TABLES-1:0] knows, useful;
+  for (genvar t = 0; t < TABLES; t++) begin : g_knows
+    assign knows[t] = dut.was[t].match && (dut.was[t].e.after == dut.train_after_q);
+    assign useful[t] = dut.was[t].e.useful;
+  end
   logic [HL-1:0] past;                     // directions before the looked-up block
   assign past = ways[ahead];
   always_comb if (started && rst_ni) begin
@@ -233,12 +251,13 @@ module fv_bpred_16 #(
     if (retires) a_direction: assert (dut.old_taken == way_q[0]);
     if (retires) a_address:   assert (dut.old_pc == pc_q[0]);
     if (dut.look) begin
-      a_history: assert ((dut.h0 == past[10:0]) && (dut.fi == fold_i(past)) && (dut.ft == fold_t(past)));
+      a_history: assert ((dut.h0 == past[HD-1:0]) && (dut.fi == fold_i(past)) && (dut.ft == fold_t(past)));
       a_read:    assert (is_for(read_q, block + 7'd1));
     end
     if (dut.have1) a_guess: assert (is_for(known_q[row_t'(next_no)], next_no));
     a_last: assert (dut.dirs_q[0] == ways[open_q][0]);   // picks one half of the guess
     if (dut.have2) a_guess2: assert (is_for(known_q[row_t'(next_no + 7'd1)], next_no + 7'd1));
+    if (dut.train_q) a_knows: assert ((dut.knows_q == knows) && (dut.useful_q == useful));
     if (dut.train)
       a_train: assert ((dut.train_no_q == row_t'(train_no_q)) &&
                        is_for(index_q[dut.train_no_q], train_no_q) &&
@@ -283,7 +302,7 @@ module fv_bpred_16 #(
     assign rows[k] = (($signed(no - block) > 1) || is_for(index_q[k], no)) &&
                      (($signed(no - block) > 0) || (is_for(seen_q[k], no) && is_for(known_q[k], no)));
     assign folded[k] = !written_q[k] || (dut.g_any_order.hist_ram[k] ==
-                                         {past_q[k][9:0], fold_i(past_q[k]), fold_t(past_q[k])});
+                                         {past_q[k][HD-2:0], fold_i(past_q[k]), fold_t(past_q[k])});
   end
   for (genvar d = 0; d <= BRANCHES; d++) begin : g_history
     row_t row;
@@ -335,7 +354,7 @@ module fv_bpred_16 #(
     h_rows:    assert (&rows);
     h_marks:   assert (&marks);
     if (!redirect_q)
-      h_looked: assert ((dut.h0_q == looked_q[9:0]) && (dut.fi_q == fold_i(looked_q)) &&
+      h_looked: assert ((dut.h0_q == looked_q[HD-2:0]) && (dut.fi_q == fold_i(looked_q)) &&
                         (dut.ft_q == fold_t(looked_q)) &&
                         ((dut.wait_q == 2'd0) ? (looked_q == ways[open_q])
                                               : ({looked_q[HL-2:0], dut.dir} == past)) &&

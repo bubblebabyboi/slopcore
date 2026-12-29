@@ -143,7 +143,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             irq_mie_io_sweep_directed fs_dirty_load_directed fp_flags_directed spec_fetch_io_directed \
             store_buffer_directed shift_directed
 TESTS    += write_back_buffer_directed
-TESTS    += bpred_irq_directed
+TESTS    += bpred_irq_directed bpred_long_directed
 TESTS    += load_chain_directed store_starved_directed
 TESTS    += write_lines_directed
 TESTS    += fetch_queue_directed judge_directed verdict_directed
@@ -446,7 +446,8 @@ bext: $(BUILD)/bext_tb
 
 ## ---- Direction predictor unit test (#180) ---------------------------------
 # Against the predictor of the core model, cycle by cycle.
-# bpred_16: the same for the out-of-order core (#295).
+# bpred_16: the same for the out-of-order core (#295). bpred_chip: with the tables of
+# the chip builds (slop_cache_pkg).
 BPRED_DEP := $(ROOT)/tb/cpp/bpred_tb.cpp $(ROOT)/tools/core-model/bpred.h $(ROOT)/tb/cpp/ooo_window.h \
              $(RTL)/slop_bpred.sv
 BPRED_BUILD = $(VERILATOR) $(VFLAGS) $(OBJ)/$(basename $(@F)) \
@@ -456,13 +457,18 @@ $(BUILD)/bpred_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
 	$(BPRED_BUILD)
 $(BUILD)/bpred_16_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
 	$(BPRED_BUILD) "-GANY_ORDER=1'b1" -CFLAGS -DANY_ORDER
+$(BUILD)/bpred_chip_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
+	$(BPRED_BUILD) "-GANY_ORDER=1'b1" -GIW=5 -GTABLES=2 -GTW=8 "-GHISTORY=32'h400b" \
+	  -CFLAGS -DANY_ORDER -CFLAGS -DCHIP
 
 bpred: $(BUILD)/bpred_tb
 	cd $(BUILD) && COV_FILE=cov_bpred.dat ./bpred_tb
-.PHONY: bpred_16
+.PHONY: bpred_16 bpred_chip
 all: bpred_16
-bpred_16: $(BUILD)/bpred_16_tb
-	cd $(BUILD) && COV_FILE=nocov_bpred_16.dat ./bpred_16_tb
+# The unit job and cache warm-up both select bpred_16. Include the chip variant there too.
+bpred_16: bpred_chip
+bpred_16 bpred_chip: %: $(BUILD)/%_tb
+	cd $(BUILD) && COV_FILE=nocov_$@.dat ./$@_tb
 
 ## ---- Jump predictor unit test (#182) --------------------------------------
 # Against the predictor of the core model, cycle by cycle. jpred_16: the same

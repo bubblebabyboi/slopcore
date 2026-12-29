@@ -12,12 +12,13 @@
 
 struct PredictorConfig {
   // perfect, counters:N, gshare:N, tage:N (4 tagged tables of N, 6 to 128
-  // branches of history), tagebig:N (6 tables, 5 to 200) or ahead:N+early, the
-  // predictor of rtl/core/slop_bpred.sv: 2 tables of N, and N rows of 4 counters for
-  // what they do not know, all looked up early. ahead:N has 64 counters by the
-  // address of the branch instead of these rows, as before #328, and ahead:N+M has M
-  // of them, read in the cycle of the guess, which block RAM cannot do.
-  std::string direction = "ahead:8192+early";
+  // branches of history), tagebig:N (6 tables, 5 to 200) or ahead4:N+early, the
+  // predictor of rtl/core/slop_bpred.sv: 4 tables of N, 6 to 130 branches of history, and
+  // N rows of 4 counters for what they do not know, all looked up early. ahead:N+early has
+  // 2 tables, 11 and 64 branches, as before #171 and in the chip builds. ahead:N has 64
+  // counters by the address of the branch instead of the rows, as before #328, and
+  // ahead:N+M has M of them, read in the cycle of the guess, which block RAM cannot do.
+  std::string direction = "ahead4:8192+early";
   // Indirect jumps: 0 not predicted, 1 last target, 2 path history, no limits
   // of a real circuit, 3 rtl/core/slop_jpred.sv.
   int indirect = 3;

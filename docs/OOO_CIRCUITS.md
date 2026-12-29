@@ -48,7 +48,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Memory queue and load pipe | 8 places, 128 pages, 32 blocks of 2 MiB | 8 / 3,351 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,646 | | | |
 | Head | 4 places | 7 / 5,445 | | | |
-| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 6,998 | | | |
+| Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | 8 / 7,175 | | | |
 | Data cache | 32 KiB, 8 ways | 8 / 7,209 | | | |
 
 Until the script behind the command changed, the same files gave one level less for
