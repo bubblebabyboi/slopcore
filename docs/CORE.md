@@ -516,8 +516,8 @@ F2 is 4 MiB, 8 ways.
 | Size | `SIZE_KIB`, a power of two, 1 MiB by default; tested from 1 KiB to 8 MiB |
 | Ways | `WAYS`, a power of two, 8 by default; the victim is an empty way, else pseudo-LRU |
 | Policy | write-back, write-allocate, 64-byte lines, physical addresses |
-| Hit | first beat 5 + `DATA_LAT` cycles after the request (7 for 1 MiB), then a beat per cycle |
-| Miss | 5 cycles more than without the cache; a dirty victim leaves after the answer |
+| Hit, uncontended | first beat 5 + `DATA_LAT` cycles after the request (7 for 1 MiB), then a beat per cycle |
+| Miss, uncontended | request to memory after 5 cycles. A dirty victim leaves after the answer |
 | Uncached access | uses a cached line if there is one, never brings one in |
 
 The tags of a set are read first and then only the way that matches, a
@@ -525,13 +525,30 @@ whole line at once. All array outputs are registers, and long UltraRAM
 columns get more of them with `DATA_LAT`. After `rst_ni` a counter clears
 the tags one set per cycle; until then no request is taken.
 
-`flush_i` writes everything back and empties the cache; `flushed_o` says
-that memory is up to date. `slop_fpga_top` uses it for every SoC reset.
+**Overlapping reads (#178).** Up to four line reads can miss in different
+sets and wait for memory together when the victim ways are clean or empty.
+Each miss reserves its tag and way before asking memory. A four-entry FIFO
+holds the set and way of each outstanding read. The bridge returns the lines
+in order. Each beat goes straight to the L1 and into a shared line buffer.
+On the cycle after the last beat, that buffer writes the data array, even
+if the next answer has already started.
+
+The next tag lookup can run while those reads are pending. A hit on a
+different set can read the data array and hold its result until the older
+answers have passed. Another access to a reserved set waits through the
+fill, so it cannot read stale data or fetch the same line twice. Writes,
+dirty replacements and uncached requests wait for pending reads to drain.
+The data array still has one port. A fill has priority over a read.
+
+`flush_i` drains the reads, writes dirty lines back and empties the cache.
+`flushed_o` means the cache is empty. The bridge may still have writes in
+flight, so `slop_fpga_top` waits for both `flushed_o` and the bridge's
+`idle_o` before releasing memory to the host on a SoC reset.
 `en_i = 0` does the same and then lets the bus pass straight through.
 `fence.i` only writes back the L1 and does not reach this cache: the
 instruction cache reads through it too, so code is always up to date.
 
-Simulated on the F2 build with the reference core, 1 MiB and 8 ways, in cycles. So the
+Measured before overlapping reads, on the simulated F2 with the reference core, 1 MiB and 8 ways, in cycles. So the
 numbers here are not those of the out-of-order core. The memory answers
 after 24 cycles (the harness's default) or after 38, which gives the 52
 cycles per L1 miss that are close to the F2 at 100 MHz:
@@ -566,8 +583,8 @@ files (3.7 MB) written to its disk:
 
 Yosys maps the data to UltraRAM and the tags to block RAM. It uses 29
 UltraRAMs for 1 MiB, because it also puts data into the parity bits; plan
-with 32. The cache alone, with the F2's 80 GiB window (Vivado has not been
-run):
+with 32. These figures for the cache alone with the F2's 80 GiB window
+predate overlapping reads.
 
 | Size | LUTs | Registers | Block RAMs (18 Kbit) | UltraRAMs |
 |---|---:|---:|---:|---:|
@@ -576,21 +593,23 @@ run):
 | 4 MiB, 8 ways | 5,665 | 2,034 | 82 | 114 |
 | 8 MiB, 16 ways | 12,876 | 2,721 | 164 | 228 |
 
+Mapping both versions of the 1 MiB cache again with Yosys 0.69
+(`synth_xilinx -family xcup -uram -flatten -noiopad -noclkbuf`), the
+four-entry queue and fill path bring the total from 2,465 to 3,119 LUTs
+and from 1,542 to 2,134 registers. Both use 25 block RAMs of 18 Kbit and
+29 UltraRAMs. These are synthesis counts. The board clock was not measured.
+
 Tests: `make -C sim l2cache` (random traffic against a memory and a model
 that knows which lines are cached, so every transaction, victim and
 counter is checked) and `make -C sim fpgatop-l2` (the SoC tests with the
 cache on, and `slop-host-sim`: `slop_host` with a disk larger than the cache
 that is written, saved after the power-off, compared and booted again).
 
-**How it can grow.** The cache serves one request at a time, although the memory
-bus carries up to 4 line reads. Switched off it passes them all on. None of
-this is built, but nothing here has to be undone for it:
+**Further work.**
 
-- *Inside the cache*, `S_REQ` and `S_FILL` move out of the state machine
-  into a few miss registers: address, way, number, and which beats have
-  come. Hits are then answered while a miss waits. A request for a line
-  that is being fetched or written back waits for it; that comparison is
-  the only new ordering rule. Uncached accesses stay in order.
+- A separate write-back buffer could allow a dirty victim to leave
+  while later requests proceed. A read of the evicted line would have
+  to wait for that write-back.
 - *The arrays already fit.* A line needs one access to the data array and
   eight cycles on the bus, so the array is free seven cycles of eight. An
   UltraRAM has a second port that fills can use.
