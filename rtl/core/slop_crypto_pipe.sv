@@ -98,6 +98,7 @@ module slop_crypto_pipe import slop_bext_pkg::*; #(
     end
   end
 
+  logic m_aes_q, m_clmul_q, w_clmul_q;
   slop_clmul u_clmul (
       .clk_i    (clk_i),
       .en_i     (en_i && m_clmul_q),
@@ -106,7 +107,6 @@ module slop_crypto_pipe import slop_bext_pkg::*; #(
       .y_i      (m_n_q),
       .result_o (clmul)
   );
-  logic m_aes_q, m_clmul_q, w_clmul_q;
   always_ff @(posedge clk_i) begin
     if (en_i) begin
       {m_aes_q, m_clmul_q} <= {req_aes, req_clmul};
