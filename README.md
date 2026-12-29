@@ -26,7 +26,7 @@ As of 2026-12-29.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark** | **5.62 per MHz** in simulation, without the vector unit, compiled with GCC 16.2 | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
+| **CoreMark** | **5.64 per MHz** in simulation, without the vector unit, compiled with GCC 16.2 | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Own core tests** | 975 of 975 runs pass, and 1,022 of 1,022 with the vector unit, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |

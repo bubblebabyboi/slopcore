@@ -722,7 +722,7 @@ if (a && b) ...    // the first two directions say it all
 A counter per address only learns how often each branch is taken. The
 predictor learns which branch follows which directions.
 
-**Tables.** Two tables of 2,048 entries in block RAM. The last 11 directions
+**Tables.** Two tables of 8,192 entries in block RAM (#171). The last 11 directions
 pick the entry in table 0, the last 64 the one in table 1, always mixed with
 the address. An entry has 8 tag bits (is it for this branch and this
 history?), a 3-bit counter for the direction, the direction of the branch
@@ -756,7 +756,7 @@ that was looked up is stored by number. A wrong guess, a trap, xRET, FENCE.I
 or any other restart of fetch takes the numbers back to the instructions that
 stay. In the next cycle the history comes back from a small RAM that holds it by
 number, and the block RAM reads again what the wrong path had pushed out. The 64
-directions are kept folded into 11 and 8 bits, one step per branch (`fi`, `ft`).
+directions are kept folded into 13 and 8 bits, one step per branch (`fi`, `ft`).
 
 A wrong history would show in no result, only in more wrong guesses. So
 every simulation compares it with the directions themselves in every cycle.
@@ -788,7 +788,7 @@ FENCE.I and faults between them; it counts the wrong guesses) and
 ### Counters for large programs
 
 A large program has many more branches than the tables have entries. For those there are
-8,192 two-bit counters in block RAM (#328), 2,048 rows of four. They are looked up
+32,768 two-bit counters in block RAM (#328, #171), 8,192 rows of four. They are looked up
 early, like the tables. So the address of the branch cannot pick them, because nobody
 knows it yet. The way that leads to the branch does. If A, B and C follow each other:
 
@@ -796,7 +796,7 @@ knows it yet. The way that leads to the branch does. If A, B and C follow each o
 - the directions of A and B pick one of its four counters.
 
 A branch has a counter for each way that leads to it. So it takes more of them than if
-its address picked one; 8,192 fit into the same block RAM as 4,096.
+its address picked one.
 
 A counter counts from 0 to 3, up if the branch is taken and down if not. 0 guesses not
 taken and 3 taken. In the middle, where all of them start, it does not know yet. Then
@@ -812,25 +812,27 @@ from the core model:
 
 | | Boot | gcc | Python | gzip | SSH | Mean |
 |---|---:|---:|---:|---:|---:|---:|
-| Before, only the 64 counters | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 |
-| **With the 8,192** | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | **6.37** |
-| 4,096 picked by the address, if block RAM could answer at once | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 |
+| Tables of 2,048, only the 64 counters | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 |
+| and 8,192 counters (#328) | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 |
+| **Tables of 8,192 and 32,768 counters (#171)** | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | **5.30** |
+| Tables of 2,048 and 4,096 counters picked by the address, if block RAM could answer at once | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 |
 
-In the model that makes them 3.2% faster, gcc 7.9% (preset `design` with the
+In the model the first step (#328) makes them 3.2% faster, gcc 7.9% (preset `design` with the
 [chosen sizes](PERFORMANCE.md) of all caches and tables). The small programs have few
 different branches and gain little. In the RTL (`make -C sim perf MEM=soc`, scalar):
 
-| | Cycles before | Cycles after | |
-|---|---:|---:|---:|
-| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | -0.7% |
-| Dhrystone, 2,000 runs | 612,468 | 612,454 | 0.0% |
-| `sort` | 754,489 | 763,763 | +1.2% |
-| `tree` | 813,769 | 811,951 | -0.2% |
-| `interp` | 772,965 | 766,337 | -0.9% |
-| `lz` | 355,108 | 351,957 | -0.9% |
-| `hash` | 83,240 | 82,883 | -0.4% |
+| | Cycles before #328 | 8,192 counters | Tables and counters four times as large (#171) | |
+|---|---:|---:|---:|---:|
+| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | 3,548,317 | -0.3% |
+| Dhrystone, 2,000 runs | 612,468 | 612,454 | 612,459 | 0.0% |
+| `sort` | 754,489 | 763,763 | 763,281 | -0.1% |
+| `tree` | 813,769 | 811,951 | 806,422 | -0.7% |
+| `interp` | 772,965 | 766,337 | 766,821 | +0.1% |
+| `lz` | 355,108 | 351,957 | 337,515 | -4.1% |
+| `hash` | 83,240 | 82,883 | 81,368 | -1.8% |
 
-`sort`, whose branches depend on random data, gets slower.
+The last column is the second step alone. `sort`, whose branches depend on random data,
+lost 1.2% with the first one.
 
 ### With 16 branches in any order
 
@@ -873,10 +875,10 @@ core, where they turn out wrong one after the other.)
 - **Learning** happens when an instruction commits, one per cycle: `commit_i`,
   and `commit_wrong_i` if the guess was wrong.
 
-| By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers |
-|---|---:|---:|---:|
-| `slop_bpred` | 5 | 372 | 158 |
-| `slop_jpred` | 6 | 599 | 250 |
+| By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers | Block RAMs of 18 Kb |
+|---|---:|---:|---:|---:|
+| `slop_bpred` | 5 | 380 | 162 | 22 |
+| `slop_jpred` | 6 | 565 | 250 | 6 |
 
 So the predictors stay within the 8 levels of the design. The front end gives them 16 more
 marks, for jumps that have no number.
