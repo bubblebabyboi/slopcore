@@ -250,6 +250,7 @@ make -C sim perf BENCHES=coremark VARIANTS=scalar ITER=1000 MAX_CYCLES=150000000
 |---|---|---|
 | `BENCHES` | all of `sw/bench/*/` | benchmarks to run |
 | `CONFIG` | `default` | RTL builds: any of `default inorder sky130 oreg fpga` (§4) |
+| `VECTOR` | the line in `slop_pkg.sv` | `1` or `0`: all of these with or without the [vector unit](CORE.md#with-or-without-the-vector-unit). Without it, the variants that are built with V are left out |
 | `MEM` | `soc axi` | testbench and memory model: `soc`, `axi` (§4) |
 | `JOBS` | 4 | simulations run in parallel |
 | `REPEAT` | 1 | runs of each simulation; >1 checks determinism (§6) |
@@ -688,13 +689,13 @@ moved.
 
 | Benchmark | What | Metric | Variants |
 |---|---|---|---|
-| [`dhrystone`](../sw/bench/dhrystone/README.md) | Dhrystone 2.1, netlib C source. Ground rules: separate compilation and `-fno-inline`; `-O2`, otherwise the SDK flags. | DMIPS/MHz | `scalar`: `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`, the headline. `sdk`: SDK default `-march` with V, where GCC turns the 56-byte struct assignment into a `vle8`/`vse8` loop. |
-| [`coremark`](../sw/bench/coremark/README.md) | EEMBC CoreMark 1.0, unmodified upstream source at a pinned commit, fetched and sha256/md5-checked into the git-ignored `third_party/coremark` (network on first build). Timed region = CoreMark's `iterate()`; `portable_fini` checks every CRC against references. `-O2`. | CoreMark/MHz | `scalar` (the headline, same `-march` as Dhrystone's), `sdk` (with V), `validation` (seeds `0x3415`, EEMBC run rule 2). |
-| [`kernels`](../sw/bench/kernels/README.md) | 13 vector/FP kernels (int/fp add, axpy, dot, memcpy/memset, 32×32 gemm, FIR, int8/int16 MAC), each as portable C and as RVV intrinsics, checked bit for bit against a scalar reference and a host known answer. Regions `10k` (C), `10k+1` (RVV), `10k+2` (RVV e8). | work/cycle, RVV speedup over C (plus `benchmarks kernels`) | `scalar`: C without V, `-O2`. `autovec`: the same C with V at `-O3` (GCC auto-vectorization). |
-| [`micro_pipe`, `micro_units`, `micro_dmem`, `micro_imem`, `micro_vec`](../sw/bench/micro_common/README.md) | Calibration microbenchmarks: one mechanism per region, assembly kernels running exactly `iterations` operations, results checked in C. Pipeline/branches/load-use/CSR; M unit and FPU latency and throughput; D$ working-set and stream sweeps; I$ footprint sweep; vector ops versus VL. | cycles per operation, net of the `empty` window region (plus `benchmarks micro`) | `default`: C for the scalar `-march`; `micro_vec`'s assembly enables V itself |
+| [`dhrystone`](../sw/bench/dhrystone/README.md) | Dhrystone 2.1, netlib C source. Ground rules: separate compilation and `-fno-inline`; `-O2`, otherwise the SDK flags. | DMIPS/MHz | `scalar`: `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`, the headline. `vector`: the SDK's `-march` of `VECTOR=1`, where GCC turns the 56-byte struct assignment into a `vle8`/`vse8` loop. |
+| [`coremark`](../sw/bench/coremark/README.md) | EEMBC CoreMark 1.0, unmodified upstream source at a pinned commit, fetched and sha256/md5-checked into the git-ignored `third_party/coremark` (network on first build). Timed region = CoreMark's `iterate()`; `portable_fini` checks every CRC against references. `-O2`. | CoreMark/MHz | `scalar` (the headline, same `-march` as Dhrystone's), `vector` (with V), `validation` (seeds `0x3415`, EEMBC run rule 2). |
+| [`kernels`](../sw/bench/kernels/README.md) | 13 vector/FP kernels (int/fp add, axpy, dot, memcpy/memset, 32×32 gemm, FIR, int8/int16 MAC), each as portable C and as RVV intrinsics, checked bit for bit against a scalar reference and a host known answer. Regions `10k` (C), `10k+1` (RVV), `10k+2` (RVV e8). | work/cycle, RVV speedup over C (plus `benchmarks kernels`) | `scalar`: C without V, `-O2`. `autovec`: the same C with V at `-O3` (GCC auto-vectorization). Both need the vector unit for the RVV regions. |
+| [`micro_pipe`, `micro_units`, `micro_dmem`, `micro_imem`, `micro_vec`](../sw/bench/micro_common/README.md) | Calibration microbenchmarks: one mechanism per region, assembly kernels running exactly `iterations` operations, results checked in C. Pipeline/branches/load-use/CSR; M unit and FPU latency and throughput; D$ working-set and stream sweeps; I$ footprint sweep; vector ops versus VL. | cycles per operation, net of the `empty` window region (plus `benchmarks micro`) | `default`: C for the scalar `-march`; `micro_vec`'s assembly enables V itself and needs the vector unit |
 | [`programs`](../sw/bench/programs/README.md) | Five small programs that behave differently from CoreMark: quicksort, tree search, bytecode interpreter, compression, hash table. Results checked. | cycles per pass | `scalar`: data fits in the L1 caches. `large`: 10 to 20 times more. |
-| [`sha256chain`](../sw/bench/sha256chain/README.md) | SHA-256 hash chain (#10): plain C, Zknh, RVV ×16 multi-buffer. FIPS 180-4 known answers first; every result checked against answers computed on the host. Functions 64-byte aligned. | cycles/hash, bytes/cycle, speedup over plain C | `sdk` |
-| [`sha256chain_bulk`](../sw/bench/sha256chain_bulk/README.md) | Hashing one 64 KiB buffer: SHA-256 plain C, Zknh, RVV ×16 (16 segments). Same checks. | bytes/cycle, speedup over plain C | `sdk` |
+| [`sha256chain`](../sw/bench/sha256chain/README.md) | SHA-256 hash chain (#10): plain C, Zknh, RVV ×16 multi-buffer. FIPS 180-4 known answers first; every result checked against answers computed on the host. Functions 64-byte aligned. | cycles/hash, bytes/cycle, speedup over plain C | `vector` |
+| [`sha256chain_bulk`](../sw/bench/sha256chain_bulk/README.md) | Hashing one 64 KiB buffer: SHA-256 plain C, Zknh, RVV ×16 (16 segments). Same checks. | bytes/cycle, speedup over plain C | `vector` |
 | [`crypto_lib`](../sw/bench/crypto_lib/README.md) | The SDK's crypto library against plain C: SHA-2, HMAC, AES-CTR, AES-GCM and CRC-32 on 64 bytes, 1 KiB and 8 KiB. | bytes/cycle, speedup over plain C | `default` |
 
 ## 10. Running on F2 hardware
@@ -798,7 +799,7 @@ against (§1, `benchmarks diff`).
 
 `scalar` means
 `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`
-(the headline). `sdk` means the SDK default `-march`, which includes V.
+(the headline). `sdk` is the variant that is called `vector` now: the SDK's `-march` with V.
 Both are built with `-O2`. The F2 hardware column is the median of
 the repeats. Its cycles are the program's own counter window, which is
 a few tens of cycles shorter than the marker window that the
@@ -1171,7 +1172,7 @@ driver. That driver, not the engine, is what to improve next (§13.4).
 - **Checks.** Each implementation passes the FIPS 180-4/202 known
   answers before its region. After the region, every result, including
   all 16 RVV lanes, is checked against answers computed on the host.
-- **Build.** The SDK `-march` (with V) and `-falign-functions=64`.
+- **Build.** The SDK's `-march` with V and `-falign-functions=64`.
   Without that alignment, the SHA-512 chain took 43% more cycles.
 - **Implementations.** [`sw/bench/sha256chain/README.md`](../sw/bench/sha256chain/README.md).
 

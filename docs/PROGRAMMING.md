@@ -39,18 +39,20 @@ hardware, see [`LINUX.md`](LINUX.md).
   `0x1000` jumps there. The core implements M/S/U modes and Sv39, but the
   SDK stays in M-mode with translation off.
 - **ISA:** RV64GC (IMAFDC, Zicsr, Zifencei), B (Zba/Zbb/Zbs), Zbc, Zcb,
-  Zicond, scalar crypto Zbkb/Zbkx/Zkne/Zknd/Zknh, and the vector
-  extension RVV 1.0 with VLEN = 512 and ELEN = 64. `misa` reads
-  `0x8000_0000_0034_112F` (RV64 ABCDFIMSUV). See `docs/CORE.md`.
+  Zicond and scalar crypto Zbkb/Zbkx/Zkne/Zknd/Zknh. A core that was
+  built with the vector unit also has RVV 1.0 with VLEN = 512 and
+  ELEN = 64 ([section 11](#11-vector-code)). `misa` says which one it is:
+  `0x8000_0000_0014_112F` (RV64 ABCDFIMSU), or `0x8000_0000_0034_112F`
+  with V. See `docs/CORE.md`.
 - **Memory:** RAM from `0x8000_0000`, the only cacheable region: 128
   MiB in the simulators and in the SDK's link script; on the F2, 64 GiB
   of DDR4 and 16 GiB of HBM ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)).
   The core has an L1 I$ and a write-back L1 D$ of 32 KiB each.
   Devices (CLINT, PLIC, UART) are uncached, and each access is a
   single bus transaction.
-- **Startup** (`sw/sdk/lib/crt0.S`): sets gp and sp, turns on the FPU and
-  the vector unit (`mstatus.FS`/`VS` = Initial; both reset to Off, and FP
-  or vector instructions trap while they are Off), installs the SDK trap
+- **Startup** (`sw/sdk/lib/crt0.S`): sets gp and sp, turns on the FPU and,
+  if there is one, the vector unit (`mstatus.FS`/`VS` = Initial; both reset
+  to Off, and FP or vector instructions trap while they are Off), installs the SDK trap
   vector, clears `.bss`, calls `main()`, and passes its return value to
   `slop_exit()`.
 
@@ -88,7 +90,7 @@ intrinsics (`vector_dot`) need GCC 13 or newer.
 Compiler flags (`sw/sdk/sdk.mk`):
 
 ```text
--march=rv64gcv_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh
+-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh
 -mabi=lp64d -mcmodel=medany -mstrict-align -O2
 -ffreestanding -fno-math-errno -ffunction-sections -fdata-sections
 -nostdlib -nostartfiles -T sw/sdk/link.ld -Wl,--gc-sections -lgcc
@@ -96,6 +98,8 @@ Compiler flags (`sw/sdk/sdk.mk`):
 
 The flags do the following:
 
+- `-march`: no vectors, so the program runs on every Slopcore. With
+  `make VECTOR=1` it is `rv64gcv_...` ([section 11](#11-vector-code)).
 - `-mstrict-align`: misaligned accesses trap on this core.
 - `-fno-math-errno`: lets `__builtin_sqrt` compile to `fsqrt.d`
   without a libm call.
@@ -115,11 +119,12 @@ Output:
 ```text
 Hello from Slopcore!
 misa = 0x800000000034112f: RV64ABCDFIMSUV
-loop of 1000 iterations: 2002 instructions, 2022 cycles
-5000-cycle delay: mtime +5069, mcycle +5069, time CSR 28006
-total: 37835 cycles, 8045 instructions retired
+vector unit: yes
+loop of 1000 iterations: 2002 instructions, 2016 cycles
+5000-cycle delay: mtime +5071, mcycle +5071, time CSR 30687
+total: 40523 cycles, 8724 instructions retired
 SLOP TEST PASS hello
-SOC RTL TB PASS (exit string at 48929 cycles)
+SOC RTL TB PASS (exit string at 51569 cycles)
 ```
 
 To write your own program, copy the template:
@@ -144,6 +149,7 @@ include $(SLOP_SDK)/sdk.mk
 ```
 
 Variables you can set: `OUT` (build directory), `OPT` (default `-O2`),
+`VECTOR=1` (compile with V; the build directory is then `build/vector`),
 `EXTRA_CFLAGS`, `STACK_SIZE` (bytes, default 64 KiB), `RISCV_PREFIX`,
 `MAX_CYCLES` (default 200M for `make run`), and `SIM_ARGS` (extra
 `soc_rtl_tb` arguments, e.g. `--no-cache`). The SDK is a few source
@@ -267,7 +273,9 @@ default fail marker is any occurrence of `FAIL`.
 fabric, boot ROM, CLINT, PLIC and UART are all RTL. The
 harness provides only the RAM behind the SoC's memory port and captures
 the UART. Build it with `make -C sim ../build/sim/soc_rtl_tb` (the
-SDK's `make run` does this for you).
+SDK's `make run` does this for you). `make -C sim VECTOR=1` or `VECTOR=0`
+builds it with or without the vector unit, in `build/sim-v1` or
+`build/sim-v0`; `make run VECTOR=1` of a program takes the first.
 
 ```sh
 build/sim/soc_rtl_tb [max_cycles] --load 0x80000000=build/myprog.bin \
@@ -307,7 +315,7 @@ the real DDR timing and clock.
 
 | Target | What it runs | Wall time (M-series Mac) |
 |---|---|---|
-| `make -C sim examples` | every example on `soc_rtl_tb`, random memory latency, 60M-cycle limit each; fails on any FAIL, trap or timeout | 17 s sequential |
+| `make -C sim examples` | every example (`vector_dot` only if the core has the vector unit) on `soc_rtl_tb`, random memory latency, 60M-cycle limit each; fails on any FAIL, trap or timeout | 17 s sequential |
 | `make -C sim fpgatop-examples` | every example on `fpga_top_tb` (DDR-like AXI timing) | ~22 s with `-j4` |
 | `make -C sim fpgatop-f2-examples` | the F2-map examples (`hbm_touch`) on `fpga_top_tb_f2` (the F2's 80 GiB window over a sparse memory model) | 19 s run on the Linux build instance |
 | `make core-test` | includes `examples`, `crypto-lib`, `fpgatop-example-hello` / `-timer_irq` and `fpgatop-f2-examples`. Needs OpenSSL's C library (`libssl-dev` and `zlib1g-dev`, on a Mac `openssl@3`) | adds ~30 s, the time of `crypto-lib` and the `hbm_touch` run to a ~34 min suite |
@@ -339,6 +347,7 @@ The quickest start is the playground setup on a new `f2.6xlarge`
 curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | bash
 ~/bin/slop-run ~/hello/hello.c   # build with the SDK template, run on the FPGA
 ~/bin/slop-run prog.bin          # or run an image you built
+~/bin/slop-run --vector ~/slopcore/sw/examples/vector_dot/vector_dot.c   # needs an AFI with the vector unit
 ```
 
 The host runtime is `fpga/host/slop_host.c`. Build it on the F2
@@ -824,14 +833,32 @@ at `0x0C00_0000`.
 
 ## 11. Vector code
 
-The startup code enables the vector unit, and the SDK's `-march`
-includes `v`. You can write vector code in three ways:
+The vector unit is an [option of the build](CORE.md#with-or-without-the-vector-unit), so
+the SDK compiles without vectors, and the program runs on every Slopcore. For a program with
+vectors:
+
+```sh
+make VECTOR=1              # -march=rv64gcv_...; the result is in build/vector
+make VECTOR=1 run          # on a simulator that has the vector unit
+```
+
+- A program that cannot do without vectors says `NEEDS_VECTOR := 1` in its Makefile, before it
+  includes `sdk.mk`. `make` without `VECTOR=1` then ends with a message.
+- A program built with `VECTOR=1` looks at `misa` before `main()` starts. On a core without the
+  vector unit it prints `SLOP TEST FAIL <name>: built for vectors (VECTOR=1), but this core has
+  no vector unit` and ends.
+- A program built without `VECTOR=1` has no vector instruction: GCC also makes them from plain
+  C, so the SDK looks at every program after linking (`sw/sdk/no_vector.sh`) and stops if it
+  finds one.
+- `slop_has_vector()` tells a program which core it is on.
+
+With `VECTOR=1` you can write vector code in three ways:
 
 - **Intrinsics** (`#include <riscv_vector.h>`): the recommended way;
   see `sw/examples/vector_dot`.
 - **Inline assembly.**
-- **GCC auto-vectorization:** on by default at `-O2` with this
-  `-march`. Add `-fno-tree-vectorize` to `EXTRA_CFLAGS` to turn it off.
+- **GCC auto-vectorization:** on by default at `-O2` with
+  `VECTOR=1`. Add `-fno-tree-vectorize` to `EXTRA_CFLAGS` to turn it off.
 
 Write strip-mined loops with `vsetvl`. They don't depend on VLEN, but
 on this core VLEN is 512 bits: `vlenb` = 64, and an `e32,m1` register
@@ -1022,13 +1049,13 @@ which PASS was printed, including startup and UART output.
 
 | Example | What it shows and checks | Key numbers | Total cycles |
 |---|---|---|---|
-| [`hello`](../sw/examples/hello/hello.c) | UART, `misa` (RV64 IMAFDC+V present), exact `instret` of a known loop (2N+2), at most two instructions per cycle, `mtime` tracks `mcycle` | 1000-iteration loop: 2,002 instructions, 2,022 cycles | 49k |
+| [`hello`](../sw/examples/hello/hello.c) | UART, `misa` (RV64 IMAFDC present), whether there is a vector unit, exact `instret` of a known loop (2N+2), at most two instructions per cycle, `mtime` tracks `mcycle` | 1000-iteration loop: 2,002 instructions, 2,028 cycles | 52k |
 | [`timer_irq`](../sw/examples/timer_irq/timer_irq.c) | CLINT timer: pending but not taken while masked, exactly 10 periodic interrupts while sleeping in `wfi`, none after `slop_timer_off()`, one `msip` software interrupt | latency up to 212 cycles, 10 ticks in 18,270 cycles (9 × 2000 period) | 51k |
 | [`block_timer`](../sw/examples/block_timer/block_timer.c) | `slop_time.h`: named, repeated and nested blocks; an empty block takes 0 cycles, n dependent additions take n; an interrupt inside a block is reported; writes to `mtime` and `mcycle` do not disturb the timer | exact to the cycle | 71k |
 | [`sha256`](../sw/examples/sha256/sha256.c) | SHA-256 with the crypto library, in one call and in pieces, and in textbook C: FIPS vectors, 55 and 200 bytes vs hashlib, cycle counts | 1 KiB: C 33,029 / library 16,359 cycles | 138k |
 | [`aes`](../sw/examples/aes/aes.c) | the crypto library's AES-256-GCM and AES-128-CTR against published answers; a changed message is refused | 1 KiB with AES-128: CTR 2,751 cycles, GCM 4,204 | 50k |
 | [`crypto_instr`](../sw/examples/crypto_instr/crypto_instr.c) | every function of `slop_crypto.h`: AES-128 and AES-256 both ways (FIPS 197), SHA-256 and SHA-512 (FIPS 180-4), carry-less products and an S-box from the literature, and all 21 functions against plain C on 2,064 pairs of values | — | 3.24M |
-| [`vector_dot`](../sw/examples/vector_dot/vector_dot.c) | RVV intrinsics: VLEN = 512, int32 dot product == scalar for lengths 0..100 and 1000, vector byte copy at unaligned offsets with guard bytes intact | see [section 11](#11-vector-code) | 201k |
+| [`vector_dot`](../sw/examples/vector_dot/vector_dot.c) | **`VECTOR=1` only.** RVV intrinsics: VLEN = 512, int32 dot product == scalar for lengths 0..100 and 1000, vector byte copy at unaligned offsets with guard bytes intact | see [section 11](#11-vector-code) | 201k |
 | [`hbm_touch`](../sw/examples/hbm_touch/hbm_touch.c) | **F2 memory map only** ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)): a bump allocator over HBM, 256 KiB written and read back at the start and end of HBM and in DDR4 at +32 GiB, no aliasing | `fpga_top_tb_f2`: 36 cycles per line written, 68 read (simulated AXI timing, not F2 latency) | 1.63M (`fpga_top_tb_f2`) |
 | [`fp_math`](../sw/examples/fp_math/fp_math.c) | correctly rounded `fsqrt.d`/`fsqrt.s`, Newton sqrt(2) within 1 ulp in ≤ 6 steps (takes 5), e from its series within 2 ulp, exact dot product, `fmadd` rounds once, `frm` round-up and the NX flag, conversions | 100-element dot: 836 cycles | 38k |
 

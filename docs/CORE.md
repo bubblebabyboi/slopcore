@@ -1115,6 +1115,32 @@ Block synthesis of 2026-10-16 (`scripts/synth_unit_nangate45.sh`, Yosys `synth
 | `slop_muldiv` (combinational) | 49,787 µm² | 0 | 115.8 ns in→out (1,758 cells) |
 | `slop_muldiv_mc` | 28,566 µm² | 274 | 4.69 ns reg→reg (MUL1 partial products, 70 cells); 4.25 ns reg→`result_o` (MUL2 sum); divider ITER step 3.3 ns |
 
+## With or without the vector unit
+
+The vector unit is an option of the build. The Verilog define `SLOP_VECTOR=1` puts it in and
+`SLOP_VECTOR=0` leaves it out; any other value stops the build. If the define is missing, one
+line in [`slop_pkg.sv`](../rtl/core/slop_pkg.sv) decides (`localparam int unsigned VECTOR`).
+Everything else in the RTL looks only at `slop_pkg::HAS_V`. Software cannot switch the unit on:
+what is not in the build is not there.
+
+| What you build | With the unit | Without it |
+|---|---|---|
+| Simulators | `make -C sim VECTOR=1 ...`, in `build/sim-v1` | `make -C sim VECTOR=0 ...`, in `build/sim-v0` |
+| A program with the SDK | `make VECTOR=1` ([PROGRAMMING.md](PROGRAMMING.md#11-vector-code)) | `make` |
+| The F2 image | `build_cl_slop.sh --vector` ([FPGA_F2.md](FPGA_F2.md#building-the-dcp)) | `build_cl_slop.sh --no-vector` |
+| The device tree for Linux | `slop-*-v.dtb` ([LINUX.md](LINUX.md#55-vector-code-zve64d-vlen-512)) | `slop-*.dtb` |
+
+What a program sees on a core without the unit:
+
+- `misa` has no V: it reads `0x8000_0000_0014_112F`.
+- `mstatus.VS` and `sstatus.VS` are always 0, and writes to them do nothing. `SD` follows only `FS`.
+- Every vector instruction and the CSRs `vstart`, `vxsat`, `vxrm`, `vcsr`, `vl`, `vtype` and
+  `vlenb` are illegal instructions, in every mode.
+- Scalar programs run as before, and so do `flw`, `fld`, `fsw` and `fsd`, which share their
+  opcodes with vector loads and stores.
+
+The reference core of the tests behaves the same without the unit, but it keeps the circuits.
+
 ## Vector unit (element-serial, #32)
 
 The original vector unit evaluated whole register groups
