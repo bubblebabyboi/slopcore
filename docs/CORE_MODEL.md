@@ -515,7 +515,11 @@ cache misses. The RTL counted 107,004 and 129,802 (`misses` on the trace from
 `replay_rtl.sh`). The model follows no wrong paths and reads the direction tables
 immediately. In the RTL a redirect can delay a lookup by a cycle.
 
-The next two comparisons use the out-of-order F2 simulator with the bus of #448
+`replay_rtl.sh` checks the trace against QEMU up to the first interrupt, which
+comes at a different time. In the original replays the first 17,530 instructions
+of Python and 120,000 to 370,000 of the others agreed one by one.
+
+The next three comparisons use the out-of-order F2 simulator with the bus of #448
 and 38-cycle AXI responses. All runs bypass the second-level cache. The gcc build
 of #453 omitted it. The others used `L2_KIB=1024` with `--no-l2`. Each comparison
 starts from one saved Linux snapshot. Timer interrupts move the end of the window,
@@ -541,9 +545,26 @@ In this window the core retired 23.4% more instructions per cycle with the table
 The [return stack test](../sw/core-tests/return_stack_directed.S) also counted zero
 wrong returns in calls eight deep with both fixed and random memory delays.
 
-The programs do the same as in QEMU until the first interrupt, which comes at another
-time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
-equal, one by one. `replay_rtl.sh` checks that.
+**Target buffer on Python (#181).** The same Python snapshot ran with both
+[levels of the target buffer](OOO_DESIGN.md#front-end) and with only the first.
+Both runs kept the 256 first-level entries and `JPRED_IW = 9`. Only `FAR` on
+`slop_ooo_fetch` changed.
+
+To count a gap after a jump, a temporary counter in
+[`slop_perf_ooo.svh`](../rtl/core/slop_perf_ooo.svh) watched for a cycle where
+the last instruction retired was a JAL or JALR and the core did not flush.
+It counted the consecutive `stk_fetch` cycles immediately following it, stopping
+on a flush or any other kind of cycle. These gaps include instruction cache
+misses. A delay hidden by the queue costs no cycles here.
+
+| Second level | Instructions | Cycles | Gaps | Cycles in gaps | Per 1,000 instructions |
+|---|---:|---:|---:|---:|---:|
+| None (`FAR = 0`) | 8,002,413 | 9,515,089 | 18,916 | 227,856 | 28.47 |
+| 4,096 entries (`FAR = 4096`) | 8,001,404 | 8,974,359 | 10,619 | 165,942 | 20.74 |
+
+Fetch lost 27.2% fewer cycles in these gaps per 1,000 instructions.
+Throughput in the window rose 6.0%. All the original performance counters
+matched the earlier run with both levels and no extra counter.
 
 **Where the model was too fast.** It describes the reference core without
 `SLOP_FPGA_TIMING`. The F2 build has that and needs extra cycles for its clock, which are not
