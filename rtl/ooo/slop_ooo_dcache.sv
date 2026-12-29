@@ -55,8 +55,9 @@
 // (head_then_i), and the cache reads that word when it can: then its answer comes at once.
 //
 // Misses. One line at a time (line_q), for whoever finds the cache free. Nobody
-// is remembered: loads, stores, head and walker ask again. A load that is not
-// certain says so (page_i.fetch), and then nothing is fetched for it.
+// is remembered: loads, stores, head and walker ask again. Nothing is fetched for a load
+// that does not ask for it (page_i.fetch): it may not read there, or it is not certain
+// and LINES_EARLY is 0.
 //
 // Stores for the line that is missing. Until memory is asked for it, those of whole words
 // are taken all the same (joins): they go into fill_q, and what memory has of these words
