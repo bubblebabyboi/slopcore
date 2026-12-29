@@ -115,7 +115,9 @@ __attribute__((noreturn)) void slop_check_failed(const char *expr,
 /* Whether this core has the vector unit (misa.V). Without it every vector
  * instruction and vector CSR is an illegal instruction. */
 static inline int slop_has_vector(void) {
-  return (slop_csr_read(misa) >> ('V' - 'A')) & 1;
+  uint64_t v;
+  __asm__ volatile("csrr %0, misa" : "=r"(v));
+  return (v >> ('V' - 'A')) & 1;
 }
 
 /* The counter reads and the perf-region markers below are always
