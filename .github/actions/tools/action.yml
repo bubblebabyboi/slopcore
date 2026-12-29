@@ -1,0 +1,39 @@
+name: Tools
+description: >-
+  Installs Ubuntu packages. The files come from GitHub's cache: 4 to 19 s in place of 7 to 291,
+  and no server of Ubuntu's can hang. Without an entry, as after a change of the list or of the
+  runner's image, they come from there (scripts/ci_apt_install.sh), and make a new entry.
+inputs:
+  packages:
+    description: What to install. Jobs with the same list share an entry
+    default: verilator ccache gcc-riscv64-unknown-elf build-essential tcl
+runs:
+  using: composite
+  steps:
+    - name: Name of the cache entry
+      id: name
+      shell: bash
+      run: echo "key=packages-$(scripts/ci_tools.sh key ${{ inputs.packages }})" | tee -a "$GITHUB_OUTPUT"
+
+    - name: Packages from GitHub's cache
+      id: cache
+      uses: actions/cache/restore@v4
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2  # then as if there were no entry
+      with:
+        path: ~/.cache/packages
+        key: ${{ steps.name.outputs.key }}
+
+    - name: Install
+      shell: bash
+      run: |
+        scripts/ci_tools.sh install ~/.cache/packages ${{ inputs.packages }}
+        dpkg-query -W ${{ inputs.packages }}
+
+    # Only what has just been installed, so never half of it.
+    - name: Packages into GitHub's cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/packages
+        key: ${{ steps.name.outputs.key }}

@@ -31,6 +31,9 @@ env:
 jobs:
   readme:
     name: README on a clean Ubuntu 24.04
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('clean-{0}', github.run_id) || 'one-by-one' }}
+      queue: max
     runs-on: ubuntu-24.04
     container:
       image: ubuntu:24.04

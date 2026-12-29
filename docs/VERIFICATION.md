@@ -54,8 +54,14 @@ subset. The job `Plan` in
 change and adds the SDK examples, the crypto library, the second-level cache or more of
 the reference core. All this runs without the vector unit. Three more jobs run the programs
 that use vectors, the test of the unit and a few random programs with it. The proofs of a
-unit run when it changes, and all of them when the proof flow does. If only documents
-change, no core is built. When the installation script or `make test` changes, both run on
+unit run when it changes, and all of them when the proof flow does. What a change cannot
+concern is left out: no core is built for documents or the files of Linux, and no program
+runs on the core for the bridge to the FPGA's memory. Changes to the bridge, its tests
+or their build run `make -C sim axibridge` in the unit job at all four AXI widths.
+The rules, with their reasons, are in
+[`scripts/ci_plan.sh`](../scripts/ci_plan.sh). A file without a rule starts the tests, and
+each of these jobs looks at the end if it has read a file that the rules leave out, and
+fails then. When the installation script or `make test` changes, both run on
 an Ubuntu 24.04 with nothing installed, as the README says
 ([`clean-install.yml`](../.github/workflows/clean-install.yml)). When the
 Linux files change, the released Debian boots in QEMU with the new device trees and
@@ -70,10 +76,32 @@ all simulators of a job. The coverage report is only in `make core-test`, which 
 above, the large sizes of the proofs, random programs against Spike, and the full
 regression. The schedule says 1:47 UTC, but GitHub starts such runs six to ten hours late.
 
+GitHub gives us 20 machines at a time. The night uses 14 of them at most, a run by hand 7,
+so that a pull request does not wait for them: each long list of jobs has a `max-parallel`, and
+the short jobs of all workflows run one after the other, in the group `one-by-one`. With the
+times of 2026-12-29 the night takes 2 hours and 20 minutes (1,310 minutes of machine time).
+A new long list needs a `max-parallel`, too.
+
 A branch need not be up to date to be merged. So `main` can have a bug until the next
 morning, either one that only a long test finds, or two changes that do not fit together.
 **Look at the runs of the night before the first merge of the day.** If one is red, repair or
 revert the change that broke it before anything else is merged.
+
+### What CI keeps between runs
+
+GitHub's cache has 10 GB for this repository. A pull request reads what runs on `main` have
+saved, and what it has saved itself.
+
+- **Tools**: the action [`tools`](../.github/actions/tools/action.yml) keeps the packages, one
+  entry per list. After a change of the list or of the runner's image the first job loads them
+  from Ubuntu's servers and makes a new entry.
+- **Compiled simulators**: [`build-cache.yml`](../.github/workflows/build-cache.yml) compiles them
+  after each merge, without a test, and the action
+  [`build-cache`](../.github/actions/build-cache/action.yml) gives that to every job. `ccache`
+  takes a file from there if the C++ that Verilator writes for it is the same, whatever has
+  changed in the RTL. A pull request also keeps what it compiles, for its next push. A simulator
+  that is new in a job of a pull request belongs into
+  [`ci_fill_cache.sh`](../scripts/ci_fill_cache.sh).
 
 ## Full regression
 

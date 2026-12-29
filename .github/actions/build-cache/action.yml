@@ -1,0 +1,38 @@
+name: Build cache
+description: >-
+  Verilator's C++ is not compiled again if nothing in it changes: ccache, with two folders.
+  What the workflow build-cache.yml has compiled for main, which jobs only read. And what
+  this job compiles or takes from there, for the next push to the same pull request.
+inputs:
+  name:
+    description: One name for each job, for what it keeps in a pull request
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Compiled for main
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/ccache-main
+        key: ccache-main-
+        restore-keys: ccache-main-
+
+    - name: Compiled in this pull request
+      if: github.event_name == 'pull_request'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-job-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: ccache-job-${{ inputs.name }}-
+
+    # pch_defines, time_macros: Verilator's manual asks for them with precompiled headers.
+    - name: Use them
+      shell: bash
+      run: |
+        cat >> "$GITHUB_ENV" <<END
+        OBJCACHE=$GITHUB_WORKSPACE/scripts/ci_ccache.sh
+        CCACHE_DIR=$HOME/.cache/ccache
+        CCACHE_REMOTE_STORAGE=file:$HOME/.cache/ccache-main|read-only
+        CCACHE_MAXSIZE=100M
+        CCACHE_SLOPPINESS=pch_defines,time_macros
+        END
