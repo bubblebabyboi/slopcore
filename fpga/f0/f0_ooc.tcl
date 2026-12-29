@@ -3,7 +3,8 @@
 # and timing before any CL/Shell work.
 #   vivado -mode batch -source fpga/f0/f0_ooc.tcl -tclargs <out_dir> [period_ns] [DEFINE ...]
 # The SoC has the out-of-order core with the FPGA settings, as in the F2 image.
-# Extra DEFINEs are passed to synthesis; SLOP_INORDER takes the reference core.
+# Extra DEFINEs are passed to synthesis; SLOP_INORDER takes the reference core,
+# SLOP_VECTOR=0 leaves the vector unit out, SLOP_VECTOR=1 puts it in.
 # F0_STRATEGY (environment, #53) picks the flow:
 #   iter (default) - timing-driven synthesis (clock read before
 #                    synth_design, PerformanceOptimized), default

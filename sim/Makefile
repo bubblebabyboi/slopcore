@@ -1279,11 +1279,12 @@ $(BUILD)/fpga_ocl_tb_image: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OC
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgaocl_image --top-module slop_fpga_ocl -Wno-UNUSEDSIGNAL \
 	  "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" "-GCORE_CLK_KHZ=32'd100000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DSLOP_F2_IMAGE \
-	  -o $(abspath $@) -f $(ROOT)/build/fpga-image/out-of-order/cl_slop.f $(abspath $(ROOT)/tb/cpp/fpga_ocl_tb.cpp)
+	  -o $(abspath $@) -f $(ROOT)/build/fpga-image/$(IMAGE)/cl_slop.f $(abspath $(ROOT)/tb/cpp/fpga_ocl_tb.cpp)
+IMAGE := $(if $(VDIR),$(if $(filter 1,$(VECTOR)),vector,no-vector),out-of-order)
 fpga-image: $(BUILD)/fpga_ocl_tb_image $(FPGA_FW) \
     $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin)
 	cd $(BUILD) && ./fpga_ocl_tb_image 50000000 $(FPGA_AXI_ARGS) \
-	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS"
+	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS" --vlenb
 	cd $(BUILD) && ./fpga_ocl_tb_image 100000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/fpga_smoke_test.bin \
 	  --uart-in $(abspath $(ROOT)/sw/fpga-tests/fpga_smoke_uart_in.txt) \

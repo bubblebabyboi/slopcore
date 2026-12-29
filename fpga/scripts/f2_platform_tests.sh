@@ -46,6 +46,9 @@ sudo fpga-describe-local-image -S 0 -H | tee -a "$OUT/instance-info.txt"
 (cd "$P" && sha256sum fw/* examples/* linux/* 2>/dev/null) >> "$OUT/instance-info.txt"
 
 FW=$P/fw
+vector_bits=$(sudo "$H" --info 2>/dev/null | sed -n 's/^vector_bits=//p')
+# A device tree without vectors, which fits every AFI.
+DTB=$(ls "$P"/linux/*.dtb | grep -v -e '-v\.dtb$' | head -1)
 # 1. #62 root cause: fresh AFI, DDR4 not scrubbed -> the first D$ refill
 #    of a never-written line (the stack) reads an ECC error (SLVERR).
 step ecc62-noscrub 1 --scrub never --bin "$FW/cpu_soc_test.bin" --timeout 10
@@ -76,9 +79,11 @@ step ram-range-outside 0 --exit "RAM RANGE PASS" --fail "RAM RANGE FAIL" --bin "
 # 6. Existing firmware and SDK examples (no --ignore-mem-err).
 step smoke 0 --stdin --bin "$FW/fpga_smoke_test.bin" < "$FW/fpga_smoke_uart_in.txt"
 step s_hello 0 --load 0x80000000="$P/linux/fw_jump.bin" --load 0x80200000="$P/linux/s_hello.bin" \
-  --load 0x83000000="$(ls "$P"/linux/*.dtb | head -1)"
+  --load 0x83000000="$DTB"
 for e in "$P"/examples/*.bin; do
-  step "ex-$(basename "$e" .bin)" 0 --bin "$e"
+  want=0  # vector_dot says so and fails if there is no vector unit
+  if [ "$(basename "$e")" = vector_dot.bin ] && [ "${vector_bits:-0}" = 0 ]; then want=1; fi
+  step "ex-$(basename "$e" .bin)" $want --bin "$e"
 done
 # 7. Console: raw terminal (pty), the smoke line typed, Ctrl-] detaches.
 (sleep 3; cat "$FW/fpga_smoke_uart_in.txt"; sleep 3; printf '\035') |
@@ -101,7 +106,7 @@ done
 # 9. Linux (the #55 payload: 128 MiB DT) -- #63: every console line intact.
 if [ -f "$P/linux/Image" ]; then
   step linux 0 --linux --fw "$P/linux/fw_jump.bin" --image "$P/linux/Image" \
-    --dtb "$(ls "$P"/linux/*.dtb | head -1)" --timeout 900 --exit LINUX_BOOT_OK
+    --dtb "$DTB" --timeout 900 --exit LINUX_BOOT_OK
   gzip -f "$OUT/linux.uart"
 fi
 echo "done $(date -u)" | tee -a "$R"
