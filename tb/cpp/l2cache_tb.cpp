@@ -1,4 +1,4 @@
-// Unit testbench for slop_l2cache (#160): a random mbus master in the
+// Unit testbench for slop_l2cache (#160, #178): a random mbus master in the
 // place of the SoC, mbus_model.h in the place of memory, and two
 // references that share nothing with the RTL:
 //   - a flat memory: what every read must return;
@@ -18,8 +18,8 @@
 //
 // Checks:
 //   - read data, number of response beats, rsp_last, no response without
-//     a request, none for a written line; a hit's first beat 5 + DATA_LAT
-//     cycles after the request. Of a line that is written while it is on its
+//     a request, none for a written line; an uncontended hit's first beat
+//     5 + DATA_LAT cycles after the request. Of a line that is written while it is on its
 //     way each word may come old or new;
 //   - every transaction to memory is one that the model expects, with the
 //     right address, length, lanes, req_inst and data, and stays stable
@@ -29,7 +29,8 @@
 //     the next read is always there;
 //   - hits_o, misses_o and wbacks_o equal the model's counts.
 // At the end every line of the cache is written, read back without any
-// access to memory, and flushed.
+// access to memory, and flushed. Then four cold lines must reach memory
+// before any answer, including when a flush starts with all four open.
 //
 // Usage: l2cache_tb [ops per phase] [seed]
 #include "Vslop_l2cache.h"
@@ -132,8 +133,9 @@ struct Op {
 // A read whose answer is not complete.
 struct Read {
   uint64_t addr;
-  bool line, hit;
+  bool line, uncontended_hit;
   uint64_t at;          // cycle of the request
+  uint64_t hits, misses;  // counts through this request
   int beats;            // answered so far
   std::vector<uint64_t> words[8];   // what each may be
 };
@@ -217,9 +219,17 @@ int main(int argc, char** argv) {
     }
   };
 
-  auto count = [&]() {
-    CHECK(dut->hits_o == ref.hits && dut->misses_o == ref.misses,
-          "counters %llu/%llu, expected %llu/%llu", U(dut->hits_o), U(dut->misses_o), U(ref.hits), U(ref.misses));
+  auto count = [&](const Read* through = nullptr) {
+    // The model decides at acceptance. By a response the RTL must have
+    // counted at least that far. Only the newest lookup can still wait
+    // for its tag or an older fill. With no younger request this is exact.
+    const uint64_t hits = through ? through->hits : ref.hits;
+    const uint64_t misses = through ? through->misses : ref.misses;
+    CHECK(hits <= dut->hits_o && dut->hits_o <= ref.hits &&
+          misses <= dut->misses_o && dut->misses_o <= ref.misses &&
+          (ref.hits - dut->hits_o) + (ref.misses - dut->misses_o) <= 1,
+          "counters %llu/%llu, expected %llu/%llu through %llu/%llu",
+          U(dut->hits_o), U(dut->misses_o), U(hits), U(misses), U(ref.hits), U(ref.misses));
   };
 
   // One clock cycle.
@@ -354,12 +364,12 @@ int main(int argc, char** argv) {
       read_word = dut->s_rsp_rdata_o;
       CHECK(std::count(may.begin(), may.end(), read_word) != 0, "read 0x%llx beat %d: 0x%llx, expected 0x%llx",
             U(r.addr), r.beats, U(read_word), U(may.back()));
-      if (r.hit && r.beats == 0) {
+      if (r.uncontended_hit && r.beats == 0) {
         CHECK(g_cycle - r.at == 5 + L2_DATA_LAT, "hit answered after %llu cycles", U(g_cycle - r.at));
       }
       if (++r.beats == (r.line ? 8 : 1)) {
+        count(&r);
         owed.pop_front();
-        count();
       }
     } else if (dut->s_rsp_valid_o) {
       CHECK(active && !op.line && beat == 1 && dut->s_rsp_last_o, "response without a request");
@@ -376,7 +386,7 @@ int main(int argc, char** argv) {
           if (a - r.addr < 64) r.words[(a - r.addr) / 8].push_back(golden.Get(a));
         }
       } else {
-        owed.push_back({op.addr, op.line, op_hit, g_cycle, 0, {}});
+        owed.push_back({op.addr, op.line, op_hit && owed.empty(), g_cycle, ref.hits, ref.misses, 0, {}});
         for (int b = 0; b < (op.line ? 8 : 1); ++b) owed.back().words[b] = {golden.Get(op.addr + 8 * uint64_t(b))};
       }
       ++beat;
@@ -585,12 +595,116 @@ int main(int argc, char** argv) {
   finish();
   const uint64_t empty_from = g_cycle;
   flush();
+  const uint64_t empty_flush = g_cycle - empty_from;
+  CHECK(open_4 != 0 && beside != 0, "there were never 4 reads open, or never a write beside one");
+
+  // Long, fixed latency and no stalls: count actual requests accepted at
+  // memory, not just requests buffered at the SoC port or passed through
+  // with the cache off. The normal data and ordering checks stay active.
+  dut->flush_i = 0;
+  cfg.lat_min = cfg.lat_max = 64;
+  reset();
+  auto line_read = [&](uint64_t addr, bool inst) {
+    CHECK(room(), "no room for a directed read");
+    start({false, true, inst, addr, 0xFF, {}});
+    for (uint64_t n = 0; offered; ++n) {
+      cycle();
+      if (n > kSets + 300) {
+        CHECK(false, "directed read at 0x%llx never accepted", U(addr));
+        std::exit(1);
+      }
+    }
+  };
+  auto clean_miss = [&](uint64_t addr) {
+    const uint64_t before = bus->bursts();
+    line_read(addr, (addr & 64) != 0);
+    while (g_cycle <= accepted_at + 5 && bus->bursts() == before) cycle();
+    CHECK(g_cycle == accepted_at + 6 && bus->bursts() == before + 1,
+          "clean miss at 0x%llx did not launch on cycle 5", U(addr));
+  };
+  auto flush_and_reopen = [&]() {
+    flush();
+    dut->flush_i = 0;
+    cycle();  // check flushed_o, counts and memory, then reopen
+  };
+  // The smallest legal configuration has only two distinct sets.
+  constexpr unsigned open = kSets < 4 ? kSets : 4;
+  clean_miss(kBase);
+  const uint64_t first_beat = g_cycle - 1 + cfg.lat_min;
+  for (unsigned i = 1; i < open; ++i) clean_miss(kBase + i * 64);
+  CHECK(g_cycle <= first_beat && bus->bursts() == open && owed.size() == open && owed.front().beats == 0,
+        "expected %u cold misses before any answer, %zu reads still open", open, owed.size());
+  count();
+  flush_and_reopen();
+  CHECK(bus->Idle() && bus->bursts() == open && ref.misses == open, "flush lost or repeated a fill");
+
+  // Behind a cold read, ask for the same line, another tag on its set,
+  // or a resident line on a different set. Only a new tag may fetch again.
+  auto pair = [&](uint64_t first, uint64_t second, uint64_t fetches) {
+    const uint64_t before = bus->bursts();
+    clean_miss(first);
+    line_read(second, true);
+    CHECK(owed.size() == 2 && owed.front().beats == 0, "second lookup waited for the first answer");
+    finish();
+    CHECK(bus->bursts() == before + fetches, "pair fetched %llu lines, expected %llu",
+          U(bus->bursts() - before), U(fetches));
+    count();
+  };
+  pair(kBase, kBase, 1);
+  pair(kBase + 64, kBase + 64 + kSets * 64, 2);
+  pair(kBase + 128, kBase, 1);
+  const uint64_t filled = bus->bursts();
+  for (uint64_t addr : {kBase, kBase + 64, kBase + 64 + kSets * 64, kBase + 128}) {
+    line_read(addr, false);
+    finish();
+  }
+  CHECK(bus->bursts() == filled, "a filled line did not stay in the cache");
+
+  // The hit on set 0 must survive installs on the other sets and
+  // follow the last fill without a bubble. Memory sends contiguous lines.
+  flush_and_reopen();
+  clean_miss(kBase);
+  finish();
+  clean_miss(kBase + 64);
+  const uint64_t stream = g_cycle - 1 + cfg.lat_min;
+  for (unsigned i = 2; i < open; ++i) clean_miss(kBase + i * 64);
+  line_read(kBase, true);
+  CHECK(owed.size() == open && g_cycle <= stream, "hit did not start while fills were pending");
+  finish();
+  CHECK(g_cycle == stream + 8 * open, "hit did not follow the last fill immediately");
+
+  // A line write can arrive in full while its victim lookup waits for
+  // the earlier read. With DATA_LAT > 2 the dirty victim's data is not
+  // ready just because the last write beat has already arrived.
+  flush_and_reopen();
+  auto dirty = [&](unsigned tag) {
+    Op w{true, true, false, kBase + tag * kSets * 64, 0xFF, {}};
+    for (int b = 0; b < 8; ++b) w.data[b] = 0xA5A5A5A5A5A5A5A5ULL ^ (w.addr + 8 * b);
+    start(w);
+    if (!owed.empty()) {
+      for (int n = 0; n < cfg.lat_min - 1 && offered; ++n) cycle();
+      CHECK(!offered && owed.size() == 1 && owed.front().beats == 0, "write did not arrive before the fill");
+    }
+    finish();
+  };
+  for (unsigned i = 0; i < L2_WAYS; ++i) dirty(i);
+  const uint64_t replacement = kBase + L2_WAYS * kSets * 64;
+  const uint64_t victim = ref.Victim(replacement)->line;
+  const uint64_t wbacks = ref.wbacks;
+  clean_miss(kBase + 64);
+  dirty(L2_WAYS);
+  line_read(replacement, false);
+  finish();
+  CHECK(dut->wbacks_o == wbacks + 1, "dirty victim was not written back exactly once");
+  for (int b = 0; b < 8; ++b) {
+    CHECK(memory.Get(victim + 8 * b) == golden.Get(victim + 8 * b), "dirty victim word %d is stale", b);
+  }
+  flush_and_reopen();
   std::printf("l2cache_tb %d KiB %d ways DATA_LAT %d: %ld requests (%ld switched off, %ld atomics), %ld flushes, "
               "%ld resets; 4 reads open %llu cycles, %llu writes beside reads; "
               "flush %llu cycles with every line dirty, %llu empty; %d errors\n",
               L2_KIB, L2_WAYS, L2_DATA_LAT, n_ops, n_off_ops, n_amo, n_flush, n_reset, U(open_4), U(beside), U(full_flush),
-              U(g_cycle - empty_from), g_errors);
-  CHECK(open_4 != 0 && beside != 0, "there were never 4 reads open, or never a write beside one");
+              U(empty_flush), g_errors);
   dut->final();
   if (g_errors != 0) {
     std::printf("L2CACHE TB FAIL\n");

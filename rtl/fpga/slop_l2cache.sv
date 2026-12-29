@@ -2,7 +2,8 @@
 // rtl/core/slop_cpu.sv), between the SoC's RAM port and the AXI bridge
 // (#160, docs/CORE.md "Second-level cache"). Both L1 caches sit in front
 // of it. Write-back, write-allocate, physically tagged, 64-byte lines,
-// one request at a time: s_req_ready_o is low while one is served.
+// up to four line reads in flight if they miss in different sets and
+// replace clean or invalid lines. Answers always come in request order.
 //
 // s_* is the bus from the SoC, m_* the one to memory.
 //
@@ -21,7 +22,7 @@
 // matches, one whole line wide: 8 UltraRAMs side by side, so 1 MiB is
 // 8 x 4 of them. Every array output is a register, and so is every array
 // input's source: a request is registered before it reaches an array.
-// First data beat of a hit: 5 + DATA_LAT cycles after the request.
+// First data beat of an uncontended hit: 5 + DATA_LAT cycles after the request.
 // Victim: the first invalid way, else pseudo-LRU (a tree of WAYS-1 bits).
 //
 // Reset: every tag is cleared after rst_ni, one set per cycle, before the
@@ -34,9 +35,9 @@
 // here in between, so it cannot damage them.
 //
 // flush_i, a level: once the request in progress is complete, write back
-// every dirty line and empty the cache. flushed_o then says that memory
-// is up to date and nothing is cached; no request is taken until flush_i
-// falls. en_i = 0 does the same and then joins the two buses with no
+// every dirty line and empty the cache. flushed_o says the cache is empty.
+// Memory is up to date once the bridge also reports idle_o. No request
+// is taken until flush_i falls. en_i = 0 does the same and then joins the two buses with no
 // cycle in between; it may change at any time. fence.i does not come
 // here, it only writes back the L1.
 //
@@ -166,6 +167,68 @@ module slop_l2cache #(
   assign alloc = r_in_q && r_line_q && !hit_q;
   assign closing = flush_i || !en_i;
 
+  // Clean read misses reserve a way in S_ACT. The tag is visible to the
+  // next lookup at once. Until the data arrives the set cannot be used
+  // again, even for a hit. The bridge returns the lines in order, so the
+  // FIFO only needs to remember where each one belongs.
+  typedef struct packed {
+    logic [WAY_W-1:0] way;
+    logic [IDX_W-1:0] idx;
+  } place_t;
+  place_t [3:0]     places_q;
+  logic [3:0]       valid_q;
+  logic [1:0]       first_q, free_q;
+  logic             same_set, same_set_q;
+  logic             pending, clean_read, push, pop, act;
+  logic [511:0]     fill_q;
+  place_t           fill_at_q;
+  logic             install_q;
+
+  assign pending = |valid_q;
+  assign clean_read = alloc && !r_write_q && !vdirty_q;
+  assign push = (state_q == S_REQ) && clean_read && m_req_ready_i;
+  assign pop = pending && m_rsp_valid_i && m_rsp_last_i;
+  always_comb begin
+    same_set = 1'b0;
+    for (int i = 0; i < 4; i++)
+      if (valid_q[i] && (places_q[i].idx == r_idx)) same_set = 1'b1;
+  end
+
+  // The compare runs alongside the tag lookup. No new slot can enter
+  // while this lookup waits. A result stays busy for the extra cycle
+  // in which install_q writes the last beat's line to the data array.
+  always_ff @(posedge clk_i) begin
+    same_set_q <= same_set;
+    if (push) places_q[free_q] <= {way_q, r_idx};
+    if (pending && m_rsp_valid_i) fill_q <= {m_rsp_rdata_i, fill_q[511:64]};
+    if (pop) fill_at_q <= places_q[first_q];
+  end
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      valid_q <= '0;
+      first_q <= '0;
+      free_q <= '0;
+      install_q <= 1'b0;
+    end else begin
+      install_q <= pop;
+      if (push) begin
+        valid_q[free_q] <= 1'b1;
+        free_q <= free_q + 2'd1;
+      end
+      if (pop) begin
+        valid_q[first_q] <= 1'b0;
+        first_q <= first_q + 2'd1;
+      end
+    end
+  end
+
+  // A hit in a different set may start its data read while older
+  // misses are outstanding. S_RD holds the result until its turn.
+  // Writes, dirty replacements and uncached accesses use the original
+  // serial path. A fill always wins the single data port.
+  assign act = clean_read && !flush_q ? !same_set_q && !(&valid_q) :
+               !install_q && (!pending || (hit_q && !r_write_q && !same_set_q));
+
   // ---- Arrays ----
   logic              tag_en, plru_en, data_en, plru_we;
   logic [WAYS-1:0]   tag_we;
@@ -184,8 +247,9 @@ module slop_l2cache #(
       .wdata_i(plru_wdata), .rdata_o(plru_rdata));
   slop_l2_ram #(.WIDTH(512), .DEPTH(SETS * WAYS), .LANES(64),
                 .LAT(DATA_LAT), .STYLE("ultra")) u_data (
-      .clk_i, .en_i(data_en), .we_i(data_we), .addr_i({way_q, r_idx}),
-      .wdata_i(lbuf_q), .rdata_o(data_rdata));
+      .clk_i, .en_i(data_en || install_q), .we_i(install_q ? '1 : data_we),
+      .addr_i(install_q ? fill_at_q : {way_q, r_idx}),
+      .wdata_i(install_q ? fill_q : lbuf_q), .rdata_o(data_rdata));
 
   // ---- Tag compare, victim, next dirty way ----
   logic [WAYS-1:0]  hit_vec, valid_vec, dirty_vec;
@@ -247,12 +311,12 @@ module slop_l2cache #(
       s_req_ready_o = ((state_q == S_IDLE) && !closing) || (wleft_q != 3'd0);
       // From the cache, from memory, or the answer to a single write: at
       // once if the cache has it, else when memory has it.
-      s_rsp_valid_o = (state_q == S_RSP) || ((state_q == S_FILL) && m_rsp_valid_i) ||
+      s_rsp_valid_o = (state_q == S_RSP) || (((state_q == S_FILL) || pending) && m_rsp_valid_i) ||
                       ((state_q == S_WR) && r_write_q && !r_line_q) ||
                       ((state_q == S_WBACK) && m_rsp_valid_i);
-      s_rsp_rdata_o = (state_q == S_FILL) ? m_rsp_rdata_i : lbuf_q[63:0];
+      s_rsp_rdata_o = ((state_q == S_FILL) || pending) ? m_rsp_rdata_i : lbuf_q[63:0];
       s_rsp_last_o = (state_q == S_RSP) ? last_beat :
-                     (state_q == S_FILL) ? m_rsp_last_i : 1'b1;
+                     ((state_q == S_FILL) || pending) ? m_rsp_last_i : 1'b1;
       m_req_valid_o = (state_q == S_REQ) || ((state_q == S_WB) && (wleft_q == 3'd0));
       m_req_addr_o = r_addr_q;
       if (r_line_q) m_req_addr_o[5:0] = {(state_q == S_WB) ? cnt_q : 3'd0, 3'd0};
@@ -285,7 +349,7 @@ module slop_l2cache #(
         tag_en = (cnt_q == 3'd0);
         plru_en = (cnt_q == 3'd0);
       end
-      S_ACT: begin
+      S_ACT: if (act) begin
         // The line to answer with, or the victim to write back. Its data
         // waits in the array's output register.
         data_en = flush_q || (hit_q ? !r_write_q : (alloc && vdirty_q));
@@ -293,7 +357,7 @@ module slop_l2cache #(
           plru_en = 1'b1;
           plru_we = 1'b1;
         end
-        if (!flush_q && hit_q && r_write_q) begin
+        if (!flush_q && ((hit_q && r_write_q) || clean_read)) begin
           tag_en = 1'b1;
           tag_we[way_q] = 1'b1;
         end
@@ -383,14 +447,14 @@ module slop_l2cache #(
         S_IDLE: begin
           cnt_q <= 3'd0;
           wb_q <= 1'b0;
-          if (closing) begin
+          if (closing && !pending && !install_q) begin
             r_addr_q[OFF_W +: IDX_W] <= '0;
             r_line_q <= 1'b1;
             r_in_q <= 1'b0;
             flush_q <= 1'b1;
             fl_done_q <= '0;
             state_q <= empty_q ? S_CLOSED : S_FL_TAG;
-          end else begin
+          end else if (!closing) begin
             r_addr_q <= s_req_addr_i;
             r_be_q <= s_req_be_i;
             r_write_q <= s_req_write_i;
@@ -413,36 +477,46 @@ module slop_l2cache #(
           vdirty_q <= tag_rdata[cmp_way].valid && tag_rdata[cmp_way].dirty;
           state_q <= S_ACT;
         end
-        S_ACT: begin
+        S_ACT: if (act) begin
           cnt_q <= 3'd0;
           if (flush_q) begin
             state_q <= S_RD;
           end else begin
             if (r_in_q && hit_q) hits_o <= hits_o + 64'd1;
             if (r_in_q && !hit_q) misses_o <= misses_o + 64'd1;
+            if (clean_read) empty_q <= 1'b0;
             if (r_write_q) state_q <= (hit_q || alloc) ? S_WR : S_WB;
             else state_q <= hit_q ? S_RD : S_REQ;
           end
         end
         S_RD: if (cnt_q == 3'(DATA_LAT - 1)) begin
-          cnt_q <= 3'd0;
-          if (wb_q) begin
-            r_addr_q <= 64'({vtag_q, r_idx, 6'd0});
-            wbacks_o <= wbacks_o + 64'd1;
+          if (pending && !(pop && $onehot(valid_q))) cnt_q <= cnt_q;
+          else begin
+            cnt_q <= 3'd0;
+            if (wb_q) begin
+              r_addr_q <= 64'({vtag_q, r_idx, 6'd0});
+              wbacks_o <= wbacks_o + 64'd1;
+            end
+            state_q <= wb_q ? S_WB : S_RSP;
           end
-          state_q <= wb_q ? S_WB : S_RSP;
         end
         S_RSP: if (last_beat) state_q <= S_IDLE;
         S_REQ: begin
           cnt_q <= 3'd0;
-          if (m_req_ready_i) state_q <= S_FILL;
+          if (m_req_ready_i) state_q <= clean_read ? S_IDLE : S_FILL;
         end
         S_FILL: if (m_rsp_valid_i && m_rsp_last_i) state_q <= alloc ? S_WR : S_IDLE;
-        S_WR: if (wleft_q == 3'd0) begin
-          if (alloc) empty_q <= 1'b0;
-          wb_q <= 1'b1;
-          cnt_q <= 3'(DATA_LAT - 1);   // the victim's data is there already
-          state_q <= (alloc && vdirty_q) ? S_RD : S_IDLE;
+        S_WR: begin
+          // A line write can arrive in full while S_ACT waits for
+          // older reads. The victim read starts only when S_ACT leaves.
+          // Count from there, saturating while waiting for write beats.
+          // After S_FILL the victim is always ready.
+          if (!r_write_q || (cnt_q == 3'(DATA_LAT - 1))) cnt_q <= 3'(DATA_LAT - 1);
+          if (wleft_q == 3'd0) begin
+            if (alloc) empty_q <= 1'b0;
+            wb_q <= 1'b1;
+            state_q <= (alloc && vdirty_q) ? S_RD : S_IDLE;
+          end
         end
         S_WB: begin
           if (!(m_req_valid_o && m_req_ready_i)) cnt_q <= cnt_q;
@@ -492,8 +566,17 @@ module slop_l2cache #(
       (state_q == S_CMP) |-> $onehot0(hit_vec))
     else $error("l2cache: a line in two ways");
   a_m_rsp: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      m_rsp_valid_i |-> ((state_q == S_FILL) || (state_q == S_WBACK) || (off_open_q != 3'd0)))
+      m_rsp_valid_i |-> (pending || (state_q == S_FILL) || (state_q == S_WBACK) || (off_open_q != 3'd0)))
     else $error("l2cache: unexpected response from memory");
+  a_free: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      push |-> !valid_q[free_q]) else $error("l2cache: no free fill slot");
+  a_head: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      pending |-> valid_q[first_q]) else $error("l2cache: missing fill slot");
+  a_port: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      !(install_q && data_en)) else $error("l2cache: two uses of the data port");
+  a_drain: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      (pending || install_q) |-> !(state_q inside {S_OFF, S_CLOSED, S_FL_TAG, S_FL_WAY}))
+    else $error("l2cache: closing with a pending fill");
 `endif
 endmodule
 `default_nettype wire
