@@ -18,6 +18,32 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
 | **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core (this page); `ooo-random` in every pull request, and nightly with Spike: `.github/workflows/random-programs.yml` |
 
+## With and without the vector unit
+
+The vector unit is an [option of the build](CORE.md#with-or-without-the-vector-unit), so
+there are two forms of the core to test:
+
+```sh
+make -C sim VECTOR=0 ooo-core          # without it, in build/sim-v0
+make -C sim VECTOR=1 ooo-core          # with it, in build/sim-v1
+VECTOR=0 SHARD=scalar scripts/build_act4_core.sh
+```
+
+Every target of `sim/Makefile` takes `VECTOR`. Without it the default in
+`rtl/core/slop_pkg.sv` counts, and the folder is `build/sim`. CI always says it, so a new
+default changes no test.
+
+- **Directed programs.** [`sim/vector_tests.txt`](../sim/vector_tests.txt) lists those that
+  use vectors: some need the unit, others leave their vector parts out without it
+  (`#if SLOP_VECTOR`). `no_vec_directed` is for the core without it: every vector
+  instruction and CSR must trap, in every mode, and change nothing. A program that is not in
+  the list is the same for both forms.
+- **Random programs** for the core without the unit still have vector instructions and CSRs
+  among the others. Each must trap, as on Spike without V.
+- **ACT.** With `VECTOR=0` V is missing in the configuration of the core and in Sail's. The
+  shards `vector-*` need `VECTOR=1`.
+- **Unit tests.** The decoder, decode and the CSRs are tested in both forms every time.
+
 ## What runs when
 
 **A pull request** runs what finds most bugs in about ten minutes: lint and synthesis, the
@@ -26,15 +52,16 @@ version, random programs, the directed programs on the reference core, and a ris
 subset. The job `Plan` in
 [`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
 change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. The proofs of a unit run when it changes, and all of them when the
-proof flow does. If only documents change, no
-core is built. When the installation script or `make test` changes, both run on an Ubuntu
-24.04 with nothing installed, as the README says
+the reference core. All this runs without the vector unit; one more job runs the programs
+that use vectors, the test of the unit and a few random programs with it. The proofs of a
+unit run when it changes, and all of them when the proof flow does. If only documents
+change, no core is built. When the installation script or `make test` changes, both run on
+an Ubuntu 24.04 with nothing installed, as the README says
 ([`clean-install.yml`](../.github/workflows/clean-install.yml)).
 
-**Every night** everything runs on `main`: all of the above, the large sizes of the proofs,
-random programs against Spike, and the full regression. The schedule says 1:47 UTC, but
-GitHub starts such runs six to ten hours late.
+**Every night** everything runs on `main`, without the vector unit and with it: all of the
+above, the large sizes of the proofs, random programs against Spike, and the full
+regression. The schedule says 1:47 UTC, but GitHub starts such runs six to ten hours late.
 
 A branch need not be up to date to be merged. So `main` can have a bug until the next
 morning, either one that only a long test finds, or two changes that do not fit together.
@@ -55,9 +82,9 @@ Its summary page lists the jobs with their times.
 
 | Job | Fails when |
 |---|---|
-| `Linux boot` (default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the reference core with them) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
-| `ACT` (two jobs per shard) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the core and its FPGA version, and on the reference core and its FPGA version |
-| `directed` | a directed test fails. Five jobs: caches on with random bus timing and caches off, each on the reference core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
+| `Linux boot` (four builds, each without and with the vector unit. default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the reference core with them) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
+| `ACT` (two jobs per shard, `scalar` without and with the vector unit, the others with it) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the core and its FPGA version, and on the reference core and its FPGA version |
+| `directed` | a directed test fails. Five jobs for each form of the core: caches on with random bus timing and caches off, each on the reference core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
 
 `sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
 one more extension, add it there. The ELFs are cached until the list, the

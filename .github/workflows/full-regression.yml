@@ -3,7 +3,8 @@ name: Full regression
 # The checks that are too long for every pull request: a Linux boot, all ACT
 # suites and the whole directed suites with the caches on and off. Linux and ACT
 # on both cores and their FPGA versions, the directed suites on the in-order core
-# and its FPGA version. Every night on main, by hand for any branch
+# and its FPGA version. All of it without the vector unit and with it. Every night
+# on main, by hand for any branch
 #   gh workflow run full-regression.yml --ref <branch>
 # or on a pull request with the label `full-regression`, when the label is set
 # and on every push while it is there. docs/VERIFICATION.md, "Full regression".
@@ -35,24 +36,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      shards: ${{ steps.shards.outputs.shards }}
+      act: ${{ steps.act.outputs.act }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
 
+      # vector-*: only on the core with the vector unit.
       - name: List the ACT shards (sw/act4-core/suites.txt)
-        id: shards
+        id: act
         run: |
-          awk '!/^#/ && NF { print $1 }' sw/act4-core/suites.txt | jq -Rnr '"shards=\([inputs])"' | tee -a "$GITHUB_OUTPUT"
+          awk '!/^#/ && NF { print $1 }' sw/act4-core/suites.txt |
+            jq -Rnr '"act=\([inputs | {shard: ., vector: (if startswith("vector-") then 1 else 0, 1 end)}])"' |
+            tee -a "$GITHUB_OUTPUT"
 
   linux:
-    name: Linux boot (${{ matrix.core }})
+    name: Linux boot (${{ matrix.core }}, VECTOR=${{ matrix.vector }})
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
+        core: [default, inorder, fpga, ooo-fpga]
+        vector: [0, 1]
         include:
           - core: default
             tb: soc_rtl_tb
@@ -66,6 +72,8 @@ jobs:
           - core: ooo-fpga
             tb: soc_rtl_tb_ooo_fpga
             threads: 1
+    env:
+      VECTOR: ${{ matrix.vector }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -103,37 +111,38 @@ jobs:
       # 2,531 and 2,714 s, before that 926 and 1,199 s.
       - name: Build the SoC
         run: |
-          make -C sim BJOBS=4 ../build/sim/${{ matrix.tb }} \
+          make -C sim BJOBS=4 ../build/sim-v$VECTOR/${{ matrix.tb }} \
             VERILATOR="verilator --threads ${{ matrix.threads }} -Wno-UNOPTTHREADS --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++"
 
       - name: Boot
         shell: bash
         run: |
           set -o pipefail
-          bash sim/run_linux_boot.sh build/sim/${{ matrix.tb }} build/linux linux-boot-uart.log | tee boot.log
+          bash sim/run_linux_boot.sh build/sim-v$VECTOR/${{ matrix.tb }} build/linux linux-boot-uart.log | tee boot.log
           tail -1 boot.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the console log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-boot-${{ matrix.core }}-${{ github.sha }}
+          name: linux-boot-${{ matrix.core }}-v${{ matrix.vector }}-${{ github.sha }}
           path: linux-boot-uart.log
           if-no-files-found: warn
           retention-days: 30
 
   act:
-    name: ACT (${{ matrix.shard }}, ${{ matrix.core }})
+    name: ACT (${{ matrix.tests.shard }}, ${{ matrix.core }}, VECTOR=${{ matrix.tests.vector }})
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        tests: ${{ fromJSON(needs.plan.outputs.act) }}
         core: [core_tb, core_tb_ooo]          # and its FPGA version
     env:
-      ELFS: third_party/riscv-arch-test/work/slop-core/elfs
+      VECTOR: ${{ matrix.tests.vector }}
+      ELFS: third_party/riscv-arch-test/work/slop-core-v${{ matrix.tests.vector }}/elfs
       COV: "0"
       BJOBS: "4"
       OBJCACHE: ccache
@@ -159,7 +168,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.ELFS }}
-          key: act-elfs-${{ matrix.shard }}-${{ hashFiles('sw/act4-core/*', '!sw/act4-core/README.md', '!sw/act4-core/waivers.txt', 'scripts/build_act4_core.sh', 'scripts/generate_act_tests.sh', 'tools/act-tests/*', 'tools/act-generator/*', 'scripts/setup.sh', '.github/actions/*/action.yml') }}
+          key: act-elfs-${{ matrix.tests.shard }}-v${{ matrix.tests.vector }}-${{ hashFiles('sw/act4-core/*', '!sw/act4-core/README.md', '!sw/act4-core/waivers.txt', 'scripts/build_act4_core.sh', 'scripts/generate_act_tests.sh', 'tools/act-tests/*', 'tools/act-generator/*', 'scripts/setup.sh', '.github/actions/*/action.yml') }}
 
       - name: Install the ACT4 tools
         if: steps.elfs.outputs.cache-hit != 'true'
@@ -169,7 +178,7 @@ jobs:
       # stops if one is not what its generator writes.
       - name: Generate the ELFs
         if: steps.elfs.outputs.cache-hit != 'true'
-        run: SHARD=${{ matrix.shard }} bash scripts/build_act4_core.sh
+        run: SHARD=${{ matrix.tests.shard }} bash scripts/build_act4_core.sh
 
       - name: Save the generated ELFs
         if: steps.elfs.outputs.cache-hit != 'true'
@@ -186,7 +195,7 @@ jobs:
           restore-keys: ccache-core-
 
       - name: Build both harnesses
-        run: make -C sim ../build/sim/${{ matrix.core }} ../build/sim/${{ matrix.core }}_fpga
+        run: make -C sim ../build/sim-v$VECTOR/${{ matrix.core }} ../build/sim-v$VECTOR/${{ matrix.core }}_fpga
 
       # Both run even if the first one fails.
       - name: Run on the core and on its FPGA version
@@ -194,7 +203,7 @@ jobs:
         run: |
           status=0
           for tb in ${{ matrix.core }} ${{ matrix.core }}_fpga; do
-            bash sim/run_act_core_par.sh build/sim/$tb act-$tb.csv "$ELFS" "$(nproc)" > act-$tb.log || status=1
+            bash sim/run_act_core_par.sh build/sim-v$VECTOR/$tb act-$tb.csv "$ELFS" "$(nproc)" > act-$tb.log || status=1
             cat act-$tb.log
             grep -E "^(ACT|FAIL)|mismatch|no ELFs" act-$tb.log | sed "s/^/- $tb: /" >> "$GITHUB_STEP_SUMMARY"
           done
@@ -204,7 +213,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: act-${{ matrix.shard }}-${{ matrix.core }}-${{ github.sha }}
+          name: act-${{ matrix.tests.shard }}-${{ matrix.core }}-v${{ matrix.tests.vector }}-${{ github.sha }}
           path: act-*
           if-no-files-found: warn
           retention-days: 30
@@ -214,6 +223,7 @@ jobs:
     uses: ./.github/workflows/directed.yml
     with:
       suites: all
+      vector: '[0, 1]'
 
   full-regression:
     # Setting another label starts a run that skips this job. Under the same
