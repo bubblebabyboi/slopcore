@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== Host tools =="
-for t in verilator docker make git yosys; do
+for t in verilator docker make git yosys tclsh; do
   if command -v "$t" >/dev/null; then echo "  ok       $t"; else
     echo "  MISSING  $t"; fi
 done
@@ -23,7 +23,7 @@ cat <<'EOF'
 Install on macOS (Linux: use your distro equivalents):
   brew install verilator yosys riscv64-elf-gcc gh openssl@3
   # Ubuntu CI: apt-get install verilator yosys \
-  #   gcc-riscv64-unknown-elf curl git make libssl-dev zlib1g-dev
+  #   gcc-riscv64-unknown-elf curl git make g++ libssl-dev zlib1g-dev tcl
 
 Pinned third-party sources (Phase 1, not needed for `make test`):
   riscv-arch-test 6af53584adc8b944fdc34c361988674870146d91

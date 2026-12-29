@@ -44,7 +44,7 @@ case "$os" in
     echo "== Installing apt packages =="
     sudo_cmd apt-get update
     sudo_cmd apt-get install -y verilator yosys gcc-riscv64-unknown-elf \
-      curl git make g++ libssl-dev zlib1g-dev xz-utils
+      curl git make g++ libssl-dev zlib1g-dev xz-utils tcl
     # What CI has. Older ones do not know all that the RTL and the tests use.
     version=$(verilator --version | awk '{ print $2 }')
     if [ "$(printf '5.020\n%s\n' "$version" | sort -V | head -1)" != 5.020 ]; then

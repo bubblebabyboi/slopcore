@@ -7,6 +7,7 @@
 # Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts.
 # Leaves build/fpga-image/<core>/cl_slop.f: what Vivado gets, for Verilator.
 set -euo pipefail
+command -v tclsh > /dev/null || { echo "build_test: tclsh is missing, the stand-in for Vivado needs it (Ubuntu: apt-get install tcl)" >&2; exit 1; }
 unset MAKEFLAGS MFLAGS MAKELEVEL  # ooo_clock.tcl calls make, and not as a part of the caller's
 root=$(cd "$(dirname "$0")/../.." && pwd)
 hdk=${1:+$(cd "$1" && pwd)}

@@ -103,8 +103,9 @@ Key files: [`rtl/ooo/slop_ooo_core.sv`](rtl/ooo/slop_ooo_core.sv),
 ### 1. In simulation (any Linux or macOS machine)
 
 You need Verilator (5.020 or newer) and a bare-metal RISC-V GCC, 13 or
-newer (`riscv64-elf-gcc` or `riscv64-unknown-elf-gcc`). `make core-test` also
-needs OpenSSL's C library, zlib and the Berkeley SoftFloat sources.
+newer (`riscv64-elf-gcc` or `riscv64-unknown-elf-gcc`). `make test` also
+needs `tclsh`, which macOS has, and `make core-test` OpenSSL's C library, zlib
+and the Berkeley SoftFloat sources.
 `./scripts/install_deps.sh` installs them (Homebrew on macOS, apt on
 Ubuntu 24.04 or newer and Debian 13).
 
