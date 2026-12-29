@@ -110,7 +110,7 @@ ldd (Debian GLIBC 2.41-12+deb13u4) 2.41
 cc -O2 -Wall    malloc_test.c   -o malloc_test
 cc -O2 -Wall    numa_hbm.c  -lnuma -o numa_hbm
 cc -O2 -Wall    memwhere.c  -lnuma -o memwhere
-cc -O2 -Wall -march=rv64gc_zve64d    rvv_vadd.c   -o rvv_vadd
+cc -O2 -Wall    rvv_vadd.c   -o rvv_vadd
 cc -O2 -Wall -O3 -march=rv64gc_zve64d_zvl512b    autovec.c   -o autovec
 \e[?2004hSLOPPS> {{line ./malloc_test 512}}
 \e[?2004l20000 blocks, 88.6 MiB allocated, written, verified, freed

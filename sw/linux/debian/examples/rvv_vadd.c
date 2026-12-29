@@ -1,7 +1,10 @@
 /* User-space vector on a Slopcore with the vector unit: Zve64d, not full V.
- * Build with -march=rv64gc_zve64d. Asks the kernel (riscv_hwprobe) whether
- * Zve64d is there and ends if not, then runs a strip-mined daxpy and an int64 sum
- * with the RVV intrinsics and checks them against scalar code. */
+ * Asks the kernel (riscv_hwprobe) whether Zve64d is there and ends if not, then
+ * runs a strip-mined daxpy and an int64 sum with the RVV intrinsics and checks
+ * them against scalar code.
+ *
+ * Only loops() is compiled for vectors, not the file (-march=rv64gc): GCC may use
+ * vector instructions anywhere it is allowed to, also in front of the question. */
 #include <asm/hwprobe.h>
 #include <riscv_vector.h>
 #include <stdint.h>
@@ -13,6 +16,8 @@
 
 static double x[N], y[N], yref[N];
 static int64_t v[N];
+
+static int loops(void);
 
 int main(void) {
   struct riscv_hwprobe p = {.key = RISCV_HWPROBE_KEY_IMA_EXT_0};
@@ -27,6 +32,10 @@ int main(void) {
     printf("this core has no vector unit\n");
     return 1;
   }
+  return loops();
+}
+
+__attribute__((target("arch=+zve64d"), noinline)) static int loops(void) {
   printf("VLEN = %zu bits\n", __riscv_vsetvlmax_e8m1() * 8);
 
   for (int i = 0; i < N; i++) {

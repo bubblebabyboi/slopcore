@@ -8,7 +8,6 @@ PROGS   = hello block_timer perf_events malloc_test numa_hbm memwhere rvv_vadd a
 all: $(PROGS)
 
 numa_hbm memwhere: LDLIBS += -lnuma
-rvv_vadd: CFLAGS += -march=rv64gc_zve64d
 autovec: CFLAGS += -O3 -march=rv64gc_zve64d_zvl512b
 crypto_instr aes: CFLAGS += -march=rv64gc_zkn_zbc
 aes: slop_crypto_lib.c
