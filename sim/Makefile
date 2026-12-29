@@ -24,6 +24,11 @@ OBJ    := $(BUILD)/obj
 export SIM_BUILD := $(abspath $(BUILD))
 
 VERILATOR ?= verilator
+# For recipes. The "+" gives the C++ build that Verilator starts a share of the jobs of
+# make -j; without it make lets that build run only one compiler at a time. With make -n
+# there is none, or make would start Verilator all the same.
+VERILATOR_CMD := $(VERILATOR)
+override VERILATOR = $(if $(findstring n,$(filter-out --%,$(firstword -$(MAKEFLAGS)))),,+)$(VERILATOR_CMD)
 # Verilator build/verilation jobs; 0 = all cores. CI sets VJOBS=1: Ubuntu's
 # Verilator 5.020 intermittently aborts with "attempted to destroy locked
 # Thread Pool" when verilating multi-threaded. BJOBS=N keeps that safe and
@@ -672,7 +677,7 @@ $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/c
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 ooo-lint_core:
 	for v in 0 1; do \
-	  lint="$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) +define+SLOP_VECTOR=$$v" && \
+	  lint="$(VERILATOR_CMD) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) +define+SLOP_VECTOR=$$v" && \
 	  $$lint --top-module slop_cpu $(CPU_RTL) && \
 	  $$lint --top-module slop_cpu $(SRAM_DEF_fpga) $(CPU_RTL) && \
 	  $$lint -Wno-UNUSEDSIGNAL --top-module slop_cpu +define+SYNTHESIS $(SRAM_DEF_fpga) $(CPU_RTL) && \
@@ -686,7 +691,7 @@ ooo-lint: ooo-lint_core
 VECTOR_FILES := $(filter-out %_pkg.sv,$(filter $(RTL)/slop_v%.sv $(OOO_RTL)/slop_ooo_v%.sv,$(CPU_RTL)))
 ooo-lint_novec:
 	@echo "SLOP_VECTOR=0 without $(notdir $(VECTOR_FILES))"
-	@lint="$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
+	@lint="$(VERILATOR_CMD) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
 	  files="+define+SYNTHESIS $(filter-out $(VECTOR_FILES),$(CPU_RTL))"; \
 	  $$lint +define+SLOP_VECTOR=0 $$files && $$lint +define+SLOP_VECTOR=0 $(SRAM_DEF_fpga) $$files && \
 	  $$lint +define+SLOP_VECTOR=1 $$files 2>&1 | grep "Cannot find file containing module: 'slop_ooo_vec'"
