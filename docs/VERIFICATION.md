@@ -167,7 +167,9 @@ What the proofs do not say: they hold for the sizes in `run.cpp` (the cache
 has 2 sets, 2 ways and 16-byte lines there, that of the reference core and that of the
 core, the latter with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
 rename has a window of 8 places and 40 registers of each kind in a pull request,
-and its real size, 32 and 64, only at night; all others have their real size, but the small TLB of the memory queue has only 2
+and its real size, 32 and 64, only at night; `slop_bpred` with 16 branches has four tables of 32
+entries and histories of 3 to 24 branches in a pull request, and the sizes of the chips and of the
+core only at night; all others have their real size, but the small TLB of the memory queue has only 2
 pages there, and its table for 2 MiB 2 blocks), and only simulation checks that the neighbours keep to the
 assumptions. The cache variant with registered
 SRAM outputs (`SLOP_SRAM_OREG`) has no proof.

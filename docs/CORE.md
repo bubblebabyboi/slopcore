@@ -783,10 +783,25 @@ guess those a little better. The model
 ([`tools/core-model/bpred.h`](../tools/core-model/bpred.h)) is the same
 predictor in C++. `make -C sim bpred` compares it with the RTL in every cycle.
 
-**Why 130 directions.** CoreMark does the same work in every iteration, and a history that
-reaches far enough tells the predictor where in it the program is. With at most 110
-directions CoreMark keeps 1.80 wrong guesses per 1,000 instructions in the model, with 130 it
-has 1.16. Real programs hardly notice the difference; they gain from more entries.
+**Why these histories.** Wrong guesses per 1,000 instructions in the core model, for one piece
+each of the five [real programs](CORE_MODEL.md#real-programs) and for CoreMark:
+
+| | Real programs, mean | CoreMark |
+|---|---:|---:|
+| 2 tables of 8,192 entries, 11 and 64 directions | 5.52 | 1.69 |
+| 2 tables of 16,384 | 5.19 | 1.97 |
+| 4 tables of 4,096, 6 to 130 directions | 5.43 | 1.60 |
+| **4 tables of 8,192** | 4.98 | 1.08 |
+
+So more than half of what real programs gain comes from the entries, the rest from the
+histories. How far the longest one reaches hardly matters to them: 4.96 to 4.99 with 64 to 200
+directions. For CoreMark it does matter, and not evenly: 1.03 to 1.12 with 80 to 90 and with 128
+to 170 directions, but 1.25 to 1.80 with those in between, below and above. So a part of
+CoreMark's gain belongs to CoreMark alone.
+
+**A weakness.** Two directions cancel in a folded history if a multiple of 13 branches lies
+between them. Then different places in a program can look the same, and the tags do not tell
+them apart, because they cover only the last 32 directions.
 
 **Size.** The ASIC builds have no memory macro for the tables and get two of 32
 entries, with 11 and 64 directions, and 32 rows of counters, made of flip-flops
@@ -827,24 +842,25 @@ from the core model:
 |---|---:|---:|---:|---:|---:|---:|
 | Tables of 2,048, only the 64 counters | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 |
 | and 8,192 counters (#328) | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 |
-| **Tables of 8,192 and 32,768 counters (#171)** | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | **5.30** |
+| Tables of 8,192 and 32,768 counters (#171) | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | 5.30 |
+| **four tables of 8,192 (#171)** | 2.75 | 6.59 | 3.15 | 8.44 | 3.16 | **4.82** |
 | Tables of 2,048 and 4,096 counters picked by the address, if block RAM could answer at once | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 |
 
 In the model the first step (#328) makes them 3.2% faster, gcc 7.9% (preset `design` with the
 [chosen sizes](PERFORMANCE.md) of all caches and tables). The small programs have few
 different branches and gain little. In the RTL (`make -C sim perf MEM=soc`, scalar):
 
-| | Cycles before #328 | 8,192 counters | Tables and counters four times as large (#171) | |
-|---|---:|---:|---:|---:|
-| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | 3,548,317 | -0.3% |
-| Dhrystone, 2,000 runs | 612,468 | 612,454 | 612,459 | 0.0% |
-| `sort` | 754,489 | 763,763 | 763,281 | -0.1% |
-| `tree` | 813,769 | 811,951 | 806,422 | -0.7% |
-| `interp` | 772,965 | 766,337 | 766,821 | +0.1% |
-| `lz` | 355,108 | 351,957 | 337,515 | -4.1% |
-| `hash` | 83,240 | 82,883 | 81,368 | -1.8% |
+| | Cycles before #328 | 8,192 counters | Tables and counters four times as large (#171) | Four tables (#171) | |
+|---|---:|---:|---:|---:|---:|
+| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | 3,548,317 | 3,502,505 | -1.3% |
+| Dhrystone, 2,000 runs | 612,468 | 612,454 | 612,459 | 612,566 | 0.0% |
+| `sort` | 754,489 | 763,763 | 763,281 | 765,738 | +0.3% |
+| `tree` | 813,769 | 811,951 | 806,422 | 766,486 | -5.0% |
+| `interp` | 772,965 | 766,337 | 766,821 | 762,876 | -0.5% |
+| `lz` | 355,108 | 351,957 | 337,515 | 311,921 | -7.6% |
+| `hash` | 83,240 | 82,883 | 81,368 | 82,176 | +1.0% |
 
-The last column is the second step alone. `sort`, whose branches depend on random data,
+The last column is the last step alone. `sort`, whose branches depend on random data,
 lost 1.2% with the first one.
 
 ### With 16 branches in any order
@@ -890,7 +906,7 @@ core, where they turn out wrong one after the other.)
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers | Block RAMs of 18 Kb |
 |---|---:|---:|---:|---:|
-| `slop_bpred` | 5 | 380 | 162 | 22 |
+| `slop_bpred` | 5 | 579 | 257 | 40 |
 | `slop_jpred` | 6 | 565 | 250 | 6 |
 
 So the predictors stay within the 8 levels of the design. The front end gives them 16 more

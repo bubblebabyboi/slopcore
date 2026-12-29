@@ -5,8 +5,9 @@
 // First all three run often enough to learn. Then the wrong guesses count: 2 with empty
 // tables, and 43 with only the two tables of 11 and 64 branches that there were before. The
 // branch of a round comes many cycles behind the one before, so the tables have answered.
-// (Loops whose lengths add up to multiples of 13 go wrong: the histories are folded into 13
-// bits, and then two of them can look the same.)
+// (The lengths matter: the two longest histories are folded into 13 bits, and there two exits
+// cancel if a multiple of 13 branches lies between them. With 12 rounds in the first loop
+// the predictor therefore never learns the exit of the last one.)
 // t0 = 1: too many wrong guesses; exit store 0 = pass.
 .equ WARM, 40
 .equ ROUNDS, 40
