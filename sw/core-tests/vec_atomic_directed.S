@@ -1,5 +1,7 @@
 // An atomic or a CSR instruction that starts in the last cycle of a vector load or store,
-// and a younger load or store that has to wait for it. Meant for the "same" list, too.
+// and a younger load or store that has to wait for it. Then an LR of the word right behind a
+// vector load, which the data cache has read already, and an instruction for the head behind it.
+// Meant for the "same" list, too.
     .option norvc
     .option arch, +v
     .text
@@ -47,6 +49,29 @@ _start:
     ld a5, 0(s2)
     .endr
     .endr
+    .endr
+    .endr
+    .irp vl, 1, 2, 3, 4, 7, 8
+    .irp op, 0, 1, 2, 3, 4
+    addi s4, s3, 8 * \vl
+    sd a7, 0(s4)
+    fence rw, rw
+    vsetivli x0, \vl, e64, m4, ta, ma
+    vle64.v v4, (s3)
+    lr.d a0, (s4)
+    .if \op == 0
+    csrr a2, mscratch
+    .elseif \op == 1
+    sc.d a2, a1, (s4)
+    .elseif \op == 2
+    amoadd.d a2, a1, (s4)
+    .elseif \op == 3
+    vle64.v v8, (s2)
+    .else
+    addi a7, a7, 1
+    csrrw a2, mscratch, a7
+    .endif
+    add a3, a3, a0
     .endr
     .endr
     addi s11, s11, -1

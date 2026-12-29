@@ -667,8 +667,11 @@ module slop_ooo_head
   // EXEC. An SC knows one cycle after EXEC if it writes. So the place in the load pipe is booked in
   // EXEC, that of an SC one cycle before. If the answer comes later (another line, a walk, a
   // device), the place is lost, as if a load had not found its line. An AMO still has to write
-  // then, and report_o says when it has. If its page has to be asked for, the answer is always too
-  // late. So if a walk for it has written a PTE (`removes`), nobody has its result.
+  // then, and report_o says when it has. Right behind a vector load the word can be there one
+  // cycle sooner, because the cache has read it already. The next instruction would start before
+  // the pipe reads the result, so the place is lost then, too. If its page has to be asked for,
+  // the answer is always too late. So if a walk for it has written a PTE (`removes`), nobody has
+  // its result.
   logic       bets;                   // books in this cycle
   logic [3:0] bet_at_q;               // where that is in the load pipe: M2, M1, X, G
   logic       reads_it, given_q, given;  // the first answer; it is in time, or was
@@ -677,7 +680,7 @@ module slop_ooo_head
                 ((state_q == IDLE) && to_exec && first.c.sc && first.writes) ||
                 ((state_q == OPND) && c.sc && run_q.writes);
   assign reads_it = (state_q == MEM) && run_q.atomic && (c.sc ? done : rsp_i && !writing);
-  assign given = given_q || (reads_it && (|bet_at_q[2:0]));
+  assign given = given_q || (reads_it && (|bet_at_q[2:1]));
   assign book_bet_o = bets;
   assign result_ok_o = result_ok_q;
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -974,6 +977,8 @@ module slop_ooo_head
       if (reads_it) chk_read_q <= loaded;
       if (result_ok_o && (!bet_at_q[3] || (result_o != chk_read_q)))
         $error("slop_ooo_head: the load pipe reads another result than that of the atomic");
+      if (start && given && (|bet_at_q[1:0]))
+        $error("slop_ooo_head: the next instruction starts before the load pipe has read the result");
       if ((state_q == MEM) && done && given && removes)
         $error("slop_ooo_head: an atomic that removes all behind it has given its result");
     end
