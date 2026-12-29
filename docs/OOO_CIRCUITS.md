@@ -46,7 +46,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Reorder buffer | 32 places | 6 / 1,496 | | | |
 | Slow units, the queue with its units | queue of 3 | **9** / 7,911 | | | |
 | Memory queue and load pipe | 8 places, 64 pages | 7 / 2,630 | | | |
-| Decode | two groups of two decoded instructions wait | 8 / 2,699 | | | |
+| Decode | two groups of two decoded instructions wait | 7 / 2,646 | | | |
 | Head | 4 places | 7 / 4,458 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | **9** / 5,246 | | | |
 | Data cache | 32 KiB, 8 ways | 8 / 5,396 | | | |
