@@ -170,21 +170,28 @@ module fv_jpred #(
   assign waiting = old_q - dut.g_any_order.moved_q;
   for (genvar i = 0; i < BRANCHES; i++) begin : g_queue      // in the order of the program
     logic [BW-1:0] no;
-    calls_t        prior, here;
+    calls_t        prior, here, newest, next;
+    logic          in_ring;
+    logic [2:0]    top;
+    assign {in_ring, newest, top, next} = dut.g_any_order.behind_ram[no];
     assign no = first_q + BW'(i);
     assign prior = ((i == 0) ? old_q : calls_q[BW'(no - 1)]) - dut.g_any_order.moved_q;
     assign here = calls_q[no] - dut.g_any_order.moved_q;
     assign order[i] = (few_t'(i) >= count_q) ||
         ((prior <= here) && (here <= from_moved) && (!is_call_q[no] || (prior < here)) &&
-         (dut.g_any_order.behind_ram[no].next == calls_q[no]));
-    assign ring_ok[i] = (few_t'(i) >= count_q) || !dut.g_any_order.behind_ram[no].newest.in_ring ||
-        wrote_q[dut.g_any_order.behind_ram[no].newest.no[4:0]];
+         (next == calls_q[no]));
+    assign ring_ok[i] = (few_t'(i) >= count_q) || !in_ring || wrote_q[newest[4:0]];
   end
   for (genvar r = 0; r < 32; r++) begin : g_ring
+    logic [2:0]  place;
+    logic [38:1] to;
+    logic        in_ring;
+    calls_t      no;
+    assign {place, to} = dut.g_any_order.ring_ram[r];
+    assign {in_ring, no} = dut.g_any_order.below_ram[r];
     assign wrote[r] = wrote_q[r] || ({1'b0, 5'(5'(r) - dut.g_any_order.moved_q[4:0])} >= from_moved);
-    assign good[r] = !wrote_q[r] || used_q || (level_q != the_level) || (dut.g_any_order.ring_ram[r].to != the_to);
-    assign below[r] = !wrote_q[r] || !dut.g_any_order.below_ram[r].in_ring ||
-        wrote_q[dut.g_any_order.below_ram[r].no[4:0]];
+    assign good[r] = !wrote_q[r] || used_q || (level_q != the_level) || (to != the_to);
+    assign below[r] = !wrote_q[r] || !in_ring || wrote_q[no[4:0]];
   end
   logic [7:0] kept;                        // the stack of the level
   for (genvar p = 0; p < 8; p++) begin : g_stack
@@ -197,12 +204,17 @@ module fv_jpred #(
   for (genvar t = 0; t < 3; t++) begin : g_tables
     logic [2**IW-1:0] ok;
     for (genvar r = 0; r < 2 ** IW; r++) begin : g_rows
+      logic [1:0]  level;                  // entry_t of the tables, a vector in its RAM
+      logic [3:0]  writes;
+      logic [7:0]  tag;
+      logic [38:1] to;
+      assign {level, writes, tag, to} = dut.g_tables.g_table[t].entry_ram[r];
       assign ok[r] = dut.g_tables.clears ?
-          ((IW + 1)'(r) >= dut.g_tables.row_q) || (dut.g_tables.g_table[t].entry_ram[r].owner.level == 2'd2) :
-          (dut.g_tables.g_table[t].entry_ram[r].owner.level == 2'd2) ||
-          ((dut.g_tables.g_table[t].entry_ram[r].owner.writes <= dut.g_tables.writes_q) &&
-           (used_q || (dut.g_tables.g_table[t].entry_ram[r].to != the_to) ||
-            (dut.g_tables.g_table[t].entry_ram[r].owner != {the_level, dut.g_tables.writes_q})));
+          ((IW + 1)'(r) >= dut.g_tables.row_q) || (level == 2'd2) :
+          (level == 2'd2) ||
+          ((writes <= dut.g_tables.writes_q) &&
+           (used_q || (to != the_to) ||
+            ({level, writes} != {the_level, dut.g_tables.writes_q})));
     end
     assign rows[t] = &ok;
     assign read[t] = !dut.g_tables.comp_q || dut.g_tables.blind_q ||

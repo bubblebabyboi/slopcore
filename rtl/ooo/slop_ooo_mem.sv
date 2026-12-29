@@ -264,7 +264,7 @@ module slop_ooo_memq
   item_t                  item;
   logic [43:0]            page;
   for (genvar l = 0; l < int'(NUM_LANES); l++) begin : g_item
-    (* ram_style = "distributed" *) item_t ram_q [0:PLACES-1];
+    (* ram_style = "distributed" *) logic [$bits(item_t)-1:0] ram_q [0:PLACES-1];
     logic [AT_W-1:0] at;
     item_t           in;
     always_comb begin
@@ -338,7 +338,7 @@ module slop_ooo_memq
     data_lost = data_go_q && !data_came_i;
   end
   for (genvar l = 0; l < int'(NUM_LANES); l++) begin : g_data
-    (* ram_style = "distributed" *) data_t ram_q [0:STORES-1];
+    (* ram_style = "distributed" *) logic [$bits(data_t)-1:0] ram_q [0:STORES-1];
     data_t in;
     assign in = '{store: uop_i[l].store,
                   src: '{fp: need[l][1].fp, bank: uop_i[l].src[1].from.bank, tag: need[l][1].tag}};
@@ -582,7 +582,7 @@ module slop_ooo_mem
     logic [43:0]          page;
     logic                 load_ok, store_ok, store_no;
   } entry_t;
-  (* ram_style = "distributed" *) entry_t tlb_q [0:PAGES-1];
+  (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] tlb_q [0:PAGES-1];
   logic [PAGES-1:0] tlb_valid_q, tlb_good_q;     // good: whoever asked may use it
   logic [3:0]       mode_q;
   logic [63:0]      addr_q;
@@ -628,11 +628,10 @@ module slop_ooo_mem
     mode_q <= mode_i;
     if (page_i.valid) begin
       tlb_good_q[page_i.vpage[IDX_W-1:0]] <= page_i.load_ok && !page_i.store_no && !again;
-      tlb_q[page_i.vpage[IDX_W-1:0]] <= '{mode: mode_q, any_sum: page_i.any_sum, any_mxr: page_i.any_mxr,
-                                          tag: page_i.vpage[VPN_W-1:IDX_W], page: page_i.page,
-                                          load_ok: page_i.load_ok && !again,
-                                          store_ok: page_i.store_ok && !again,
-                                          store_no: page_i.store_no || again};
+      tlb_q[page_i.vpage[IDX_W-1:0]] <= entry_t'{
+          mode: mode_q, any_sum: page_i.any_sum, any_mxr: page_i.any_mxr,
+          tag: page_i.vpage[VPN_W-1:IDX_W], page: page_i.page, load_ok: page_i.load_ok && !again,
+          store_ok: page_i.store_ok && !again, store_no: page_i.store_no || again};
     end
   end
 

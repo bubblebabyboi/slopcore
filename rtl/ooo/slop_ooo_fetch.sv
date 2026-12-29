@@ -134,7 +134,7 @@ module slop_ooo_fetch_pages #(
     logic [63:12+AW] tag;
     logic [43:0]     page;
   } entry_t;
-  (* ram_style = "distributed" *) entry_t ram [PAGES];
+  (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] ram [PAGES];
   logic [PAGES-1:0] valid_q;            // not that of a split page: only word_q knows one
   entry_t           e, l;
   logic             ask_q, keep_q;      // the MMU is asked; its answer goes into the table
@@ -183,7 +183,7 @@ module slop_ooo_fetch_pages #(
       split_q <= !page_allow_i;
       fault_page_q <= fault_i && fault_page_i;
     end
-    if (keep_q) ram[va_q[12+:AW]] <= '{tag: va_q[63:12+AW], page: page_q};
+    if (keep_q) ram[va_q[12+:AW]] <= entry_t'{tag: va_q[63:12+AW], page: page_q};
     if (empty_i) va_q <= next_i[63:2];
     else if (!ask_q && !keep_q) va_q <= pc_i[63:2];
   end
@@ -387,7 +387,7 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   assign start = pc_i[2:1];
   assign ends = fault_i ? 4'd1 << start : ends_i;
   for (genvar b = 0; b < 4; b++) begin : g_ram
-    (* ram_style = "distributed" *) entry_t ram [PLACES/4];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] ram [PLACES/4];
     (* ram_style = "distributed" *) logic   jumps_ram [PLACES/4];
     logic [1:0] k, sel, sel_q;          // it gets instruction k of the step, which ends with this parcel
     logic       wide, across;
@@ -426,7 +426,7 @@ module slop_ooo_fetch_queue import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*; #(
   // Two steps in a row have at least one instruction, so there are twice as many.
   (* ram_style = "distributed" *) logic [63:3] pc_ram [2*PLACES];
   // Branches and jumps leave one after the other: they have a ring of their own.
-  (* ram_style = "distributed" *) jump_t       jump_ram [PLACES];
+  (* ram_style = "distributed" *) logic [$bits(jump_t)-1:0] jump_ram [PLACES];
   logic        fault_page_q;            // there is one fault at a time: fetch stops behind it
   logic [63:1] fault_pc_q;
   always_ff @(posedge clk_i) begin
@@ -846,7 +846,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   logic   [3:0][TAG+1:0] near_read_tag;
   for (genvar b = 0; b < 4; b++) begin : g_near
     (* ram_style = "distributed" *) logic [TAG+1:0] tag_ram [NEAR/4];
-    (* ram_style = "distributed" *) entry_t         ram [NEAR/4];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] ram [NEAR/4];
     logic learns;
     row_t put;
     assign learns = learn_q && (learn_pc_q[4:3] == 2'(b));
@@ -901,11 +901,11 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       else if (reads_ahead) ahead_q <= ahead_q + LW'(1);
     end
     for (genvar b = 0; b < 4; b++) begin : g_ram
-      (* ram_style = "block" *) far_t ram [FAR/4];
+      (* ram_style = "block" *) logic [$bits(far_t)-1:0] ram [FAR/4];
       far_t read_q;
       always_ff @(posedge clk_i) begin
         if (learn_q && (learn_pc_q[4:3] == 2'(b)))
-          ram[far_at(row_of(learn_pc_q))] <= '{tag: far_tag(row_of(learn_pc_q)), e: learn_entry_q};
+          ram[far_at(row_of(learn_pc_q))] <= far_t'{tag: far_tag(row_of(learn_pc_q)), e: learn_entry_q};
         read_q <= ram[far_at(read_row)];
       end
       assign fill[b] = read_q.e;
@@ -1000,7 +1000,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   step_t       f1_step;
   (* ram_style = "distributed" *) logic [55:2] pa_ram [STEPS];
   (* ram_style = "distributed" *) logic [64:0] bytes_ram [STEPS];   // {wide, data}
-  (* ram_style = "distributed" *) step_t       step_ram [STEPS];
+  (* ram_style = "distributed" *) logic [$bits(step_t)-1:0] step_ram [STEPS];
   assign full = step_no_t'(put_q - take_q) == step_no_t'(STEPS);
   assign waiting = (ask_q != want_q) && !clear;
   assign asks = wrong_guess ? look_ok : runs && !known_far && page_ok && (want_q == put_q);

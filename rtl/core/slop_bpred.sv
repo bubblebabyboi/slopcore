@@ -220,8 +220,8 @@ module slop_bpred #(
       logic       taken;                // the guess
       logic [6:1] pc;
     } oldest_t;
-    (* ram_style = "distributed" *) wrong_t  wrong_ram [PLACES];
-    (* ram_style = "distributed" *) oldest_t oldest_ram [PLACES];
+    (* ram_style = "distributed" *) logic [$bits(wrong_t)-1:0] wrong_ram [PLACES];
+    (* ram_style = "distributed" *) logic [$bits(oldest_t)-1:0] oldest_ram [PLACES];
     wrong_t  wrong;
     oldest_t oldest;
     assign wrong = wrong_ram[wrong_no_i];
@@ -235,14 +235,14 @@ module slop_bpred #(
     assign old_pc = oldest.pc;
     always_ff @(posedge clk_i)
       if (give_i || give2_i || jalr_i) begin
-        wrong_ram[no_i] <= '{branch: !jalr_i, no: next_q, dir: dirs_q[0]};
-        oldest_ram[no_i] <= '{branch: !jalr_i, taken: give_i ? taken_o : give2_taken_i, pc: no_pc_i};
+        wrong_ram[no_i] <= wrong_t'{branch: !jalr_i, no: next_q, dir: dirs_q[0]};
+        oldest_ram[no_i] <= oldest_t'{branch: !jalr_i, taken: give_i ? taken_o : give2_taken_i, pc: no_pc_i};
       end
     // By branch: the history before it.
-    (* ram_style = "distributed" *) hist_t hist_ram [NUMS];
+    (* ram_style = "distributed" *) logic [$bits(hist_t)-1:0] hist_ram [NUMS];
     assign back = hist_ram[block_q - num_t'(1)];
     always_ff @(posedge clk_i)
-      if (look) hist_ram[block_q] <= '{h0: h0[H0-2:0], fi: fi, ft: ft};
+      if (look) hist_ram[block_q] <= hist_t'{h0: h0[H0-2:0], fi: fi, ft: ft};
 `ifndef SYNTHESIS
     always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
       if (give_i && give2_i) $error("slop_bpred: two branches in one cycle");
@@ -362,8 +362,8 @@ module slop_bpred #(
   end
 
   // By branch: the entries read for it, and what they said.
-  (* ram_style = "distributed" *) logic [1:0][IW-1:0] index_ram [NUMS];
-  (* ram_style = "distributed" *) seen_t [1:0]        seen_ram [NUMS];
+  (* ram_style = "distributed" *) logic [2*IW-1:0] index_ram [NUMS];
+  (* ram_style = "distributed" *) logic [2*$bits(seen_t)-1:0] seen_ram [NUMS];
   num_t               index_no;
   logic [1:0][IW-1:0] index_rd, raddr;
   seen_t [1:0]        seen;
@@ -431,7 +431,7 @@ module slop_bpred #(
     // A block RAM has no reset, and a reset may even damage it (#233). That
     // does no harm: whatever an entry holds, it is only a hint.
     (* ram_style = "block" *) logic [TW-1:0] tag_ram [2**IW];
-    (* ram_style = "block" *) entry_t        entry_ram [2**IW];
+    (* ram_style = "block" *) logic [$bits(entry_t)-1:0] entry_ram [2**IW];
 `ifndef SLOP_RANDOM_TABLES
     initial begin
       for (int i = 0; i < 2**IW; i++) begin

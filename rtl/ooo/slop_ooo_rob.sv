@@ -117,7 +117,7 @@ module slop_ooo_rob
   entry_t [NUM_LANES-1:0]      out;         // of the oldest places
   entry_t [2**BANK_BITS-1:0]   out_bank;
   for (genvar b = 0; b < 2 ** BANK_BITS; b++) begin : g_bank
-    (* ram_style = "distributed" *) entry_t ram_q [0:ROWS-1];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] ram_q [0:ROWS-1];
     logic             we;
     logic [ROW_W-1:0] waddr, raddr;
     entry_t           wdata;

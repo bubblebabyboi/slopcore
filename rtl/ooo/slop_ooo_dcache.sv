@@ -288,9 +288,9 @@ module slop_ooo_dcache
   set_t              m1_set, head_set, side_set;
   assign tag_new = '{valid: line_q != INIT, tag: tag_q};
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_tag
-    (* ram_style = "distributed" *) entry_t load_m [0:SETS-1];
-    (* ram_style = "distributed" *) entry_t head_m [0:SETS-1];
-    (* ram_style = "distributed" *) entry_t side_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] load_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] head_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] side_m [0:SETS-1];
     assign tag_we[k] = (line_q == INIT) || (swaps && (way_q == word_t'(k)));
     always_ff @(posedge clk_i)
       if (tag_we[k]) begin

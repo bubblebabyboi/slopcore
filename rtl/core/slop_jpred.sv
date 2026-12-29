@@ -270,7 +270,7 @@ module slop_jpred #(
       logic   ind;
       logic   guessed;
     } mark_t;
-    (* ram_style = "distributed" *) mark_t mark_ram [BRANCHES];
+    (* ram_style = "distributed" *) logic [$bits(mark_t)-1:0] mark_ram [BRANCHES];
     mark_t mark;
     logic  wrong_ind_q;                 // the last one that was wrong is an indirect jump
     // A trap goes back to the oldest one that has not committed. If none is on
@@ -291,7 +291,7 @@ module slop_jpred #(
     assign found_guessed = mark.guessed;
     assign learn = commit_wrong_i && wrong_ind_q;
     always_ff @(posedge clk_i) begin
-      if (give_i) mark_ram[no_i] <= '{from: '{path: path, no: if_q.no}, ind: ind_i, guessed: jump_i};
+      if (give_i) mark_ram[no_i] <= mark_t'{from: '{path: path, no: if_q.no}, ind: ind_i, guessed: jump_i};
       if (found) wrong_ind_q <= mark.ind;
     end
 
@@ -316,9 +316,9 @@ module slop_jpred #(
       logic [2:0] top;                  // its place in the stack of 8
       call_no_t   next;                 // number of the next call
     } returns_t;
-    (* ram_style = "distributed" *) call_t       ring_ram [32];
-    (* ram_style = "distributed" *) entry_t      below_ram [32];
-    (* ram_style = "distributed" *) returns_t    behind_ram [BRANCHES];  // by number: behind it
+    (* ram_style = "distributed" *) logic [$bits(call_t)-1:0] ring_ram [32];
+    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] below_ram [32];
+    (* ram_style = "distributed" *) logic [$bits(returns_t)-1:0] behind_ram [BRANCHES];  // by number: behind it
     returns_t   ret_q;                  // before what IF hands over
     returns_t   from;                   // the same, or what a redirect goes back to
     returns_t   behind;                 // and after a return or a call
@@ -334,7 +334,9 @@ module slop_jpred #(
       now.no = entry.no;
     endfunction
     assign get_at = ret_q.top;
-    assign ret_o = ret_q.newest.in_ring ? ring_ram[ret_q.newest.no[4:0]].to : get_to;
+    // The low bits of a call are .to, and those of returns_t .next. A RAM of structs would
+    // become registers in Vivado, so the RAMs hold vectors.
+    assign ret_o = ret_q.newest.in_ring ? 38'(ring_ram[ret_q.newest.no[4:0]]) : get_to;
     assign ret_known_o = ret_q.newest.in_ring || get_there;
     assign left_top = old_q.top;
     always_comb begin
@@ -378,7 +380,7 @@ module slop_jpred #(
     end
     always_ff @(posedge clk_i) begin
       if (call_i) begin
-        ring_ram[ret_q.next[4:0]] <= '{place: ret_q.top + 3'd1, to: after_i};
+        ring_ram[ret_q.next[4:0]] <= call_t'{place: ret_q.top + 3'd1, to: after_i};
         below_ram[ret_q.next[4:0]] <= from.newest;
       end
       // A direct call beside a branch comes after it.
@@ -391,7 +393,7 @@ module slop_jpred #(
     // The core has to report every direct call, once.
     logic is_call [BRANCHES];
     call_no_t calls;
-    assign calls = behind_ram[oldest_i].next - old_q.next;
+    assign calls = call_no_t'(behind_ram[oldest_i]) - old_q.next;
     always @(posedge clk_i) if (give_i) is_call[no_i] <= call_i && ind_i;
     always @(posedge clk_i or negedge rst_ni) if (rst_ni)
       if (commit_i && (calls != 6'(calls_i[0]) + 6'(is_call[oldest_i])))
@@ -453,7 +455,7 @@ module slop_jpred #(
     logic [38:1] to [3];
     assign look.at = at_q;
     // By number: what the tables said about the jumps on their way to EX.
-    (* ram_style = "distributed" *) look_t look_ram [NUMS];
+    (* ram_style = "distributed" *) logic [$bits(look_t)-1:0] look_ram [NUMS];
 `ifndef SLOP_RANDOM_TABLES
     initial for (int i = 0; i < int'(NUMS); i++) look_ram[i] = '0;
 `endif
@@ -518,7 +520,7 @@ module slop_jpred #(
         logic [38:1]   to;
       } entry_t;
       // A block RAM has no reset, and a reset may even damage it (#233).
-      (* ram_style = "block" *) entry_t entry_ram [2**IW];
+      (* ram_style = "block" *) logic [$bits(entry_t)-1:0] entry_ram [2**IW];
 `ifndef SLOP_RANDOM_TABLES
       initial for (int i = 0; i < 2**IW; i++) entry_ram[i] = '0;
 `endif
@@ -528,7 +530,7 @@ module slop_jpred #(
       always_ff @(posedge clk_i) begin
         if (clears || we[t])
           entry_ram[clears ? row_q[IW-1:0] : was.at.index[K]] <=
-            '{owner: '{level: clears ? 2'd2 : level_q, writes: writes_q}, tag: was.at.tag[K], to: learn_to_q};
+            entry_t'{owner: '{level: clears ? 2'd2 : level_q, writes: writes_q}, tag: was.at.tag[K], to: learn_to_q};
         if (start_q) entry_q <= entry_ram[at.index[K]];
       end
     end

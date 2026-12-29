@@ -283,6 +283,9 @@ module fv_bpred_16 #(
   for (genvar i = 0; i < BRANCHES; i++) begin : g_number
     logic          last, on_way;
     logic [BW-1:0] number;
+    logic          branch, taken;            // what oldest_ram says about it
+    logic [5:0]    pc;
+    assign {branch, taken, pc} = dut.g_any_order.oldest_ram[number];
     assign on_way = few_t'(i) < count_q;
     assign last = few_t'(i + 1) == count_q;
     assign number = first_q + BW'(i);
@@ -302,9 +305,9 @@ module fv_bpred_16 #(
     assign marks[i] = !on_way ||
         ((dut.g_any_order.wrong_ram[number] == {branch_q[i], row_t'(old_no_q) + row_t'(before_q[i]), came_q[i]}) &&
          (came_q[i] == ways[before_q[i]][0]) &&
-         (dut.g_any_order.oldest_ram[number].branch == branch_q[i]) &&
-         (dut.g_any_order.oldest_ram[number].pc == pc_q[i]) &&
-         (!branch_q[i] || ((dut.g_any_order.oldest_ram[number].taken ^ again_q[i]) == way_q[BW'(before_q[i])])));
+         (branch == branch_q[i]) &&
+         (pc == pc_q[i]) &&
+         (!branch_q[i] || ((taken ^ again_q[i]) == way_q[BW'(before_q[i])])));
   end
   always_comb if (started && rst_ni) begin
     h_count:   assert ((count_q <= few_t'(BRANCHES)) && (settled <= count_q) && (open_q <= count_q));
