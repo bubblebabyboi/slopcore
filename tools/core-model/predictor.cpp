@@ -84,15 +84,16 @@ Predictor MakePredictor(const PredictorConfig& cfg) {
   const std::string kind = cfg.direction.substr(0, colon);
   const size_t n = colon == std::string::npos ? 1 : std::atoi(cfg.direction.c_str() + colon + 1);
   const size_t plus = cfg.direction.find('+');
+  const bool early = plus != std::string::npos && cfg.direction.substr(plus) == "+early";
   const size_t fast = plus == std::string::npos ? 64 : std::atoi(cfg.direction.c_str() + plus + 1);
-  if (n == 0 || (n & (n - 1)) != 0 || fast == 0 || (fast & (fast - 1)) != 0 || cfg.returns < 1) {
+  if (n == 0 || (n & (n - 1)) != 0 || (fast == 0 && !early) || (fast & (fast - 1)) != 0 || cfg.returns < 1) {
     std::fprintf(stderr, "core-model: bad predictor %s\n", cfg.direction.c_str());
     std::exit(2);
   }
   p.kind = Predictor::kCounters;
   if (kind == "ahead") {
     p.kind = Predictor::kAhead;
-    p.ahead = Bpred(n, false, fast);
+    p.ahead = Bpred(n, false, early ? 64 : fast, early);
   } else if (kind == "perfect") p.kind = Predictor::kPerfect;
   else if (kind == "gshare") p.kind = Predictor::kGshare;
   else if (kind == "tage") p.lengths = {6, 18, 54, 128};
@@ -161,6 +162,7 @@ void Train(Predictor* p, const Inst& x, const Guess& g) {
   if (x.cls != kBranch || p->kind == Predictor::kPerfect) return;
   if (p->kind == Predictor::kAhead) {
     p->ahead.Train(g.base, g.other_taken, x.taken, g.wrong);
+    p->ahead.Finish(p->ahead.learn);
     p->ahead.TrainFast(x.pc, x.taken);
     return;
   }

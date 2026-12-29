@@ -10,7 +10,9 @@
 //     wrong guess and after a trap;
 //   - a guess uses, and training changes, only what was read for this
 //     branch: nothing of a branch eight numbers away, nothing of a path
-//     that was wrong.
+//     that was wrong;
+//   - of the counters, the one learns that belongs to the directions of the two
+//     branches before.
 //
 // Assumptions, all on inputs. They are what slop_core does with a branch:
 //   - at most two wait in ID, one is in EX and one in MEM; they go in order
@@ -165,6 +167,17 @@ module fv_bpred #(
       if (dut.retire) train_no_q <= mem_no;
     end
 
+  logic [HL-1:0] done_dirs;                // of the branches after MEM
+  assign done_dirs = dirs_q >> (3'(front) + 3'(mem_q));
+  // A counter learns one cycle after dut.train: the row that was read for this branch,
+  // and of its four the one for the directions of the two branches before it.
+  logic [2:0]    taught_q;                 // of those two and of the branch, oldest first
+  logic [IW-1:0] row_q;
+  always_ff @(posedge clk_i) begin
+    taught_q <= done_dirs[2:0];
+    row_q <= dut.index_ram[3'(train_no_q)][2];
+  end
+
   // ---- What must hold ----
   function automatic logic [IW-1:0] fold_i(input logic [HL-1:0] dirs);
     fold_i = '0;
@@ -191,6 +204,8 @@ module fv_bpred #(
       a_train: assert ((dut.train_no_q == 3'(train_no_q)) &&
                        is_for(index_q[dut.train_no_q], train_no_q) &&
                        is_for(seen_q[dut.train_no_q], train_no_q));
+    if (dut.learn_q)
+      a_learn: assert (({dut.learn_at_q, dut.learn_taken_q} == taught_q) && (dut.learn_row_q == row_q));
   end
 
   always_comb if (started && rst_ni) begin
@@ -202,10 +217,9 @@ module fv_bpred #(
 
   // ---- How the predictor keeps it, for the induction ----
   // Not promises to the outside: they are proven like the rest.
-  logic [HL-1:0] done_dirs, looked;        // of the branches after MEM, of the lookups
+  logic [HL-1:0] looked;                   // of the lookups
   wide_t         oldest, no;               // oldest row still needed
   logic          rows, recent;
-  assign done_dirs = dirs_q >> (3'(front) + 3'(mem_q));
   assign looked = dirs_q >> dut.wait_q;
   assign oldest = mem_no - 6'(dut.train_q);
   always_comb begin
@@ -234,6 +248,8 @@ module fv_bpred #(
     h_rows:    assert (rows);
     if (dut.train_q) h_train: assert (train_no_q == mem_no - 6'd1);
     if (dut.train_q) h_train_no: assert (dut.train_no_q == 3'(train_no_q));
+    if (dut.train_q)
+      h_taught: assert ({dut.train_before_q, dut.train_after_q, dut.train_taken_q} == done_dirs[2:0]);
   end
 endmodule
 `default_nettype wire

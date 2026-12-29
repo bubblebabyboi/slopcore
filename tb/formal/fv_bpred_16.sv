@@ -4,7 +4,8 @@
 //   - every lookup uses exactly the directions before its branch, also after
 //     wrong guesses inside wrong guesses and after a trap;
 //   - a guess uses, and training changes, only what was read for this branch;
-//   - a branch that commits trains with its real direction and its address.
+//   - a branch that commits trains with its real direction and its address, and of
+//     the counters the one learns that belongs to the directions of the two before.
 //
 // Assumptions, all on inputs. Each is looser than what the core does
 // (docs/OOO_DESIGN.md: resolve_t, commit_t, flush_t):
@@ -206,6 +207,15 @@ module fv_bpred_16 #(
       if (retires) train_no_q <= old_no_q;
     end
 
+  // A counter learns one cycle after dut.train: the row that was read for this branch,
+  // and of its four the one for the directions of the two branches before it.
+  logic [2:0]    taught_q;                 // of those two and of the branch, oldest first
+  logic [IW-1:0] row_q;
+  always_ff @(posedge clk_i) begin
+    taught_q <= done_q[2:0];
+    row_q <= dut.index_ram[row_t'(train_no_q)][2];
+  end
+
   // ---- What must hold ----
   function automatic logic [IW-1:0] fold_i(input logic [HL-1:0] dirs);
     fold_i = '0;
@@ -233,6 +243,8 @@ module fv_bpred_16 #(
       a_train: assert ((dut.train_no_q == row_t'(train_no_q)) &&
                        is_for(index_q[dut.train_no_q], train_no_q) &&
                        is_for(seen_q[dut.train_no_q], train_no_q));
+    if (dut.learn_q)
+      a_learn: assert (({dut.learn_at_q, dut.learn_taken_q} == taught_q) && (dut.learn_row_q == row_q));
   end
 
   always_comb if (started && rst_ni) begin
@@ -329,6 +341,8 @@ module fv_bpred_16 #(
                                               : ({looked_q[HL-2:0], dut.dir} == past)) &&
                         is_for(read_q, block + 7'd1));
     if (dut.train_q) h_train: assert ((train_no_q == old_no_q - 7'd1) && (dut.train_no_q == row_t'(train_no_q)));
+    if (dut.train_q)
+      h_taught: assert ({dut.train_before_q, dut.train_after_q, dut.train_taken_q} == done_q[2:0]);
   end
 endmodule
 `default_nettype wire

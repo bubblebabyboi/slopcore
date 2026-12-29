@@ -168,7 +168,8 @@ int CheckPredictors() {
     std::printf("FAIL %s: %d wrong guesses, expected %d\n", what, wrong, expected);
   };
   expect("counters, loop of 7", WrongLate({"counters:64", 0, 4}, LoopOfSeven), 100);
-  for (const char* name : {"gshare:4096", "tage:256", "tage:4096", "tagebig:1024", "ahead:2048"})
+  for (const char* name : {"gshare:4096", "tage:256", "tage:4096", "tagebig:1024", "ahead:2048",
+                           "ahead:2048+early"})
     expect(name, WrongLate({name, 0, 4}, LoopOfSeven), 0);
   expect("last target, 3 targets", WrongLate({"counters:64", 1, 4}, JumpToOneOfThree), 700);
   for (int indirect : {2, 3})
@@ -200,7 +201,7 @@ const std::vector<std::string> kInOrderSteps = {
     "dcache=4,16,64",
     "returns=1,4,16",
     "indirect=0,1,2,3",
-    "pred=counters:64,ahead:2048,tage:1024,perfect",
+    "pred=counters:64,ahead:2048+early,tage:1024,perfect",
     "victim=2,1,0",
 };
 
