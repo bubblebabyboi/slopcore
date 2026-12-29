@@ -166,10 +166,10 @@ module slop_ooo_slow
   always_ff @(posedge clk_i)
     for (int i = 0; i < int'(PLACES); i++) begin
       for (int s = 0; s < 2; s++)
-        if (place[0][i] || place[1][i]) need_q[i][s] <= in_need[place[1][i]][s];
+        if (place[0][i] || place[1][i]) need_q[i][s] <= place[1][i] ? in_need[1][s] : in_need[0][s];
         else
           need_q[i][s] <= still(need_q[i][s].alu & ~places_i.gone, late[i][s], item_q[i].src[s].tag, wake_i);
-      if (place[0][i] || place[1][i]) item_q[i] <= in[place[1][i]];
+      if (place[0][i] || place[1][i]) item_q[i] <= place[1][i] ? in[1] : in[0];
       for (int j = i + 1; j < int'(PLACES); j++)
         if (place[0][i] || place[1][i]) before_q[i][j] <= place[0][i] && place[1][j];
         else if (place[0][j] || place[1][j]) before_q[i][j] <= 1'b1;
