@@ -647,6 +647,12 @@ ooo-levels_core:
 	@$(ROOT)/build/tools/ooo_levels slop_ooo_head $(OOO_HEAD_RTL)
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
+# The FPU, which the head and the vector unit share.
+ooo-levels_fpu:
+	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
+	@$(ROOT)/build/tools/ooo_levels slop_fpu -I$(RTL) $(RTL)/slop_fpu_pkg.sv $(RTL)/slop_fpu.sv
+.PHONY: ooo-levels_fpu
+ooo-levels: ooo-levels_fpu
 # The whole core with the settings of the FPGA, about 20 minutes. LIST=9 also lists the longest
 # path between any two registers, if it has 9 levels or more, with the blocks on the way.
 ooo-levels_cpu:

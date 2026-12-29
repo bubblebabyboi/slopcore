@@ -44,7 +44,7 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | Registers, ALUs and branches | 64 / 80 / 96 registers | 8 / 6,535 | **9** / 14,904 | **9** / 21,629 | |
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,496 | | | |
-| Slow units, the queue with its units | queue of 3 | **9** / 7,911 | | | |
+| Slow units, the queue with its units | queue of 3 | 8 / 7,131 | | | |
 | Memory queue and load pipe | 8 places, 64 pages | 7 / 2,630 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,646 | | | |
 | Head | 4 places | 7 / 4,458 | | | |
@@ -284,10 +284,10 @@ cycle the oldest instruction starts that has its operands and a free unit.
   multiply starts, but the rest of the queue goes on.
 
 The queue alone has 4 levels and about 1,250 LUTs (estimate: measured with
-registers in place of the units). With its units it has 9 levels. There were 10 while
-the divider counted the leading zeros and shifted by them in one cycle; now it counts
-them while the operands come in. A divide could take two cycles per step if the clock
-asks for it.
+registers in place of the units). With its units it has 8 levels: the divider counts the
+leading zeros while the operands come in. A multiply has 3 levels up to the registers behind
+the DSP blocks and 5 for the sum and the choice of the result. A divide could take two
+cycles per step if the clock asks for it.
 
 The divider is not changed here, and that costs time, compared with the
 [model](CORE_MODEL.md) of the design. A divide books three cycles later than it
