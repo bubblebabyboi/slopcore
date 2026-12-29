@@ -60,6 +60,8 @@ COVFLAGS_0 := --coverage-user -O3
 # the compiler minutes to optimize for nothing.
 OPTFLAGS  := -MAKEFLAGS OPT_FAST=-O2 -MAKEFLAGS OPT_GLOBAL=-O2
 VECTOR_DEF := $(if $(VDIR),+define+SLOP_VECTOR=$(VECTOR))
+# ooo_levels passes preprocessor defines to sv2v, which uses -D.
+LEVEL_VECTOR := $(patsubst +define+%,-D%,$(VECTOR_DEF))
 VFLAGS     = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME \
              $(COVFLAGS_$(COV)) --assert $(VECTOR_DEF) -I$(RTL) \
              -CFLAGS -std=c++17 $(OPTFLAGS) --Mdir
@@ -553,7 +555,7 @@ ooo-list_$(1):
 ooo-levels_$(1):
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
 	@printf '%-9s' $(1)
-	@$(ROOT)/build/tools/ooo_levels slop_ooo_$(2)_top $(OOO_$(1)) \
+	@$(ROOT)/build/tools/ooo_levels slop_ooo_$(2)_top $(OOO_$(1)) $(OOO_LEVELS_$(1)) \
 	  $(addprefix $(OOO_RTL)/,$(OOO_FILES_$(2)))
 endef
 $(foreach s,$(OOO_SIZES),$(eval $(call OOO_RULE,$(s),$(firstword $(subst _, ,$(s))))))
@@ -655,6 +657,8 @@ OOO_FILES_decode := ../core/slop_pkg.sv ../core/slop_bext_pkg.sv slop_ooo_pkg.sv
                     ../core/slop_rvc.sv slop_ooo_decode.sv slop_ooo_decode_top.sv
 OOO_VFLAGS_decode       := $(call VECTOR_FLAGS,1)
 OOO_VFLAGS_decode_novec := $(call VECTOR_FLAGS,0)
+OOO_LEVELS_decode       := $(LEVEL_VECTOR)
+OOO_LEVELS_decode_novec := -DSLOP_VECTOR=0
 $(foreach s,decode decode_novec,$(eval $(call OOO_RULE,$(s),decode)))
 .PHONY: ooo_decode ooo_decode_novec
 ooo: ooo_decode ooo_decode_novec
@@ -723,20 +727,21 @@ OOO_HEAD_RTL := $(PKG) $(RTL)/slop_vec_pkg.sv $(OOO_RTL)/slop_ooo_pkg.sv $(RTL)/
                 $(OOO_RTL)/slop_ooo_head.sv
 ooo-levels_core:
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
-	@$(ROOT)/build/tools/ooo_levels slop_ooo_head $(OOO_HEAD_RTL)
+	@$(ROOT)/build/tools/ooo_levels slop_ooo_head $(LEVEL_VECTOR) $(OOO_HEAD_RTL)
 .PHONY: ooo-levels_core
 ooo-levels: ooo-levels_core
-# The FPU, which the head and the vector unit share.
+# The FPU, which the head and the vector unit share. With an explicit VECTOR,
+# match u_fpu in slop_ooo_core. Otherwise measure the standalone FPU as before.
 ooo-levels_fpu:
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
-	@$(ROOT)/build/tools/ooo_levels slop_fpu -I$(RTL) $(RTL)/slop_fpu_pkg.sv $(RTL)/slop_fpu.sv
+	@$(ROOT)/build/tools/ooo_levels slop_fpu $(if $(VDIR),STREAM=$(VECTOR)) -I$(RTL) $(RTL)/slop_fpu_pkg.sv $(RTL)/slop_fpu.sv
 .PHONY: ooo-levels_fpu
 ooo-levels: ooo-levels_fpu
 # The whole core with the settings of the FPGA, about 20 minutes. LIST=9 also lists the longest
 # path between any two registers, if it has 9 levels or more, with the blocks on the way.
 ooo-levels_cpu:
 	@$(MAKE) -s -C $(ROOT) build/tools/ooo_levels
-	@$(ROOT)/build/tools/ooo_levels slop_cpu -I$(RTL) -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG \
+	@$(ROOT)/build/tools/ooo_levels slop_cpu $(LEVEL_VECTOR) -I$(RTL) -DSLOP_FPGA_TIMING -DSLOP_VRF_OREG \
 	  $(if $(LIST),--list=$(LIST) --blocks --depth) $(CPU_RTL)
 .PHONY: ooo-levels_cpu
 # All that this core passes, against the in-order one (sim/ooo_tests.txt), and random programs.
