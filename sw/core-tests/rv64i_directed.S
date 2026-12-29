@@ -140,6 +140,20 @@ func8:
     li a0, 77
     jalr x0, 0(ra)
 2:
+    // JALR drops bit 0 of the sum, not of what it adds: 1 + 3 is 4, 1 + 4 is 5 and goes to 4
+    la a2, 3f + 1
+    jalr x0, -1(a2)
+    j fail
+    j fail
+3:  la a2, 4f - 3
+    jalr x0, 3(a2)
+    j fail
+    j fail
+4:  la a2, 5f - 3
+    jalr x0, 4(a2)
+    j fail
+    j fail
+5:
 
     // 9: branches, all six conditions, taken and not taken
     li t0, 9
@@ -157,6 +171,13 @@ func8:
     bne a0, a1, 1f
     j fail
 1:  bne a0, a0, fail
+    blt a0, a0, fail       // of two equal ones none is less
+    bltu a0, a0, fail
+    bge a0, a0, 1f
+    j fail
+1:  bgeu a0, a0, 1f
+    j fail
+1:
     // loop: sum 1..10 = 55 via backward branch
     li a0, 0
     li a1, 10

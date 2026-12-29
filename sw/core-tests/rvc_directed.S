@@ -61,6 +61,14 @@ _start:
 
     // ---- 4: c.jalr link must be pc+2 --------------------------
     li t0, 4
+    // First two odd numbers with a carry out of bit 0. Fetch knows no jump yet and
+    // goes on behind this one, which is 2 less: it has to hear that this is wrong.
+    la a2, 1f - 1
+    jalr x0, 1(a2)
+    c.j 2f
+1:  c.j 3f
+2:  j fail
+3:
     la a1, jalr_target
     c.jalr a1
 after_jalr:
