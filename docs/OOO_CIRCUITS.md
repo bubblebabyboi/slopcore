@@ -551,26 +551,30 @@ All these loops go from one word to the next. Others do not. Cycles for one inst
 with eight elements of 64 bits that all hit, from
 [`micro_vec`](../sw/bench/micro_common/README.md) with memory after 1 cycle:
 
-| | Reference core | Cache guesses the next word | Vector load says where it goes |
-|---|---:|---:|---:|
-| `vle64` | 17.2 | 18.2 | 18.2 |
-| `vse64` | 17.1 | 17.3 | 17.3 |
-| `vsse64`, every other word | 17.1 | 17.3 | 17.3 |
-| `vlse64`, every other word | 17.1 | 25.3 | 18.3 |
-| `vlseg2e64`, eight segments of two | 49.1 | 57.3 | 50.3 |
-| `vluxei8` | 17.1 | 25.2 | 23.2 |
-| `vluxei64`, `vsuxei64` | 25.1 | 41.3 | 33.3 |
+| | Reference core | Cache guesses the next word | Vector load says where it goes | And where it begins: today |
+|---|---:|---:|---:|---:|
+| `vle64` | 17.2 | 18.2 | 18.2 | 17.4 |
+| `vse64` | 17.1 | 17.3 | 17.3 | 17.3 |
+| `vsse64`, every other word | 17.1 | 17.3 | 17.3 | 17.3 |
+| `vlse64`, every other word | 17.1 | 25.3 | 18.3 | 17.4 |
+| `vlseg2e64`, eight segments of two | 49.1 | 57.3 | 50.3 | 49.3 |
+| `vlsseg2e64`, the same with a gap between them | 49.2 | | | 49.3 |
+| `vluxei8` | 17.1 | 25.2 | 23.2 | 33.4 |
+| `vluxei16` | 19.2 | | | 33.3 |
+| `vluxei32` | 21.2 | | | 33.4 |
+| `vluxei64`, `vsuxei64` | 25.1 | 41.3 | 33.3 | 33.3; 25.3 |
 
-A load still loses a cycle for its first word, and one with an index up to one for each
-element: nobody knows the address before the index is read. The vector registers give
-eight bytes at a time. For the numbers above, the head named an address one cycle after the
-last one if the next index was in the same eight. Now every build waits a cycle for the
-translation of such an element, as the F2 build did, and the head names its address in
-that cycle, not before.
+The first word of a load took a cycle more than on the reference core. Now the head says where
+the next load begins while the instruction in front of it still works (#363). One with an index
+still loses up to two cycles for each element: nobody knows the address before the index is
+read. The vector registers give eight bytes at a time. For the third column, the head named an
+address one cycle after the last one if the next index was in the same eight. Now every build
+waits a cycle for the translation of such an element, as the F2 build did, and the head names
+its address in that cycle, not before.
 
-In the F2 build strided and segment loads gain the same. `vluxei8`, `vluxei64` and `vsuxei64`
-take 49 cycles there, before and after, and 41 on the reference core: an address from an index
-waited a cycle for its translation there, and the head did not tell the cache about it.
+In the F2 build strided and segment loads gain the same. `vluxei8` and `vluxei64` take 41
+cycles there, as many as on the reference core, because the head names the address of an
+element while its translation is on its way.
 
 ## Run it
 

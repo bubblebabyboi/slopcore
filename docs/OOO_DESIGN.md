@@ -470,8 +470,9 @@ stores. In M2 it gets one of three answers, always after the same time:
   lose: with 3 to 4 cycles for each access they took 1.78 times as long. The head says one cycle
   ahead where it goes, and a vector load two, as far as it has no index
   ([circuit](OOO_CIRCUITS.md#data-cache)). So consecutive, strided and segment accesses that hit
-  take as long as there, but for the first one of a load. Loads and stores with an index take up
-  to one cycle more for each element.
+  take as long as there. The first one of a load does, too, if the load has its address before the
+  instruction in front of it is over. Loads and stores with an index take up to two cycles more
+  for each element.
 - **Eight ways at a high clock,** [as in the I$](CORE.md#32-kib-at-the-same-clock):
   comparing eight whole tags and joining the words with an AND-OR takes one level more
   than four ways, as long as nothing waits for the number of the way. So the store
@@ -560,38 +561,45 @@ other:
 
 - **Operands ahead of time.** The oldest instruction in the queue of the head reads its
   operands as soon as they are there, while the one before it still works. If it is
-  removed later, nothing has happened. When a `vset*` starts, the one behind it reads.
+  removed later, nothing has happened.
 - **No cycle in between.** The next one starts in the last cycle of the one before. A
-  load or store goes straight to its first access; only behind a `vset*` one cycle later,
-  because `vl` is new then.
-- **Legal or not** is judged in the cycle in which an instruction starts, and kept in a
-  register. If a `vset*` runs in that cycle, its new `vtype` counts. That comes late, so an
-  instruction brings the answer for each LMUL, SEW and LMUL/SEW along in the queue.
+  load or store goes straight to its first access.
+- **A `vset*` does not run at the head,** if its type is in the instruction (#363). An ALU makes
+  `vl`, the smaller one of a register and VLMAX, which decode gives it as a constant. `rd` gets
+  that like every other result, and the head gets it, too. The `vset*` leaves the queue of the
+  head for a place of its own, so that the instruction behind it reads its operands. In the last
+  cycle of the one in front of it `vl` and `vtype` go into the CSRs, and in this cycle the next
+  one can start: it gets both from that place. The form with `x0` twice keeps `vl`, so it has to
+  wait until no fault-only-first load can change that. Only `vsetvl`, with its type in a register,
+  runs like a CSR instruction.
 - **`vset*` cannot fail** (`safe` in `dec_t`): decode knows all that could stop it. So
-  what is behind it does not wait for it.
+  what is behind it does not wait for it. It is done when the ALU has written `rd` and the CSRs have
+  changed. An older instruction that fails, or a wrong guess, removes it before that.
+- **Legal or not** is judged in the cycle in which an instruction starts, and kept in a
+  register. That comes late, so an instruction brings the answer for each LMUL, SEW and LMUL/SEW
+  along in the queue.
 - **Arithmetic cannot fail** once it has started, and says so then.
 - **What a load reads** goes through a register into the vector registers, one cycle later.
   Only an indexed load whose next index lies in the word that is just written waits for it.
-- **A result stays** until the load pipe has read it, four cycles after its booking. An
-  instruction that has the next one ready sooner waits for that: the vector unit in its
-  last cycle, a `vset*` before it starts.
+- **A result stays** until the load pipe has read it, four cycles after its booking. If the
+  next one is ready sooner, the vector unit waits for that in its last cycle.
 
 The RVV kernels, measured in the same way:
 
 | Cycles | Reference core | This core | |
 |---|---:|---:|---:|
-| `dgemm`, `sgemm` | 468,973; 333,795 | 460,137; 324,808 | 1.02x; 1.03x |
-| `fir_f32` | 180,161 | 179,332 | 1.00x |
-| `mac_i8`, `mac_i16` | 42,476; 18,453 | 42,702; 18,646 | 0.99x |
-| `ddot`, `idot` | 12,731; 13,855 | 12,850; 14,043 | 0.99x |
-| `daxpy`, `saxpy`, both `vadd` | 63,642 | 64,119 | 0.99x |
-| `memcpy` and `memset`, each with e8 and with the widest elements | 27,760 | 28,101 | 0.99x |
-| All 15 | 1,161,846 | **1,144,738** | 1.01x |
+| `dgemm`, `sgemm` | 468,984; 333,806 | 459,780; 324,452 | 1.02x; 1.03x |
+| `fir_f32` | 180,172 | 179,272 | 1.01x |
+| `mac_i8`, `mac_i16` | 42,487; 18,474 | 42,383; 18,391 | 1.00x |
+| `ddot`, `idot` | 12,742; 13,866 | 12,724; 13,789 | 1.00x; 1.01x |
+| `daxpy`, `saxpy`, both `vadd` | 63,704 | 63,679 | 1.00x |
+| `memcpy` and `memset`, each with e8 and with the widest elements | 27,824 | 27,798 | 1.00x |
+| All 15 | 1,162,059 | **1,142,268** | 1.02x |
 
-The model says 2.5% fewer cycles for all of them; it is 1.5%. Without reading operands ahead it
-would be 1,176,178 cycles, more than on the reference core. Twelve kernels are still 0.5 to 1.8%
-slower than there, `memset` the most. They lose 11 to 56 cycles per call. In `memset` that is
-one for each store, because it stands behind a `vset*`, and the rest between the calls.
+The model says 2.5% fewer cycles for all of them; it is 1.7%. Without reading operands ahead it
+would be 1,176,178 cycles, more than on the reference core. Four kernels are still slower than
+there, by 3 to 7 cycles per call: `memset` by 0.6%, `daxpy`, `saxpy` and `memcpy` of bytes by
+0.1%.
 
 ## Blocks
 
@@ -611,9 +619,9 @@ holds the wires between them and the modules of `rtl/core`.
 | `slop_ooo_sq.sv`: store queue | `search_t`, `leave_t`, `data_go_t` and the data, `commit_t`, `lock_t` x2, `before_t`, "taken" from the D$ | `found_t`, "no such older store" for the head, `report_t`, `store_put_t`, `mem_left_t` for stores |
 | `slop_ooo_dcache.sv`: D$ | `cache_ask_t`, `cache_page_t`, `store_put_t`; the requests of head and walker | `cache_tell_t`; their answers; the memory bus |
 | `slop_ooo_rob.sv`: reorder buffer | `uop_t` x2, `report_t` x5, `head_runs_t`, `head_next_t` | `commit_t` x2, `flush_t`, `progress_t` |
-| `slop_ooo_vec.sv`: vectors | the instruction at the head and the one behind it, operands, CSRs, answers of MMU, PMP and D$ | `vec_access_t`, result, changes of the CSRs, requests to FPU and multiplier |
+| `slop_ooo_vec.sv`: vectors | the instruction at the head and the one behind it, `vset_t` for a `vset*` between them, operands, CSRs, answers of MMU, PMP and D$ | `vec_access_t`, result, changes of the CSRs, requests to FPU and multiplier |
 | `slop_ooo_pages.sv`: pages of the head's accesses | the next access and its address, mode; answers of MMU and PMP | address, allowed or not, fault; requests to MMU and PMP |
-| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t` | `head_go_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`, `hold_t`, `lock_t` x2, `before_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
+| `slop_ooo_head.sv` | `uop_t` x2 with `ctrl_t`, `wait_t`, `places_t`, `won_t`, `wake_t`, operands, `mem_left_t`; `report_t` x2 of the ALUs, with `vl` | `head_go_t`, `vset_t`, `pause_t`, `head_runs_t`, `book_t` and results, `report_t`, `head_next_t`, `hold_t`, `lock_t` x2, `before_t`; requests to CSRs, FPU, vector unit, MMU and D$ |
 
 | Module in `rtl/core` | In this core |
 |---|---|

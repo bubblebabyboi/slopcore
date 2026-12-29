@@ -505,6 +505,12 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   of the others take 64 elements, so that the next one has to wait for them, and three
   that wait are illegal: each must trap and do nothing. What decides that (`vtype`,
   `vstart`, `frm`) changes right before them, in both directions.
+- **`vset*` without the head** (#363): `vset_directed`. An ALU makes `vl`, and `vl` and `vtype`
+  change later. So every form gets its AVL from every unit, and stands behind what changes `vl`
+  or fails: a fault-only-first load, a trap, a wrong guess, a vtype that does not exist, VS off.
+  Whoever reads `vl` then must see the right one. Multiplies behind it keep an ALU from starting:
+  it may not commit before its `rd` is written. The timer interrupts it anywhere. It also
+  measures 64 of them in a row, and 64 loads of one word; that part runs without slowdowns.
 - **Segment loads and stores** (#387): `vseg_legal_directed`, each number of fields with
   each LMUL. More than 8 registers trap, and so do registers past v31.
 - **Reserved vector encodings** (#318): `vreserved_directed`, 35 of them that differ in one or
