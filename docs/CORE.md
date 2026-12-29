@@ -70,6 +70,7 @@ works:
 | `done_o` | unit | `result_o`/`flags_o` valid this cycle; may be in the first cycle (fast ops) |
 | `ack_i` | core | the core takes the result in this cycle. Until then the unit keeps it |
 | `kill_i` | core | the instruction was removed; dropping `req_i` also squashes |
+| `late_o` | FPU | `result_o` once more, one cycle after it was taken, from registers |
 
 - The unit samples its operands and the resolved rounding mode
   when it accepts the op (idle and `req_i`), so later changes
@@ -90,8 +91,11 @@ the vector unit below). `fp_eval` chains the very same
 functions combinationally; it is the simulation reference:
 every FPU completion, scalar or vector, is asserted against it.
 Normalisation counts the leading zeros two bits at a time and shifts as soon as a pair is
-known; there are no data-dependent loops. On its own `slop_fpu` has 13 LUT levels between two
-registers (Yosys): aligning, normalising and rounding take as many each.
+known; there are no data-dependent loops. Rounding gives two numbers, and which of them is
+right is known last. So both go into registers with that choice, and the head and the vector
+unit read the result there one cycle later (`late_o`). On its own `slop_fpu` has 10 LUT levels
+between two registers (Yosys, `make -C sim ooo-levels_fpu`): aligning takes the most, rounding
+one less.
 
 Latency (cycles in the unit, the first and the last one included):
 
@@ -1011,8 +1015,11 @@ Both are [slow units](OOO_CIRCUITS.md#slow-units) of the core. `rtl/core/slop_mu
 (#135) takes a new multiply every cycle, and a user of the result starts 4 cycles after
 it. It has no state of its own, so traps and flushes need no handling there. The vector unit
 multiplies in it, too. The multiplier is 65×65 signed (per-op sign/zero
-extension) as four 33×33 signed partial products: 2×2 DSP48 tiles on
-FPGA, Booth arrays on ASIC. The rest of this section is the divider.
+extension) in twelve parts, 26×17 bits and less, so that each fits into one DSP
+block of the FPGA and none waits for another. The parts lie in six rows. One LUT level
+counts the ones in each column, and the three numbers that this gives are added in the
+next cycle. The registers in front of the DSP blocks have no reset and can be the blocks'
+own. The rest of this section is the divider.
 
 `rtl/core/slop_muldiv_mc.sv` is the divider,
 on the generic multi-cycle handshake above. Operands are sampled in the

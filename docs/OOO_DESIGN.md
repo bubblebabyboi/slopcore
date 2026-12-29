@@ -617,7 +617,7 @@ holds the wires between them and the modules of `rtl/core`.
 
 | Module in `rtl/core` | In this core |
 |---|---|
-| `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb` | unchanged. FPU and vector unit are never killed |
+| `slop_decoder`, `slop_rvc`, `slop_fpu`, `slop_mul_pipe`, `slop_muldiv_mc`, `slop_icache`, `slop_bus_arb` | unchanged. FPU and vector unit are never killed. The head reads a result of the FPU one cycle later (`late_o`) |
 | `slop_vlegal` | in two halves: the rules of the operation (`slop_vrule`) in front of the head's queue, the verdict (`slop_vjudge`) when the instruction starts |
 | `slop_vls`, `slop_vregfile` | the head's next vector load or store is decoded (`vls_ctl`) one cycle before it begins. In the FPGA build the address of an index is made one cycle earlier, so port A has its output register in `slop_ooo_vec` |
 | `slop_crypto_pipe` | SHA, `xperm` and bit counting one cycle later (`LATE`), in the cycle in which the result only waited |
@@ -625,7 +625,6 @@ holds the wires between them and the modules of `rtl/core`.
 | `slop_csr` with `slop_pmp` | two events per cycle; brings out "the whole page is allowed" for data |
 | `slop_mmu` | answers `page_ask_t` with `page_end_t` and `page_t`, looks into its TLB without a walk for an instruction that can still be removed, says if a page needs SUM or MXR, and gives up a walk for fetch that would read uncached memory for a guess |
 | `slop_bpred`, `slop_jpred` | 16 numbers, and 16 more marks for jumps without a number; learn at commit |
-| `slop_mul_pipe` | more registers inside (#154). `slop_vec`, which expects the product after two cycles, learns the number |
 | `slop_fetch`, `slop_dcache`, `slop_alu`, `slop_bext`, `slop_regfile`, `slop_fpregfile` | replaced; only the reference core has them |
 
 **The circuits of #187** change in step 1, and their proofs (#269) with them. Queue (done): two
@@ -651,7 +650,7 @@ rename and the front end.
 | Reorder buffer | 1,400 + 96 | 213 | 6 |
 | Decode, with three groups that wait. About 1,200 of it are the two decoders | 2,646 | 1,720 | 7 |
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 803 | 7 |
-| Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,911 | 1,573 | 9 |
+| Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
 | Head, with its queue | 4,458 | 2,338 | 7 |
 | D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 4,372 + 1,024 | 3,933 with those around it | 8 |
 | Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
@@ -685,12 +684,12 @@ paths were looked at then, each mapped alone, and the longest one has 13 levels:
 | Reorder buffer: who may leave | 6 | |
 | Pick, clear, ready | 5 | |
 | Divider; the other slow units | 10; 8 | two cycles per step |
-| FPU: rounding, and its result into the head or the vector unit | 13 | one more stage, so one more cycle per FP operation; or half the clock (#158): step 12 |
+| FPU, on its own: aligning; rounding, up to the registers of the result | 10; 9 | one more stage, so one more cycle per FP operation; or half the clock (#158): step 12 |
 | The head: may the next instruction start, and where does it go; is it legal | 8; 9 | |
 | Vector unit: next element, its place in the registers, is that word being written | 10 | |
 | Vector loads and stores: next address; next translation; the divider's dividend | 12 | |
 
-Divider, FPU, vector unit, and vector loads and stores were changed after that to make these
+Divider, vector unit, and vector loads and stores were changed after that to make these
 paths shorter (#149). Their numbers here are from before.
 
 ## Build order
