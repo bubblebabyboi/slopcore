@@ -4,7 +4,8 @@
 #
 #   fpga/scripts/build_cl_slop.sh [--recipe-b B1] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
 #                                  [--flow BuildAll|SynthCL|ImplCL]
-#                                  [--reference-core] [--define NAME[=VALUE]]...
+#                                  [--vector|--no-vector] [--reference-core]
+#                                  [--define NAME[=VALUE]]...
 #
 # Needs AWS_FPGA_REPO_DIR (an aws-fpga checkout at tag v2.3.5) or
 # ~/src/project_data/aws-fpga, and Vivado on PATH (the Developer AMI's
@@ -15,6 +16,8 @@
 # core of the tests (docs/VERIFICATION.md). Both have the structures that an
 # FPGA needs for its clock (SLOP_FPGA_TIMING, SLOP_VRF_OREG). --fpga-timing,
 # which older commands have, asks for the same and changes nothing.
+# --vector puts the vector unit into the image, --no-vector leaves it out. With
+# neither, the line in rtl/core/slop_pkg.sv decides.
 # --define adds any other Verilog define.
 # Core clock = AWS_CLK_GEN clk_extra_b1, frequency by group-B recipe:
 #   B1 (default) 62.5 MHz, B4 75 MHz, B5 100 MHz  (B0 125, B2 225, B3 62.5)
@@ -25,7 +28,8 @@
 # with the SoC floorplan, see docs/FPGA_F2.md).
 #
 # Output: fpga/cl_slop/build/checkpoints/<TAG>.Developer_CL.tar
-# (+ <TAG>.slop_source.txt: the Slopcore and aws-fpga commits built;
+# (+ <TAG>.slop_source.txt: the Slopcore and aws-fpga commits built, vector=1
+# or 0, and the defines;
 # a `git archive` export can carry the commit in a .git-rev file)
 # (DCP + manifest for create-fpga-image, issue #55) and reports in
 # fpga/cl_slop/build/reports/.
@@ -34,6 +38,7 @@ RECIPE_B=B1
 RECIPE_HBM=H0
 TAG=""
 FLOW=BuildAll
+VECTOR=
 DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,10 +47,13 @@ while [ $# -gt 0 ]; do
     --tag) TAG="$2"; shift 2 ;;
     --flow) FLOW="$2"; shift 2 ;;
     --fpga-timing) shift ;;
+    --vector) VECTOR=1; shift ;;
+    --no-vector) VECTOR=0; shift ;;
     --reference-core) DEFINES+=(SLOP_INORDER); shift ;;
     --define)
       [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] ||
         { echo "--define takes NAME or NAME=VALUE" >&2; exit 2; }
+      [[ "$2" != SLOP_VECTOR* ]] || { echo "use --vector or --no-vector" >&2; exit 2; }
       DEFINES+=("$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -54,6 +62,12 @@ done
 [[ "$RECIPE_B" =~ ^B[0-5]$ ]] || { echo "unknown recipe $RECIPE_B" >&2; exit 2; }
 [[ "$RECIPE_HBM" =~ ^H[0-5]$ ]] || { echo "unknown recipe $RECIPE_HBM" >&2; exit 2; }
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ -n "$VECTOR" ]; then
+  DEFINES+=("SLOP_VECTOR=$VECTOR")
+else
+  VECTOR=$(sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' "$REPO/rtl/core/slop_pkg.sv")
+  [ -n "$VECTOR" ] || { echo "rtl/core/slop_pkg.sv does not say if there is a vector unit" >&2; exit 1; }
+fi
 AWS_FPGA_REPO_DIR="${AWS_FPGA_REPO_DIR:-$HOME/src/project_data/aws-fpga}"
 export CL_DIR="$REPO/fpga/cl_slop"
 # Verilog defines for synth_cl_slop.tcl (space separated).
@@ -80,9 +94,9 @@ cd "$S"
   { echo "--tag must look like YYYY_MM_DD-HHMMSS (manifest date field)" >&2; exit 2; }
 REV=$(cat "$REPO/.git-rev" 2>/dev/null || git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)
 mkdir -p "$CL_DIR/build/checkpoints"
-echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
+echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
   > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
-echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM defines=${SLOP_CL_DEFINES// /,}"
+echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,}"
 
 # The rest is what the HDK's aws_build_dcp_from_cl.py does (v2.3.5), without
 # Python (#257). build_all.tcl reads these variables and the arguments behind

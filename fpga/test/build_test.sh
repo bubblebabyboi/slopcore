@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs the scripts that build and time the F2 image, on a copy of rtl/ and fpga/
 # and with a stand-in for Vivado (fpga/test/vivado), so it costs nothing. For
-# both cores: does Vivado get the right arguments, files and defines, does
-# Verilator take exactly these, and does the archive for AWS come out?
+# both cores, and with and without the vector unit: does Vivado get the right
+# arguments, files and defines, does Verilator take exactly these, is the
+# vector unit in the design or not, and does the archive for AWS come out?
 #   fpga/test/build_test.sh [aws-fpga checkout]
 # Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts.
-# Leaves build/fpga-image/<core>/cl_slop.f: what Vivado gets, for Verilator.
+# Leaves build/fpga-image/<name>/cl_slop.f: what Vivado gets, for Verilator.
 set -euo pipefail
 command -v tclsh > /dev/null || { echo "build_test: tclsh is missing, the stand-in for Vivado needs it (Ubuntu: apt-get install tcl)" >&2; exit 1; }
 unset MAKEFLAGS MFLAGS MAKELEVEL  # ooo_clock.tcl calls make, and not as a part of the caller's
@@ -68,34 +69,58 @@ files() { sed -n 's|.*/\(rtl/.*\.sv\)$|\1|p' "$1" | LC_ALL=C sort; }
 image="SLOP_CORE_CLK_KHZ=100000 SLOP_FPGA_TIMING SLOP_HBM_RECIPE=0 SLOP_VRF_OREG SYNTHESIS XSDB_SLV_DIS"
 tag=2026_01_31-120000
 
-build() {  # core, its module, its extra define, options of the script
-  local core=$1 module=$2 define=$3 dir=$out/$1 list=$out/$1/cl_slop.f checkpoints=$copy/fpga/cl_slop/build/checkpoints
-  shift 3
+# The modules that only the vector unit has, those of them that are in the design.
+# Verilator lists the design after it has left out what no parameter asks for.
+# The reference core always has them, but without SLOP_VECTOR it never uses them.
+unit="slop_ooo_vec slop_vec slop_vls slop_vregfile"
+json=--json-only; verilator --help | grep -q -e --json-only || json=--xml-only
+vector_modules() {  # top module, file with the list for Verilator, its log
+  local dir=$3.design module
+  verilator $json --Mdir "$dir" -Wno-fatal -Wno-lint -Wno-DECLFILENAME --top-module "$1" -f "$2" > "$3" 2>&1 ||
+    { tail -20 "$3" >&2; fail "Verilator cannot read $2"; }
+  for module in $unit; do
+    ! grep -qrE "origName[^a-z]*$module\"" "$dir" || echo "$module"
+  done | words
+  rm -r "$dir"
+}
+default=$(sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' "$root/rtl/core/slop_pkg.sv")
+
+build() {  # name, module of the core, extra defines, 1 with vectors or 0, options of the script
+  local core=$1 module=$2 define=$3 vector=$4 dir=$out/$1 list=$out/$1/cl_slop.f checkpoints=$copy/fpga/cl_slop/build/checkpoints
+  shift 4
   mkdir -p "$dir"
   STANDIN_OUT=$dir STANDIN_ROOT=$copy \
     "$copy/fpga/scripts/build_cl_slop.sh" --recipe-b B5 --tag $tag "$@" > "$dir/build.log" 2>&1 ||
-    { tail -20 "$dir/build.log" >&2; fail "the build with the $core core failed"; }
+    { tail -20 "$dir/build.log" >&2; fail "the build $core failed"; }
   same "arguments of Vivado" "$(cat "$dir/arguments")" \
     "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 B5 C0 H0"
-  same "defines, $core core" "$(defines "$list")" "$(words <<< "$image $define")"
+  same "defines, $core" "$(defines "$list")" "$(words <<< "$image $define")"
   tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q '^clock_recipe_b=B5$' ||
     fail "the archive has no manifest with the clock recipe"
-  grep -q " defines=SLOP_FPGA_TIMING,SLOP_VRF_OREG${define:+,$define} " "$checkpoints/$tag.slop_source.txt" ||
-    fail "the record of the build has other defines"
+  grep -q " vector=$vector defines=SLOP_FPGA_TIMING,SLOP_VRF_OREG${define:+,${define// /,}} " "$checkpoints/$tag.slop_source.txt" ||
+    fail "the record of the build has other defines, or not vector=$vector"
   rm -r "$checkpoints"
   sed "s|$copy/|$root/|" "$list" > "$list.new" && mv "$list.new" "$list"
   # The right core inside, and no complaint with the parameters of cl_slop.sv.
   same "the core in slop_cpu" "$(verilator -E -f "$list" | sed -nE 's/^ *(slop_(ooo_)?core) #\(.*/\1/p')" "$module"
+  [ "$module" = slop_core ] ||
+    same "modules of the vector unit, $core" "$(vector_modules slop_fpga_ocl "$list" "$dir/design.log")" \
+      "$([ "$vector" = 0 ] || words <<< "$unit")"
   verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --top-module slop_fpga_ocl \
     "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" "-GCORE_CLK_KHZ=32'd100000" -f "$list" > "$dir/lint.log"
   # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
   [ -z "$hdk" ] || verilator --lint-only -Wno-MODMISSING -Wno-DECLFILENAME --top-module cl_slop \
     "-I$root/fpga/cl_slop/design" "-I$hdk/hdk/common/shell_stable/design/interfaces" \
     "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/cl_slop{_hbm,}.sv >> "$dir/lint.log"
-  echo "build_test: F2 image, $core core: $(files "$list" | wc -l | tr -d ' ') files, $(defines "$list")"
+  echo "build_test: F2 image, $core: vector=$vector, $(files "$list" | wc -l | tr -d ' ') files, $(defines "$list")"
 }
-build out-of-order slop_ooo_core ""
-build reference slop_core SLOP_INORDER --reference-core
+build out-of-order slop_ooo_core "" "$default"
+build vector slop_ooo_core SLOP_VECTOR=1 1 --vector
+build no-vector slop_ooo_core SLOP_VECTOR=0 0 --no-vector
+build reference slop_core SLOP_INORDER "$default" --reference-core
+if "$copy/fpga/scripts/build_cl_slop.sh" --define SLOP_VECTOR=0 > /dev/null 2>&1; then
+  fail "--define SLOP_VECTOR must be refused: the record would say something else"
+fi
 
 # The simulation of the CL in XSIM has the same files and settings.
 xsim=$root/fpga/cl_slop/verif/scripts/top.xsim.f
@@ -114,6 +139,13 @@ clock() {  # name, script, its arguments
 for strategy in base iter closure; do
   F0_STRATEGY=$strategy clock soc fpga/f0/f0_ooc.tcl 5.0
   same "defines of f0_ooc.tcl" "$(defines "$out/soc/slop_soc_top.f")" "SLOP_FPGA_TIMING SLOP_VRF_OREG SYNTHESIS "
+done
+for vector in 0 1; do
+  clock soc fpga/f0/f0_ooc.tcl 5.0 SLOP_VECTOR=$vector
+  list=$out/soc/slop_soc_top.f
+  same "defines of f0_ooc.tcl" "$(defines "$list")" "SLOP_FPGA_TIMING SLOP_VECTOR=$vector SLOP_VRF_OREG SYNTHESIS "
+  same "modules of the vector unit in the SoC alone" "$(vector_modules slop_soc_top "$list" "$out/soc/design.log")" \
+    "$([ $vector = 0 ] || words <<< "$unit")"
 done
 clock circuits fpga/scripts/ooo_clock.tcl
 if grep failed "$out/circuits/table.txt"; then fail "ooo_clock.tcl cannot build a circuit"; fi

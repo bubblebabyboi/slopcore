@@ -5,7 +5,7 @@
 -define DISABLE_VJTAG_DEBUG
 -define SLOP_CORE_CLK_KHZ=62500
 # The FPGA settings of the image. It has the out-of-order core; sim_cl_slop.sh
-# --reference-core adds SLOP_INORDER.
+# --reference-core adds SLOP_INORDER, --vector and --no-vector SLOP_VECTOR=1 and =0.
 -define SLOP_FPGA_TIMING
 -define SLOP_VRF_OREG
 # XSIM cannot simulate the HBM IP (the HDK needs VCS/Questa for it): a

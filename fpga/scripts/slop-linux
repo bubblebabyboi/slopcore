@@ -11,9 +11,9 @@
 #    an 8 GiB ext4 file system, stored sparse).
 # 3. Loads the Slopcore AFI if the FPGA does not already have it.
 # 4. Boots OpenSBI + Linux with the disk in the pmem window and your
-#    terminal as the console, with the device tree for the AFI's core
-#    clock (slop_host --info: *-f2.dtb at 62.5 MHz, *-f2-100.dtb at
-#    100 MHz). Log in as slop / slop.
+#    terminal as the console, with the device tree for the AFI
+#    (slop_host --info): *-f2.dtb at 62.5 MHz, *-f2-100.dtb at 100 MHz,
+#    and *-v.dtb if it has the vector unit. Log in as slop / slop.
 # 5. After `sudo poweroff` in Debian, copies the pmem window back into
 #    the disk file, so the next run continues where you left off.
 #    Ctrl-] leaves without saving: the disk file stays as it was, and the
@@ -155,9 +155,11 @@ verify() {  # check FILES against SHA256SUMS
   return "${PIPESTATUS[0]}"
 }
 fetch SHA256SUMS
-if awk -v f="$DTB_100" '$2 == f || $2 == "*" f { ok = 1 } END { exit !ok }' "$DL/SHA256SUMS"; then
-  FILES+=("$DTB_100")
-fi
+for f in "$DTB_100" "${DTB_BASE%.dtb}-v.dtb" "${DTB_100%.dtb}-v.dtb"; do
+  if awk -v f="$f" '$2 == f || $2 == "*" f { ok = 1 } END { exit !ok }' "$DL/SHA256SUMS"; then
+    FILES+=("$f")
+  fi
+done
 for f in "${FILES[@]}"; do fetch "$f"; done
 if ! verify; then
   say "checksum mismatch: downloading $TAG again"
@@ -198,14 +200,20 @@ fi
 # must be the AFI's core clock. slop_host replaces a timebase that does
 # not match (with a warning), so the 62.5 MHz tree still boots on a
 # 100 MHz AFI from a release without a 100 MHz one.
-khz=$(sudo "$HOST" --info 2> /dev/null | sed -n 's/^core_clk_khz=//p' || true)
+info=$(sudo "$HOST" --info 2> /dev/null || true)
+khz=$(sed -n 's/^core_clk_khz=//p' <<<"$info")
+vector_bits=$(sed -n 's/^vector_bits=//p' <<<"$info")
 DTB=$DTB_BASE
 if [ "$khz" = 100000 ]; then DTB=$DTB_100; fi
 if [ ! -s "$DL/$DTB" ]; then
   say "note: $TAG has no $DTB: booting $DTB_BASE, slop_host sets its timebase to the core clock"
   DTB=$DTB_BASE
 fi
-say "core clock ${khz:-?} kHz: device tree $DTB"
+# In a release that has *-v.dtb, the other trees name no vectors. An older one
+# has only trees that do: they fit every AFI of its time, and slop_host
+# refuses them on an AFI without the vector unit.
+if [ "${vector_bits:-0}" != 0 ] && [ -s "$DL/${DTB%.dtb}-v.dtb" ]; then DTB=${DTB%.dtb}-v.dtb; fi
+say "core clock ${khz:-?} kHz, vector registers of ${vector_bits:-?} bits: device tree $DTB"
 
 # ---- 4. boot ---------------------------------------------------------------
 # The window is saved to a private temporary directory first (RAM if
