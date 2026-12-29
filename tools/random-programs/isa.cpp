@@ -490,7 +490,8 @@ struct Generator : Writer {
       return At(0, r);
     }
     int offset = from(-1024 / size, 1024 / size) * size;
-    if (size > 1 && chance(6)) offset += from(1, size);
+    // Without vectors, whose elements are misaligned now and then, more often.
+    if (size > 1 && chance(has_vectors ? 6 : 15)) offset += from(1, size);
     if (chance(60)) return At(offset, base);
     const string r = reg();
     const int part = from(-64, 64);
@@ -1119,12 +1120,18 @@ struct Generator : Writer {
                                     {8, 5, 60, 0, 10, 5, 0, 15},    {5, 5, 5, 3, 72, 4, 0, 8},
                                     {30, 10, 10, 15, 10, 5, 0, 70}, {15, 10, 5, 5, 10, 5, 0, 40}};
     std::copy_n(kMixes[from(0, 6)], 8, weights);
+    if (!has_vectors) {  // each of them only traps: one in eight stays
+      const int less = weights[4] - weights[4] / 8;
+      weights[4] -= less;
+      weights[0] += less / 2;
+      weights[2] += less - less / 2;
+    }
 
     li(s0, 0x6600);
     out += "\tcsrw mstatus, " + s0 + "\n\tcsrw pmpcfg0, x0\n\tcsrw satp, x0\n";
     li(s0, uint64_t(from(0, 5)) << 5);  // no flags
     put({"csrw", "fcsr", s0});
-    put({"csrwi", "vcsr", number(0, 8)});
+    if (has_vectors) put({"csrwi", "vcsr", number(0, 8)});
     // The entries of the piece before: the walker has set D in some.
     li(s0, kLevel0);
     for (int i = 0; i < 8; i++) put({"ld", s1, At(8 * i, s0)});
@@ -1199,7 +1206,7 @@ struct Generator : Writer {
     frozen = 0;
     Instruction any;
     any.sew = from(0, 4);
-    set_vtype(any);
+    if (has_vectors) set_vtype(any);  // else a trap here, behind which M has no rights of S any more
     for (int n = from(30, 60); n > 0; n--) step();
     place(end);
     // An interrupt in between resets the sign: then once more.
@@ -1248,13 +1255,13 @@ _start:
 	sd $s1, 24($s0)
 	# Values for the vector registers.
 	la $s0, data
-	vl8re64.v v0, ($s0)
+	row v0, $s0
 	addi $s0, $s0, 512
-	vl8re64.v v8, ($s0)
+	row v8, $s0
 	addi $s0, $s0, 512
-	vl8re64.v v16, ($s0)
+	row v16, $s0
 	addi $s0, $s0, 512
-	vl8re64.v v24, ($s0)
+	row v24, $s0
 	# Code at the start of the pages for it: 0, c.jr ra, then ret. The last
 	# two bytes of a page are the first half of a ret.
 	li $s0, 0x8040e000
@@ -1278,11 +1285,11 @@ const char kEnd[] = R"(
 	la $s0, data
 	li $s1, 0x8040a000
 	li $m0, 16
-1:	vl8re64.v v8, ($s0)
-	vl8re64.v v16, ($s1)
+1:	row v8, $s0
+	row v16, $s1
 	addi $s0, $s0, 512
 	addi $s1, $s1, 512
-	vl8re64.v v24, ($s1)
+	row v24, $s1
 	addi $s1, $s1, 512
 	addi $m0, $m0, -1
 	bnez $m0, 1b
@@ -1291,7 +1298,7 @@ const char kEnd[] = R"(
 	beqz $s1, 5f
 	addi $s0, $s0, 8
 	li $m0, 8
-4:	vl8re64.v v8, ($s1)
+4:	row v8, $s1
 	addi $s1, $s1, 512
 	addi $m0, $m0, -1
 	bnez $m0, 4b
@@ -1406,6 +1413,10 @@ std::vector<string> IsaInstructions() {
   for (const Csr& c : kCsrs)
     for (const string how : {"read of ", "write of "})
       if (how[0] == 'r' || c.bits != 0) names.push_back(how + c.name);
+  if (!has_vectors)  // their names, and those of their CSRs, begin with v
+    names.erase(std::remove_if(names.begin(), names.end(),
+                               [](const string& name) { return name[name.find(" of ") == string::npos ? 0 : name.rfind(' ') + 1] == 'v'; }),
+                names.end());
   return names;
 }
 
@@ -1449,6 +1460,9 @@ string GenerateIsa(uint64_t seed) {
   g.next_reserved = share * g.reserved.size() / kDecks;
   const size_t last = (share + 1) * g.vector.cards.size() / kDecks;
 
+  // 512 bytes of memory, into a group of eight registers or one by one.
+  g.replace(has_vectors ? "\t.macro row v, r\n\tvl8re64.v \\v, (\\r)\n\t.endm\n"
+                        : "\t.macro row v, r\n\t.set at, 0\n\t.rept 64\n\tld $m1, at(\\r)\n\t.set at, at + 8\n\t.endr\n\t.endm\n");
   g.replace(kStart);
   // Values for all registers, half of them small.
   g.put({"la", g.base, "data"});
@@ -1456,7 +1470,7 @@ string GenerateIsa(uint64_t seed) {
   for (int r : g.pool) g.li(X(r), g.chance(50) ? g.random() : uint64_t(int64_t(g.from(-64, 64))));
   g.li(g.m1, 0);
 
-  for (int i = 0; i < kPieces || g.vector.next < last; i++) g.piece();
+  for (int i = 0; i < kPieces || (has_vectors && g.vector.next < last); i++) g.piece();
   g.replace(kEnd);
   for (const bool machine : {true, false}) {
     string handler = kHandler;

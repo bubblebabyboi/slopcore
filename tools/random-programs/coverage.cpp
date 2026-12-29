@@ -165,6 +165,8 @@ void Cover(const Run& run, Coverage* coverage) {
 
     if (r.trap) {
       n[Cause(r.cause) + string(", ") + kModes[priv] + " to " + kModes[to]]++;
+      if (!has_vectors && r.cause == 2 && OfVectors(uint32_t(r.tval)))
+        n[string((r.tval & 127) == 0x73 ? "vector CSR" : "vector instruction") + " that is not there, in " + kModes[priv]]++;
       if (r.cause == 2 && Reserved(uint32_t(r.tval))) {
         // Those near a vector instruction only where that would run.
         const bool vector = s.vtype >= 0 && (s.csr[0x300] & 0x600) != 0 && (s.csr[0x300] & 0x6000) != 0;
@@ -389,12 +391,18 @@ std::vector<string> MustHappen() {
       "page only for code, with MXR", "first store to a page sets D", "instructions in M",
       "instructions in S, no translation", "instructions in S, Sv39", "instructions in U, no translation",
       "instructions in U, Sv39", "load or store of M with the rights of S", "load or store of M with the rights of U",
-      "SC succeeds", "SC fails", "rd = x0, LR", "rd = x0, SC", "rd = x0, vector instruction",
+      "SC succeeds", "SC fails", "rd = x0, LR", "rd = x0, SC",
       "FENCE of some kinds of accesses only", "HINT of 16 bits", "HINT of 32 bits",
-      "single not NaN-boxed", "vector, single from an f register not NaN-boxed", "fixed point saturates",
+      "single not NaN-boxed"};
+  const std::vector<string> with_unit = {
+      "rd = x0, vector instruction", "vector, single from an f register not NaN-boxed", "fixed point saturates",
       "vector, tail agnostic", "vector, tail undisturbed", "vector, mask agnostic", "vector, mask undisturbed",
       "vector, vl 0", "vector, vl between", "vector, vl as large as it can be", "vtype that is not legal",
       "fault-only-first load cut short", "vector access stopped half way"};
+  if (has_vectors) all.insert(all.end(), with_unit.begin(), with_unit.end());
+  else
+    for (const string what : {"vector instruction", "vector CSR"})
+      for (const string mode : {"U", "S", "M"}) all.push_back(what + " that is not there, in " + mode);
   for (const string way : {"M to M", "S to M", "S to S", "U to M", "U to S"}) {
     for (const string what : {"illegal instruction", "breakpoint", "misaligned load", "misaligned store",
                               "fetch page fault", "load page fault", "store page fault", "software interrupt",
@@ -411,12 +419,13 @@ std::vector<string> MustHappen() {
   for (const ReservedKind& kind : ReservedKinds()) all.push_back(kind.name);
   for (const string kind : kKinds)
     for (const string page : {"4 KiB", "64 KiB", "2 MiB", "1 GiB"}) all.push_back(kind + ", " + page + " page");
-  for (const string unit : {"scalar", "vector"}) {
+  for (const string& unit : has_vectors ? std::vector<string>{"scalar", "vector"} : std::vector<string>{"scalar"}) {
     for (const string flag : {"inexact", "underflow", "overflow", "division by zero", "invalid"})
       all.push_back(unit + " FP raises " + flag);
     for (const string mode : kRounding) all.push_back(unit + " FP rounds " + mode);
   }
   for (const string mode : kRounding) all.push_back("scalar FP rounds " + mode + ", from frm");
+  if (!has_vectors) return all;
   for (int vxrm = 0; vxrm < 4; vxrm++) all.push_back("fixed point rounds as vxrm " + to_string(vxrm));
   for (int sew = 0; sew < 4; sew++)
     for (int lmul = sew - 3; lmul < 4; lmul++) all.push_back("vector, " + Vtype(sew << 3 | (lmul & 7)));

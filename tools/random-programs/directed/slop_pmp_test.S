@@ -47,6 +47,8 @@
 # core's sequencer transfers whole registers byte by byte; it checks
 # the first byte of each such element as the whole element.
 #
+# Without the vector unit (SLOP_VECTOR=0) the vector operations are left out.
+#
 # Kept architecturally defined: no W-without-R encodings, no misaligned
 # whole-register base (an implementation may or may not raise
 # misaligned there), LR is always followed by its SC in the same slot,
@@ -64,7 +66,9 @@
 #define MPP_MASK  (3 << 11)
 #define N_OPS     46
 #define OP_FETCH  43
-#ifdef PMP_WHOLE64
+#if !SLOP_VECTOR
+#define N_RAND_OPS 34
+#elif defined PMP_WHOLE64
 #define N_RAND_OPS 52
 #else
 #define N_RAND_OPS 50
@@ -171,6 +175,7 @@ _start:
         li      s9, 0
         # Vector and FP state: v2 = indices {8,0,24,16,40,32,56,48},
         # v0 = mask 0b01011010, v8 = data, v1/v3-v7 = 0, f8 = data.
+#if SLOP_VECTOR
         vsetivli zero, 8, e64, m1, tu, mu
         vid.v   v2
         vsll.vi v2, v2, 3
@@ -194,6 +199,7 @@ _start:
         vmv.v.i v11, 0
         vmv.v.i v12, 0
         vmv.v.i v13, 0
+#endif
         RAND    t0
         fmv.d.x f8, t0
         # Random data in the window's data half and padding.
@@ -637,7 +643,9 @@ mtrap:
         csrr    a0, mcause
         csrr    a1, mepc
         csrr    a2, mtval
+#if SLOP_VECTOR
         csrr    a3, vstart
+#endif
         sd      a0, 0(s11)
         sd      a1, 8(s11)
         sd      a2, 16(s11)
@@ -646,7 +654,10 @@ mtrap:
         la      a4, trap_log_end
         bltu    s11, a4, 1f
         la      s11, trap_log
-1:      csrw    vstart, zero
+1:
+#if SLOP_VECTOR
+        csrw    vstart, zero
+#endif
         addi    s10, s10, 1
         li      a4, MAX_TRAPS
         bgeu    s10, a4, 5f
@@ -773,6 +784,7 @@ ops:
         .option pop
         j       stub
         .balign 32
+#if SLOP_VECTOR
         vsetivli zero, 4, e64, m1, tu, mu
         vle64.v v1, (t1);  vmv1r.v v3, v1;  j stub
         .balign 32
@@ -831,10 +843,20 @@ ops:
         .balign 32
         vs1r.v  v8, (t1);  j stub
         .balign 32
+#else
+        .rept   17
+        j       stub
+        .balign 32
+        .endr
+#endif
         jalr    ra, 0(t1);  j stub                          # 43: fetch
         .balign 32
+#if SLOP_VECTOR
         vsetivli zero, 4, e64, m1, tu, mu
         vsse64.v v8, (t1), t2;  j stub                      # 44
+#else
+        j       stub
+#endif
         .balign 32
         amoswap.w t6, t2, (t1);  j stub
         .balign 32
@@ -866,15 +888,23 @@ op_cls:
 # Operations the random phase draws from.
 rand_ops:
         .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
-        .byte 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33
-        .byte 34, 35, 36, 37
+        .byte 18, 19, 20, 21, 22, 23, 24, 25
+#if SLOP_VECTOR
+        .byte 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37
 #ifdef PMP_WHOLE64
         .byte 38, 39
 #endif
         .byte 40, 41, 42, 43, 43, 43, 44, 45, 3, 10, 12, 16
+#else
+        .byte 43, 43, 43, 45, 3, 10, 12, 16
+#endif
 fetch_offs: .byte 0, 2, 4, 6, 8, 10, 60, 62, 0xff
 # Walker operations.
+#if SLOP_VECTOR
 walk_ops: .byte 3, 2, 10, 12, 16, 18, 22, 26, 41, 30, 0xff
+#else
+walk_ops: .byte 3, 2, 10, 12, 16, 18, 22, 0xff
+#endif
         .align 3
 # Sweep configurations: pmpaddr0-3 as word offsets from WIN (NAPOT
 # trailing ones included), then pmpcfg0 (entries 0-3); -1 ends.
