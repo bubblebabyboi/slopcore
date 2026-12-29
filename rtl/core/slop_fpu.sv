@@ -411,7 +411,7 @@ module slop_fpu import slop_fpu_pkg::*; #(
     else         chk_taken <= !kill_i && (strm_done_o || (done_o && ack_i));
   always_ff @(posedge clk_i) begin
     chk_last <= result_o;
-    if (chk_taken && (late_o != chk_last))
+    if (chk_armed && chk_taken && (late_o != chk_last))
       $error("slop_fpu: %h is not the result of the cycle before, %h", late_o, chk_last);
   end
   // fp_eval rounds with the same source text. So here is the rounding as it is

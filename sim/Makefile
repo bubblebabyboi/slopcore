@@ -375,6 +375,12 @@ $(BUILD)/fpu_tb: $(ROOT)/tb/cpp/fpu_tb.cpp $(FPU_INC) \
 
 fpu: $(BUILD)/fpu_tb
 	cd $(BUILD) && COV_FILE=cov_fpu.dat ./fpu_tb
+# Again, short, with random values in every register before the first reset.
+	cd $(BUILD) && for s in 1 2 3 4 5 6 7 8; do \
+	  ./fpu_tb --n 20 +verilator+rand+reset+2 +verilator+seed+$$s > fpu_xinit.log 2>&1 \
+	    || { cat fpu_xinit.log; exit 1; }; \
+	  tail -1 fpu_xinit.log | sed "s/^FPU TB PASS/FPU TB PASS [random initial state, seed $$s]/"; \
+	done
 
 # Same TB without coverage instrumentation (about 2x faster): for
 # long TestFloat vector runs (scripts/testfloat_fpu_l2.sh).
