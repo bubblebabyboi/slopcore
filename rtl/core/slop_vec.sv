@@ -122,7 +122,7 @@ module slop_vec
     output logic [63:0]  fpu_c_o,
     output logic [1:0]   fpu_aux_o,
     input  wire          fpu_done_i,
-    input  wire  [63:0]  fpu_result_i,
+    input  wire  [63:0]  fpu_result_i,     // one cycle after fpu_done_i or fpu_sdone_i
     input  wire  [4:0]   fpu_flags_i
 );
 
@@ -882,7 +882,7 @@ module slop_vec
   // (the scalar convention).
   logic [1:0]  fp_end_q;     // the last sub-step of an element
   logic [63:0] fp_a, fp_b, fp_c;
-  fp_eval_result_t fp_res;   // registered sub-step result (fr_q)
+  fp_eval_result_t fp_res;   // registered sub-step result (fr)
   // The at most three steps are decoded in the first cycle of the instruction. An
   // element comes here two cycles later at the earliest.
   fp_step_t [2:0] steps_q;
@@ -894,14 +894,18 @@ module slop_vec
       steps_q[i] <= fp_step_of(op_q, form_q, imm_q[7:0], sew_q, aw_q, dw_q, frm_q, 2'(i));
   assign fp = fp_q;
   // Sub-step sequencing. An active FP element (fp_need) waits
-  // (fp_wait) until its sub-step result is registered in fr_q
+  // (fp_wait) until its sub-step result is in a register: fr
   // (fr_v_q); that result is consumed the next cycle, either by
   // an intermediate step (fa_q/fb_q, step + 1) or by the element
   // completion (s2_done). Operands come from S2 registers only and
   // stay stable while the FPU works (it samples them at issue).
   logic            fp_need, fp_wait;
   logic            fr_v_q, est_v_q;
-  fp_eval_result_t fr_q;
+  fp_eval_result_t fr;
+  logic            fr_est_q;  // it is an estimate, not a result of the FPU
+  logic [63:0]     est_q;
+  logic [4:0]      fr_flags_q;
+  assign fr = '{result: fr_est_q ? est_q : fpu_result_i, flags: fr_flags_q};
   unpacked_t       eu_q;      // estimate operand, unpacked
   assign fp_need = s2_v_q && s2_long_q && is_fp;
   // A streamed element leaves S2 in one cycle. Its write address waits
@@ -945,17 +949,19 @@ module slop_vec
   // cycle. The next steps begin when the result of the last one goes into fa_q or fb_q.
   fp_opnd_t    fp_opnd_q;
   logic [63:0] fp_acc;
+  fp_eval_result_t est;
+  assign est = fp_est_fin(fp.rsqrt, fp.dbl, fp.rm, eu_q);
   always_comb begin
     fp_acc = acc_q;
     if (s2_v_q && (s2_kind_q == K_SEED)) fp_acc = (sew_q == 3'd2) ? {32'hffff_ffff, a[31:0]} : a;
-    else if (s2_v_q && src_act) fp_acc = fr_q.result;
+    else if (s2_v_q && src_act) fp_acc = fr.result;
   end
   always_ff @(posedge clk_i)
     if (s1_adv) fp_opnd_q <= fp_opnd_of(steps_q[0], x_a, x_b, x_old, fa_q, fb_q, fp_acc);
     else if (fr_v_q && !s2_end_q)
       fp_opnd_q <= fp_opnd_of(steps_q[s2_step_q[0] ? 2 : 1], a, b, old_el,
-                              (fp.a == A_VS2) ? fr_q.result : fa_q,
-                              (fp.a == A_VS2) ? fb_q : fr_q.result, acc_q);
+                              (fp.a == A_VS2) ? fr.result : fa_q,
+                              (fp.a == A_VS2) ? fb_q : fr.result, acc_q);
   assign {fp_a, fp_b, fp_c} = fp_opnd_q;
   // vfncvt.(rtz.)x(u).f.w at SEW=16 (the only FCVT with a 16-bit
   // destination that reaches the unit): the FPU converts the f32
@@ -965,14 +971,14 @@ module slop_vec
   always_comb begin
     logic [16:0] ih;  // bits 31:15 of the 32-bit integer
     logic        cvt16, pos_ovf, neg_ovf;
-    ih = fr_q.result[31:15];
+    ih = fr.result[31:15];
     cvt16 = (op_q == VOP_FCVT) && (dw_q == 3'd1) &&
             ((imm_q[2:1] == 2'b00) || (imm_q[2:1] == 2'b11));
     // imm[0]: 1 = signed (x.f), 0 = unsigned (xu.f)
     pos_ovf = imm_q[0] ? (!ih[16] && (ih[15:0] != 16'h0000))
                        : (ih[16:1] != 16'h0000);
     neg_ovf = imm_q[0] && ih[16] && (ih[15:0] != 16'hffff);
-    fp_res = fr_q;
+    fp_res = fr;
     if (cvt16 && (pos_ovf || neg_ovf)) begin
       fp_res.result = neg_ovf ? 64'h0000_0000_0000_8000 :
                       imm_q[0] ? 64'h0000_0000_0000_7fff
@@ -1002,12 +1008,9 @@ module slop_vec
     end
   end
   always_ff @(posedge clk_i) begin
-    if ((fpu_req_o && fpu_done_i) || is_strm) begin   // S3 takes a streamed one from here
-      fr_q.result <= fpu_result_i;
-      fr_q.flags <= fpu_flags_i;
-    end else if (est_v_q) begin
-      fr_q <= fp_est_fin(fp.rsqrt, fp.dbl, fp.rm, eu_q);
-    end
+    fr_est_q <= est_v_q;
+    fr_flags_q <= est_v_q ? est.flags : fpu_flags_i;
+    est_q <= est.result;
     if (fp_wait && fp.est && !est_v_q) eu_q <= unpack(fp_a, fp.dbl);
   end
 `ifndef SYNTHESIS
@@ -1041,18 +1044,24 @@ module slop_vec
     if (chk_armed && s2_v_q && (s2_kind_q == K_ELEM) && src_act && is_fp &&
         (fp_opnd_q != fp_opnd_of(fp_q, a, b, old_el, fa_q, fb_q, acc_q)))
       $error("slop_vec: step %0d of op %0d has operands %h %h %h", s2_step_q, op_q, fp_a, fp_b, fp_c);
-  always_ff @(posedge clk_i) begin
+  logic        chk_came_q;
+  logic [63:0] chk_fpu_q;
+  initial chk_came_q = 1'b0;
+  always @(posedge clk_i) begin
     fp_eval_result_t chk;
     if (chk_armed && !kill_i && fpu_req_o && fpu_done_i) begin
       chk = fp_eval(fp.op, fp.dbl, fp.rm, fp_a, fp_b, fp_c, fp.aux);
-      if ((chk.result != fpu_result_i) || (chk.flags != fpu_flags_i))
-        $error("slop_vec: FPU op %0d d=%0d rm=%0d a=%h b=%h c=%h aux=%0d: got %h/%h, fp_eval %h/%h",
-               fp.op, fp.dbl, fp.rm, fp_a, fp_b, fp_c, fp.aux,
-               fpu_result_i, fpu_flags_i, chk.result, chk.flags);
+      if (chk.flags != fpu_flags_i)
+        $error("slop_vec: FPU op %0d d=%0d rm=%0d a=%h b=%h c=%h aux=%0d: flags %h, fp_eval %h",
+               fp.op, fp.dbl, fp.rm, fp_a, fp_b, fp_c, fp.aux, fpu_flags_i, chk.flags);
+      chk_fpu_q <= chk.result;
     end
+    chk_came_q <= chk_armed && !kill_i && fpu_req_o && fpu_done_i;
+    if (chk_came_q && !kill_i && (chk_fpu_q != fr.result))
+      $error("slop_vec: the FPU gives %h, fp_eval %h", fr.result, chk_fpu_q);
     if (chk_armed && !kill_i && est_v_q) begin
       chk = fp_estimate(fp.rsqrt, fp.dbl, fp.rm, fp_a);
-      if (chk != fp_est_fin(fp.rsqrt, fp.dbl, fp.rm, eu_q))
+      if (chk != est)
         $error("slop_vec: estimate rsqrt=%0d d=%0d a=%h mismatch",
                fp.rsqrt, fp.dbl, fp_a);
     end
@@ -1364,7 +1373,7 @@ module slop_vec
   assign w_pbe = be_w(w_w_q) << w_off_q;
   assign w_lim = {w_lim_q[3], {31{w_lim_q[4]}}, w_lim_q[2], {15{w_lim_q[4]}}, w_lim_q[1], {7{w_lim_q[4]}},
                   w_lim_q[0], {7{w_lim_q[4]}}};
-  assign w_el = is_strm ? fr_q.result
+  assign w_el = is_strm ? fr.result
               : w_clip_q ? w_lim : w_d_q;
   assign w_pdata = (w_el & ones_w(w_w_q)) << {w_off_q, 3'b000};
 `ifndef SYNTHESIS
@@ -1669,7 +1678,7 @@ module slop_vec
         end
       end
 
-      if (w_v_q && is_strm) ff_q <= ff_q | fr_q.flags;
+      if (w_v_q && is_strm) ff_q <= ff_q | fr.flags;
       if (w_v_q && w_clip_q) sat_q <= 1'b1;
 
       // ---- Op-level accumulators (on element completion) ----

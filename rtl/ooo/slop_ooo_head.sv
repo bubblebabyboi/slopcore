@@ -137,7 +137,7 @@ module slop_ooo_head
     output slop_pkg::ctrl_t                     ctrl_o,        // of the instruction that runs, also for vectors
     output wire                [2:0]            fpu_rm_o,
     input  wire                                 fpu_done_i,
-    input  wire               [63:0]            fpu_result_i,
+    input  wire               [63:0]            fpu_result_i,  // from the cycle after fpu_done_i on
     input  wire                [2:0]            frm_i,
     // Vectors (slop_ooo_vec)
     output wire               [31:0]            insn_o,        // the instruction that runs,
@@ -617,12 +617,13 @@ module slop_ooo_head
   // A result got its place in the load pipe 1, 2, 3 cycles ago. The pipe reads it in the
   // cycle after that. By then an atomic behind it may have one, too, so it moves along
   // in sent_q. That of the FPU can come as late as 3 cycles after its booking: it
-  // stays in result_q, and nothing else finishes before it is read.
+  // stays in the registers of the FPU, and nothing else finishes there before it is read.
   logic [2:0] has_q;
   logic [3:0] fpu_has_q;              // it is one of the FPU, booked before it was there
   logic [2:0] fpu_waits;              // both
   assign fpu_waits = has_q & fpu_has_q[2:0];
   logic [2:0][63:0] sent_q;
+  logic fp_q;                         // what ran in the last cycle is one of the FPU
   logic [2:0] fpu_book_q;             // [0]: books in this cycle, [1]: in the next one
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) has_q <= '0;
@@ -631,7 +632,8 @@ module slop_ooo_head
   always_ff @(posedge clk_i) begin
     fpu_left_q <= |({has_q[0], book_o.valid} & {fpu_has_q[0], fpu_book_q[0]});
     fpu_has_q <= {fpu_has_q[2:0], fpu_book_q[0]};
-    sent_q <= {sent_q[1:0], result_q};
+    fp_q <= c.fp_op;
+    sent_q <= {sent_q[1:0], fp_q ? fpu_result_i : result_q};
   end
 
   // ---- FPU ----
@@ -689,7 +691,7 @@ module slop_ooo_head
   logic        exec_steers;
   logic        steers_q, looks_q;     // csr_steers and csr_looks in EXEC
   assign exec_steers = c.mret || c.sret || c.sfence || csr_steers;
-  assign result_o = fpu_has_q[3] ? result_q : sent_q[2];
+  assign result_o = fpu_has_q[3] ? fpu_result_i : sent_q[2];
   assign book_o = '{valid: (state_q == BOOK) || fpu_book_q[0] || (vec_set_o && run_q.writes), rob: run_q.rob, dst: run_q.dst};
   assign runs_o = '{valid: state_q != IDLE, rob: run_q.rob};
   assign trap_cause_o = cause_q;
@@ -838,7 +840,6 @@ module slop_ooo_head
       if (run_q.stop && (run_q.what == STOP_IRQ)) next_o <= '{to_head: 1'b1, pc: run_q.pc};
     end
     if ((state_q == MEM) && done) result_q <= loaded;
-    if (fpu_done_i) result_q <= fpu_result_i;
     if ((state_q == VEC) && vec_done_i && run_q.writes) result_q <= vec_scalar_i;
     if (traps || (vec_access_o && vec_fault_i)) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
@@ -864,6 +865,7 @@ module slop_ooo_head
   logic [3:0]  chk_booked_q;          // the load pipe reads result_o in 4, 3, 2, 1 cycles,
   logic [3:0]  chk_late_q;            // which the FPU still has to give,
   logic [3:0][63:0] chk_result_q;     // or which is this
+  logic        chk_done_q;            // the result of the FPU came in the last cycle
   logic             chk_told_q;       // report_o said in the last cycle that this one cannot fail any more.
   logic [ROB_W-1:0] chk_told_at_q;    // progress_i does not know yet
   initial chk_live_q = 1'b0;
@@ -906,12 +908,12 @@ module slop_ooo_head
       if (access_o && put_i.valid && (!run_q.atomic || (put_i.addr[11:3] == va_q[11:3])))
         $error("slop_ooo_head: a store of the window goes to the cache during an access");
       chk_booked_q <= {chk_booked_q[2:0], book_o.valid && !book_taken_i};
-      chk_result_q <= {chk_result_q[2:0], (state_q == BOOK) ? result_q : vec_vl_i};
+      chk_result_q <= {chk_result_q[2:0], (state_q != BOOK) ? vec_vl_i : c.fp_op ? fpu_result_i : result_q};
       chk_late_q   <= {chk_late_q[2:0], state_q == FPU};
-      for (int i = 0; i < 4; i++)
-        if (fpu_done_i && ((i == 0) ? state_q == FPU : chk_late_q[i-1]))
-          {chk_late_q[i], chk_result_q[i]} <= {1'b0, fpu_result_i};
-      if (chk_booked_q[3] && (chk_late_q[3] || (result_o != chk_result_q[3])))
+      chk_done_q   <= fpu_done_i && (state_q == FPU);
+      for (int i = 1; i < 4; i++)
+        if (chk_done_q && chk_late_q[i-1]) {chk_late_q[i], chk_result_q[i]} <= {1'b0, fpu_result_i};
+      if (chk_booked_q[3] && (chk_late_q[3] ? !chk_done_q || (result_o != fpu_result_i) : (result_o != chk_result_q[3])))
         $error("slop_ooo_head: the load pipe reads another result than that of the head");
     end
 `endif

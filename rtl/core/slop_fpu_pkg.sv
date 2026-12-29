@@ -183,6 +183,13 @@ package slop_fpu_pkg;
     logic [79:0] lo;   // a * b[26:0]
   } fp_pp_t;
 
+  // A rounded result: high if it was rounded up, else low
+  typedef struct packed {
+    logic        up;
+    logic [63:0] high, low;
+    logic [4:0]  flags;
+  } fp_rounded_t;
+
   `include "slop_fpu_ops.svh"
 
   // 7-bit estimate tables for vfrec7/vfrsqrt7 (the RVV
@@ -382,12 +389,14 @@ package slop_fpu_pkg;
     unpacked_t ua, ub, uc;
     fp_special_t sp;
     fp_rnd_t rn;
+    fp_rounded_t rr;
     fp_ds_t ds;
     ua = unpack(a, (op == FPU_F2F) ? !fmt_d : fmt_d);
     ub = unpack(b, fmt_d);
     uc = unpack(c, fmt_d);
     sp = fp_special(op, fmt_d, ua, ub, uc, aux, fp_order(a, b, fmt_d));
     rn = '0;
+    rr = '0;
     if (fp_is_fast(op)) begin
       r.result = fp_fastop(op, fmt_d, a, b, aux);
       r.flags = 5'd0;
@@ -420,7 +429,8 @@ package slop_fpu_pkg;
                    fop_prod(op, ua, ub, fp_mul_sum(fp_mul_pp(ua.sig, ub.sig))),
                    fop_unp(uc, fma_neg_c(op))), fmt_d, rm));
       endcase
-      r = fp_round(rn, fmt_d, rm);
+      rr = fp_round(rn, fmt_d, rm);
+      r = '{result: rr.up ? rr.high : rr.low, flags: rr.flags};
     end
     return r;
   endfunction
