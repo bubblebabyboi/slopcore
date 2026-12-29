@@ -86,13 +86,23 @@ brought up in QEMU and run unchanged on the FPGA.
 
 ## Timer
 
-`mtime` advances **once per core clock**. The device tree's
-`timebase-frequency` therefore equals the core clock of the build:
-**62 500 000** for AFIs built with F2 recipe B1 (62.5 MHz, `slop-f2.dtb`)
-and **100 000 000** for recipe B5 (100 MHz, `slop-f2-100.dtb`, #53). The
-host reads the build's clock from OCL `CLK_KHZ` (`slop_host --info`:
-`core_clk_khz`) and loads a DTB whose timebase differs with the core
-clock instead, with a warning.
+`mtime` advances **once per core clock**. Linux needs the same rate in the
+device tree's `/cpus/timebase-frequency`. Run `scripts/build_dtbs.sh` to make
+these files in `build/linux/`.
+
+| Core clock | Timebase (Hz) | Without vectors | With vectors |
+|---|---:|---|---|
+| 62.5 MHz (B1) | 62,500,000 | `slop-f2.dtb` | `slop-f2-v.dtb` |
+| 100 MHz (B5, #53) | 100,000,000 | `slop-f2-100.dtb` | `slop-f2-100-v.dtb` |
+| 300 MHz (target, #162) | 300,000,000 | `slop-f2-300.dtb` | `slop-f2-300-v.dtb` |
+
+Use `slop_host --info` to check the loaded image's clock and vector support.
+It recommends a file in `dtb=` for these rates. The 300 MHz trees prepare for
+a future image. Loading a device tree leaves the FPGA clock unchanged.
+
+The host reads the clock from OCL `CLK_KHZ`. By default it warns if the
+timebase differs and fixes the copy loaded into memory. The file on disk
+stays unchanged.
 
 ## Boot
 

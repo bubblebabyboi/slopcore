@@ -12,7 +12,7 @@
 //      reach SoC memory, the guest's disk write comes back with --save
 //   2. relative paths, the saved disk reloaded, DDR4 already scrubbed
 //      (trial run 2) -> the guest finds its stamp
-//   3. ../ paths from a subdirectory, a 62.5 MHz DTB on the 100 MHz AFI
+//   3. ../ paths from a subdirectory, a 62.5 MHz DTB on 100 and 300 MHz AFIs
 //      -> loaded, timebase-frequency rewritten to the core clock
 //   4. absolute paths from another directory (the trial's workaround)
 //   5. relative paths from the wrong directory -- what the trial driver
@@ -198,7 +198,6 @@ static struct run start(const char *name, const char *cwd, struct args a, struct
   pipe_to(out);
   pipe_to(err);
   add(&env, "MOCK_LOG=%s", r.log);
-  add(&env, "MOCK_CLK_KHZ=100000");
   add(&env, "SLOP_LOCK_DIR=%s", top);
   fflush(stdout);
   if ((r.pid = fork()) < 0) die("fork");
@@ -206,6 +205,7 @@ static struct run start(const char *name, const char *cwd, struct args a, struct
     signal(SIGPIPE, SIG_DFL);
     setrlimit(RLIMIT_CORE, &(struct rlimit){1, 1});  // no dump of the mock's 80 GB (0 still pipes it to a program)
     if (ignored) signal(ignored, SIG_IGN);
+    unsetenv("MOCK_CLK_KHZ");  // use the mock's 100 MHz default unless this case overrides it
     for (int k = 0; k < env.n; k++) putenv(env.v[k]);
     const int null = open(input, O_RDONLY);
     if (null < 0 || dup2(null, 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0 || chdir(cwd) != 0) _exit(98);
@@ -439,17 +439,20 @@ static void saved_disk(void) {
   end(&r);
 }
 
-static void other_clock(void) {
-  begin("3 ../ paths from a subdirectory, 62.5 MHz DTB on the 100 MHz AFI");
-  struct args a = {{"slop_host"}, 1};
-  linux_args(&a, "../", "slop-f2.dtb", DISK, "slop-disk-saved3.ext4", "dtb-in-memory3.bin");
-  const struct run r = run("3", sub, a, expect(DISK, "0"));
+static void other_clock(unsigned mhz) {
+  begin(str("3 ../ paths from a subdirectory, 62.5 MHz DTB on the %u MHz AFI", mhz));
+  struct args a = {{"slop_host"}, 1}, env = expect(DISK, "0");
+  add(&env, "MOCK_CLK_KHZ=%u", mhz * 1000);
+  const char *saved = str("dtb-in-memory3-%u.bin", mhz);
+  linux_args(&a, "../", "slop-f2.dtb", DISK, "slop-disk-saved3.ext4", saved);
+  const struct run r = run(str("3-%u", mhz), sub, a, env);
   check(r.rc == 0, "exit 0 (got %d, %.1f s)", r.rc, r.s);
   check(has(r.out.p, "MOCK SOC: images ok"), "images intact");
-  const struct fdt t = saved_dtb("dtb-in-memory3.bin");
+  const struct fdt t = saved_dtb(saved);
   const uint32_t cpus = get32(t.p + t.tb_cpus), cpu0 = get32(t.p + t.tb_cpu0);
-  check(cpus == 100000000 && cpu0 == 100000000,
-        "timebase-frequency rewritten to 100 MHz in memory (got [%" PRIu32 ", %" PRIu32 "])", cpus, cpu0);
+  check(cpus == mhz * 1000000 && cpu0 == mhz * 1000000,
+        "timebase-frequency rewritten to %u MHz in memory (got [%" PRIu32 ", %" PRIu32 "])", mhz, cpus, cpu0);
+  check(has(r.err.p, "the DTB for this clock is slop-f2-%u.dtb", mhz), "warning names the correct DTB");
   check(same(read_file(str("%s/slop-f2.dtb", dir)), (struct data){dtb62.p, dtb62.n}), "the DTB file is unchanged");
   end(&r);
 }
@@ -688,17 +691,28 @@ static void vectors(const char *what, struct fdt dtb) {
 }
 
 static void vector_info(void) {
-  begin("16 --info names the vector unit and the DTB");
-  static const char *const want[][3] = {
-      {"MOCK_VLENB=0", "\nvector_bits=0\n", "\ndtb=slop-f2-100.dtb\n"},
-      {"MOCK_VLENB=16", "\nvector_bits=128\n", "\ndtb=slop-f2-100-v.dtb\n"},
-      {"MOCK_VERSION=0x00040001", "\nvector_bits=512\n", "\ndtb=slop-f2-100-v.dtb\n"}};
-  for (int k = 0; k < 3; k++) {
+  begin("16 --info names the core clock, vector unit and DTB");
+  static const struct {
+    unsigned khz;
+    const char *caps;
+    unsigned bits;
+    const char *dtb;
+    bool legacy;
+  } want[] = {
+      {100000, "MOCK_VLENB=0", 0, "slop-f2-100.dtb", false},
+      {100000, "MOCK_VLENB=16", 128, "slop-f2-100-v.dtb", false},
+      {100000, "MOCK_VERSION=0x00040001", 512, "slop-f2-100-v.dtb", true},
+      {300000, "MOCK_VLENB=0", 0, "slop-f2-300.dtb", false},
+      {300000, "MOCK_VLENB=16", 128, "slop-f2-300-v.dtb", false}};
+  for (size_t k = 0; k < sizeof want / sizeof *want; k++) {
     struct args a = {{"slop_host", "--info"}, 2}, env = {0};
-    add(&env, "%s", want[k][0]);
-    const struct run r = run(str("16-info-%d", k), dir, a, env);
-    check(r.rc == 0 && has(r.out.p, "%s", want[k][1]) && has(r.out.p, "%s", want[k][2]) &&
-              has(r.err.p, "WARNING") == (k == 2), "%s (got %d)", want[k][0], r.rc);
+    add(&env, "MOCK_CLK_KHZ=%u", want[k].khz);
+    add(&env, "%s", want[k].caps);
+    const struct run r = run(str("16-info-%zu", k), dir, a, env);
+    check(r.rc == 0 && has(r.out.p, "\ncore_clk_khz=%u\n", want[k].khz) &&
+              has(r.out.p, "\nvector_bits=%u\n", want[k].bits) && has(r.out.p, "\ndtb=%s\n", want[k].dtb) &&
+              has(r.err.p, "WARNING") == want[k].legacy && !count_lines(r.ev, "clkgen recipe"),
+          "%u kHz, %s gives %s (got %d)", want[k].khz, want[k].caps, want[k].dtb, r.rc);
     end(&r);
   }
 }
@@ -740,7 +754,8 @@ int main(int argc, char **argv) {
   printf("slop_host host test: %s (%s)\n", bin, LINUX ? "Linux host build" : "SV_TEST seam");
   fresh_afi(disk);
   saved_disk();
-  other_clock();
+  other_clock(100);
+  other_clock(300);
   calibrate();
   absolute_paths();
   wrong_directory();

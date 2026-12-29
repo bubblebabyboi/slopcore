@@ -13,6 +13,7 @@ the hardware contract is [`docs/LINUX_PLATFORM.md`](../../docs/LINUX_PLATFORM.md
 | `slop-*-v.dtb` in `build/linux` | the same trees for a core with the vector unit: `scripts/build_dtbs.sh` adds the names `zve32x` to `zve64d` |
 | `dts/slop-f2.dts` | AWS F2: 48 GiB DDR4 node 0 + 16 GiB pmem disk + 16 GiB HBM node 1, 62.5 MHz |
 | `dts/slop-f2-100.dts` | the same F2 board with the 100 MHz timebase, for AFIs whose core clock is 100 MHz (#53) |
+| `dts/slop-f2-300.dts` | the same F2 board for the 300 MHz target (#162). Use only when `slop_host --info` reports `core_clk_khz=300000` |
 | `dts/slop-qemu.dts` | QEMU virt reference of the F2 map (10 MHz timebase, virtio slots) |
 | `dts/slop-sim.dts` | Verilator: 128 MiB, embedded initramfs; `slop.dts` is its historic name |
 | `debian/overlay/` | files the Debian image adds (fstab, issue/motd, systemd tuning, boot marker) |
@@ -23,7 +24,7 @@ the hardware contract is [`docs/LINUX_PLATFORM.md`](../../docs/LINUX_PLATFORM.md
 Build (Ubuntu 24.04; package list in `docs/LINUX.md` §2):
 
 ```bash
-bash scripts/build_opensbi.sh            # build/linux/fw_jump.bin + slop-{f2,f2-100,qemu,sim}{,-v}.dtb, slop.dtb
+bash scripts/build_opensbi.sh            # build/linux/fw_jump.bin + slop-{f2,f2-100,f2-300,qemu,sim}{,-v}.dtb, slop.dtb
 bash scripts/build_linux_kernel.sh       # build/linux/Image, Image-initramfs, modules
 sudo bash scripts/build_debian_rootfs.sh # build/debian/slop-debian-13-riscv64.ext4(.zst)
 bash scripts/qemu_slop_boot.sh          # boot it in QEMU (Ctrl-A X quits)

@@ -507,6 +507,7 @@ static bool fdt_timebase_prop(const char *const *names, int depth, const char *p
 static const char *dtb_for_khz(uint32_t khz) {
   if (khz == 62500) return vector_bits ? "slop-f2-v.dtb" : "slop-f2.dtb";
   if (khz == 100000) return vector_bits ? "slop-f2-100-v.dtb" : "slop-f2-100.dtb";
+  if (khz == 300000) return vector_bits ? "slop-f2-300-v.dtb" : "slop-f2-300.dtb";
   return NULL;
 }
 
@@ -877,7 +878,7 @@ static void usage(const char *p) {
 "                     --memtest WHAT | --info)\n"
 "  -S N               FPGA slot (default 0)\n"
 "  --afi agfi-...     load this AFI first (else it must already be loaded)\n"
-"  --info             print the loaded AFI and its CL (core clock, memory) as\n"
+"  --info             print the AFI, clock, memory and matching DTB if known as\n"
 "                     key=value lines on stdout and exit; the SoC is not touched\n"
 "  --recipe-b N       program AWS_CLK_GEN group B recipe N (0..5; 1 = 62.5 MHz,\n"
 "                     5 = 100 MHz) instead of keeping the AFI's build recipe\n"
@@ -887,9 +888,10 @@ static void usage(const char *p) {
 "                     at --initrd-addr (0x84000000)]; a /chosen/rng-seed in the\n"
 "                     DTB is filled with fresh random bytes, and a\n"
 "                     /cpus/timebase-frequency other than the core clock is\n"
-"                     replaced by it (slop-f2.dtb: 62.5 MHz AFIs,\n"
-"                     slop-f2-100.dtb: 100 MHz AFIs). With -v (slop-f2-100-v.dtb)\n"
-"                     for an AFI with the vector unit; refused on one without\n"
+"                     replaced by it. Use slop-f2.dtb at 62.5 MHz,\n"
+"                     slop-f2-100.dtb at 100 MHz or slop-f2-300.dtb at 300 MHz.\n"
+"                     Only AFIs with vectors accept the -v trees, such as\n"
+"                     slop-f2-100-v.dtb and slop-f2-300-v.dtb\n"
 "  --calibrate S      first measure the real core clock against this host's\n"
 "                     clock for S seconds and give Linux that value as its\n"
 "                     timebase-frequency (600 s: well below 1 ppm)\n"
