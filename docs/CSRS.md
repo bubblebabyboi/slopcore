@@ -46,7 +46,7 @@ around it.
 | Our own | `sloptime` (cycles since reset) and `sloptraps` (traps taken), for timing code |
 
 This page describes the core with the vector unit, which is an
-[option of the build](CORE.md#with-or-without-the-vector-unit). Without it, the seven vector
+[option of the build](../docs/CORE.md#with-or-without-the-vector-unit). Without it, the seven vector
 registers trap as an illegal instruction, `VS` in `mstatus` and `sstatus` is always 0, `SD`
 follows only `FS`, and `misa` has no V.
 
