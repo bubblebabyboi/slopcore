@@ -300,14 +300,15 @@ like the old one. If this chain shows up after place and route, it can be writte
 
 | | I$ (`slop_icache`) | D$ (`slop_ooo_dcache`) |
 |---|---|---|
-| Geometry (#176) | 64 sets x 8 ways x 64 B = 32 KiB | 64 sets x 8 ways x 64 B = 32 KiB |
+| Geometry | 128 sets x 8 ways x 64 B = 64 KiB (#171) | 64 sets x 8 ways x 64 B = 32 KiB (#176) |
 | Policy | read-only, blocking | write-back + write-allocate; hits go on behind a miss and while an old line leaves |
 | Replacement | first empty way, else one that was not used lately ([below](#which-line-has-to-go)) | the same, but first the line whose tag has the same 8 bits that pick the way |
-| Arrays | per way: data 512 x 64 b, tag 64 x 44 b | 8 RAMs of 512 x 64 b with 8 byte lanes; tags in LUT RAM |
+| Arrays | per way: data 1,024 x 64 b, tag 128 x 43 b | 8 RAMs of 512 x 64 b with 8 byte lanes; tags in LUT RAM |
 
 The chip builds have smaller caches: 4 KiB each with one way for sky130hd, 8 KiB (2 ways) and
-16 KiB (4 ways) for nangate45. They have the reference core with its own data cache,
-`slop_dcache`; `slop_ooo_dcache` needs as many ways as there are words in a line.
+16 KiB (4 ways) for nangate45, all with 64 sets, the size of the SRAM macros. They have the
+reference core with its own data cache, `slop_dcache`; `slop_ooo_dcache` needs as many ways as
+there are words in a line.
 
 Parameters on `slop_cpu`: `IC_SETS`, `IC_WAYS`, `DC_SETS`,
 `DC_WAYS`, `LINE_BYTES` (power of two, 16..2048), and the
@@ -337,23 +338,47 @@ FENCE.I, which looks at all ways of a set at once and writes back each
 dirty line; Linux issues FENCE.I when it maps new executable
 pages.
 
-### 32 KiB at the same clock
+### Larger caches at the same clock
 
-A cache grows by ways, not by sets: 64 sets of 64 bytes are one 4 KiB page,
+**The D$ grows by ways, not by sets.** 64 sets of 64 bytes are one 4 KiB page,
 so the arrays can be read before the address is translated. Eight ways mean
 eight tags to compare and eight words to choose from in the same cycle.
+
+**The I$ has ways of 8 KiB** (#171). Fetch translates first: its
+[table of pages](OOO_DESIGN.md#front-end) gives the physical address, and only that goes to
+the I$. In the reference core it is the same. So bit 12, which the page table can change, is
+right when it picks the set. A line has one place, whatever virtual addresses lead to it, and
+a new translation needs nothing from the I$. Sixteen ways would also make 64 KiB, but with
+one LUT level more.
 
 In the I$ **nothing waits for the number of the way** (#176). Each way's word passes only if
 its own compare says so, and an OR joins them. Before, the compares were
 first turned into a way number, which then steered a selector.
 
-The I$ alone between registers, F2 build (Yosys; place and route was not run):
+The I$ alone between registers, F2 build (Yosys; place and route was not run). At the time of
+#176 it had 64 sets, and a register for each valid bit:
 
 | Ways, size | Before: levels, LUTs + as RAM | Now | Block RAMs of 18 Kb |
 |---|---:|---:|---:|
 | 2, 8 KiB | 6, 495 + 88 | 6, 433 + 90 | 4 |
 | 4, 16 KiB | 7, 866 + 176 | 7, 803 + 180 | 8 |
 | 8, 32 KiB | 7, 1,687 + 352 | **7, 1,500 + 360** | 16 |
+
+**The valid bits are rows of a LUT RAM**, one for each set. FENCE.I has to clear all of them in
+one cycle, which a RAM cannot do. So one register for each set says whether its row counts.
+FENCE.I clears these registers, and the next line that comes into the set writes its row anew.
+So a larger I$ does not make FENCE.I slower: its time is the walk over the D$.
+Counted with `scripts/ooo_levels.cpp` and `-DSLOP_FPGA_TIMING`:
+
+| Sets x ways, size | Valid bits | Levels | LUTs + as RAM | Registers | Block RAMs of 18 Kb |
+|---|---|---:|---:|---:|---:|
+| 64 x 8, 32 KiB, as before #171 | registers | 6 | 1,751 + 360 | 1,016 | 16 |
+| 128 x 8, 64 KiB | registers | 6 | 3,184 + 704 | 1,520 | 32 |
+| 64 x 16, 64 KiB | rows | 7 | 2,164 + 736 | 929 | 32 |
+| **128 x 8, 64 KiB** | **rows** | **6** | **944 + 720** | **624** | **32** |
+
+Fetch with the I$ behind it has 8 levels, and 5 into the address pins of the block RAMs, both
+as before.
 
 The D$ picks the way by 8 bits of the tag instead
 ([OOO_CIRCUITS.md](OOO_CIRCUITS.md#data-cache)).

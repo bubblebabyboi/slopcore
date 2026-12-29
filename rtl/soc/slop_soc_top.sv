@@ -27,8 +27,9 @@
 // cycles after rst_ni rises). rst_soon_i: see slop_core.
 //
 // L1 geometry: IC_*/DC_* pass through to slop_cpu (defaults are
-// slop_cpu's, 32 KiB each). The ASIC flows and their simulation builds
-// set smaller ones (SLOP_SOC_PARAMS_* in rtl/slop_soc_files.mk).
+// slop_cpu's, 64 KiB for code and 32 KiB for data). The ASIC flows and
+// their simulation builds set smaller ones (SLOP_SOC_PARAMS_* in
+// rtl/slop_soc_files.mk).
 //
 // RAM_CACHE_SIZE: size of the cacheable RAM window from 0x8000_0000
 // (slop_cpu C0_SIZE). Set it to the RAM that exists: the core may read
@@ -46,7 +47,7 @@
 // TX stream.
 `default_nettype none
 module slop_soc_top #(
-    parameter int unsigned IC_SETS = 64,
+    parameter int unsigned IC_SETS = 128,
     parameter int unsigned IC_WAYS = 8,
     parameter int unsigned DC_SETS = 64,
     parameter int unsigned DC_WAYS = 8,

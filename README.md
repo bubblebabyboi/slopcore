@@ -55,7 +55,7 @@ simulated here:
 | Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*); vectors as an option |
 | Core | Out of order: up to two instructions per cycle from a window of 32. Loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Tested in simulation |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
-| First-level caches | 32 KiB for code, 32 KiB for data |
+| First-level caches | 64 KiB for code, 32 KiB for data |
 | Second-level cache | optional, off by default |
 | Address translation | Sv39, 32 pages, behind them 2,048 more in block RAM |
 | Privilege | M, S and U mode, physical memory protection (PMP), no hypervisor |

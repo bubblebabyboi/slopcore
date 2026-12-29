@@ -3,7 +3,7 @@
  * kernels.S. Region labels match bench.json.
  *
  * Each region runs straight-line 32-bit addi code of S bytes (the last
- * S bytes of a 32 KiB block, then ret) over and over: MICRO_ITERS
+ * S bytes of a 96 KiB block, then ret) over and over: MICRO_ITERS
  * instructions in MICRO_ITERS / (S / 4) passes, after one warm-up pass.
  * Per pass the driver adds a jalr, the ret and two loop instructions. */
 #include "micro.h"
@@ -19,12 +19,13 @@ int main(void) {
   } sizes[] = {
       {"ifoot_1k", 1},   {"ifoot_2k", 2},   {"ifoot_3k", 3},   {"ifoot_4k", 4},
       {"ifoot_6k", 6},   {"ifoot_8k", 8},   {"ifoot_12k", 12}, {"ifoot_16k", 16},
-      {"ifoot_24k", 24}, {"ifoot_32k", 32},
+      {"ifoot_24k", 24}, {"ifoot_32k", 32}, {"ifoot_48k", 48}, {"ifoot_64k", 64},
+      {"ifoot_96k", 96},
   };
   const unsigned n = sizeof sizes / sizeof sizes[0];
   uint64_t r;
 
-  SLOP_CHECK(k_block_end - k_block == 32 * 1024);
+  SLOP_CHECK(k_block_end - k_block == 96 * 1024);
   MICRO_REGION(1, "empty", MICRO_ITERS, k_empty(), r = k_empty());
   micro_check("empty", "result", r, 0);
 

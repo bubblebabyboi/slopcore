@@ -47,7 +47,7 @@ hardware, see [`LINUX.md`](LINUX.md).
 - **Memory:** RAM from `0x8000_0000`, the only cacheable region: 128
   MiB in the simulators and in the SDK's link script; on the F2, 64 GiB
   of DDR4 and 16 GiB of HBM ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)).
-  The core has an L1 I$ and a write-back L1 D$ of 32 KiB each.
+  The core has an L1 I$ of 64 KiB and a write-back L1 D$ of 32 KiB.
   Devices (CLINT, PLIC, UART) are uncached, and each access is a
   single bus transaction.
 - **Startup** (`sw/sdk/lib/crt0.S`): sets gp and sp, turns on the FPU and,

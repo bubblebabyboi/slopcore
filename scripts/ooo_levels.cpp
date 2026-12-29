@@ -260,7 +260,7 @@ void follow(Netlist* n) {
 int ram_luts(const string& type) {
   static const std::map<string, int> luts = {
       {"RAM32M16", 8}, {"RAM64M8", 8}, {"RAM32M", 4}, {"RAM64M", 4}, {"RAM32X1D", 2},
-      {"RAM64X1D", 2}, {"RAM128X1D", 4}, {"RAM32X1S", 1}, {"RAM64X1S", 1}};
+      {"RAM64X1D", 2}, {"RAM128X1D", 4}, {"RAM32X1S", 1}, {"RAM64X1S", 1}, {"RAM128X1S", 2}};
   const auto it = luts.find(type);
   if (it == luts.end()) fail("unknown RAM " + type);
   return it->second;

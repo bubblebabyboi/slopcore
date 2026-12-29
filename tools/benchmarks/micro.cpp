@@ -104,7 +104,7 @@ string Caches(const vector<Run>& runs) {
   string out = "### Derived cache parameters\n\n" +
                Line({"Config", "Memory", "D$ miss penalty (cycles, chase 256 KiB)",
                      "D$ load miss cost (cycles/op, chase 256 KiB - chase 1 KiB)",
-                     "largest chase that hits (miss/op < 0.01)", "I$ miss penalty (cycles, footprint 32 KiB)",
+                     "largest chase that hits (miss/op < 0.01)", "I$ miss penalty (cycles, footprint 96 KiB)",
                      "largest footprint that hits (I$ miss/instr < 0.001)"}) +
                Rule(2, 5);
   std::set<Setup> setups;
@@ -118,7 +118,7 @@ string Caches(const vector<Run>& runs) {
         penalty(big, "dc_miss_cyc", "dc_miss"),
         big && small ? Commas(PerOperation(*big, "cycles") - PerOperation(*small, "cycles"), 2) : "-",
         Largest(runs, s, "chase_rand_", "dc_miss", 0.01),
-        penalty(Find(runs, s, "ifoot_32k"), "ic_miss_cyc", "ic_miss"),
+        penalty(Find(runs, s, "ifoot_96k"), "ic_miss_cyc", "ic_miss"),
         Largest(runs, s, "ifoot_", "ic_miss", 0.001)};
     if (std::count(cells.begin(), cells.end(), "-") < 5)
       out += Line({s.config, s.mem, cells[0], cells[1], cells[2], cells[3], cells[4]});

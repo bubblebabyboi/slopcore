@@ -1,5 +1,5 @@
 # micro_imem: instruction fetch over a sweep of straight-line code
-# footprints (1..32 KiB), in cycles per instruction
+# footprints (1..96 KiB), in cycles per instruction
 # (../micro_common/README.md). Run by the performance harness:
 # make -C sim perf BENCHES=micro_imem. `make` here builds
 # build/micro_imem.{elf,bin,dis}; `make run` runs it on soc_rtl_tb.

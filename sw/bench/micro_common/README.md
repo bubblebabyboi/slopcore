@@ -17,7 +17,7 @@ Measured numbers are in [`docs/evidence/`](../../../docs/evidence/README.md)
 | [`micro_pipe`](../micro_pipe) | fetch and ALU, branches, jumps, calls, branch patterns, L1 load/store hits, load-use, CSR access, `fence` | one instruction (call+return pairs, load+use pairs, pattern branches: see `bench.json`) | 4,096 |
 | [`micro_units`](../micro_units) | M unit and FPU latency (dependent chain) and back-to-back throughput (independent ops) | one instruction | 1,024 |
 | [`micro_dmem`](../micro_dmem) | pointer-chase latency over working sets of 1 KiB to 2 MiB (random and address order); load and store streams; copies | one load or store, or one copied doubleword | 4,096 |
-| [`micro_imem`](../micro_imem) | instruction fetch over straight-line code footprints of 1 KiB to 32 KiB | one instruction | 49,152 |
+| [`micro_imem`](../micro_imem) | instruction fetch over straight-line code footprints of 1 KiB to 96 KiB | one instruction | 49,152 |
 | [`micro_vec`](../micro_vec) | `vsetvli`; `vadd.vv`, `vle8.v`, `vse8.v` versus VL (1 to 512); e64 `vadd`/`vmul`/`vfadd`/`vredsum`; e64 loads and stores: unit-stride, strided, segment, indexed | one vector instruction | 256 |
 
 Every region of a benchmark runs exactly `iterations` operations
@@ -127,7 +127,7 @@ quote the raw and the net-of-window values and subtract nothing else.
   buffers of `copy_256k` fit together into a second-level cache of
   1 MiB, those of `copy_2m` do not; both are far beyond the L1.
 
-**Instruction side (`micro_imem`).** A 32 KiB block of `addi a1, a1, 1`
+**Instruction side (`micro_imem`).** A 96 KiB block of `addi a1, a1, 1`
 ends in `ret`. A footprint of S bytes is the last S bytes of the block:
 the driver `jalr`s to `end - S`, runs S/4 instructions and returns. That
 pass repeats until 49,152 instructions have run. Per pass the driver

@@ -84,8 +84,13 @@ module slop_icache import slop_cache_pkg::*; #(
   state_e state_q;
 
   logic [63:0] r_addr_q;
-  logic [SETS-1:0] valid_q [WAYS];
-  logic [WAYS-1:0] lk_valid_q;    // those of the set of r_addr_q, read with the tags
+  // Which ways of a set hold a line. A RAM cannot be cleared at once. So a row counts only if its
+  // bit of row_q is set: inval_i clears these, and the next refill in the set writes the row anew.
+  (* ram_style = "distributed" *) logic [WAYS-1:0] valid_ram [SETS];
+  logic [SETS-1:0] row_q;
+  logic [WAYS-1:0] lk_valid_q;    // the row of the set of r_addr_q, read with the tags
+  logic [WAYS-1:0] lk_valid, row; // the one that is read; what a refill makes of it
+  logic             row_we;
   logic [WAYS-1:0]  used_q [SETS];  // small RAMs without a reset
   logic [WAY_W-1:0] victim_q;
   logic [BW-1:0]    cnt_q;
@@ -224,6 +229,17 @@ module slop_icache import slop_cache_pkg::*; #(
     endcase
   end
 
+  // A refill clears the bit of its way as it begins, and sets it with the last word. The port is
+  // that of the tags: a refill reads nothing.
+  assign lk_valid = valid_ram[tag_addr] & {WAYS{row_q[f_idx(req_addr_i)]}};
+  assign row_we = (state_q == S_FILL_REQ) ||
+                  ((state_q == S_FILL) && bus_rsp_valid_i && (cnt_q == BW'(BEATS - 1)));
+  always_comb begin
+    row = lk_valid_q;
+    row[victim_q] = (state_q == S_FILL) && !fill_kill_q;
+  end
+  always_ff @(posedge clk_i) if (row_we) valid_ram[tag_addr] <= row;
+
   // Set by every hit, and the lookup after a refill is one.
   always_ff @(posedge clk_i) begin
     for (int w = 0; w < int'(WAYS); w++)
@@ -234,7 +250,7 @@ module slop_icache import slop_cache_pkg::*; #(
     if (!rst_ni) begin
       state_q <= S_IDLE;
       r_addr_q <= 64'd0;
-      for (int w = 0; w < int'(WAYS); w++) valid_q[w] <= '0;
+      row_q <= '0;
       lk_valid_q <= '0;
       victim_q <= '0;
       cnt_q <= '0;
@@ -246,7 +262,7 @@ module slop_icache import slop_cache_pkg::*; #(
           // FPGA_TIMING (#53): r_addr_q loads in every idle cycle.
           if (FPGA_TIMING || req_valid_i) begin
             r_addr_q <= req_addr_i;
-            for (int w = 0; w < int'(WAYS); w++) lk_valid_q[w] <= valid_q[w][f_idx(req_addr_i)];
+            lk_valid_q <= lk_valid;
           end
           if (req_valid_i && req_ready_o) state_q <= req_cacheable ? S_RD_NEXT : S_UNC_REQ;
         end
@@ -254,7 +270,7 @@ module slop_icache import slop_cache_pkg::*; #(
           if (hit) begin
             if (FPGA_TIMING || req_valid_i) begin
               r_addr_q <= req_addr_i;
-              for (int w = 0; w < int'(WAYS); w++) lk_valid_q[w] <= valid_q[w][f_idx(req_addr_i)];
+              lk_valid_q <= lk_valid;
             end
             state_q <= (req_valid_i && req_ready_o) ? S_RD_NEXT : S_IDLE;
           end else begin
@@ -265,16 +281,12 @@ module slop_icache import slop_cache_pkg::*; #(
           end
         end
         S_FILL_REQ: begin
-          valid_q[victim_q][r_idx] <= 1'b0;
-          lk_valid_q[victim_q] <= 1'b0;
           if (bus_req_ready_i) state_q <= S_FILL;
         end
         S_FILL: begin
           if (bus_rsp_valid_i) begin
             cnt_q <= cnt_q + 1'b1;
             if (cnt_q == BW'(BEATS - 1)) begin
-              valid_q[victim_q][r_idx] <= !fill_kill_q && !inval_i;
-              lk_valid_q[victim_q] <= !fill_kill_q && !inval_i;
               state_q <= S_REPLAY;
             end
           end
@@ -295,9 +307,13 @@ module slop_icache import slop_cache_pkg::*; #(
         default: state_q <= S_IDLE;
         /* verilator coverage_on */
       endcase
+      if (row_we) begin
+        row_q[r_idx] <= 1'b1;
+        lk_valid_q <= row;
+      end
       // FENCE.I invalidation (overrides the fill update above).
       if (inval_i) begin
-        for (int w = 0; w < int'(WAYS); w++) valid_q[w] <= '0;
+        row_q <= '0;
         lk_valid_q <= '0;
         if ((state_q == S_FILL_REQ) || (state_q == S_FILL)) fill_kill_q <= 1'b1;
       end
@@ -322,7 +338,7 @@ module slop_icache import slop_cache_pkg::*; #(
     else chk_live_q <= 1'b1;
   end
   logic [WAYS-1:0] chk_valid;
-  always_comb for (int w = 0; w < int'(WAYS); w++) chk_valid[w] = valid_q[w][r_idx];
+  assign chk_valid = valid_ram[r_idx] & {WAYS{row_q[r_idx]}};
   a_valid: assert property (@(posedge clk_i) disable iff (!chk_live_q) lk_valid_q == chk_valid)
     else $error("icache: the valid bits of another set");
   a_fill_last: assert property (@(posedge clk_i) disable iff (!chk_live_q)

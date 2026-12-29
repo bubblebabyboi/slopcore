@@ -527,6 +527,11 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
 - **Pages of 2 MiB** (#399): `big_pages_directed`. Blocks with one place in the table of the load
   pipe, a missing D bit, new frames, a block that becomes a table of 4 KiB pages, 4 bytes in it
   that the PMP denies, SUM, MXR and U mode, a block that can only be read, two address spaces.
+- **The instruction cache** (#171): `icache_index_directed`. Pages whose addresses differ in bit 12, which
+  picks the set: two virtual addresses for one page, a page that moves with SFENCE.VMA or with a write
+  to `satp`, new code written through one address and run at another. A cache that took this bit from
+  the virtual address fails it. `icache_size_directed` runs 56 KiB of code twice, and the second
+  time nothing may be missing.
 - **Cycles** (#399): `wait_cycles_directed` reads `mcycle`. Compare and swap, LR and SC, an AMO whose result
   is needed, and lists over 128 pages may take only so long.
 - **A failing SC right behind the FPU**: `sc_fp_directed`, 256 cases with multiplies and
