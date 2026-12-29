@@ -565,6 +565,39 @@ misses. A delay hidden by the queue costs no cycles here.
 Fetch lost 27.2% fewer cycles in these gaps per 1,000 instructions.
 Throughput in the window rose 6.0%. All the original performance counters
 matched the earlier run with both levels and no extra counter.
+[`target_buffer_directed`](../sw/core-tests/target_buffer_directed.S) passed
+with either value of `FAR`, with both fixed and random memory delays.
+
+<details>
+<summary>How to repeat the target buffer measurement</summary>
+
+In a test copy of `slop_perf_ooo.svh`, add `PE_JUMP_FIRST, PE_JUMP_FETCH,`
+immediately before `PE_COUNT`. Declare `logic perf_jump, perf_streak;` at
+module scope and clear both with blocking assignments where `perf_cnt`
+is cleared. Immediately before `perf(stk, 1'b1);`, insert this block.
+
+```systemverilog
+begin
+  automatic logic last_jump = !u_core.flush.valid &&
+      (u_core.commit[1].valid ? u_core.kind[1].jump : u_core.kind[0].jump);
+  automatic logic gap = perf_jump && (stk == PE_STK_FETCH) && !u_core.flush.valid;
+  perf(PE_JUMP_FIRST, gap && !perf_streak);
+  perf(PE_JUMP_FETCH, gap);
+  perf_jump = last_jump || gap;
+  perf_streak = gap;
+end
+```
+
+Run `CORE=ooo L2_KIB=1024 tools/core-model/replay_rtl.sh python` with
+`--no-l2` added to the simulator arguments in the script. Repeat with
+`slop_ooo_fetch #(.FAR(0)) u_fetch` in `slop_ooo_core.sv`, using the same
+saved pages and restore binary. Save the first log before the second run.
+The two new fields of `SLOP_PERF` give the number of gaps (`jump_first`)
+and their length in cycles (`jump_fetch`). Divide the latter by `instret`
+and multiply by 1,000. The directed runs used `core_tb_ooo` with its default
+memory timing and again with `--mem-lat 1:6 --mem-gap 2 --mem-ready 70 --mem-seed 182`.
+
+</details>
 
 **Where the model was too fast.** It describes the reference core without
 `SLOP_FPGA_TIMING`. The F2 build has that and needs extra cycles for its clock, which are not
