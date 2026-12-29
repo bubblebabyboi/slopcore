@@ -515,10 +515,11 @@ cache misses. The RTL counted 107,004 and 129,802 (`misses` on the trace from
 `replay_rtl.sh`). The model follows no wrong paths and reads the direction tables
 immediately. In the RTL a redirect can delay a lookup by a cycle.
 
-The next two comparisons use the out-of-order F2 simulator with the bus of #448,
-the second-level cache switched off (`L2_KIB=1024`, `--no-l2`) and 38-cycle AXI
-responses. Each comparison starts from one saved Linux snapshot. Timer interrupts
-move the end of the window, so the rates use the instructions each run retired.
+The next two comparisons use the out-of-order F2 simulator with the bus of #448
+and 38-cycle AXI responses. All runs bypass the second-level cache. The gcc build
+of #453 omitted it. The others used `L2_KIB=1024` with `--no-l2`. Each comparison
+starts from one saved Linux snapshot. Timer interrupts move the end of the window,
+so the rates use the instructions each run retired.
 
 **Direction prediction on gcc (#171).** Four tables reduced wrong guesses from
 13.09 to 11.79 per 1,000 instructions. Keeping the [start address of the delayed
