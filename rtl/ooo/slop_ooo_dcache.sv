@@ -67,7 +67,7 @@
 //
 // Bus: one transaction at a time, as in slop_dcache. An old line that was written
 // goes to memory in the cycle behind the new one, before anything else. Accesses to
-// devices wait until that is acknowledged, and so does the end of CLEAN. So
+// devices wait until memory has taken its last word, and so does the end of CLEAN. So
 // memory is up to date for them, and old_q never has to be searched.
 `default_nettype none
 
@@ -214,8 +214,8 @@ module slop_ooo_dcache
   typedef enum logic [2:0] {
     FREE, LOOK, DATA, DEVICE, ANSWER, DONE, CLEAN
   } side_e;
-  typedef enum logic [2:0] {
-    NONE, READ1, READ2, SEND, ACK                 // the RAMs are read, the bus is asked if it is free, memory has it
+  typedef enum logic [1:0] {
+    NONE, READ1, READ2, SEND                      // the RAMs are read, the bus is asked if it is free
   } old_e;
   line_e line_q;
   side_e side_q;
@@ -789,8 +789,7 @@ module slop_ooo_dcache
       unique case (old_state_q)
         READ1:   old_state_q <= READ2;
         READ2:   old_state_q <= SEND;
-        SEND:    if (bus_takes && last_word) old_state_q <= ACK;
-        ACK:     if (bus_rsp_valid_i) old_state_q <= NONE;
+        SEND:    if (bus_takes && last_word) old_state_q <= NONE;
         default: if (line_reads) old_state_q <= READ1;
       endcase
     end
@@ -857,7 +856,7 @@ module slop_ooo_dcache
 
 `ifndef SYNTHESIS
   // What this block promises (docs/VERIFICATION.md) and what it relies on.
-  logic  chk_live_q, chk_old_q;                   // an old line is on its way to memory
+  logic  chk_live_q, chk_old_q;                   // memory has a part of an old line
   ways_t chk_same;                                // ways with the PART bits of the line that goes in
   logic [8:0] chk_put_q;                          // which word the store in w_q is for, if it came from the queue
   initial chk_live_q = 1'b0;
@@ -876,8 +875,7 @@ module slop_ooo_dcache
       chk_old_q  <= 1'b0;
     end else if (chk_live_q) begin
       chk_put_q <= put_i.addr[11:3];
-      if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= 1'b1;
-      else if (bus_rsp_valid_i) chk_old_q <= 1'b0;
+      if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= !bus_req_last_o;
       if (swaps && (chk_same != '0))
         $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
       if (m2_load_q && !m2_lost_q && !$onehot0({pick, pick_new}))
@@ -893,11 +891,11 @@ module slop_ooo_dcache
       if (put_ready_o && (walk_lock_i || ((side_q != FREE) && !dropped_q)))
         $error("slop_ooo_dcache: a store between the two halves of another access");
       if (chk_old_q && bus_req_valid_o && !(bus_req_write_o && (bus_req_len_o != 0)))
-        $error("slop_ooo_dcache: memory is asked before the old line is there");
+        $error("slop_ooo_dcache: another request between the words of an old line");
       if (clean_done && (chk_old_q || (old_state_q != NONE)))
         $error("slop_ooo_dcache: CLEAN is over before memory is up to date");
       if (bus_rsp_valid_i && !((line_q == FILL) ? bus_rsp_last_i == last_word
-                               : bus_rsp_last_i && ((old_state_q == ACK) || (side_q == ANSWER))))
+                               : bus_rsp_last_i && (side_q == ANSWER)))
         $error("slop_ooo_dcache: an answer of memory that nobody waits for");
       if (head_req_i && put_i.valid && ((put_i.addr[11:3] == head_addr_i[11:3]) || !head_early_i))
         $error("slop_ooo_dcache: the head asks for a word before the older stores of it are written");

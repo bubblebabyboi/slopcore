@@ -156,15 +156,14 @@ int main(int argc, char** argv) {
     for (int b = 0; b < kLineBytes; b += 8) words.push_back(golden.Get(a + b));
     return words;
   };
-  // How often each case came up. Those with a line in the write-back
-  // buffer are counted twice: "sent" is still going out, "ack" waits for
-  // the acknowledgement.
+  // How often each case came up. "sent": while a line goes out of the
+  // write-back buffer.
   std::map<std::string, long> seen;
   for (const char* what : {"load hit", "store hit", "load of the old line", "store to the old line",
                            "miss, dirty victim", "miss, clean victim", "device load",
                            "device store", "clean"})
-    for (const char* when : {"sent", "ack"}) seen[std::string(when) + ": " + what] = 0;
-  for (const char* what : {"refill", "write-back", "acknowledgement"})
+    seen[std::string("sent: ") + what] = 0;
+  for (const char* what : {"refill", "write-back"})
     seen[std::string("reset during ") + what] = 0;
   auto way = [](int w) { return "way " + std::to_string(w) + ": "; };
   for (int w = 0; w < kWays; w++)
@@ -258,10 +257,7 @@ int main(int argc, char** argv) {
     while (ops_left > 0 || have_next || have_req || pending) {
       if (rnd(200) == 0 && ops_left > 1 && !expect.empty() && expect[0].sent != 0 &&
           expect[0].data.size() > 1) {
-        const Txn& t = expect[0];
-        if (!t.write) seen["reset during refill"]++;
-        else if (t.sent < t.data.size()) seen["reset during write-back"]++;
-        else seen["reset during acknowledgement"]++;
+        seen[expect[0].write ? "reset during write-back" : "reset during refill"]++;
         reset();
       }
       if (++cyc > 2000000) {
@@ -343,7 +339,7 @@ int main(int argc, char** argv) {
         std::string when, what;
         if (!expect.empty()) {
           CHECK(expect.size() == 1 && expect[0].victim, "more than a victim left on the bus");
-          when = expect[0].sent < expect[0].data.size() ? "sent: " : "ack: ";
+          when = "sent: ";
         }
         hit = false;
         if (cur.op == kOpClean) {
@@ -466,6 +462,8 @@ int main(int argc, char** argv) {
         }
         request_cyc = cyc;
         if (t) t->sent++;
+        // A written line gets no answer.
+        if (t && t->write && t->data.size() > 1 && t->sent == t->data.size()) expect.pop_front();
       }
       dut->clk_i = 1;
       dut->eval();

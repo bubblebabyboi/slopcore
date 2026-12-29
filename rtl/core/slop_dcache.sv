@@ -40,8 +40,8 @@
 // the buffer and is written back when the new one is there. The
 // request that missed is answered without waiting for that. Rules:
 //   - Whatever needs the bus or an up-to-date memory waits until
-//     memory has acknowledged the write-back: a refill, a device
-//     access, CLEAN. So the buffer never has to be searched: an access
+//     memory has taken the last beat of the write-back: a refill, a
+//     device access, CLEAN. So the buffer never has to be searched: an access
 //     to the old line misses, waits, and reads it back from memory.
 //     A second dirty victim always finds the buffer empty.
 //   - Hits do not wait. Stores, page walks, vector accesses and the two
@@ -152,9 +152,8 @@ module slop_dcache import slop_cache_pkg::*; #(
   // linebuf with cnt = k + LAT.
   localparam int unsigned LAT = SRAM_OREG ? 2 : 1;
   state_e state_q;
-  // The write-back buffer: its beats are being sent, then the
-  // acknowledgement is awaited.
-  typedef enum logic [1:0] {B_EMPTY, B_SEND, B_ACK} buf_e;
+  // The write-back buffer: its beats are being sent, or it is empty.
+  typedef enum logic {B_EMPTY, B_SEND} buf_e;
   buf_e buf_q;
 
   logic [63:0] r_addr_q, r_wdata_q;
@@ -426,10 +425,10 @@ module slop_dcache import slop_cache_pkg::*; #(
       end
       default: ;  // S_UNC_RSP, S_UNC_DONE, S_CLEAN_TAG, S_RD, S_CLEAN_RD
     endcase
-    // The bus belongs to the write-back until it is acknowledged; the
+    // The bus belongs to the write-back until its last beat is taken; the
     // requests above wait.
     if (!buf_empty) begin
-      bus_req_valid_o = (buf_q == B_SEND);
+      bus_req_valid_o = 1'b1;
       bus_req_addr_o = {8'd0, buf_line_q, cnt_q[BW-1:0], 3'b000};
       bus_req_write_o = 1'b1;
       bus_req_len_o = LEN;
@@ -519,9 +518,8 @@ module slop_dcache import slop_cache_pkg::*; #(
       // meanwhile, because they all wait for buf_empty.
       if ((buf_q == B_SEND) && bus_req_ready_i) begin
         cnt_q <= beat_last ? '0 : cnt_q + 1'b1;
-        if (beat_last) buf_q <= B_ACK;
+        if (beat_last) buf_q <= B_EMPTY;
       end
-      if ((buf_q == B_ACK) && bus_rsp_valid_i) buf_q <= B_EMPTY;
       // Words on their way into the buffer: the ones S_WB_RD reads, or the
       // ones the refill replaces (the last one lands in S_REPLAY, when the
       // first may already go out on the bus). Before word 0 is there, this
@@ -617,7 +615,7 @@ module slop_dcache import slop_cache_pkg::*; #(
     end
   end
 
-  // Protocol checks (simulation): a fill/ack beat's last flag
+  // Protocol checks (simulation): the last flag of an answer
   // must match the burst length this cache asked for.
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) miss_o <= 1'b0;
@@ -642,7 +640,7 @@ module slop_dcache import slop_cache_pkg::*; #(
     else $error("dcache: fill burst last-beat mismatch");
   a_single_rsp: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (bus_rsp_valid_i && (state_q != S_FILL)) |->
-      (bus_rsp_last_i && ((buf_q == B_ACK) || (state_q == S_UNC_RSP))))
+      (bus_rsp_last_i && (state_q == S_UNC_RSP)))
     else $error("dcache: unexpected bus response");
   a_buf_alone: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       !buf_empty |-> !((state_q == S_FILL) || (state_q == S_UNC_RSP)))

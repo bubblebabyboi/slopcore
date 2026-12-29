@@ -1,7 +1,7 @@
 // The other end of the memory bus for the proofs: any legal slave (the
 // protocol is in slop_cpu.sv). It takes a beat and answers whenever the free
 // inputs ready_i and go_i say so, as fast or as slowly as they like, but
-// never answers what was not asked.
+// never answers what was not asked. A written line gets no answer.
 //
 // It also checks the master: one transaction at a time, an offered beat
 // stays until it is taken, and the beats of a write burst belong together.
@@ -43,7 +43,7 @@ module fv_mbus #(
       if (req_valid_i && req_ready_o) begin
         read_q <= !req_write_i;
         burst_q <= req_write_i && !req_last_i;
-        owes_q <= !req_write_i || req_last_i;
+        owes_q <= !req_write_i || (req_len_i == '0);
         addr_q <= req_addr_i[AW-1:0];
         left_q <= req_write_i ? (req_last_i ? 8'd0 : burst_q ? left_q - 1'b1 : req_len_i - 1'b1)
                               : req_len_i;

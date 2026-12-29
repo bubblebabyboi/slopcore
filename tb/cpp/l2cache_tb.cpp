@@ -18,7 +18,8 @@
 //
 // Checks:
 //   - read data, number of response beats, rsp_last, no response without
-//     a request; a hit's first beat 5 + DATA_LAT cycles after the request;
+//     a request, none for a written line; a hit's first beat 5 + DATA_LAT
+//     cycles after the request;
 //   - every transaction to memory is one that the model expects, with the
 //     right address, length, lanes, req_inst and data, and stays stable
 //     while memory is not ready;
@@ -35,6 +36,7 @@
 #include "verilated.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -123,14 +125,15 @@ struct Op {
   bool write, line, inst;
   uint64_t addr;
   uint8_t be;
-  uint64_t data[8];
+  std::array<uint64_t, 8> data;
 };
 // A transaction the cache has to send to memory.
 struct Txn {
   bool write, line, inst;
   uint64_t addr;
   uint8_t be;
-  bool wback;   // data: the reference memory, else the request's
+  bool wback;   // data: the reference memory, else these
+  std::array<uint64_t, 8> data;
 };
 }  // namespace
 
@@ -147,7 +150,7 @@ int main(int argc, char** argv) {
   auto& tag_mem = dut->rootp->slop_l2cache__DOT__u_tag__DOT__mem_q;
   auto& data_mem = dut->rootp->slop_l2cache__DOT__u_data__DOT__mem_q;
 
-  Mem golden, memory;
+  Mem golden, memory;  // golden: with every write from the request on
   RefCache ref;
   std::deque<Txn> expect;
   std::set<uint64_t> touched;   // lines inside the window
@@ -203,6 +206,11 @@ int main(int argc, char** argv) {
     }
   };
 
+  auto count = [&]() {
+    CHECK(dut->hits_o == ref.hits && dut->misses_o == ref.misses,
+          "counters %llu/%llu, expected %llu/%llu", U(dut->hits_o), U(dut->misses_o), U(ref.hits), U(ref.misses));
+  };
+
   // One clock cycle.
   auto cycle = [&]() {
     // SoC side. A beat on offer stays; otherwise maybe a bubble.
@@ -244,6 +252,7 @@ int main(int argc, char** argv) {
       for (const auto& w : ref.ways) CHECK(!w.valid || !w.dirty, "flushed, 0x%llx never written back", U(w.line));
       compare("flushed");
       CHECK(dut->wbacks_o == ref.wbacks, "wbacks_o %llu, expected %llu", U(dut->wbacks_o), U(ref.wbacks));
+      count();
       ref.Clear();
     }
     was_flushed = dut->flushed_o;
@@ -262,18 +271,18 @@ int main(int argc, char** argv) {
       if (in) touched.insert(line);
       op_hit = false;
       if (op_off || !in) {
-        expect.push_back({op.write, op.line, op.inst, op.addr, op.be, false});
+        expect.push_back({op.write, op.line, op.inst, op.addr, op.be, false, op.data});
       } else {
         RefCache::Way* w = ref.Find(line);
         op_hit = w != nullptr;
         ++(op_hit ? ref.hits : ref.misses);
         if (!op_hit && !op.line) {
-          expect.push_back({op.write, false, op.inst, op.addr, op.be, false});
+          expect.push_back({op.write, false, op.inst, op.addr, op.be, false, op.data});
         } else if (!op_hit) {
           w = ref.Victim(line);
-          if (!op.write) expect.push_back({false, true, op.inst, line, 0xFF, false});
+          if (!op.write) expect.push_back({false, true, op.inst, line, 0xFF, false, {}});
           if (w->valid && w->dirty) {
-            expect.push_back({true, true, false, w->line, 0xFF, true});
+            expect.push_back({true, true, false, w->line, 0xFF, true, {}});
             ++ref.wbacks;
           }
           *w = {true, false, line, 0};
@@ -301,7 +310,7 @@ int main(int argc, char** argv) {
               "unexpected transaction to memory: write %d addr 0x%llx len %d", m.write, U(m.addr), m.len);
         if (w) w->dirty = false;
         ++ref.wbacks;
-        txn = {true, true, false, m.addr, 0xFF, true};
+        txn = {true, true, false, m.addr, 0xFF, true, {}};
       } else {
         txn = expect.front();
         expect.pop_front();
@@ -318,7 +327,7 @@ int main(int argc, char** argv) {
             "addr 0x%llx line %d be %02x inst %d beat %d", m.write, U(m.addr), m.len, m.be, m.inst, m.last,
             txn.write, U(txn.addr), txn.line, txn.be, txn.inst, txn_beat);
       if (m.write) {
-        const uint64_t want = txn.wback ? golden.Get(m.addr) : op.data[txn_beat];
+        const uint64_t want = txn.wback ? golden.Get(m.addr) : txn.data[txn_beat & 7];
         CHECK(m.wdata == want, "write to 0x%llx: 0x%llx, expected 0x%llx", U(m.addr), U(m.wdata), U(want));
       }
     }
@@ -333,6 +342,7 @@ int main(int argc, char** argv) {
       if (op.write) golden.Put(op.addr + 8 * uint64_t(beat), op.be, op.data[beat]);
       ++beat;
       if (!op.write || !op.line || beat == 8) offered = false;
+      if (op.write && beat == 8) active = false;   // no answer
     }
 
     // Responses.
@@ -350,8 +360,7 @@ int main(int argc, char** argv) {
       read_word = dut->s_rsp_rdata_o;
       if (++rsp_beats == want_beats) {
         active = false;
-        CHECK(dut->hits_o == ref.hits && dut->misses_o == ref.misses,
-              "counters %llu/%llu, expected %llu/%llu", U(dut->hits_o), U(dut->misses_o), U(ref.hits), U(ref.misses));
+        count();
       }
     }
 

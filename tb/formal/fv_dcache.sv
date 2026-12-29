@@ -159,11 +159,10 @@ module fv_dcache import slop_cache_pkg::*; #(
   } state_e;
   state_e state;
   assign state = state_e'(dut.state_q);
-  logic       empty, sending, acking;      // the write-back buffer
+  logic       empty, sending;              // the write-back buffer
   logic [1:0] cnt;                         // beats: read into the buffer, refilled or sent
-  assign empty = dut.buf_q == 2'd0;
-  assign sending = dut.buf_q == 2'd1;
-  assign acking = dut.buf_q == 2'd2;
+  assign empty = !dut.buf_q;
+  assign sending = dut.buf_q;
   assign cnt = dut.cnt_q;
   logic             set, beat, line_set;   // of the watched byte; of the line at work
   logic [50:0]      tag;
@@ -312,10 +311,9 @@ module fv_dcache import slop_cache_pkg::*; #(
     if (sending) h_buffered: assert (cache_en && (dut.buf_line_q[51:3] == 49'd1));
 
     // Where the bus is.
-    h_owes:  assert ((bus.owes_q == (acking || (state inside {S_FILL, S_UNC_RSP}))) &&
+    h_owes:  assert ((bus.owes_q == (state inside {S_FILL, S_UNC_RSP})) &&
                      (bus.burst_q == (sending && (cnt != '0))));
-    h_alone: assert ((empty || sending || acking) &&
-                     (empty || !(state inside {S_FILL, S_UNC_RSP})));
+    h_alone: assert (empty || !(state inside {S_FILL, S_UNC_RSP}));
     h_count: assert ((cnt == '0) || (sending && (cnt < 2'(BEATS)) && (state != S_REPLAY)) ||
                      ((state == S_FILL) && (cnt < 2'(BEATS))) ||
                      (empty && (state == S_WB_RD) && (cnt <= 2'(BEATS))));
@@ -324,9 +322,8 @@ module fv_dcache import slop_cache_pkg::*; #(
     if (state == S_FILL)
       h_fill: assert (bus.read_q && (bus.left_q == 8'd1 - 8'(cnt)) &&
                       (bus.addr_q == {addr_q[7:4], cnt[0], 3'd0}));
-    if (acking || (state == S_UNC_RSP)) h_single: assert (bus.left_q == '0);
     if (state == S_UNC_RSP)
-      h_device: assert ((bus.read_q == (op_q == DOP_LOAD)) && (bus.addr_q == addr_q));
+      h_device: assert ((bus.left_q == '0) && (bus.read_q == (op_q == DOP_LOAD)) && (bus.addr_q == addr_q));
     if ((state == S_UNC_DONE) && (op_q == DOP_LOAD) && (addr_q[7:3] == watch_word))
       h_loaded: assert (dut.unc_rdata_q[LANE*8+:8] == mem_q);
 

@@ -377,7 +377,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   // was followed above. They are proven like the rest.
   typedef enum logic [2:0] {INIT, IDLE, PICK, ASK, FILL, SWAP, POST, SCAN} line_e;      // as in the cache
   typedef enum logic [2:0] {FREE, LOOK, DATA, DEVICE, ANSWER, DONE, CLEAN} side_e;
-  typedef enum logic [2:0] {NONE, READ1, READ2, SEND, ACK} old_e;
+  typedef enum logic [1:0] {NONE, READ1, READ2, SEND} old_e;
   line_e line;
   side_e side;
   old_e  old;
@@ -525,19 +525,17 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (((line == FILL) || ((line == SWAP) && !dut.cleans_q)) && ({dut.tag_q, dut.set_q} == {tag, set}) &&
         ((line == SWAP) || (dut.count_q > word)) && !kept)
       h_filled: assert (dut.fill_q[word ^ dut.way_q][LANE*8+:8] == mem_q);
-    if (line == SWAP) h_swap: assert (!dut.w_q && (dut.count_q == '0) && (dut.cleans_q ? old == NONE : old != ACK));
+    if (line == SWAP) h_swap: assert (!dut.w_q && (dut.count_q == '0) && (!dut.cleans_q || (old == NONE)));
     // A line that stores have written is read before another one takes its place.
     if ((line == SWAP) && !dut.cleans_q) a_old_read: assert ((old != NONE) || !written[dut.way_q][dut.set_q]);
     if (dut.joined_q) h_joined: assert ((line == ASK) && !dut.w_q && have[dut.w_at_q[0]] && (dut.w_at_q[1] == dut.set_q) &&
                                         (dut.w_bytes_q == 8'hFF));
     h_whole: assert (dut.whole_q == ((line inside {ASK, SWAP}) && (have == 2'b11)));
     if (line == FILL) h_part: assert (have != 2'b11);
-    if (line == FILL) h_fill: assert ((old != ACK) && (side != ANSWER) &&
-                                      (!dut.w_q || ((old == NONE) && (dut.count_q == '0))));
+    if (line == FILL) h_fill: assert ((side != ANSWER) && (!dut.w_q || ((old == NONE) && (dut.count_q == '0))));
     h_count: assert ((dut.count_q == '0) || (line == FILL) || (old == SEND));
 
     // The line that goes
-    h_states: assert (old <= ACK);
     if (old != NONE) begin
       h_old:  assert (cache_en && (old_tag[50:3] == 48'd1) && (line != INIT) && (side != ANSWER) &&
                       ((old != READ1) || stays || ((line == POST) && dut.cleans_q)));
@@ -640,13 +638,12 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     h_miss: assert ((miss == (line == PICK)) && (miss_q == (line == ASK)));
 
     // Where the bus is
-    h_owes:  assert ((bus.owes_q == ((line == FILL) || (old == ACK) || (side == ANSWER))) &&
+    h_owes:  assert ((bus.owes_q == ((line == FILL) || (side == ANSWER))) &&
                      (bus.burst_q == ((old == SEND) && (line != FILL) && (dut.count_q != '0))));
     if (bus.burst_q) h_burst: assert ((bus.left_q == '0) &&
                                       (bus.addr_q == {dut.old_tag_q[3:0], dut.old_set_q, 1'b0, 3'd0}));
     if (line == FILL) h_beats: assert (bus.read_q && (bus.left_q == 8'd1 - 8'(dut.count_q)) &&
                                        (bus.addr_q == {dut.tag_q[3:0], dut.set_q, dut.count_q, 3'd0}));
-    if (old == ACK) h_ack: assert ((bus.left_q == '0) && !bus.read_q);
     if (side == ANSWER) h_device: assert ((bus.left_q == '0) && (bus.addr_q == now.addr) &&
                                           (bus.read_q == (now.op == DOP_LOAD)));
   end
@@ -674,7 +671,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     c_full:       cover ((line == PICK) && (dut.same_q == '0) && valid[0][dut.set_q] && valid[1][dut.set_q]);
     c_same_back:  cover ((old == SEND) && (line == ASK) && ({dut.tag_q, dut.set_q} == {dut.old_tag_q, dut.old_set_q}));
     c_clean:      cover (back_q && head_rsp && (head_q.op == DOP_CLEAN));
-    c_waits:      cover ((side == DEVICE) && (old == ACK));
+    c_waits:      cover ((side == DEVICE) && (old == SEND));
     c_steals:     cover (dut.side_goes && ask.valid);
     c_quick_load: cover (dut.quick && (head_q.op == DOP_LOAD) && back_q);
     c_at_once:    cover (dut.quick && dut.at_once && (head_q.addr[8:3] == watch));

@@ -2,7 +2,8 @@
 // slop_cpu.sv). Master 1 (D$) has priority over master 0
 // (I$) when both request in the same idle cycle. The bus is
 // locked to the granted master from its first request beat
-// until the response beat flagged last, so transactions are
+// until the response beat flagged last, or the last beat of a
+// written line, which gets no answer. So transactions are
 // never interleaved (one transaction in flight on the bus).
 // A request beat offered to the slave but not yet accepted
 // (valid && !ready) keeps its master selected (hold_q), so the
@@ -45,7 +46,9 @@ module slop_bus_arb (
     input  wire        rsp_last_i
 );
   logic busy_q, owner_q, sel, hold_q, hold_sel_q;
+  logic over;      // the beat that is offered is the last of a written line
   assign sel = busy_q ? owner_q : hold_q ? hold_sel_q : m1_req_valid_i;
+  assign over = req_write_o && req_last_o && (req_len_o != 8'd0);
 
   always_comb begin
     req_valid_o = sel ? m1_req_valid_i : m0_req_valid_i;
@@ -78,11 +81,11 @@ module slop_bus_arb (
     if (!rst_ni) begin
       busy_q <= 1'b0;
       owner_q <= 1'b0;
+    end else if (req_valid_o && req_ready_i) begin
+      busy_q <= !over;
+      owner_q <= sel;
     end else if (busy_q && rsp_valid_i && rsp_last_i) begin
       busy_q <= 1'b0;
-    end else if (!busy_q && req_valid_o && req_ready_i) begin
-      busy_q <= 1'b1;
-      owner_q <= sel;
     end
   end
 

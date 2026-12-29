@@ -10,6 +10,7 @@
 //                              the L1 as they arrive, then into the cache.
 //   Line write (L1 write-back) always into the cache; a miss reads
 //                              nothing from memory, the line is complete.
+//                              No answer.
 //   Single beat (uncached)     hit: reads or writes the cached line.
 //                              Miss: goes to memory, nothing is cached.
 //   Outside [MEM_BASE, MEM_BASE + MEM_SIZE): goes to memory (the bridge
@@ -129,7 +130,7 @@ module slop_l2cache #(
     S_FILL,      // its beats
     S_WR,        // line buffer into the data array
     S_WB,        // line buffer (or one word) to memory
-    S_WBACK,     // wait until it is there
+    S_WBACK,     // a single write that missed: its answer
     S_FL_TAG,    // flush: tags of the next set on their way
     S_FL_WAY     // flush: next dirty way, or empty the set
   } state_e;
@@ -150,7 +151,8 @@ module slop_l2cache #(
   logic             flush_q;     // ... for a flush
   logic [WAYS-1:0]  fl_done_q;   // ways of this set already written back
   logic             empty_q;     // no line is cached
-  logic             off_busy_q, off_hold_q;
+  logic             off_busy_q;  // switched off: an answer is to come
+  logic             off_hold_q;  // ... a beat was offered and not taken, or more beats of the line are to come
 
   logic [IDX_W-1:0] r_idx;
   logic [TAG_W-1:0] r_tag;
@@ -240,11 +242,11 @@ module slop_l2cache #(
       m_req_inst_o = s_req_inst_i;
     end else begin
       s_req_ready_o = ((state_q == S_IDLE) && !closing) || (wleft_q != 3'd0);
-      // From the cache, from memory, or a write's answer: at once if the
-      // cache has it, else when memory has it.
+      // From the cache, from memory, or the answer to a single write: at
+      // once if the cache has it, else when memory has it.
       s_rsp_valid_o = (state_q == S_RSP) || ((state_q == S_FILL) && m_rsp_valid_i) ||
-                      ((state_q == S_WR) && r_write_q && (wleft_q == 3'd0)) ||
-                      ((state_q == S_WBACK) && !wb_q && m_rsp_valid_i);
+                      ((state_q == S_WR) && r_write_q && !r_line_q) ||
+                      ((state_q == S_WBACK) && m_rsp_valid_i);
       s_rsp_rdata_o = (state_q == S_FILL) ? m_rsp_rdata_i : lbuf_q[63:0];
       s_rsp_last_o = (state_q == S_RSP) ? last_beat :
                      (state_q == S_FILL) ? m_rsp_last_i : 1'b1;
@@ -370,8 +372,8 @@ module slop_l2cache #(
           if (!flush_i) state_q <= en_i ? S_IDLE : S_OFF;
         end
         S_OFF: begin
-          off_hold_q <= m_req_valid_o && !m_req_ready_i;
-          if (m_req_valid_o && m_req_ready_i) off_busy_q <= 1'b1;
+          if (m_req_valid_o) off_hold_q <= !(m_req_ready_i && m_req_last_o);
+          if (m_req_valid_o && m_req_ready_i) off_busy_q <= !(m_req_write_o && (m_req_len_o != 8'd0));
           else if (m_rsp_valid_i && m_rsp_last_i) off_busy_q <= 1'b0;
           if (!off_go) state_q <= S_CLOSED;
         end
@@ -441,11 +443,9 @@ module slop_l2cache #(
         end
         S_WB: begin
           if (!(m_req_valid_o && m_req_ready_i)) cnt_q <= cnt_q;
-          else if (last_beat) state_q <= S_WBACK;
+          else if (last_beat) state_q <= !r_line_q ? S_WBACK : flush_q ? S_FL_WAY : S_IDLE;
         end
-        S_WBACK: begin
-          if (m_rsp_valid_i) state_q <= flush_q ? S_FL_WAY : S_IDLE;
-        end
+        S_WBACK: if (m_rsp_valid_i) state_q <= S_IDLE;
         S_FL_TAG: if (cnt_q == 3'(TAG_LAT - 1)) state_q <= S_FL_WAY;
         S_FL_WAY: begin
           cnt_q <= 3'd0;
