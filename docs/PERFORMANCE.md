@@ -166,8 +166,10 @@ What to know when building the rest:
   2 to 4%, and 8 to 11% where memory takes 120 cycles (250 MHz); all of these are (e). It
   takes 114 to 128 of the 960 UltraRAMs ([CORE.md](CORE.md#second-level-cache)).
 - **L1 caches:** 64 KiB instead of 32 bring another 3 to 4% for code and 5 to 7% for data (gzip 21%).
-  The instruction cache has them now (#171). In the data cache a way must stay at 4 KiB, because it
-  is read before the address is translated, so 64 KiB would need 16 ways.
+  The instruction cache has them now (#171). With the larger direction predictor that makes real
+  programs on the out-of-order core 19% faster, without a second-level cache
+  ([RTL](CORE_MODEL.md#real-programs-in-the-rtl)). In the data cache a way must stay at 4 KiB,
+  because it is read before the address is translated, so 64 KiB would need 16 ways.
 - **TLB:** SFENCE.VMA should drop only what it names; emptying everything costs 0.7 to 1.0%.
   As built it drops the [sets of the address](CORE.md#second-level-tlb).
   If 64 entries are too slow for the clock, 32 in front of the 1,024 cost the planned cores

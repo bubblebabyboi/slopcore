@@ -7,18 +7,20 @@
 #   tools/core-model/replay_rtl.sh [NAME...]  runs them, or only these: boot gcc
 #                                             python gzip ssh. JOBS=N at once
 #
+# CORE=ooo takes the out-of-order core, else it is the reference core.
 # L2_KIB=1024 adds a second-level cache. MODEL="..." gives the options of the model
 # (default: the core as it is). Needs Verilator and a RISC-V GCC.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=build/core-model
-export L2_KIB=${L2_KIB:-0} MODEL=${MODEL:-}
+export L2_KIB=${L2_KIB:-0} MODEL=${MODEL:-} CORE=${CORE:-}
 if [ -z "$MODEL" ]; then
   MODEL="lat=40 icache=64 iways=8 dcache=32 dways=8 used=1 tlb2=2048 fence=1"
   [ "$L2_KIB" = 0 ] || MODEL+=" l2=$L2_KIB l2lat=$((L2_KIB > 4096 ? 9 : L2_KIB > 1024 ? 8 : 7))"
+  [ "$CORE" != ooo ] || MODEL="design $MODEL"
 fi
-SIM=build/sim/fpga_top_tb_f2_fpga
-RUN=$OUT/rtl/l2_$L2_KIB
+SIM=build/sim/fpga_top_tb_f2_${CORE:+${CORE}_}fpga
+RUN=$OUT/rtl/${CORE:+${CORE}_}l2_$L2_KIB
 [ "$L2_KIB" = 0 ] || SIM+=_l2_$L2_KIB
 
 if [ "${1:-}" != one ]; then
@@ -62,7 +64,11 @@ grep -o 'SLOP_PERF v1.*' "$run.log" | tr ' ' '\n' | awk -F= -v name="$name" '
     printf "%s: %d instructions, %.3f per cycle\n", name, v["instret"], v["instret"] / v["cycles"]
     printf "  per 1,000 instructions: %.2f I$ misses, %.2f D$ misses, %.2f wrong branches\n", \
       v["ic_miss"] / k, v["dc_miss"] / k, v["br_miss"] / k
-    printf "  of all cycles: %.0f%% I$ misses, %.0f%% D$ misses, %.0f%% page walks, %.1f%% PMP verdicts\n", \
+    if (v["stk_flush"] != "")
+      printf "  of all cycles: %.0f%% waiting for code, %.0f%% after a wrong guess, %.0f%% for a load\n", \
+        100 * v["stk_fetch"] / v["cycles"], 100 * v["stk_flush"] / v["cycles"], \
+        100 * v["stk_load"] / v["cycles"]
+    else printf "  of all cycles: %.0f%% I$ misses, %.0f%% D$ misses, %.0f%% page walks, %.1f%% PMP verdicts\n", \
       100 * v["stk_fetch_miss"] / v["cycles"], 100 * v["stk_dc_miss"] / v["cycles"], \
       100 * (v["stk_fetch_itlb"] + v["stk_dtlb"]) / v["cycles"], \
       100 * (v["stk_fetch_pmp"] + v["stk_pmp"]) / v["cycles"] }'

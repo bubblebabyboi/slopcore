@@ -489,6 +489,26 @@ and 52%. The larger L1 caches bring 64% and 69%, behind a second-level cache 29%
 on 9d8d617 with the new PMP tables; there the model has `tlb2=2048 fence=1`. With 4 MiB the
 fourth row is 0.565: runs this short do not fill it.)
 
+**The out-of-order core** runs them with `CORE=ooo tools/core-model/replay_rtl.sh`. Here it has
+no second-level cache:
+
+| Instructions per cycle, F2 build | Boot | gcc | Python | gzip | SSH | Mean |
+|---|---:|---:|---:|---:|---:|---:|
+| Before #171 | 0.493 | 0.385 | 0.597 | 0.391 | 0.614 | 0.486 |
+| Instruction cache of 64 KiB | | 0.460 | 0.837 | | | |
+| and the larger direction predictor, as now | 0.578 | 0.488 | 0.849 | 0.393 | 0.694 | 0.579 |
+| **Per 1,000 instructions:** | | | | | | |
+| Instruction cache misses, before | 11.95 | 26.08 | 13.00 | 0.78 | 11.16 | 12.59 |
+| now | 7.25 | 15.76 | 2.45 | 0.40 | 7.63 | 6.70 |
+| Wrong branches, before | 9.11 | 18.39 | 2.71 | 8.72 | 8.56 | 9.50 |
+| now | 6.54 | 12.99 | 2.34 | 8.53 | 6.63 | 7.41 |
+
+These are other pieces of the programs than in the tables of the model above. On the very
+instructions that the RTL ran, the model still counts fewer: in gcc 86,064 wrong branches
+instead of 107,004 now, and 95,243 misses instead of 129,802 (`misses` on the trace that
+`replay_rtl.sh` leaves). It follows no wrong paths; how much of the difference that is, was
+not measured.
+
 The programs do the same as in QEMU until the first interrupt, which comes at another
 time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
 equal, one by one. `replay_rtl.sh` checks that.
