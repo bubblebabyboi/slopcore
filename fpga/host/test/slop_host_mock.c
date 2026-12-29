@@ -21,6 +21,8 @@
 //   MOCK_WRITE_BACK=N    a hold takes N reads of STATUS (default 0), and the
 //                        guest's TEXT is in memory only after it; -1: for ever
 //   MOCK_MEM_ERR=1       the program meets a memory error (STATUS.mem_err)
+//   MOCK_VLENB=N         CAPS says that the core has vector registers of N bytes
+//   MOCK_VERSION=N       another VERSION register (before 0x00040002 CAPS does not tell)
 //   MOCK_GONE=1          PCIe loses the FPGA at release: writes do nothing and
 //                        every register reads as all ones
 // At release the "SoC" reports its checks on the UART and powers off
@@ -48,7 +50,7 @@ static uint32_t mock_scratch, mock_cycle_hi, mock_regs64_lo[8], mock_regs64_hi[8
 static char mock_uart[16384];
 static size_t mock_uart_head, mock_uart_tail;
 static double mock_t0;
-static uint32_t mock_l2_kib;
+static uint32_t mock_l2_kib, mock_vlenb, mock_version = 0x00040002u;
 static long mock_write_back, mock_hold_left;  // reads of STATUS until mock_in_reset
 static char mock_text[256];                   // still in the cache: goes to mock_text_at
 static uint64_t mock_text_at;
@@ -98,6 +100,8 @@ static void mock_init(void) {
   const char *hf = getenv("MOCK_HOST_FLAGS");
   if (hf) mock_host_flags = (uint32_t)strtoul(hf, NULL, 0);
   if (getenv("MOCK_L2_KIB")) mock_l2_kib = (uint32_t)atoi(getenv("MOCK_L2_KIB"));
+  if (getenv("MOCK_VLENB")) mock_vlenb = (uint32_t)atoi(getenv("MOCK_VLENB"));
+  if (getenv("MOCK_VERSION")) mock_version = (uint32_t)strtoul(getenv("MOCK_VERSION"), NULL, 0);
   if (getenv("MOCK_WRITE_BACK")) mock_write_back = atol(getenv("MOCK_WRITE_BACK"));
 }
 
@@ -239,7 +243,7 @@ static uint32_t mock_rd(uint64_t off) {
   if (s >= 0) return (s & 1) ? mock_regs64_hi[s / 2] : mock_regs64_lo[s / 2];
   switch (off) {
     case R_ID: return SLOP_ID;
-    case R_VERSION: return 0x00040001u;
+    case R_VERSION: return mock_version;
     case R_CTRL: return mock_ctrl;
     case R_STATUS:
       if (!mock_in_reset && (mock_ctrl & CTRL_RESET_REQ) && mock_hold_left && --mock_hold_left == 0) mock_held();
@@ -265,7 +269,7 @@ static uint32_t mock_rd(uint64_t off) {
     }
     case R_RAM_SIZE_MB: return MOCK_RAM_MB;
     case R_CAPS:  // HBM, AXI clock recipe H0
-      return CAPS_HBM | (1u << 4) | (mock_l2_kib ? CAPS_L2 | mock_l2_kib << 16 : 0);
+      return CAPS_HBM | (1u << 4) | mock_vlenb << 8 | (mock_l2_kib ? CAPS_L2 | mock_l2_kib << 16 : 0);
     case R_FIN_STATUS: return mock_fin ? 1u : 0u;
     case R_FIN_VALUE: return mock_fin_value;
     case R_RTC_INC: return 0;

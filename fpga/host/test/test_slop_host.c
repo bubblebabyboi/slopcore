@@ -34,6 +34,9 @@
 //      touched, a file that does not exist yet gets what is in memory
 //  15. the FPGA no longer answers, every register reads as all ones -> exit 3,
 //      the old disk file is not touched
+//  16. a DTB with vectors on an AFI without the vector unit -> exit 3, the SoC
+//      does not run; on an AFI with it, or too old to tell -> Linux boots;
+//      --info says which it is
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -317,8 +320,13 @@ static size_t put_prop(struct fdt *f, uint32_t name, uint32_t len) {
   put32(f, name);
   return f->n;
 }
-static struct fdt make_fdt(uint32_t timebase) {
-  static const char strings[] = "timebase-frequency\0rng-seed";
+static void put_value(struct fdt *f, uint32_t name, const char *value, uint32_t len) {
+  const size_t at = put_prop(f, name, len);
+  memcpy(f->p + at, value, len);
+  f->n = (at + len + 3) & ~(size_t)3;
+}
+static struct fdt make_fdt(uint32_t timebase, const char *isa, const char *last_extension) {
+  static const char strings[] = "timebase-frequency\0rng-seed\0riscv,isa\0riscv,isa-extensions";
   struct fdt f = {.n = 40 + 16};  // header, empty reservation map
   put_node(&f, "");
   put_node(&f, "cpus");
@@ -327,6 +335,9 @@ static struct fdt make_fdt(uint32_t timebase) {
   put_node(&f, "cpu@0");
   f.tb_cpu0 = put_prop(&f, 0, 4);
   put32(&f, timebase);
+  char list[64];
+  put_value(&f, 28, isa, (uint32_t)strlen(isa) + 1);
+  put_value(&f, 38, list, (uint32_t)snprintf(list, sizeof list, "i%cm%czicsr%c%s", 0, 0, 0, last_extension) + 1);
   put32(&f, 2);
   put32(&f, 2);
   put_node(&f, "chosen");
@@ -655,6 +666,43 @@ static void lost_fpga(const char *disk) {
   end(&r);
 }
 
+// An AFI without the vector unit, one with it and one too old to tell.
+static void vectors(const char *what, struct fdt dtb) {
+  begin(str("16 a DTB with vectors, %s", what));
+  write_file(str("%s/vector.dtb", dir), (struct data){dtb.p, dtb.n});
+  static const char *const afi[] = {"MOCK_VLENB=0", "MOCK_VLENB=64", "MOCK_VERSION=0x00040001"};
+  for (int k = 0; k < 3; k++) {
+    struct args a = {{"slop_host"}, 1}, env = expect(DISK, "1");
+    linux_args(&a, "", "vector.dtb", DISK, "slop-disk-saved16.ext4", "dtb-in-memory16.bin");
+    add(&env, "%s", afi[k]);
+    const struct run r = run(str("16-%d", k), dir, a, env);
+    if (k == 0)
+      check(r.rc == 3 && !count_lines(r.ev, "release") &&
+                has(r.err.p, "vector.dtb is for a core with vectors, but this AFI has no vector unit") &&
+                has(r.err.p, "use the slop-f2-100.dtb that"),
+            "%s: refused, the SoC does not run (got %d)", afi[k], r.rc);
+    else
+      check(r.rc == 0 && has(r.out.p, "MOCK SOC: images ok"), "%s: boots (got %d)", afi[k], r.rc);
+    end(&r);
+  }
+}
+
+static void vector_info(void) {
+  begin("16 --info names the vector unit and the DTB");
+  static const char *const want[][3] = {
+      {"MOCK_VLENB=0", "\nvector_bits=0\n", "\ndtb=slop-f2-100.dtb\n"},
+      {"MOCK_VLENB=16", "\nvector_bits=128\n", "\ndtb=slop-f2-100-v.dtb\n"},
+      {"MOCK_VERSION=0x00040001", "\nvector_bits=512\n", "\ndtb=slop-f2-100-v.dtb\n"}};
+  for (int k = 0; k < 3; k++) {
+    struct args a = {{"slop_host", "--info"}, 2}, env = {0};
+    add(&env, "%s", want[k][0]);
+    const struct run r = run(str("16-info-%d", k), dir, a, env);
+    check(r.rc == 0 && has(r.out.p, "%s", want[k][1]) && has(r.out.p, "%s", want[k][2]) &&
+              has(r.err.p, "WARNING") == (k == 2), "%s (got %d)", want[k][0], r.rc);
+    end(&r);
+  }
+}
+
 // ---- main ----------------------------------------------------------------
 static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw) {
   (void)st;
@@ -684,8 +732,8 @@ int main(int argc, char **argv) {
   write_file(str("%s/fw_jump.bin", dir), pattern(277840, 1));             // not a multiple of 64
   write_file(str("%s/Image", dir), pattern(15470592 / 8 + 12, 2));        // 1.9 MB, padded
   write_file(str("%s/" DISK, dir), disk);
-  dtb100 = make_fdt(100000000);
-  dtb62 = make_fdt(62500000);
+  dtb100 = make_fdt(100000000, "rv64imafdc_zicsr_zkne", "zcb");
+  dtb62 = make_fdt(62500000, "rv64imafdc_zicsr_zkne", "zcb");
   write_file(str("%s/slop-f2-100.dtb", dir), (struct data){dtb100.p, dtb100.n});
   write_file(str("%s/slop-f2.dtb", dir), (struct data){dtb62.p, dtb62.n});
 
@@ -712,6 +760,10 @@ int main(int argc, char **argv) {
   detach_and_save();
   damaged_memory(l2_disk);
   lost_fpga(l2_disk);
+  vectors("in riscv,isa-extensions", make_fdt(100000000, "rv64imafdc_zicsr", "zve32x"));
+  vectors("as zve64d in riscv,isa", make_fdt(100000000, "rv64imafdc_zicsr_zve64d", "zcb"));
+  vectors("as v in riscv,isa", make_fdt(100000000, "rv64imafdcv_zicsr", "zcb"));
+  vector_info();
   nftw(top, remove_one, 16, FTW_DEPTH | FTW_PHYS);
 
   printf("\n%d/%d checks passed\n", n_checks - n_bad, n_checks);

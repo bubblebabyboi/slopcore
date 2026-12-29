@@ -94,7 +94,7 @@ enum {
   ST_DDR_READY = 1u << 6, ST_HBM_READY = 1u << 7, ST_MEM_BUSY = 1u << 8,
   ST_MEM_DONE = 1u << 9, ST_MEM_FAIL = 1u << 10, ST_FIN = 1u << 11,
   HF_DDR_SCRUBBED = 1u << 0, HF_HBM_SCRUBBED = 1u << 1,
-  CAPS_HBM = 1u << 0, CAPS_L2 = 1u << 1,  // 7:4 HBM recipe + 1, 31:16 KiB of the L2
+  CAPS_HBM = 1u << 0, CAPS_L2 = 1u << 1,  // 7:4 HBM recipe + 1, 15:8 vlenb, 31:16 KiB of the L2
 };
 #define SLOP_ID 0x534C4F50u       // "SLOP"
 #define SLOP_ID_SIGL 0x5349474Cu  // pre-rename AFIs, e.g. agfi-0c8aa56fde1a48495
@@ -143,6 +143,7 @@ static uint8_t *pcis_map;          // mmap'd BAR4 (write combining), NULL = burs
 static uint64_t ram_size;          // SoC RAM window (bytes)
 static uint32_t core_khz;          // core clock = mtime rate (0: unknown)
 static uint32_t core_hz;           // the same in Hz, measured with --calibrate
+static uint32_t vector_bits;       // VLEN of the vector unit, 0: there is none
 static bool keep_timebase;         // --keep-timebase: load the DTB as it is
 static int verbose = 1;
 static int nthreads = 8;
@@ -501,9 +502,45 @@ static bool fdt_timebase_prop(const char *const *names, int depth, const char *p
   }
   return false;
 }
-// The DTB for each F2 core clock (sw/linux/dts, scripts/build_dtbs.sh).
+// The DTB for each F2 core clock (sw/linux/dts, scripts/build_dtbs.sh), and
+// with -v for a core with the vector unit.
 static const char *dtb_for_khz(uint32_t khz) {
-  return khz == 62500 ? "slop-f2.dtb" : khz == 100000 ? "slop-f2-100.dtb" : NULL;
+  if (khz == 62500) return vector_bits ? "slop-f2-v.dtb" : "slop-f2.dtb";
+  if (khz == 100000) return vector_bits ? "slop-f2-100-v.dtb" : "slop-f2-100.dtb";
+  return NULL;
+}
+
+// Does /cpus/cpu name vectors, that is v or zve32x to zve64d, in riscv,isa
+// (rv64imafdc_...) or in riscv,isa-extensions (a list of strings)?
+static bool fdt_vector_prop(const char *const *names, int depth, const char *pname,
+                            uint8_t *val, uint32_t plen, void *ctx) {
+  const bool isa = !strcmp(pname, "riscv,isa");
+  if (depth != 3 || strcmp(names[2], "cpus") || strncmp(names[3], "cpu@", 4) ||
+      (!isa && strcmp(pname, "riscv,isa-extensions")))
+    return false;
+  bool *found = ctx;
+  const char *s = (const char *)val;
+  for (uint32_t a = 0, b; a < plen; a = b + 1) {
+    for (b = a; b < plen && s[b] && s[b] != '_'; b++) {}
+    const uint32_t n = b - a;
+    if ((n == 1 && s[a] == 'v') || (n > 3 && !memcmp(s + a, "zve", 3)) ||
+        (isa && a == 0 && n > 4 && memchr(s + 4, 'v', n - 4)))
+      *found = true;
+  }
+  return *found;
+}
+// Linux reads vlenb at boot if the tree names vectors. Without the vector unit
+// that traps in the kernel, before it can print why.
+static void fdt_check_vector(const char *path, uint8_t *fdt, size_t len) {
+  bool tree = false;
+  fdt_walk(fdt, len, fdt_vector_prop, &tree);
+  const char *right = dtb_for_khz(core_khz);
+  if (!right) right = vector_bits ? "DTB with vectors" : "DTB without vectors";
+  if (tree && !vector_bits)
+    die(3, "%s is for a core with vectors, but this AFI has no vector unit, so Linux would stop at boot: "
+        "use the %s that scripts/build_dtbs.sh makes", path, right);
+  if (!tree && vector_bits)
+    info("%s names no vectors, so Linux does not use the vector unit (with the %s it does)", path, right);
 }
 // Check the DTB's timebase against the core clock; unless --keep-timebase,
 // load it with the core clock instead when they differ.
@@ -670,6 +707,7 @@ static void load_image(const struct load *l, bool verify_all) {
     const size_t k = fdt_fill_rng_seed(buf, n);
     if (k) info("%s: /chosen/rng-seed filled with %zu fresh random bytes", l->path, k);
     fdt_check_timebase(l->path, buf, n);
+    fdt_check_vector(l->path, buf, n);
   }
   check_range(l->path, l->addr, n64);
   const uint64_t off = l->addr - RAM_BASE;
@@ -850,7 +888,8 @@ static void usage(const char *p) {
 "                     DTB is filled with fresh random bytes, and a\n"
 "                     /cpus/timebase-frequency other than the core clock is\n"
 "                     replaced by it (slop-f2.dtb: 62.5 MHz AFIs,\n"
-"                     slop-f2-100.dtb: 100 MHz AFIs)\n"
+"                     slop-f2-100.dtb: 100 MHz AFIs). With -v (slop-f2-100-v.dtb)\n"
+"                     for an AFI with the vector unit; refused on one without\n"
 "  --calibrate S      first measure the real core clock against this host's\n"
 "                     clock for S seconds and give Linux that value as its\n"
 "                     timebase-frequency (600 s: well below 1 ppm)\n"
@@ -1072,6 +1111,15 @@ int main(int argc, char **argv) {
   info("Slopcore CL version 0x%08x, RAM window %" PRIu64 " MiB at 0x80000000%s", version,
        ram_size >> 20, has_hbm ? " (DDR4 64 GiB + HBM 16 GiB)" : "");
   if (has_hbm && (caps >> 4) & 0xF) info("HBM AXI clock: AWS_CLK_GEN recipe H%u", ((caps >> 4) & 0xF) - 1);
+  // Before this version CAPS did not tell, and every AFI had the unit.
+  const bool caps_vector = version >= 0x00040002u;
+  vector_bits = caps_vector ? 8 * (caps >> 8 & 0xFF) : 512;
+  if (!caps_vector)
+    info("WARNING: an AFI of this version does not say if it has a vector unit; all of them have one of 512 bits");
+  else if (vector_bits)
+    info("vector unit: %u bits", vector_bits);
+  else
+    info("no vector unit: a vector instruction is an illegal instruction");
   if (l2 && !l2_kib) die(3, "--l2: this AFI has no second-level cache");
   if (l2_kib) info("second-level cache: %u KiB, %s", l2_kib, l2 ? "on" : "off (--l2 switches it on)");
   // The core clock is also the mtime rate, so the Linux DTB's
@@ -1090,8 +1138,8 @@ int main(int argc, char **argv) {
          dtb_name ? ": boot with " : "", dtb_name ? dtb_name : "");
   if (info_only) {
     printf("slot=%d\nafi=%s\nshell=0x%08x\ncl_version=0x%08x\ncore_clk_khz=%u\nbuild_clk_khz=%u\n"
-           "ram_mb=%" PRIu64 "\nhbm=%d\nl2_kib=%u\n", slot, loaded.ids.afi_id, loaded.sh_version,
-           version, core_khz, khz, ram_size >> 20, has_hbm ? 1 : 0, l2_kib);
+           "ram_mb=%" PRIu64 "\nhbm=%d\nl2_kib=%u\nvector_bits=%u\n", slot, loaded.ids.afi_id, loaded.sh_version,
+           version, core_khz, khz, ram_size >> 20, has_hbm ? 1 : 0, l2_kib, vector_bits);
     if (has_hbm && (caps >> 4) & 0xF) printf("hbm_recipe=H%u\n", ((caps >> 4) & 0xF) - 1);
     if (dtb_name) printf("dtb=%s\n", dtb_name);
     fflush(stdout);

@@ -1259,7 +1259,7 @@ $(BUILD)/fpga_ocl_tb: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OCL_RTL)
 # the smoke test (virtual-UART RX line pushed over OCL).
 fpgaocl-quick: $(BUILD)/fpga_ocl_tb $(SOCFW)/cpu_soc_test.bin
 	cd $(BUILD) && ./fpga_ocl_tb 50000000 $(FPGA_AXI_ARGS) \
-	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS"
+	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS" --vlenb
 fpgaocl: fpgaocl-quick $(FPGA_FW)
 	cd $(BUILD) && ./fpga_ocl_tb 100000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/fpga_smoke_test.bin \
