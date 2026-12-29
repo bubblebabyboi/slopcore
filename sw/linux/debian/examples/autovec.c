@@ -1,4 +1,5 @@
-/* Plain C loops that GCC turns into vector code for Slopcore:
+/* Plain C loops that GCC turns into vector code for a Slopcore with the
+ * vector unit (on another one: illegal instruction):
  *   gcc -O3 -march=rv64gc_zve64d_zvl512b autovec.c -o autovec
  * (zvl512b tells GCC the vector length; check with
  *  objdump -d autovec | grep -E '\sv(le|se|fmacc|fadd)') */

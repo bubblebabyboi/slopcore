@@ -9,14 +9,30 @@
 #   build/linux/slop-qemu.dtb  QEMU virt reference (same map, 10 MHz)
 #   build/linux/slop-sim.dtb   Verilator: 128 MiB, embedded initramfs
 #   build/linux/slop.dtb       sw/linux/slop.dts = slop-sim (historic name)
+#   build/linux/slop-*-v.dtb   the same trees for a core with the vector unit
+#                               (SLOP_VECTOR=1, docs/FPGA_F2.md). Those without
+#                               -v also boot there; Linux then uses no vectors.
 # Needs dtc (apt install device-tree-compiler). The blobs carry 4 KiB of
 # padding for OpenSBI's in-place fixups.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/linux
+# What Linux needs to know of the vector unit. VLEN has no entry: the kernel
+# reads the CSR vlenb.
+vector=(zve32x zve32f zve64x zve64f zve64d)
+sums=()
 for b in f2 f2-100 qemu sim; do  # sw/linux/slop.dts == slop-sim.dts
-  dtc -q -I dts -O dtb -p 4096 -o "build/linux/slop-$b.dtb" "sw/linux/dts/slop-$b.dts"
+  t=build/linux/slop-$b.dtb v=build/linux/slop-$b-v.dtb
+  dtc -q -I dts -O dtb -p 4096 -o "$t" "sw/linux/dts/slop-$b.dts"
+  cp "$t" "$v.tmp"
+  isa=$(fdtget "$t" /cpus/cpu@0 riscv,isa)
+  read -r -a list <<< "$(fdtget "$t" /cpus/cpu@0 riscv,isa-extensions)"
+  fdtput -t s "$v.tmp" /cpus/cpu@0 riscv,isa "$isa$(printf '_%s' "${vector[@]}")"
+  fdtput -t s "$v.tmp" /cpus/cpu@0 riscv,isa-extensions "${list[@]}" "${vector[@]}"
+  dtc -q -I dtb -O dtb -p 4096 -o "$v" "$v.tmp"  # fdtput takes the padding away
+  rm "$v.tmp"
+  sums+=("slop-$b.dtb" "slop-$b-v.dtb")
 done
 dtc -q -I dts -O dtb -p 4096 -o build/linux/slop.dtb sw/linux/slop.dts
 cmp -s build/linux/slop.dtb build/linux/slop-sim.dtb
-( cd build/linux && sha256sum slop-f2.dtb slop-f2-100.dtb slop-qemu.dtb slop-sim.dtb > dtb.sha256 && cat dtb.sha256 )
+( cd build/linux && sha256sum "${sums[@]}" > dtb.sha256 && cat dtb.sha256 )

@@ -11,7 +11,9 @@ Slopcore Linux examples (docs/LINUX.md in the Slopcore repository)
                  check and a write / dependent-load timing per node
   memwhere.c     which NUMA node a malloc'd buffer landed on (try it
                  under numactl --membind=1 / --interleave=0,1)
-  rvv_vadd.c     user-space vector (Zve64d, VLEN 512) with RVV intrinsics
+  rvv_vadd.c     user-space vector (Zve64d) with RVV intrinsics; this one and
+                 the next need a core with the vector unit (zve64d in
+                 /proc/cpuinfo)
   autovec.c      plain C loops GCC vectorizes with -march=..._zve64d_zvl512b
   crypto_instr.c the AES, SHA and carry-less multiply instructions from C
                  (slop_crypto.h), each checked against plain C

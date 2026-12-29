@@ -4,7 +4,7 @@
 BUILD  ?= ../../build/linux-check
 CC     ?= cc
 CFLAGS ?= -O2 -g
-CFLAGS += -std=gnu11 -Wall -Wextra -Werror
+CFLAGS += -std=gnu11 -Wall -Wextra -Wno-missing-field-initializers -Werror
 
 all: $(BUILD)/qemu_slop_check
 

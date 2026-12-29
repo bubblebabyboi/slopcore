@@ -10,6 +10,7 @@ the hardware contract is [`docs/LINUX_PLATFORM.md`](../../docs/LINUX_PLATFORM.md
 | `kernel/slop.config` | readable kernel config fragment (on top of riscv `defconfig`) |
 | `kernel/slop_defconfig` | the full defconfig the build uses (`--regen-defconfig` recreates it) |
 | `dts/slop.dtsi` | the one device-tree source: hart + ISA, CLINT, PLIC, UART, finisher, RTC |
+| `slop-*-v.dtb` in `build/linux` | the same trees for a core with the vector unit: `scripts/build_dtbs.sh` adds the names `zve32x` to `zve64d` |
 | `dts/slop-f2.dts` | AWS F2: 48 GiB DDR4 node 0 + 16 GiB pmem disk + 16 GiB HBM node 1, 62.5 MHz |
 | `dts/slop-f2-100.dts` | the same F2 board with the 100 MHz timebase, for AFIs whose core clock is 100 MHz (#53) |
 | `dts/slop-qemu.dts` | QEMU virt reference of the F2 map (10 MHz timebase, virtio slots) |
@@ -22,7 +23,7 @@ the hardware contract is [`docs/LINUX_PLATFORM.md`](../../docs/LINUX_PLATFORM.md
 Build (Ubuntu 24.04; package list in `docs/LINUX.md` §2):
 
 ```bash
-bash scripts/build_opensbi.sh            # build/linux/fw_jump.bin + slop-{f2,f2-100,qemu,sim}.dtb, slop.dtb
+bash scripts/build_opensbi.sh            # build/linux/fw_jump.bin + slop-{f2,f2-100,qemu,sim}{,-v}.dtb, slop.dtb
 bash scripts/build_linux_kernel.sh       # build/linux/Image, Image-initramfs, modules
 sudo bash scripts/build_debian_rootfs.sh # build/debian/slop-debian-13-riscv64.ext4(.zst)
 bash scripts/qemu_slop_boot.sh          # boot it in QEMU (Ctrl-A X quits)
@@ -74,7 +75,8 @@ make -C sim COV=0 ../build/sim/soc_rtl_tb    # or soc_rtl_tb_inorder, or soc_rtl
 bash sim/run_linux_boot.sh build/sim/soc_rtl_tb build/linux build/linux/linux-boot-uart.log
 ```
 
-The script also fails if the log shows a kernel oops, a warning or a failed
+The script takes `slop-sim-v.dtb` if the simulator has the vector unit, else `slop-sim.dtb`. It
+also fails if the log shows a kernel oops, a warning or a failed
 driver. The `full-regression.yml` workflow runs it on the core, on the reference
 core of the tests and on their FPGA versions with the released kernel
 ([`docs/VERIFICATION.md`](../../docs/VERIFICATION.md)).

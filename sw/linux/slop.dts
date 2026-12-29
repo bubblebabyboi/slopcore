@@ -7,6 +7,7 @@
  *                       16 GiB HBM node 1, 62.5 MHz timebase)
  *   dts/slop-f2-100.dts  the same with the 100 MHz timebase (#53)
  *   dts/slop-qemu.dts  QEMU virt reference of the F2 map
- * Build all of them with scripts/build_dtbs.sh.
+ * Build all of them with scripts/build_dtbs.sh, which also makes the trees for
+ * a core with the vector unit (slop-*-v.dtb).
  */
 /include/ "dts/slop-sim.dts"

@@ -37,15 +37,17 @@
 			reg = <0>;
 			status = "okay";
 			compatible = "slop,core", "riscv";
-			/* RV64IMAFDC + B + Zicond + Zbk* + Zkn* + Zve64d (VLEN 512) */
-			riscv,isa = "rv64imafdc_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbc_zbs_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zca_zcb_zcd_zve32x_zve32f_zve64x_zve64f_zve64d";
+			/* RV64IMAFDC + B + Zicond + Zbk* + Zkn*. For a core with the
+			 * vector unit scripts/build_dtbs.sh adds the names of vectors.
+			 * Without the unit they must not be here: Linux would read the
+			 * CSR vlenb at boot, which is an illegal instruction then. */
+			riscv,isa = "rv64imafdc_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbc_zbs_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zca_zcb_zcd";
 			riscv,isa-base = "rv64i";
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
 				"zicntr", "zicsr", "zifencei", "zihpm",
 				"zba", "zbb", "zbc", "zbs",
 				"zbkb", "zbkc", "zbkx", "zkne", "zknd", "zknh",
-				"zicond", "zca", "zcb", "zcd",
-				"zve32x", "zve32f", "zve64x", "zve64f", "zve64d";
+				"zicond", "zca", "zcb", "zcd";
 			mmu-type = "riscv,sv39";
 
 			cpu0_intc: interrupt-controller {

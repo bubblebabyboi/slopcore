@@ -125,7 +125,7 @@ install -d "$ROOT/boot/slop"
 cp build/linux/Image "$ROOT/boot/Image-$KREL"
 cp "build/linux/kernel-$KREL.config" "$ROOT/boot/config-$KREL"
 cp "build/linux/System.map-$KREL" "$ROOT/boot/System.map-$KREL"
-cp build/linux/fw_jump.bin build/linux/slop-f2.dtb build/linux/slop-qemu.dtb "$ROOT/boot/slop/"
+cp build/linux/fw_jump.bin build/linux/slop-{f2,f2-v,qemu,qemu-v}.dtb "$ROOT/boot/slop/"
 
 # systemd: boot marker on, network/maintenance timers off (no network,
 # slow CPU); generated state created now instead of on first boot.

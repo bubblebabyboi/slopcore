@@ -7,6 +7,7 @@ D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 cat > "$D/tb" <<'TB'
 #!/bin/bash
+echo "$*" > "${0%/*}/arguments"
 while [ "$1" != --uart-log ]; do shift; done
 [ -z "$CONSOLE" ] || printf '%b' "$CONSOLE" > "$2"
 [ "$TB_EXIT" = 0 ] || echo "[0] %Error: slop_x.sv:1: Assertion failed: a check in the RTL"
@@ -38,4 +39,12 @@ done <<'LINES'
 [5.1] Kernel panic - not syncing: Attempted to kill init!
 sbi_trap_error: hart0: trap0: illegal instruction handler failed (error -2)
 LINES
+# The tree names the vectors only if the simulator has them.
+for vector in 0 1; do
+  mkdir "$D/sim-v$vector"
+  cp "$D/tb" "$D/sim-v$vector/"
+  CONSOLE=$END TB_EXIT=0 bash sim/run_linux_boot.sh "$D/sim-v$vector/tb" "$D" "$D/uart.log" > "$D/out" 2>&1 || bad=1
+  tree=$([ $vector = 0 ] && echo slop-sim.dtb || echo slop-sim-v.dtb)
+  grep -q "=$D/$tree " "$D/sim-v$vector/arguments" || { echo "sim-v$vector does not get $tree"; bad=1; }
+done
 [ "$bad" -eq 0 ] && echo "run_linux_boot.sh: all checks pass"
