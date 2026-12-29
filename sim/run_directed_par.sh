@@ -12,7 +12,7 @@ TAG=$1
 HERE=$(cd "$(dirname "$0")" && pwd)
 TB=${CORE_TB:-./core_tb}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
-cd "$HERE/../build/sim"
+cd "${SIM_BUILD:-$HERE/../build/sim}"
 D=$PWD/par_$TAG
 rm -rf "$D"
 mkdir -p "$D"
@@ -46,5 +46,5 @@ awk '{ print NR, $0 }' "$D/jobs" | xargs -P "$JOBS" -L 1 "$D/one"
 total=$(wc -l < "$D/jobs")
 awk -v t="$TAG" '$1 == "PASS" { n[$2]++ } END { for (p in n) printf "CORE TB PASS %s [%s] (%d runs)\n", p, t, n[p] }' "$D/results" | sort
 pass=$(grep -c '^PASS' "$D/results" || true)
-echo "directed suite [$TAG]: $pass of $((total)) runs pass"
+echo "directed suite [$TAG, VECTOR=$(cat vector)]: $pass of $((total)) runs pass"
 [ "$pass" -eq "$total" ]

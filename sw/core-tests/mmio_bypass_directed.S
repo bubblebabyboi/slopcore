@@ -11,7 +11,9 @@
 // vector loads/stores (MEM vector LS sequencer) to I/O: each
 // element is exactly one uncached access, in element order.
 // t0 = test number; exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc  // norvc last: gas 13 .option arch resets it
     .text
     .globl _start
@@ -93,6 +95,7 @@ _start:
     li t6, 20                    // 4 + 16 writes
     bne t5, t6, fail
 
+#if SLOP_VECTOR
     // 6: vector strided accesses with stride 0 to the device:
     //    a 4-element load reads the counter 4 times (consecutive
     //    values in element order), a 4-element store writes 4
@@ -127,6 +130,7 @@ _start:
     vcpop.m t2, v3
     li t3, 4
     bne t2, t3, fail
+#endif
 
 pass:
     li t1, 0x10000000

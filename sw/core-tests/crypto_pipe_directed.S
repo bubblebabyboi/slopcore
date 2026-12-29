@@ -19,7 +19,9 @@
 // (crypto_pipe_results_directed).
 // Code is run twice, the second time from a warm cache.
 // Convention: t0 = test number, exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
 
 // Each instruction with operands for which it returns 32 (AES64KS1I: 0),
 // a result that also serves as address, shift amount and vector length.
@@ -156,6 +158,7 @@
     fcvt.d.l fa0, \rs
     fmv.x.d \rd, fa0
 .endm
+#if SLOP_VECTOR
 .macro R_vmv rd, rs
     vmv.s.x v1, \rs
     vmv.x.s \rd, v1
@@ -172,6 +175,12 @@
     vle64.v v1, (\rs)
     vmv.x.s \rd, v1
 .endm
+#define VECTOR_READERS R_vmv, R_vadd, R_vsetvl, R_vle,
+#define VECTOR_READER R_vmv,
+#else
+#define VECTOR_READERS
+#define VECTOR_READER
+#endif
 .macro R_clmul rd, rs
     clmul \rd, \rs, s7
 .endm
@@ -239,7 +248,7 @@
 .Lread\@:
     .irp use, R_add, R_sub, R_addiw, R_sll, R_andn, R_bne, R_beq, R_jalr, R_ld, \
               R_fld, R_sd_addr, R_sd, R_amo, R_amo_addr, R_csr, R_mul, R_mulhu, \
-              R_div, R_remu, R_fmv, R_fcvt, R_vmv, R_vadd, R_vsetvl, R_vle, \
+              R_div, R_remu, R_fmv, R_fcvt, VECTOR_READERS \
               R_clmul, R_clmulh, R_aes, R_aes_rs2, R_sha, R_xperm, R_cpop
     READ "\insn", \use
     .endr
@@ -250,7 +259,7 @@
 .macro T_READ_ANY insn, a, b, r
     BLOCK \a, \b, \r
 .Lany\@:
-    .irp use, R_add, R_sub, R_beq, R_sd, R_csr, R_mul, R_fmv, R_vmv, R_clmulh, R_aes, R_sha
+    .irp use, R_add, R_sub, R_beq, R_sd, R_csr, R_mul, R_fmv, VECTOR_READER R_clmulh, R_aes, R_sha
     READ "\insn", \use
     .endr
     addi s11, s11, -1
@@ -304,9 +313,13 @@
     sd x0, 0(s2)
     COLD
     \insn
+#if SLOP_VECTOR
     vle64.v v3, (s1)
+#endif
     SUM_IS s10
+#if SLOP_VECTOR
     vle64.v v3, (s1)
+#endif
     \insn
     SUM_IS s10
     \insn
@@ -453,9 +466,13 @@ main:
     csrw mtvec, t1
     li t1, (1 << 13) | (1 << 9)
     csrs mstatus, t1            // FP and vector on
+#if SLOP_VECTOR
     vsetivli x0, 4, e64, m1, ta, ma
+#endif
     li s7, 0x0506030201070004   // operand of the readers; xperm8 index
+#if SLOP_VECTOR
     vmv.v.x v2, s7
+#endif
     fcvt.d.l fa2, s7
     li t1, 3
     fcvt.d.l fa3, t1

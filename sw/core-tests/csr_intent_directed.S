@@ -8,7 +8,9 @@
 // stay legal, and that the M/FP op and vector load around the
 // attempt neither run early nor get lost.
 // t0 = test number; exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -96,6 +98,7 @@ i11: csrrs a0, cycle, a3
     csrr a0, fflags
     li t3, 1
     bne a0, t3, fail
+#if SLOP_VECTOR
     // 5: next to a vector load in MEM (EX held until it ends).
     li t0, 5
     vsetivli x0, 8, e64, m1, ta, ma
@@ -118,6 +121,7 @@ i13: vle64.v v1, (a1)
 i14: csrw cycle, a3
     EXPECT 5, i13
     csrw vstart, x0
+#endif
 pass:
     li t1, EXIT
     sd x0, 0(t1)

@@ -13,7 +13,9 @@
 // access to a line that is gone replaces the next dirty one while the buffer is
 // still full.
 // t0 holds the failing part's number (see tb/cpp/core_tb.cpp).
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -191,6 +193,7 @@ _start:
     .endr
     again 6b
 
+#if SLOP_VECTOR
     start 7
     vsetivli x0, 4, e64, m2, ta, ma
 7:  round s9, 1
@@ -223,6 +226,7 @@ _start:
     want a4, 7
     want a5, 8
     again 7b
+#endif
 
     // 8: Sv39, S mode. The lines are PTEs in four tables: page 0x80 of the
     // second to fifth 2 MiB. They point to the first or the second four pages.

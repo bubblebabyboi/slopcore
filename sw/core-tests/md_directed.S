@@ -7,7 +7,9 @@
 // holding MEM while a multiply completes). Expected values come from a
 // Python RV64M model (generator kept out of tree; values are literal).
 // Convention: t0 = test number, exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -233,6 +235,7 @@ _start:
     li t2, 0x0000000b8e38e911
     bne s6, t2, fail
 
+#if SLOP_VECTOR
     // ---- 7: interleaving with element-serial vector ops
     li t0, 7
     la a6, vbuf
@@ -275,6 +278,7 @@ _start:
     bne s10, t2, fail
     li t2, 0x0000000000000000
     bne s11, t2, fail
+#endif
 
 
     // ---- 8: high multiply in WB and low multiply in EX while a load

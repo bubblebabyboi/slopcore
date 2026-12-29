@@ -1,6 +1,7 @@
 // Mode changes that csr_window_directed does not have, each with 0 to 9 instructions in
 // between. Meant for the "same" list (sim/ooo_tests.txt): the in-order core tells what is
-// right. FS and VS off and on beside FP and vector instructions; MPP between U and S with
+// right. FS and VS off and on beside FP and vector instructions (without the vector unit
+// each of these traps, whatever VS was set to); MPP between U and S with
 // MPRV; csrrwi of sstatus; interrupts made possible by CSRRW of mie, mip and mstatus.
     .option norvc
     .option arch, +v

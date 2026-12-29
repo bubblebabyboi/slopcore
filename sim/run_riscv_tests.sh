@@ -18,7 +18,8 @@ cd "$(dirname "$0")/.."
 
 RT=${RISCV_TESTS_DIR:-third_party/riscv-tests}
 BUILD=build/riscv-tests
-CORE_TB=${CORE_TB:-build/sim/core_tb}
+SIM_BUILD=${SIM_BUILD:-build/sim}
+CORE_TB=${CORE_TB:-$SIM_BUILD/core_tb}
 # Extra harness options (e.g. bus latency) for every run.
 CORE_TB_ARGS=${CORE_TB_ARGS:-}
 FPGA_TB=${FPGA_TB:-}
@@ -77,7 +78,7 @@ for suite in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do
       out=$("$FPGA_TB" 20000000 --no-cache --load 0x80000000="$elf.bin" \
             --tohost "$th" $FPGA_TB_ARGS 2>&1)
     elif [ "$name" = rv64ui-p-simple ]; then
-      out=$(COV_FILE=build/sim/cov_rvtest.dat "$CORE_TB" "$elf" 2000000 $CORE_TB_ARGS 2>&1)
+      out=$(COV_FILE=$SIM_BUILD/cov_rvtest.dat "$CORE_TB" "$elf" 2000000 $CORE_TB_ARGS 2>&1)
     else
       out=$("$CORE_TB" "$elf" 2000000 $CORE_TB_ARGS 2>&1)
     fi

@@ -173,3 +173,5 @@ own  priv_directed.bin 6000000 --irq-timer-after 2000
 # device of the first one.
 own  spec_walk_io_directed.bin
 same walk_uncached_directed.bin
+# Every vector instruction and CSR traps on a core without the vector unit.
+same no_vec_directed.bin 4000000

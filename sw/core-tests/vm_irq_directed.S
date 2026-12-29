@@ -11,7 +11,9 @@
 // read), the AMO counter equals the register count, and every page
 // fault (13, stval, sepc) is the expected one.
 // t0 = check number; exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -98,7 +100,9 @@ s_main:
     li s5, V_N
     li s6, ITER
     li a2, 1
+#if SLOP_VECTOR
     vsetivli x0, 4, e64, m1, tu, mu
+#endif
     ld s7, 0(s0)                // first counter value
     addi s2, s2, 1
     sd s7, 0(s1)
@@ -114,7 +118,12 @@ loop_start:
     amoadd.d x0, a2, (s4)
     addi s3, s3, 1
     li a1, V_X + 0xFF0
+#if SLOP_VECTOR
     vle64.v v8, (a1)            // X then Y
+#else
+    ld a6, 0(a1)                // X
+    ld a6, 16(a1)               // Y
+#endif
 pf_load:
     ld a4, 0(s5)                // page fault, S skips it
     ld a0, 0(s0)

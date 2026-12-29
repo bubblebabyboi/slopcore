@@ -225,8 +225,9 @@ void setup(int k) {
   out(R"(    addi a5, s1, 24
     fcvt.d.l f2, a3
     fcvt.d.l f3, a4
-    fcvt.d.l f4, a2
-    vsetivli x0, 4, e64, m1, ta, ma
+    fcvt.d.l f4, a2)");
+  if (vectors)
+    out(R"(    vsetivli x0, 4, e64, m1, ta, ma
     vle64.v v1, (s1)
     vid.v v4
     vsll.vi v4, v4, 3)");
@@ -248,9 +249,12 @@ const char kStoreResults[] = R"(    j 1f
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc != 2) return 1;
+  vectors = argv[1][0] == '1';
   std::vector<Variant> variants;
   for (const Kernel& k : kKernels) {
+    if (!vectors && is_vector(k.code)) continue;
     const int number = static_cast<int>(variants.size());
     if (k.bytes) variants.push_back(cut(k.name, k.code, k.bytes, number));
     else for (int j = 0; j + 1 < static_cast<int>(k.code.size()); ++j)
@@ -260,7 +264,7 @@ int main() {
 
   out(kAbout);
   out("// ", count, " variants.");
-  out("    .option arch, +v\n    .option norvc\n    .option norelax\n    .text\n    .globl _start");
+  out(enable_vectors(), "    .option norvc\n    .option norelax\n    .text\n    .globl _start");
   out(".equ NVAR, ", count, "\n.equ DATA, ", hex(kData), "\n.equ RES, ", hex(kResults));
   out(kMemoryMap);
   out(fill(kPageDriver, {{"{SHIFT}", "14"},

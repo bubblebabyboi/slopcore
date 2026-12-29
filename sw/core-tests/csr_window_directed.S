@@ -3,7 +3,8 @@
 //   - CSRs that only traps and other CSR instructions look at, read and written in
 //     every way, also behind values that come late and on wrong paths;
 //   - SUM, MXR, MPRV and MPP, which decide whether a load or store beside them traps;
-//   - FS and VS, which an FP load, an FP or a vector operation before it makes Dirty;
+//   - FS and VS, which an FP load, an FP or a vector operation before it makes Dirty
+//     (without the vector unit the vector operations trap);
 //   - an interrupt that a program makes for itself: it comes before the next instruction;
 //   - mtvec, and CSR instructions that trap.
 // Meant for the "same" list (sim/ooo_tests.txt): every value and every trap is compared

@@ -10,7 +10,9 @@
 // 96 lines: the first eight sets of twelve pages, so that every line misses and
 // replaces one that is written. A word gets its address + s9; s8 is s9 of the values before.
 // t0 holds the failing part's number (see tb/cpp/core_tb.cpp).
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -213,6 +215,7 @@ part7: every code
     again part7
     every whole
 
+#if SLOP_VECTOR
     start 8
     .macro half_vector
     add a1, a0, s9
@@ -242,6 +245,7 @@ part8: next
     next
     every whole
     again part8
+#endif
 
     // 9: Sv39, S mode. Eight lines of PTEs for the 2 MiB behind the first ones.
     li t1, PGROOT

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run every directed core test (sw/core-tests/) on build/sim/core_tb
+# Run every directed core test (sw/core-tests/) on core_tb of build/sim, or of SIM_BUILD,
 # in one memory-system configuration. Called by `make -C sim core`
 # once per configuration; each run writes its own coverage file
 # cov_<test>_<TAG>.dat.
@@ -13,12 +13,17 @@
 set -euo pipefail
 TAG=$1; shift
 EXTRA=("$@")
-cd "$(dirname "$0")/../build/sim"
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "${SIM_BUILD:-$HERE/../build/sim}"
 TB=${CORE_TB:-./core_tb}
 COV_PREFIX=${COV_PREFIX:-cov}
 seed=1
+# The programs that need the vector unit, on a build without it (or the other way round).
+vector=$(cat vector)
+left_out=" $(awk -v word="$([ "$vector" = 1 ] && echo without || echo with)" '$1 == word { printf "%s.bin ", $2 }' "$HERE/vector_tests.txt")"
 run() {
   local cov=$1; shift
+  case $left_out in *" $1 "*) seed=$((seed + 1)); return ;; esac
   echo "[$TAG] core_tb $* ${EXTRA[*]} --mem-seed $seed"
   COV_FILE="${COV_PREFIX}_${cov}_${TAG}.dat" "$TB" "$@" "${EXTRA[@]}" --mem-seed "$seed"
   seed=$((seed + 1))
@@ -302,3 +307,5 @@ run shift shift_directed.bin
 run vls_mask_fault vls_mask_fault_directed.bin 4000000
 # All page tables in uncached memory (#345).
 run walk_uncached walk_uncached_directed.bin
+# A core without the vector unit (vector_tests.txt).
+run no_vec no_vec_directed.bin 4000000

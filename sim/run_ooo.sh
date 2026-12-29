@@ -6,13 +6,15 @@
 #
 # Usage: [JOBS=N] [PART=I/N] [CORE_TB=./core_tb_ooo] [REFERENCE=./core_tb] run_ooo.sh TAG [core_tb options...]
 #   e.g. run_ooo.sh rand --mem-lat 1:6 --mem-gap 2 --mem-ready 70
+# A build without the vector unit leaves out the programs that need it (vector_tests.txt).
+# ONLY=vector runs only the programs of that list.
 # PART=1/2 runs the first half: every second line of the list, with the same seeds as in
 # the whole list. Prints the output of each run that fails; exit status 1 if there is any.
 set -euo pipefail
 TAG=$1; shift
 EXTRA="$*"
 HERE=$(cd "$(dirname "$0")" && pwd)
-cd "$HERE/../build/sim"
+cd "${SIM_BUILD:-$HERE/../build/sim}"
 export CORE_TB=${CORE_TB:-./core_tb_ooo} REFERENCE=${REFERENCE:-./core_tb} D=$PWD/ooo_$TAG
 rm -rf "$D"; mkdir -p "$D"
 cat > "$D/one" <<'END'
@@ -47,7 +49,13 @@ else
 fi
 END
 chmod +x "$D/one"
-grep -v '^#' "$HERE/ooo_tests.txt" | while read -r line; do
+vector=$(cat vector)
+awk -v vector="$vector" -v only="${ONLY:-}" '
+  /^#/ || !NF                                { next }
+  FNR == NR                                  { uses[$2 ".bin"] = $1; next }
+  uses[$2] == (vector ? "without" : "with")  { next }
+  only == "" || uses[$2] ~ /^(with|both)$/
+' "$HERE/vector_tests.txt" "$HERE/ooo_tests.txt" | while read -r line; do
   case $line in
     *-p-*)     read -r kind pattern most <<< "$line"
                for program in $pattern; do echo "$kind $program $most"; done ;;
@@ -62,5 +70,5 @@ done | awk -v extra="$EXTRA" -v part="${PART:-1/1}" 'BEGIN { split(part, p, "/")
   NR % p[2] == p[1] % p[2] { print NR, $0, extra, "--mem-seed", NR }' > "$D/jobs"
 xargs -P "${JOBS:-$(getconf _NPROCESSORS_ONLN)}" -L 1 "$D/one" < "$D/jobs"
 total=$(wc -l < "$D/jobs") pass=$(grep -c '^PASS' "$D/results" || true)
-echo "directed tests of the out-of-order core [$TAG]: $pass of $((total)) runs pass"
+echo "directed tests of the out-of-order core [$TAG, VECTOR=$vector]: $pass of $((total)) runs pass"
 [ "$pass" -eq "$total" ]

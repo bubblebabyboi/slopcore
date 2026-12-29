@@ -28,7 +28,9 @@
 // Slopcore does not delegate access faults (medeleg 5/7/1 read-only 0):
 // they trap to M, which logs them; page faults go to S.
 // t0 = test number; exit store 0 = pass.
+#if SLOP_VECTOR
     .option arch, +v
+#endif
     .option norvc
     .text
     .globl _start
@@ -290,6 +292,7 @@ after3b:
     TRAPS 5
     MEMD 0x182018, 0x182018
 
+#if SLOP_VECTOR
     // 5: vector load: element 2 is the first on L0X.
     li t0, 5
     MARK
@@ -335,6 +338,7 @@ after7:
     MEMD 0x186FF0, 1
     MEMD 0x186FF8, 2
     MEMD 0x182000, 0x182000
+#endif
 
     // 8: leaf PA denied: access fault; X-only leaf there: page fault.
     li t0, 8
@@ -391,6 +395,7 @@ after9b:
     andi a2, a2, 0xFF
     li a3, 0x07
     bne a2, a3, fail_s
+#if SLOP_VECTOR
     // 9c: vector load from the A=1 D=0 page into the A=0 page.
     MARK
     FILL77 v8
@@ -421,6 +426,7 @@ after9d:
     MEMD 0x186FF0, 3
     MEMD 0x186FF8, 4
     MEMD 0x187000, 0x187000
+#endif
 
     // 10: fetches.
     li t0, 10
@@ -566,7 +572,11 @@ handler_m:
     sd t3, 8(t2)
     csrr t3, mepc
     sd t3, 16(t2)
+#if SLOP_VECTOR
     csrr t3, vstart
+#else
+    li t3, 0
+#endif
     sd t3, 24(t2)
     la t2, tr_count
     ld t3, 0(t2)
@@ -614,7 +624,11 @@ handler_s:
     sd t3, 8(t1)
     csrr t3, sepc
     sd t3, 16(t1)
+#if SLOP_VECTOR
     csrr t3, vstart
+#else
+    li t3, 0
+#endif
     sd t3, 24(t1)
     la t1, tr_count
     ld t2, 0(t1)

@@ -1,0 +1,60 @@
+# The directed tests (sw/core-tests) that use the vector unit. The run scripts and the
+# Makefile read this list; all other programs are the same for both forms of the core.
+#   with     needs the vector unit
+#   both     without the unit it leaves its vector parts out, or uses scalar loads and stores
+#            in their place (#if SLOP_VECTOR), or expects its vector instructions to trap
+#   without  shows that there is no vector unit
+with fpvec_directed
+with fpvec_nanbox_directed
+with mem53r_pmpvec_directed
+with mem53r_vmisal_directed
+with mem53r_vmisal_dbit_directed
+with mem53r_vmisal_fault_directed
+with mem53r_vst_ad_directed
+with pmp_whole64_directed
+with vec_atomic_directed
+with vec_directed
+with vec_follow_directed
+with vec_trap_directed
+with vec_vm_directed
+with vfcvt_sew16_directed
+with viota_directed
+with viota_cases_directed
+with viota_overlap_directed
+with viota_vstart_directed
+with vls_io_once_directed
+with vls_mask_fault_directed
+with vls_pack_directed
+with vm_vec_directed
+with vreserved_directed
+with vseg_legal_directed
+with vstart_illegal_directed
+both crypto_pipe_directed
+both crypto_pipe_results_directed
+both csr_intent_directed
+both csr_window_directed
+both dbit_directed
+both fp_stall_directed
+both hpm_directed
+both md_directed
+both md_kill_directed
+both mem53_wf_ctx_directed
+both mem53_wf_sum_directed
+both mem53r_pmpwalk_directed
+both mem53r_race_directed
+both mem53r_tlbthrash_directed
+both mmio_bypass_directed
+both mode_edges_directed
+both pa56_trap_directed
+both pipe53_page_hazard_directed
+both pipe53_page_rand_1_directed
+both pipe53_page_rand_2_directed
+both pipe53_page_rand_user_1_directed
+both pmp_modes_directed
+both priv_directed
+both vm_bound_trap_directed
+both vm_irq_directed
+both vm_mode_directed
+both write_back_buffer_directed
+both write_lines_directed
+without no_vec_directed
