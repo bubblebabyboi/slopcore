@@ -31,7 +31,8 @@ COUNT=${COUNT:-13333334}
 WINDOWS=${WINDOWS:-9}
 SAVE=
 
-# The extensions of the core (sw/linux/dts/slop.dtsi) and no other. Like the
+# The extensions of the core with the vector unit, which record.sh simulates, and
+# no other. The device tree names no vectors, so Linux does not use them. Like the
 # core, this processor sets the A and D bits of page tables itself.
 CPU=rv64i,m=true,a=true,f=true,d=true,c=true,s=true,u=true,mmu=true,pmp=true,sv39=on
 CPU+=,zicsr=true,zifencei=true,zicntr=true,zihpm=true,zca=true,zcb=true,zcd=true

@@ -19,8 +19,8 @@ run: all
 	./numa_hbm
 	./memwhere 256
 	numactl --membind=1 ./memwhere 256
-	./rvv_vadd
-	./autovec
+	if grep -q zve64d /proc/cpuinfo; then ./rvv_vadd && ./autovec; \
+	else echo "no vector unit: rvv_vadd and autovec left out"; fi
 	./crypto_instr
 	./aes
 

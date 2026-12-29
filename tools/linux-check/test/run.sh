@@ -8,6 +8,7 @@
 # console/qemu.txt    QEMU 8.2 with the image of 2026-12-26, all checks
 # console/icount.txt  the same with --icount
 # console/board.txt   slop_host on the F2, 2026-10-22, the saved disk again
+# All with the vector unit; the consoles without it are made from the first.
 # They are shortened, with the names of today, and in board.txt the shell
 # asks for the size of the terminal, as older images did.
 set -u
@@ -20,11 +21,13 @@ trap 'rm -rf "$D"' EXIT
 # try <name> <exit status> <lines of the output> <console> [options]
 # runs in the background. The lines are regular expressions. With SIGNAL
 # set, the checker gets that signal after a second.
+VECTOR=--vector
 try() {
   local name=$1 want=$2 lines=$3 console=$4 pid got=0 t line bad=
   shift 4
   # The shell stays in front of the console, so two processes have to end.
-  "$B/qemu_slop_check" --log "$D/$name.log" "$@" \
+  # shellcheck disable=SC2086
+  "$B/qemu_slop_check" --log "$D/$name.log" $VECTOR "$@" \
     --cmd "echo \$\$ > '$D/$name.pid'; '$B/fake_console' < '$console'; true" > "$D/$name.out" 2>&1 &
   pid=$!
   for ((t = 0; t < 1200; t++)); do
@@ -75,6 +78,17 @@ try board-sudo-asks-again 0 "24/24 checks passed
 F2 $PASS" "$D/board-ask.txt" "${F2[@]}" --no-reboot --stamp $STAMP &
 try board-saved-disk 0 "2/2 checks passed
 F2 $PASS" board.txt "${F2[@]}" --persist-check $SAVED &
+
+# ---- a core without the vector unit --------------------------------------
+sed -e 's/_zve[0-9a-z_]*//' -e '/{{line .\/autovec/,/^vector insns/d' \
+  -e '/^VLEN = /,/^RVV OK/d' -e 's/^\(.*hwprobe: \).*/\1zve32x 0 zve64x 0 zve64d 0 full-v 0\nthis core has no vector unit/' \
+  qemu.txt > "$D/scalar.txt"
+sed 's/^\(isa.*zknh\).*/\1_zve32f_zve32x_zve64d_zve64f_zve64x/' "$D/scalar.txt" > "$D/scalar-isa.txt"
+sed 's/^this core has no vector unit/Illegal instruction/' "$D/scalar.txt" > "$D/scalar-traps.txt"
+VECTOR= try no-vector 0 "24/24 checks passed
+QEMU $PASS" "$D/scalar.txt" --stamp $STAMP &
+VECTOR= try no-vector-but-in-isa 1 'FAILED: cpu isa has no vectors' "$D/scalar-isa.txt" --stamp $STAMP &
+VECTOR= try no-vector-and-trap 1 'FAILED: RVV program says that there is no unit' "$D/scalar-traps.txt" --stamp $STAMP &
 
 # ---- Linux does not boot -------------------------------------------------
 stop_at 'Run .sbin.init' '{{hang}}' < qemu.txt > "$D/hang.txt"

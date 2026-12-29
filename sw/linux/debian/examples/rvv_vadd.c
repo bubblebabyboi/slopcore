@@ -1,6 +1,6 @@
-/* User-space vector on Slopcore: Zve64d (VLEN 512), not full V. Build
- * with -march=rv64gc_zve64d. Asks the kernel (riscv_hwprobe) whether
- * Zve64d is there, then runs a strip-mined daxpy and an int64 sum
+/* User-space vector on a Slopcore with the vector unit: Zve64d, not full V.
+ * Build with -march=rv64gc_zve64d. Asks the kernel (riscv_hwprobe) whether
+ * Zve64d is there and ends if not, then runs a strip-mined daxpy and an int64 sum
  * with the RVV intrinsics and checks them against scalar code. */
 #include <asm/hwprobe.h>
 #include <riscv_vector.h>
@@ -23,6 +23,10 @@ int main(void) {
   printf("hwprobe: zve32x %d zve64x %d zve64d %d full-v %d\n",
          !!(p.value & RISCV_HWPROBE_EXT_ZVE32X), !!(p.value & RISCV_HWPROBE_EXT_ZVE64X),
          !!(p.value & RISCV_HWPROBE_EXT_ZVE64D), !!(p.value & RISCV_HWPROBE_IMA_V));
+  if (!(p.value & RISCV_HWPROBE_EXT_ZVE64D)) {
+    printf("this core has no vector unit\n");
+    return 1;
+  }
   printf("VLEN = %zu bits\n", __riscv_vsetvlmax_e8m1() * 8);
 
   for (int i = 0; i < N; i++) {

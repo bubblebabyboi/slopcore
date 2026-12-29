@@ -4,12 +4,12 @@
 // on an F2 with --cmd) in a pseudo terminal, waits for SLOP_LINUX_BOOT_OK
 // and the login prompt, logs in over the serial console and runs the
 // checks from docs/LINUX.md: gcc hello, malloc, numactl --hardware (two
-// nodes), --membind=1 placement in node 1, an RVV (Zve64d) user program,
+// nodes), --membind=1 placement in node 1, two vector programs (--vector),
 // sudo, a file written to the pmem disk surviving a reboot, then poweroff.
 // Writes the console transcript and a summary with timings.
 //
 //   make -C tools/linux-check                 # from the repository root
-//   build/linux-check/qemu_slop_check [--log FILE] [--fresh] [--icount]
+//   build/linux-check/qemu_slop_check [--log FILE] [--fresh] [--icount] [--vector]
 //   build/linux-check/qemu_slop_check --cmd 'sudo slop_host ... --console'
 //       --scale 40 --no-reboot --label F2     # F2: reboot reloads the disk
 //   build/linux-check/qemu_slop_check --cmd '...' --persist-check STAMP
@@ -52,6 +52,7 @@ static const char *label = "QEMU", *release_pat, *persist_stamp;
 static double scale;
 static char *stamp;
 static bool no_reboot;
+static bool vector;                 // the core must have the vector unit; else it must not
 
 static double start_s;
 static FILE *log_file;
@@ -383,11 +384,14 @@ static void read_persist_file(const char *want, const char *name) {
   free(pattern);
 }
 
-struct step { const char *cmd; double timeout; const char *pattern, *name; };
+enum { ALWAYS, VECTOR, NO_VECTOR };  // when a step runs
+struct step { const char *cmd; double timeout; const char *pattern, *name; int when; };
 static const struct step SYSTEM[] = {
     {"uname -a; . /etc/os-release; echo \"$PRETTY_NAME\"; cat /etc/slop-release", 300,
      "6\\.12\\.[0-9]+-slop .*riscv64" ANY "Debian GNU/Linux 13", "kernel 6.12 + Debian 13"},
-    {"cat /proc/cpuinfo; nproc; cat /proc/device-tree/model; echo", 300, "zve64d", "cpu isa has zve64d"},
+    {"cat /proc/cpuinfo; nproc; cat /proc/device-tree/model; echo", 300, "zve64d", "cpu isa has zve64d", VECTOR},
+    {"cat /proc/cpuinfo; nproc; cat /proc/device-tree/model; echo", 300, "^isa[[:space:]]+: rv64[^v]*$",
+     "cpu isa has no vectors", NO_VECTOR},
     {"systemctl is-system-running --wait; systemctl --failed --no-legend", 300, "^running",
      "systemd running, no failed units"},
     {"findmnt -n /; df -h /; ls -l /dev/pmem0; cat /sys/block/pmem0/size", 300,
@@ -407,9 +411,10 @@ static const struct step SYSTEM[] = {
     {"numactl --interleave=0,1 ./memwhere 1024", 600, "node 0: 512 MiB node 1: 512 MiB$",
      "numactl --interleave=0,1 splits"},
     {"grep -E 'MemTotal|MemUsed' /sys/devices/system/node/node1/meminfo", 300, NULL, NULL},
-    {"./rvv_vadd", 300, "VLEN = 512 bits" ANY "^RVV OK", "RVV Zve64d user program"},
+    {"./rvv_vadd", 300, "VLEN = 512 bits" ANY "^RVV OK", "RVV Zve64d user program", VECTOR},
+    {"./rvv_vadd", 300, "^this core has no vector unit", "RVV program says that there is no unit", NO_VECTOR},
     {"./autovec && echo \"vector insns: $(objdump -d autovec | grep -cE '\\sv(le64|se64|fmacc|fmadd|fadd)\\.')\"",
-     300, "^autovec sum 58705920 " ANY "vector insns: [1-9]", "gcc auto-vectorized Zve64d program"},
+     300, "^autovec sum 58705920 " ANY "vector insns: [1-9]", "gcc auto-vectorized Zve64d program", VECTOR},
 };
 static const struct step TOOLS[] = {
     {"time python3 -c 'import platform, sys; print(platform.machine(), sys.version.split()[0])'", 300,
@@ -428,7 +433,8 @@ static const struct step ICOUNT[] = {
     {"time python3 -c 'print(42)'", 1200, "^42$", "python3 start (icount)"},
 };
 static void run_steps(const struct step *s, size_t n) {
-  for (size_t k = 0; k < n; k++) sh(s[k].cmd, s[k].timeout, s[k].pattern, s[k].name);
+  for (size_t k = 0; k < n; k++)
+    if (s[k].when != (vector ? NO_VECTOR : VECTOR)) sh(s[k].cmd, s[k].timeout, s[k].pattern, s[k].name);
 }
 
 static void check_debian(void) {
@@ -506,6 +512,8 @@ static void usage(FILE *to) {
         "  --log FILE         console transcript (default build/debian/qemu-check.log)\n"
         "  --fresh            recreate the QEMU disk from the built image\n"
         "  --icount           instruction-counting QEMU (62.5 MHz at IPC 1)\n"
+        "  --vector           the core has the vector unit: check that Linux uses it.\n"
+        "                     Without this option the unit must not be there\n"
         "  --cmd CMD          console command to run instead of QEMU (shell string,\n"
         "                     e.g. slop_host --console ...)\n"
         "  --scale X          timeout multiplier (default 1, with --icount 20)\n"
@@ -524,6 +532,7 @@ int main(int argc, char **argv) {
       {"icount", no_argument, NULL, 'i'},          {"cmd", required_argument, NULL, 'c'},
       {"scale", required_argument, NULL, 's'},     {"label", required_argument, NULL, 'n'},
       {"release", required_argument, NULL, 'r'},   {"no-reboot", no_argument, NULL, 'b'},
+      {"vector", no_argument, NULL, 'v'},
       {"stamp", required_argument, NULL, 't'},     {"persist-check", required_argument, NULL, 'p'},
       {"help", no_argument, NULL, 'h'},            {NULL, 0, NULL, 0}};
   const char *log_path = "build/debian/qemu-check.log", *cmd = NULL;
@@ -546,6 +555,7 @@ int main(int argc, char **argv) {
       case 'n': label = optarg; break;
       case 'r': release_pat = optarg; break;
       case 'b': no_reboot = true; break;
+      case 'v': vector = true; break;
       case 't': stamp = optarg; break;
       case 'p': persist_stamp = optarg; break;
       case 'h': usage(stdout); return 0;
@@ -561,10 +571,11 @@ int main(int argc, char **argv) {
   if (!(log_file = fopen(log_path, "wb"))) die(log_path);
   if (!(buf = calloc(1, buf_size = 4096))) die("calloc");
 
-  char *qemu[5] = {"bash", "scripts/qemu_slop_boot.sh"};
+  char *qemu[6] = {"bash", "scripts/qemu_slop_boot.sh"};
   int n = 2;
   if (fresh) qemu[n++] = "--fresh";
   if (icount) qemu[n++] = "--icount";
+  if (vector) qemu[n++] = "--vector";
   char *const given[] = {"bash", "-c", (char *)cmd, NULL};
   start_s = clock_s(CLOCK_MONOTONIC);
   start_console(cmd ? given : qemu);
