@@ -90,7 +90,7 @@ module slop_ooo_decode_op import slop_ooo_pkg::*; (
 endmodule
 
 // One instruction, without its operation. No registers.
-module slop_ooo_decode_one import slop_ooo_pkg::*; (
+module slop_ooo_decode_one import slop_ooo_pkg::*, slop_pkg::HAS_V; (
     input  wire slop_pkg::fetched_t in_i,       // of a fault: ptgt is the address
     input  wire branch_t            branch_i,
     input  wire                     fault_i,
@@ -135,11 +135,11 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
     funct7 = insn[31:25];
     fused = opcode[4:2] == 3'b100;
     fp_mem = (opcode inside {LOAD_FP, STORE_FP}) && (funct3 inside {3'b010, 3'b011});
-    vec_mem = (opcode inside {LOAD_FP, STORE_FP}) && !fp_mem;
+    vec_mem = HAS_V && (opcode inside {LOAD_FP, STORE_FP}) && !fp_mem;
     scalar_mem = (opcode inside {LOAD, STORE}) || fp_mem;
     jumps = opcode inside {JAL, JALR};
     needs_f = fused || (opcode == OP_FP) || fp_mem || ((opcode == OP_V) && (funct3[1:0] == 2'b01));
-    needs_v = (opcode == OP_V) || vec_mem;
+    needs_v = (HAS_V && (opcode == OP_V)) || vec_mem;
     legal = c.valid && !fault_i && !(needs_f && (fs_i == 2'b00)) && !(needs_v && (vs_i == 2'b00));
     ctrl_o = c;
     ctrl_o.valid = legal;

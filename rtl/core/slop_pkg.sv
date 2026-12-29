@@ -8,6 +8,15 @@ package slop_pkg;
   /* verilator lint_off UNUSEDPARAM */
   localparam int unsigned XLEN = 64;
 
+  // Is the vector unit built? SLOP_VECTOR=1 builds it, SLOP_VECTOR=0 leaves it out, with
+  // all that only vectors need. Nothing else looks at the define, only at HAS_V.
+`ifdef SLOP_VECTOR
+  localparam int unsigned VECTOR = `SLOP_VECTOR;
+`else
+  localparam int unsigned VECTOR = 1;         // the default
+`endif
+  localparam bit HAS_V = VECTOR != 0;
+
   // ALU operations. Word (W-variant) behavior is selected separately.
   typedef enum logic [3:0] {
     ALU_ADD,

@@ -18,7 +18,9 @@ module slop_csr #(
     parameter bit FPGA_TIMING = 1'b0,
     // Whoever sets wr_en_i knows from the cycle before that illegal_o is 0 for this write.
     // So the write does not wait for it.
-    parameter bit WR_LEGAL = 1'b0
+    parameter bit WR_LEGAL = 1'b0,
+    // slop_pkg::HAS_V. Without vectors VS stays 0, so their CSRs are always illegal.
+    parameter bit HAS_V = 1'b1
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -126,6 +128,8 @@ module slop_csr #(
     output logic       pmp_allow_c_o
 );
   localparam logic [1:0] PRIV_U = 2'b00, PRIV_S = 2'b01, PRIV_M = 2'b11;
+  localparam logic [63:0] MISA = 64'h8000_0000_0014_112F | (64'(HAS_V) << 21);  // RV64 IMABC FD SU, V
+  localparam logic [63:0] VLENB = HAS_V ? 64'd64 : 64'd0;
 
   // ------------------------------------------------------------
   // Architectural state
@@ -324,7 +328,7 @@ module slop_csr #(
       12'h144: csr_rdata = mip_val & mideleg_q;                   // sip
       12'h180: csr_rdata = satp_q;                                // satp
       12'h300: csr_rdata = mstatus_o | fs_pend;                   // mstatus
-      12'h301: csr_rdata = 64'h8000_0000_0034_112F;               // misa: RV64 IMABC FDV SU
+      12'h301: csr_rdata = MISA;                                  // misa
       12'h302: csr_rdata = medeleg_q;                             // medeleg
       12'h303: csr_rdata = mideleg_q;                             // mideleg
       12'h304: csr_rdata = mie_q;                                 // mie
@@ -348,7 +352,7 @@ module slop_csr #(
       12'hCC0: csr_rdata = tmr_q;                                 // sloptime (custom)
       12'hCC1: csr_rdata = {tmr_excs_q, tmr_irqs_q};              // sloptraps (custom)
       12'hC21: csr_rdata = vtype_o;                               // vtype
-      12'hC22: csr_rdata = 64'd64;                                // vlenb
+      12'hC22: csr_rdata = VLENB;                                 // vlenb
       12'hF11: csr_rdata = 64'd0;                                 // mvendorid
       12'hF12: csr_rdata = 64'h534C_4F50;                         // marchid "SLOP"
       12'hF13: csr_rdata = 64'h0003_0000;                         // mimpid
@@ -406,7 +410,7 @@ module slop_csr #(
     end
   end
   // CSRs of the FP and of the vector state: illegal while FS or VS is
-  // Off, and a write makes the state Dirty.
+  // Off, and a write makes the state Dirty. Without vectors VS is always Off.
   logic fp_csr, vec_csr;
   assign fp_csr = (addr_i == 12'h001) || (addr_i == 12'h002) || (addr_i == 12'h003);
   assign vec_csr = (addr_i == 12'h008) || (addr_i == 12'h009) ||
@@ -465,7 +469,7 @@ module slop_csr #(
       12'h144: trace_wval = mip_val & mideleg_q;                   // sip
       12'h180: trace_wval = satp_q;                                // satp
       12'h300: trace_wval = mstatus_o;                             // mstatus
-      12'h301: trace_wval = 64'h8000_0000_0034_112F;               // misa: RV64 IMABC FDV SU
+      12'h301: trace_wval = MISA;                                  // misa
       12'h302: trace_wval = medeleg_q;                             // medeleg
       12'h303: trace_wval = mideleg_q;                             // mideleg
       12'h304: trace_wval = mie_q;                                 // mie
@@ -489,7 +493,7 @@ module slop_csr #(
       12'hCC0: trace_wval = tmr_q;                                 // sloptime
       12'hCC1: trace_wval = {tmr_excs_q, tmr_irqs_q};              // sloptraps
       12'hC21: trace_wval = vtype_o;                               // vtype
-      12'hC22: trace_wval = 64'd64;                                // vlenb
+      12'hC22: trace_wval = VLENB;                                 // vlenb
       12'hF11: trace_wval = 64'd0;                                 // mvendorid
       12'hF12: trace_wval = 64'h534C_4F50;                         // marchid "SLOP"
       12'hF13: trace_wval = 64'h0003_0000;                         // mimpid
@@ -1033,6 +1037,8 @@ module slop_csr #(
           end
         endcase
       end
+      // Without vectors nothing that software writes stays here. vtype keeps its reset value.
+      if (!HAS_V) {mstatus_vs_q, vl_q, vstart_q, vxsat_q, vxrm_q} <= '0;
     end
   end
 endmodule

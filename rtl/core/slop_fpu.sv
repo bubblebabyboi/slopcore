@@ -61,7 +61,9 @@
 //            It stays until the next operation has a result or is in EX1.
 //   kill_i - squash (trap/flush); dropping req_i also squashes.
 `default_nettype none
-module slop_fpu import slop_fpu_pkg::*; (
+module slop_fpu import slop_fpu_pkg::*; #(
+    parameter bit STREAM = 1'b1  // streaming is there: 0 if nobody sets strm_i
+) (
     input  wire         clk_i,
     input  wire         rst_ni,
     input  wire         req_i,
@@ -138,31 +140,38 @@ module slop_fpu import slop_fpu_pkg::*; (
 
   // Streamed ops: which stage holds one, and its special result.
   logic        op_add, op_mul;
-  logic        sv_ex1_q, sv_mul2_q, sv_align_q, sv_add_q, sv_norm_q, sv_round_q;
-  fp_special_t sx_mul2_q, sx_align_q, sx_add_q, sx_norm_q, sx_round_q;
+  logic        sv_ex1_q, sv_align_q, sv_round_q;
+  fp_special_t sx_round_q;
   assign op_add = (op_q == FPU_ADD) || (op_q == FPU_SUB);
   assign op_mul = (op_q == FPU_MUL);
   assign strm_done_o = sv_round_q;
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      {sv_ex1_q, sv_mul2_q, sv_align_q, sv_add_q, sv_norm_q, sv_round_q} <= '0;
-    end else if (kill_i) begin
-      {sv_ex1_q, sv_mul2_q, sv_align_q, sv_add_q, sv_norm_q, sv_round_q} <= '0;
-    end else begin
-      sv_ex1_q   <= strm_i;
-      sv_mul2_q  <= sv_ex1_q && !op_add;
-      sv_align_q <= sv_mul2_q && !op_mul;
-      sv_add_q   <= sv_align_q || (sv_ex1_q && op_add);
-      sv_norm_q  <= sv_add_q || (sv_mul2_q && op_mul);
-      sv_round_q <= sv_norm_q;
+  if (STREAM) begin : g_stream
+    logic        sv_mul2_q, sv_add_q, sv_norm_q;
+    fp_special_t sx_mul2_q, sx_align_q, sx_add_q, sx_norm_q;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        {sv_ex1_q, sv_mul2_q, sv_align_q, sv_add_q, sv_norm_q, sv_round_q} <= '0;
+      end else if (kill_i) begin
+        {sv_ex1_q, sv_mul2_q, sv_align_q, sv_add_q, sv_norm_q, sv_round_q} <= '0;
+      end else begin
+        sv_ex1_q   <= strm_i;
+        sv_mul2_q  <= sv_ex1_q && !op_add;
+        sv_align_q <= sv_mul2_q && !op_mul;
+        sv_add_q   <= sv_align_q || (sv_ex1_q && op_add);
+        sv_norm_q  <= sv_add_q || (sv_mul2_q && op_mul);
+        sv_round_q <= sv_norm_q;
+      end
     end
-  end
-  always_ff @(posedge clk_i) begin
-    sx_mul2_q  <= sp;
-    sx_align_q <= sx_mul2_q;
-    sx_add_q   <= op_add ? sp : sx_align_q;
-    sx_norm_q  <= op_mul ? sx_mul2_q : sx_add_q;
-    sx_round_q <= sx_norm_q;
+    always_ff @(posedge clk_i) begin
+      sx_mul2_q  <= sp;
+      sx_align_q <= sx_mul2_q;
+      sx_add_q   <= op_add ? sp : sx_align_q;
+      sx_norm_q  <= op_mul ? sx_mul2_q : sx_add_q;
+      sx_round_q <= sx_norm_q;
+    end
+  end else begin : g_no_stream
+    assign {sv_ex1_q, sv_align_q, sv_round_q} = '0;
+    assign sx_round_q = '0;
   end
 
   // Aligning, in EX1 of an add and in ALIGN of an FMA. al_d and jam_d together are what

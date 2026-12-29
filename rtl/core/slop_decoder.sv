@@ -11,6 +11,11 @@ module slop_decoder import slop_pkg::*; (
     output logic [4:0]          rs2_o,
     output logic [4:0]          rd_o
 );
+  // Both cores have a decoder, so a wrong value of the define ends every build here.
+  if (VECTOR > 1) begin : gen_bad_vector
+    $error("SLOP_VECTOR is 0 (no vector unit) or 1");
+  end
+
   logic [6:0] opcode;
   logic [2:0] funct3;
   logic [6:0] funct7;
@@ -427,14 +432,15 @@ module slop_decoder import slop_pkg::*; (
         // (unordered/ordered), whole-register, and
         // fault-only-first loads. The class rides in bext_op
         // (VLS_*); the core snapshots the nf field for
-        // segment/whole-register counts.
+        // segment/whole-register counts. Without the vector
+        // unit there are only the first four.
         logic is_store_v, vec_ls;
         logic [6:0] vclass;
         is_store_v = (opcode == 7'b0100111);
         if (is_store_v) imm_o = imm_s;
         vec_ls = 1'b0;
         vclass = VLS_UNIT;
-        if ((funct3 == 3'b000 || funct3 == 3'b101 ||
+        if (HAS_V && (funct3 == 3'b000 || funct3 == 3'b101 ||
              funct3 == 3'b110 || funct3 == 3'b111) &&
             !instr_i[28]) begin
           if (instr_i[27:26] == 2'b00) begin
@@ -616,7 +622,7 @@ module slop_decoder import slop_pkg::*; (
           end
         end
       end
-      7'b1010111: begin  // OP-V (RVV 1.0 integer classes)
+      7'b1010111: if (HAS_V) begin  // OP-V (RVV 1.0 integer classes)
         // funct6 = instr[31:26], vm = instr[25]. Vector op is
         // carried in bext_op (VOP_*), operand form in fpu_aux
         // (VV for funct3 000/010, VX for 100/110, VI for 011).
