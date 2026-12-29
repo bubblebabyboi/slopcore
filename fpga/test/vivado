@@ -1,0 +1,90 @@
+#!/usr/bin/env tclsh
+# Stands in for Vivado in fpga/test/build_test.sh. Runs a Tcl script of ours and,
+# in place of building anything,
+#   - stops if a file of this repository that the script reads, or that such a
+#     file includes, does not exist, or if a constraint names a cell that
+#     cl_slop.sv does not have
+#   - writes what synth_design gets to $STANDIN_OUT/<top>.f, for Verilator
+#   - writes its own arguments to $STANDIN_OUT/arguments
+# A command that is not known here is an error, so that a slip does not pass.
+if {$argv eq "-version"} { puts "vivado v2025.2 (64-bit)"; exit }
+set standin_out $::env(STANDIN_OUT)
+set standin_root [file normalize $::env(STANDIN_ROOT)]     ;# of the files that must exist
+set fh [open $standin_out/arguments w]; puts $fh $argv; close $fh
+set script [lindex $argv [lsearch $argv -source]+1]
+set at [lsearch $argv -tclargs]
+set argv [expr {$at < 0 ? {} : [lrange $argv $at+1 end]}]
+set standin_files {}
+
+proc standin_text {file} { set fh [open $file]; set text [read $fh]; close $fh; return $text }
+proc standin_ours {file} { string match $::standin_root/* [file normalize $file] }
+proc standin_need {file} {
+  if {[standin_ours $file] && ![file isfile $file]} { error "no such file: $file" }
+}
+proc read_verilog {args} {
+  foreach f [concat {*}[lsearch -all -inline -not $args -sv]] {
+    standin_need $f
+    set f [file normalize $f]
+    if {$f in $::standin_files} { error "read twice: $f" }
+    lappend ::standin_files $f
+  }
+}
+# A constraint file is Tcl. Those of the HDK are not looked at.
+proc read_xdc {args} {
+  foreach f [lsearch -all -inline [concat {*}$args] *.xdc] {
+    standin_need $f
+    if {[standin_ours $f]} { uplevel #0 [list source $f] }
+  }
+}
+proc get_cells {args} {
+  if {"-quiet" in $args} { return {} }     ;# no error in Vivado, either
+  foreach cell [concat {*}$args] {
+    if {![regsub {^WRAPPER/CL/([^/]*).*} $cell {\1} name]} continue
+    set top [lsearch -inline $::standin_files */cl_slop.sv]
+    foreach part [split $name .] {      ;# label of a generate block . instance
+      set part [string trimright $part *]
+      if {![regexp "(\\)|\[a-z0-9_\]+) +$part\\w* *(\\\[.*\\\])? *\\(|: *$part\\M" [standin_text $top]]} {
+        error "cl_slop.sv has no $cell"
+      }
+    }
+  }
+}
+proc synth_design {args} {
+  set lines {}; set dirs {}; set top ?
+  foreach {option value} [lsearch -all -inline -not $args -keep_equivalent_registers] {
+    switch -- $option {
+      -top            { set top $value }
+      -verilog_define { foreach d $value { lappend lines +define+$d } }
+      -generic        { lappend lines -G$value }
+      -include_dirs   { foreach d $value { lappend dirs $d; if {[standin_ours $d]} { lappend lines +incdir+$d } } }
+      -part - -mode - -flatten_hierarchy - -directive {}
+      default         { error "synth_design: $option" }
+    }
+  }
+  foreach f [lsearch -all -inline $::standin_files $::standin_root/rtl/*] {
+    lappend lines $f
+    foreach {- name} [regexp -all -inline -line {^ *`include +"([^"]+)"} [standin_text $f]] {
+      set found 0
+      foreach d [concat [file dirname $f] $dirs] { if {[file isfile $d/$name]} { set found 1 } }
+      if {!$found} { error "$f includes $name, which is in none of its folders" }
+    }
+  }
+  set fh [open $::standin_out/$top.f w]; puts $fh [join $lines \n]; close $fh
+}
+proc create_project {args} { set ::standin_files {} }
+proc write_checkpoint {args} { close [open [lindex $args end] w] }
+proc get_timing_paths {args} { expr {"-slack_lesser_than" in $args ? {} : "path"} }
+proc get_property {name args} {
+  switch $name { SLACK { return 0.1 } LOGIC_LEVELS { return 8 } default { return {} } }
+}
+foreach command {
+  add_cells_to_pblock add_files close_design close_project create_clock create_pblock current_project
+  get_clocks get_files get_pblocks get_ports link_design opt_design phys_opt_design place_design read_ip
+  report_design_analysis report_drc report_timing report_timing_summary report_utilization resize_pblock
+  route_design set_clock_uncertainty set_param set_property update_compile_order write_debug_probes
+} { proc $command {args} {} }
+
+if {[catch { source $script } message]} {
+  puts stderr "$script: $message\n$::errorInfo"
+  exit 1
+}

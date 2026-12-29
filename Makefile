@@ -37,9 +37,10 @@ CACHE_RTL := rtl/ooo/slop_ooo_pkg.sv $(filter-out %_pkg.sv %_top.sv,$(wildcard r
 INORDER   := +define+SLOP_INORDER
 
 .PHONY: regs regs-check test lint core-test riscv-tests openroad compliance clean
-test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, Linux check, core model (needs verilator, cc)
+test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, F2 build without Vivado, Linux check, core model (needs verilator, cc, tclsh)
 	$(MAKE) -C sim bext crypto_pipe bpred jpred
 	$(MAKE) -C fpga/host test
+	bash fpga/test/build_test.sh
 	$(MAKE) -C tools/linux-check test
 	$(MAKE) -C tools/core-model check
 	@echo "ALL TESTS PASS"

@@ -51,7 +51,7 @@ jobs:
       - name: Install simulators and synthesis tools
         timeout-minutes: 15
         run: |
-          scripts/ci_apt_install.sh verilator yosys ccache
+          scripts/ci_apt_install.sh verilator yosys ccache tcl
           verilator --version
           yosys --version
 

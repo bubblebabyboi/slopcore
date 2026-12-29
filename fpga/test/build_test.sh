@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Runs the scripts that build and time the F2 image, on a copy of rtl/ and fpga/
+# and with a stand-in for Vivado (fpga/test/vivado), so it costs nothing. For
+# both cores: does Vivado get the right arguments, files and defines, does
+# Verilator take exactly these, and does the archive for AWS come out?
+#   fpga/test/build_test.sh [aws-fpga checkout]
+# Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts.
+# Leaves build/fpga-image/<core>/cl_slop.f: what Vivado gets, for Verilator.
+set -euo pipefail
+unset MAKEFLAGS MFLAGS MAKELEVEL  # ooo_clock.tcl calls make, and not as a part of the caller's
+root=$(cd "$(dirname "$0")/../.." && pwd)
+hdk=${1:+$(cd "$1" && pwd)}
+out=$root/build/fpga-image
+rm -rf "$out"
+mkdir -p "$out/copy" "$out/aws-fpga"
+cp -R "$root/rtl" "$root/fpga" "$out/copy/"
+copy=$(cd "$out/copy" && pwd -P)
+rm -rf "$copy"/fpga/cl_slop/build/{checkpoints,reports,src_post_encryption} "$copy"/fpga/cl_slop/build/scripts/build_*.tcl
+
+fail() { echo "build_test: $*" >&2; exit 1; }
+same() { [ "$2" = "$3" ] || fail "$1"$'\n'"  expected: $2"$'\n'"  got:      $3"; }
+
+# The HDK, or as much of it as build_cl_slop.sh and synth_cl_slop.tcl need.
+if [ -n "$hdk" ]; then
+  ln -s "$hdk/hdk" "$hdk/release_version.txt" "$out/aws-fpga/"
+else
+  shell=$out/aws-fpga/hdk/common/shell_stable
+  mkdir -p "$shell/build/scripts" "$shell/design/interfaces"
+  echo RELEASE_VERSION=2.3.5 > "$out/aws-fpga/release_version.txt"
+  echo small_shell=0x10212415 > "$shell/shell_version.txt"
+  touch "$shell/design/interfaces/cl_ports.inc"
+  cat > "$shell/build/scripts/build_all.tcl" <<'TCL'
+foreach v {CL SHELL_MODE BUILD_FLOW CL_DIR ENCRYPT HDK_SHELL_DIR HDK_SHELL_DESIGN_DIR
+           HDK_IP_SRC_DIR HDK_BD_SRC_DIR HDK_BD_GEN_DIR} { set $v $::env($v) }
+lassign $argv PLACE_DIRECT PHY_OPT_DIRECT ROUTE_DIRECT clock_recipe_a clock_recipe_b clock_recipe_c clock_recipe_hbm
+set TAG $::env(BUILD_TAG)
+set DEVICE_TYPE xcvu47p-fsvh2892-2-e
+set design_dir $CL_DIR/design
+foreach {v d} {scripts_dir scripts constraints_dir constraints reports_dir reports
+               checkpoints_dir checkpoints src_post_enc_dir src_post_encryption} {
+  set $v $CL_DIR/build/$d
+  file mkdir $CL_DIR/build/$d
+}
+proc print {message} { puts $message }
+source encrypt.tcl
+if {$BUILD_FLOW ne "ImplCL"} { source $scripts_dir/synth_$CL.tcl }
+if {$BUILD_FLOW ne "SynthCL"} { source $scripts_dir/build_level_1_cl.tcl }
+TCL
+  cat > "$shell/build/scripts/build_level_1_cl.tcl" <<'TCL'
+read_xdc $constraints_dir/${SHELL_MODE}_cl_pnr_user.xdc
+write_checkpoint -force $checkpoints_dir/$CL.$TAG.post_route.dcp
+TCL
+  touch "$shell"/build/scripts/synth_cl_{header,footer}.tcl
+fi
+cat > "$out/aws-fpga/hdk_setup.sh" <<'SH'
+export HDK_COMMON_DIR=$AWS_FPGA_REPO_DIR/hdk/common VIVADO_TOOL_VERSION=2025.2
+export HDK_SHELL_DIR=$HDK_COMMON_DIR/shell_stable
+export HDK_SHELL_DESIGN_DIR=$HDK_SHELL_DIR/design ip=$HDK_COMMON_DIR/ip/cl_ip
+export HDK_IP_SRC_DIR=$ip/cl_ip.srcs/sources_1/ip HDK_BD_SRC_DIR=$ip/cl_ip.srcs/sources_1/bd
+export HDK_BD_GEN_DIR=$ip/cl_ip.gen/sources_1/bd
+SH
+export AWS_FPGA_REPO_DIR=$out/aws-fpga PATH=$root/fpga/test:$PATH
+
+words() { tr ' ' '\n' | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' '; }
+defines() { sed -n 's/^+define+//p' "$1" | words; }
+files() { sed -n 's|.*/\(rtl/.*\.sv\)$|\1|p' "$1" | LC_ALL=C sort; }
+image="SLOP_CORE_CLK_KHZ=100000 SLOP_FPGA_TIMING SLOP_HBM_RECIPE=0 SLOP_VRF_OREG SYNTHESIS XSDB_SLV_DIS"
+tag=2026_01_31-120000
+
+build() {  # core, its module, its extra define, options of the script
+  local core=$1 module=$2 define=$3 dir=$out/$1 list=$out/$1/cl_slop.f checkpoints=$copy/fpga/cl_slop/build/checkpoints
+  shift 3
+  mkdir -p "$dir"
+  STANDIN_OUT=$dir STANDIN_ROOT=$copy \
+    "$copy/fpga/scripts/build_cl_slop.sh" --recipe-b B5 --tag $tag "$@" > "$dir/build.log" 2>&1 ||
+    { tail -20 "$dir/build.log" >&2; fail "the build with the $core core failed"; }
+  same "arguments of Vivado" "$(cat "$dir/arguments")" \
+    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 B5 C0 H0"
+  same "defines, $core core" "$(defines "$list")" "$(words <<< "$image $define")"
+  tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q '^clock_recipe_b=B5$' ||
+    fail "the archive has no manifest with the clock recipe"
+  grep -q " defines=SLOP_FPGA_TIMING,SLOP_VRF_OREG${define:+,$define} " "$checkpoints/$tag.slop_source.txt" ||
+    fail "the record of the build has other defines"
+  rm -r "$checkpoints"
+  sed "s|$copy/|$root/|" "$list" > "$list.new" && mv "$list.new" "$list"
+  # The right core inside, and no complaint with the parameters of cl_slop.sv.
+  same "the core in slop_cpu" "$(verilator -E -f "$list" | sed -nE 's/^ *(slop_(ooo_)?core) #\(.*/\1/p')" "$module"
+  verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --top-module slop_fpga_ocl \
+    "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" "-GCORE_CLK_KHZ=32'd100000" -f "$list" > "$dir/lint.log"
+  # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
+  [ -z "$hdk" ] || verilator --lint-only -Wno-MODMISSING -Wno-DECLFILENAME --top-module cl_slop \
+    "-I$root/fpga/cl_slop/design" "-I$hdk/hdk/common/shell_stable/design/interfaces" \
+    "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/cl_slop{_hbm,}.sv >> "$dir/lint.log"
+  echo "build_test: F2 image, $core core: $(files "$list" | wc -l | tr -d ' ') files, $(defines "$list")"
+}
+build out-of-order slop_ooo_core ""
+build reference slop_core SLOP_INORDER --reference-core
+
+# The simulation of the CL in XSIM has the same files and settings.
+xsim=$root/fpga/cl_slop/verif/scripts/top.xsim.f
+diff <(files "$xsim") <(files "$out/out-of-order/cl_slop.f") || fail "top.xsim.f has other files than the image"
+same "settings in top.xsim.f" "$(sed -n 's/^-define \(SLOP_[A-Z_]*\)$/\1/p' "$xsim" | words)" \
+  "SLOP_FPGA_TIMING SLOP_HBM_BFM SLOP_VRF_OREG "
+
+# The scripts that only measure the clock. They run in the repository.
+cd "$root"
+clock() {  # name, script, its arguments
+  mkdir -p "$out/$1"
+  STANDIN_OUT=$out/$1 STANDIN_ROOT=$root \
+    vivado -mode batch -source "$2" -tclargs "$out/$1" "${@:3}" > "$out/$1/log" 2>&1 ||
+    { tail -20 "$out/$1/log" >&2; fail "$2 failed"; }
+}
+for strategy in base iter closure; do
+  F0_STRATEGY=$strategy clock soc fpga/f0/f0_ooc.tcl 5.0
+  same "defines of f0_ooc.tcl" "$(defines "$out/soc/slop_soc_top.f")" "SLOP_FPGA_TIMING SLOP_VRF_OREG SYNTHESIS "
+done
+clock circuits fpga/scripts/ooo_clock.tcl
+if grep failed "$out/circuits/table.txt"; then fail "ooo_clock.tcl cannot build a circuit"; fi
+echo "build_test: the SoC alone, and $(($(wc -l < "$out/circuits/table.txt") - 1)) circuits alone"
