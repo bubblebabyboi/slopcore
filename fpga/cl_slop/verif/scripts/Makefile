@@ -17,6 +17,8 @@ AXI_MEMORY_MODEL ?= 1
 DEFAULT_DEFINES += $(if $(REFERENCE_CORE),+define+SLOP_INORDER)
 # VECTOR=1 or 0: with or without the vector unit; else as slop_pkg.sv says.
 DEFAULT_DEFINES += $(if $(VECTOR),+define+SLOP_VECTOR=$(VECTOR))
+# MMU=0 removes translation. With no define both cores keep the MMU.
+DEFAULT_DEFINES += $(if $(MMU),+define+SLOP_MMU=$(MMU))
 # top.xsim.f is maintained by hand (the SoC RTL lives outside
 # $CL_DIR/design), so skip the HDK's file-list generator.
 export DONT_GENERATE_FILE_LIST = 1

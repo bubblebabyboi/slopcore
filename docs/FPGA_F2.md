@@ -292,12 +292,19 @@ converter. Unmapped reads return `0xBAAD_DEC0`; registers alias every
 ```
 # on the F2 Developer AMI (Vivado 2025.2), aws-fpga v2.3.5 at
 # $AWS_FPGA_REPO_DIR (default ~/src/project_data/aws-fpga)
-fpga/scripts/build_cl_slop.sh --recipe-b B1 [--vector|--no-vector] [--reference-core] [--tag NAME]
+fpga/scripts/build_cl_slop.sh --recipe-b B1 [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core] [--tag NAME]
 ```
 
 The image has the out-of-order core, or with `--reference-core` the core of the public image.
 Both get the structures that the FPGA needs for its clock (`SLOP_FPGA_TIMING`,
 `SLOP_VRF_OREG`). No image has the [second-level cache](#second-level-cache) yet.
+
+**The MMU** is on by default on both cores (`--mmu`, `SLOP_MMU=1`). Keep it on
+for the Linux image. For firmware that uses physical addresses only, build with
+`--no-mmu` (`SLOP_MMU=0`) to omit the shared MMU and its TLBs. Choose at synthesis
+with one of these switches. The script rejects `--define SLOP_MMU=...`.
+`<tag>.slop_source.txt` records `mmu=1` or `mmu=0`. An implementation-only run
+uses the synthesized design and records `mmu=from-checkpoint`.
 
 **The vector unit** is an [option](CORE.md#with-or-without-the-vector-unit): `--vector` puts it
 into the image (the define `SLOP_VECTOR=1`), `--no-vector` leaves it out (`SLOP_VECTOR=0`).
@@ -350,8 +357,8 @@ The shortest run that answers for the whole core is this one. It needs no F2 and
 vivado -mode batch -source fpga/f0/f0_ooc.tcl -tclargs build/f0 10.0
 ```
 
-Defines at the end of the line are passed on: `... build/f0 10.0 SLOP_VECTOR=0` measures the
-SoC without the vector unit.
+Append `SLOP_VECTOR=0` to measure the SoC without the vector unit. Append
+`SLOP_MMU=0` to omit address translation, or `SLOP_MMU=1` for the default.
 
 It prints the worst slack at 100 MHz. The numbers to compare it with are those of the reference
 core with the same flow and settings: [+0.782 ns](#f0-result-2026-10-21-51), which is 108.5 MHz,
@@ -370,9 +377,10 @@ FPGA settings and came to about 68 MHz, the second had only `SLOP_VRF_OREG` and 
 steps and the clock scripts with `fpga/test/vivado`, which stands in for Vivado. It checks the
 arguments, that every file exists, the defines, which core comes out, the cells that the
 constraints name, the archive, the parameters in `cl_slop.sv`, and that the simulation in XSIM
-has the same files and takes the core that its options name. It builds the image as
-it is, with `--vector` and with `--no-vector`, and lists the modules of the finished design: with
-`--no-vector` none of the vector unit may be left. With an aws-fpga
+has the same files and takes the core that its options name. Verilator checks
+the elaborated design. The out-of-order core must have the vector modules only
+with vectors enabled. Both cores must have `slop_mmu` and `slop_tlb2` by default
+and neither module with `--no-mmu`. With an aws-fpga
 checkout as its argument it runs the Tcl files of the real HDK, and Verilator reads `cl_slop.sv`,
 too, if it knows the option `MODMISSING` (5.020 of Ubuntu 24.04 does not). Then Verilator reads
 the files as synthesis gets them. `make -C sim fpga-image` compiles the same list with the same defines
@@ -434,7 +442,7 @@ Utilization of the CL partition (`WRAPPER/CL`, post-route):
 
 ```
 # firmware from the dev machine: make -C sim build/soc-tests/*.bin
-fpga/scripts/sim_cl_slop.sh [--reference-core] <fw_dir> test_slop_regs test_slop_hash ...
+fpga/scripts/sim_cl_slop.sh [--reference-core] [--vector|--no-vector] [--mmu|--no-mmu] <fw_dir> test_slop_regs test_slop_hash ...
 ```
 
 simulates the CL with the core and the settings of the image. It uses the HDK testbench (Shell BFM on OCL/PCIS/SDA/stat bus) with the

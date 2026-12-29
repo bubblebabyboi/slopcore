@@ -298,13 +298,13 @@
     perf_inc[PE_VEC_EX_STALL] = u_core.vec_ex_stall;
     perf_inc[PE_VLS_CYC] = u_core.vls_is;
     perf_inc[PE_FETCH_STALL_CYC] = u_core.fetch_stall;
-    perf_inc[PE_ITLB_CYC] = !u_core.mmu_if_ok && !u_core.mmu_if_fault;
-    perf_inc[PE_DTLB_CYC] = u_core.data_access && !u_core.mmu_d_ok &&
+    perf_inc[PE_ITLB_CYC] = slop_pkg::HAS_MMU && !u_core.mmu_if_ok && !u_core.mmu_if_fault;
+    perf_inc[PE_DTLB_CYC] = slop_pkg::HAS_MMU && u_core.data_access && !u_core.mmu_d_ok &&
                             !u_core.mmu_d_fault;
     perf_inc[PE_MEM_STALL_CYC] = u_core.mem_stall;
     perf_inc[PE_TLB2_HIT] = u_core.mmu_tlb2_hit;
     perf_inc[PE_WALK_READ] = u_core.walk_req && u_core.walk_grant && !u_core.walk_we;
-    perf_inc[PE_WALK] = perf_inc[PE_WALK_READ] && (u_core.u_mmu.level_q == 2'd2);
+    perf_inc[PE_WALK] = perf_inc[PE_WALK_READ] && (u_core.mmu_level == 2'd2);
     perf_inc[PE_IC_ACCESS] = perf_ic_acc;
     perf_inc[PE_IC_MISS] = u_icache.perf_miss;
     perf_inc[PE_IC_UNC] = perf_ic_acc && !perf_ic_cacheable;

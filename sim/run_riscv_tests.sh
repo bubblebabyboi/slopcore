@@ -9,6 +9,7 @@
 # RISCV_TESTS_DIR overrides the source tree location.
 # RISCV_TESTS_LIST (a file of test names, one per line) limits
 # the run to a smoke subset; default is every test.
+# SIM_MMU=0 reports the two Sv39-only tests as skipped on physical builds.
 # BUILD_ONLY=1 builds the ELFs and runs none.
 # FPGA_TB (e.g. build/sim/fpga_top_tb) runs every test on the FPGA
 # SoC top instead (issue #52): raw image at 0x8000_0000, L1 caches
@@ -68,6 +69,16 @@ for suite in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do
     if [ ! -x "$elf" ]; then
       # shellcheck disable=SC2086
       $GCC $OPTS "$src" -o "$elf" || { echo "BUILD-FAIL $name" >&2; exit 1; }
+    fi
+    # Both programs install an Sv39 root and depend on address translation.
+    # Always build the ELFs and run the full list on the default core.
+    if [ "${SIM_MMU:-1}" = 0 ] && [ "${BUILD_ONLY:-0}" != 1 ]; then
+      case $name in
+        rv64si-p-dirty|rv64si-p-icache-alias)
+          echo "SKIP $name (requires Sv39)"
+          [ $# -ge 1 ] && echo "$name,SKIP," >> "$1"
+          continue ;;
+      esac
     fi
     total=$((total + 1))
     [ "${BUILD_ONLY:-0}" = 1 ] && continue

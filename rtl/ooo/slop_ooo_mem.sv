@@ -442,7 +442,8 @@ module slop_ooo_mem
     parameter int unsigned STORES = NUM_STORES,
     parameter int unsigned PAGES  = NUM_PAGES,
     parameter int unsigned BIG    = NUM_BIG,
-    parameter int unsigned EARLY  = 32'(LINES_EARLY)
+    parameter int unsigned EARLY  = 32'(LINES_EARLY),
+    parameter bit HAS_MMU = 1'b1
 ) (
     input  wire                               clk_i,
     input  wire                               rst_ni,
@@ -609,6 +610,7 @@ module slop_ooo_mem
   logic             big_ok;                      // it allows this load or store
   logic [3:0]       mode_q;
   logic [63:0]      addr_q;
+  logic [43:0]      mapped_page;
   logic [7:0]       bytes_q;
   entry_t           entry;
   logic             whole, here, allowed, refused;
@@ -626,6 +628,7 @@ module slop_ooo_mem
            of_mode(entry.mode, entry.any_sum, entry.any_mxr, mode_q);
     allowed = big_ok || (here && (m1_q.is_store ? entry.store_ok : entry.load_ok));
     refused = !big_ok && here && (m1_q.is_store ? entry.store_no : !entry.load_ok);
+    mapped_page = m1_q.known ? m1_q.page : big_ok ? {big.block, addr_q[20:12]} : entry.page;
     // Aligned, and an address of Sv39. In machine mode others are right, too,
     // but there is no memory: the head may find that out.
     unique case (m1_q.funct3[1:0])
@@ -721,7 +724,8 @@ module slop_ooo_mem
     addr_q       <= sum;
     bytes_q      <= bytes;
     m2_q         <= m1_q;
-    m2_q.page    <= m1_q.known ? m1_q.page : big_ok ? {big.block, addr_q[20:12]} : entry.page;
+    // Bare keeps the permission checks, but even a retry has its page in the address.
+    m2_q.page    <= HAS_MMU ? mapped_page : addr_q[55:12];
     allowed_q    <= !m1_q.booked && (m1_q.known || (whole && allowed));
     redo_q       <= !m1_q.booked && !m1_q.known && (!whole || refused);
     vpage_q      <= addr_q[12+:VPN_W];
@@ -856,6 +860,9 @@ module slop_ooo_mem
       if (page_ask_o.valid && (mode_i != mode_q)) $error("slop_ooo_mem: a new mode during a question");
       if (page_i.valid && page_i.store_ok && page_i.store_no)
         $error("slop_ooo_mem: a page that is allowed and refused for stores");
+      if (!HAS_MMU && m1_valid_q && !m1_q.booked && (m1_q.known || (whole && allowed)) &&
+          (addr_q[63:12] != {8'd0, mapped_page}))
+        $error("slop_ooo_mem: a permitted Bare access changed its address");
     end
 `endif
 endmodule

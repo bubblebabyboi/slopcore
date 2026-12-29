@@ -250,7 +250,7 @@ module slop_ooo_core
     fpu_flags_q <= fpu_flags;
     vec_flags_q <= vec_flags;
   end
-  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .WR_LEGAL(1'b1), .HAS_V(HAS_V)) u_csr (
+  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .WR_LEGAL(1'b1), .HAS_V(HAS_V), .HAS_MMU(slop_pkg::HAS_MMU)) u_csr (
       .clk_i, .rst_ni,
       .addr_i(csr_addr), .rdata_o(csr_read), .rmw_rdata_o(csr_rmw_read), .illegal_o(csr_bad),
       .wr_en_i(csr_we), .wr_intent_i(csr_intent), .wdata_i(csr_wdata),
@@ -315,28 +315,85 @@ module slop_ooo_core
   assign data_va = head_asks ? head_ask_va : {page_ask.vpage, 12'd0};
   assign data_write = head_asks ? head_ask_write : page_ask.is_store;
   assign data_ok = data_xlate && pmp_ready[1];
-  slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
-      .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit), .d_miss_o(data_miss),
-      .flush_i(sfence), .flush_one_i(sfence_one), .flush_va_i(sfence_va), .abort_i(trap || context_changes),
-      .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
-      .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page), .if_first_i(nothing_older && page_first),
-      .d_va_i(data_va), .d_write_i(data_write), .d_priv_i(data_priv), .d_valid_i(data_on),
-      // A walk may write a D bit: not before older stores, which may write the same entry.
-      .d_walk_i(!(head_asks && head_early)),
-      .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
-      .d_fault_o(data_fault), .d_fault_page_o(data_fault_page), .d_needs_sum_o(needs_sum),
-      .d_needs_mxr_o(needs_mxr), .d_big_o(data_big),
-      .d_look_i(!head_asks && !page_ask.walk), .d_must_i(data_must), .d_none_o(data_none),
-      .dl_va_i(head_asks ? head_ask_va : {page_ahead.vpage, 12'd0}),
-      .dl_write_i(head_asks ? head_ask_write : page_ahead.is_store),
-      .dl_mem_i(head_asks ? head_access : page_ahead.waits), .dl_ld_i(1'b1), .dl_vld_i(1'b1),
-      .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
-      .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
-      .walk_guess_o(walk_guess), .walk_later_i(walk_later), .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
-      // A read that comes back was allowed when it was sent.
-      .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
+  // Keep the simulation probes available in both builds.
+`ifndef SYNTHESIS
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire walk_for_data;
+  wire [63:0] walk_va;
+  /* verilator lint_on UNUSEDSIGNAL */
+`endif
+  if (slop_pkg::MMU > 1) begin : g_invalid_mmu
+    $error("SLOP_MMU must be 0 or 1");
+  end
+  if (slop_pkg::HAS_MMU) begin : g_mmu
+    slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
+        .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit), .d_miss_o(data_miss),
+        .flush_i(sfence), .flush_one_i(sfence_one), .flush_va_i(sfence_va), .abort_i(trap || context_changes),
+        .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
+        .if_fault_o(fetch_mmu_fault), .if_fault_page_o(fetch_mmu_page), .if_first_i(nothing_older && page_first),
+        .d_va_i(data_va), .d_write_i(data_write), .d_priv_i(data_priv), .d_valid_i(data_on),
+        // A walk may write a D bit: not before older stores, which may write the same entry.
+        .d_walk_i(!(head_asks && head_early)),
+        .d_done_i(!data_on || data_fault), .d_pa_o(data_pa), .d_ok_o(data_xlate),
+        .d_fault_o(data_fault), .d_fault_page_o(data_fault_page), .d_needs_sum_o(needs_sum),
+        .d_needs_mxr_o(needs_mxr), .d_big_o(data_big),
+        .d_look_i(!head_asks && !page_ask.walk), .d_must_i(data_must), .d_none_o(data_none),
+        .dl_va_i(head_asks ? head_ask_va : {page_ahead.vpage, 12'd0}),
+        .dl_write_i(head_asks ? head_ask_write : page_ahead.is_store),
+        .dl_mem_i(head_asks ? head_access : page_ahead.waits), .dl_ld_i(1'b1), .dl_vld_i(1'b1),
+        .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
+        .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
+        .walk_guess_o(walk_guess), .walk_later_i(walk_later), .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
+        // A read that comes back was allowed when it was sent.
+        .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
+`ifndef SYNTHESIS
+    assign walk_for_data = u_mmu.req_is_data_q;
+    assign walk_va = u_mmu.req_va_q;
+`endif
+  end else begin : g_bare
+    wire unused_mmu = &{1'b0, satp, page_ahead, sfence_one, sfence_va, walk_grant, walk_later, data_must, data_va};
+    // Pass full physical addresses to PMP. The FPGA data port still samples
+    // the lookahead address so the access and its protection check line up.
+    assign fetch_pa = fetch_va;
+    assign fetch_xlate = 1'b1;
+    assign fetch_mmu_fault = 1'b0;
+    assign fetch_mmu_page = 1'b0;
+    if (FPGA_TIMING) begin : g_registered
+      always_ff @(posedge clk_i or negedge rst_ni)
+        if (!rst_ni) begin
+          data_pa <= '0;
+          data_xlate <= 1'b0;
+        end else begin
+          data_pa <= head_asks ? head_ask_va : {page_ahead.vpage, 12'd0};
+          data_xlate <= !(sfence || trap || context_changes);
+        end
+    end else begin : g_direct
+      assign data_pa = data_va;
+      assign data_xlate = 1'b1;
+    end
+    assign data_fault = 1'b0;
+    assign data_fault_page = 1'b0;
+    assign data_miss = 1'b0;
+    assign data_none = 1'b0;
+    assign needs_sum = 1'b0;
+    assign needs_mxr = 1'b0;
+    assign data_big = 1'b1;
+    assign tlb2_hit = 1'b0;
+    assign walk_guess = 1'b0;
+    assign walk_req = 1'b0;
+    assign walk_abandon = 1'b0;
+    assign walk_lock = 1'b0;
+    assign walk_addr = '0;
+    assign walk_we = 1'b0;
+    assign walk_wdata = '0;
+    assign walk_acc = '0;
+`ifndef SYNTHESIS
+    assign walk_for_data = '0;
+    assign walk_va = '0;
+`endif
+  end
 
-  slop_ooo_pages u_pages (
+  slop_ooo_pages #(.HAS_MMU(slop_pkg::HAS_MMU)) u_pages (
       .clk_i, .rst_ni, .empty_i(sfence || context_changes), .mode_i({data_priv, sum, mxr}),
       .soon_i(head_soon), .access_i(head_access), .va_i(head_va), .write_i(head_write),
       .ok_o(head_pa_ok), .pa_o(head_pa), .allow_o(head_allow), .fault_o(head_fault), .fault_page_o(head_fault_page),
@@ -393,7 +450,7 @@ module slop_ooo_core
       calls[l] = commit[l].valid && commit[l].is_call;
     end
   end
-  slop_ooo_fetch u_fetch (
+  slop_ooo_fetch #(.HAS_MMU(slop_pkg::HAS_MMU)) u_fetch (
       .clk_i, .rst_ni, .boot_pc_i, .room_i(room), .give_o({give2, give1}), .take_back_o(take_back),
       .instr_o(fetched), .branch_o(fetch_no), .fault_o(fetch_fault), .fault_page_o(fetch_fault_page),
       .fault_addr_o(fetch_fault_va), .flush_i(flush), .resolve_i(resolve), .commit_i(branch_commits),
@@ -448,7 +505,7 @@ module slop_ooo_core
     data_came = data_go;
     data_came.valid = data_go.valid && came.data;
   end
-  slop_ooo_mem u_mem (
+  slop_ooo_mem #(.HAS_MMU(slop_pkg::HAS_MMU)) u_mem (
       .clk_i, .rst_ni, .flush_i(flush), .forget_i(sfence || context_changes),
       .mode_i({data_priv, sum, mxr}), .progress_i(progress), .uop_i(uop),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
@@ -693,6 +750,8 @@ module slop_ooo_core
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) chk_live_q <= 1'b1;
     else if (chk_live_q) begin
+      if (!slop_pkg::HAS_MMU && data_on && data_xlate && data_pa != data_va)
+        $error("slop_ooo_core: bare data address %h instead of %h", data_pa, data_va);
       // Loads and stores, and the instructions of the head that they wait for.
       if (search.valid && !flush.valid && u_head.chk_waits(search.rob, search.is_store))
         $error("slop_ooo_core: a load or store does not wait for the head");

@@ -20,7 +20,9 @@ module slop_csr #(
     // So the write does not wait for it.
     parameter bit WR_LEGAL = 1'b0,
     // slop_pkg::HAS_V. Without vectors VS stays 0, so their CSRs are always illegal.
-    parameter bit HAS_V = 1'b1
+    parameter bit HAS_V = 1'b1,
+    // Bare-only harts retain S-mode, including TVM and SFENCE.VMA.
+    parameter bit HAS_MMU = 1'b1
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -169,7 +171,7 @@ module slop_csr #(
   logic [63:0] pmpaddr_q [0:15];
 
   assign priv_o = priv_q;
-  assign satp_o = satp_q;
+  assign satp_o = HAS_MMU ? satp_q : 64'd0;
   assign sum_o = mstatus_sum_q;
   assign mxr_o = mstatus_mxr_q;
 
@@ -327,7 +329,7 @@ module slop_csr #(
       12'h142: csr_rdata = scause_q;                              // scause
       12'h143: csr_rdata = stval_q;                               // stval
       12'h144: csr_rdata = mip_val & mideleg_q;                   // sip
-      12'h180: csr_rdata = satp_q;                                // satp
+      12'h180: csr_rdata = satp_o;                                // satp
       12'h300: csr_rdata = mstatus_o | fs_pend;                   // mstatus
       12'h301: csr_rdata = MISA;                                  // misa
       12'h302: csr_rdata = medeleg_q;                             // medeleg
@@ -468,7 +470,7 @@ module slop_csr #(
       12'h142: trace_wval = scause_q;                              // scause
       12'h143: trace_wval = stval_q;                               // stval
       12'h144: trace_wval = mip_val & mideleg_q;                   // sip
-      12'h180: trace_wval = satp_q;                                // satp
+      12'h180: trace_wval = satp_o;                                // satp
       12'h300: trace_wval = mstatus_o;                             // mstatus
       12'h301: trace_wval = MISA;                                  // misa
       12'h302: trace_wval = medeleg_q;                             // medeleg
@@ -962,7 +964,7 @@ module slop_csr #(
             mstatus_sie_q <= wdata_i[1];
             mstatus_spie_q <= wdata_i[5];
             mstatus_spp_q <= wdata_i[8];
-            mstatus_sum_q <= wdata_i[18];
+            mstatus_sum_q <= HAS_MMU && wdata_i[18];
             mstatus_mxr_q <= wdata_i[19];
             mstatus_fs_q <= wdata_i[14:13];
             mstatus_vs_q <= wdata_i[10:9];
@@ -976,8 +978,8 @@ module slop_csr #(
           12'h142: scause_q <= wdata_i;
           12'h143: stval_q <= wdata_i;
           12'h144: if (mideleg_q[1]) mip_ssip_q <= wdata_i[1];
-          12'h180: begin  // satp MODE is WARL: only Bare/Sv39 stick
-            if ((wdata_i[63:60] == 4'd0) || (wdata_i[63:60] == 4'd8)) begin
+          12'h180: begin  // No MMU: satp is fixed at zero, including ASID and PPN.
+            if (HAS_MMU && ((wdata_i[63:60] == 4'd0) || (wdata_i[63:60] == 4'd8))) begin
               satp_q <= wdata_i;
             end
           end
@@ -989,7 +991,7 @@ module slop_csr #(
             mstatus_spp_q <= wdata_i[8];
             mstatus_mpp_q <= (wdata_i[12:11] == 2'b10) ? 2'b00 : wdata_i[12:11];
             mstatus_mprv_q <= wdata_i[17];
-            mstatus_sum_q <= wdata_i[18];
+            mstatus_sum_q <= HAS_MMU && wdata_i[18];
             mstatus_mxr_q <= wdata_i[19];
             mstatus_tvm_q <= wdata_i[20];
             mstatus_tw_q <= wdata_i[21];
@@ -1002,7 +1004,7 @@ module slop_csr #(
           12'h304: mie_q <= wdata_i & 64'hAAA;
           12'h305: mtvec_q <= {wdata_i[63:2], (wdata_i[1:0] < 2'd2) ? wdata_i[1:0] : 2'd0};
           12'h306: mcounteren_q <= wdata_i & 64'h7FF;  // CY|TM|IR|HPM3-10 exist
-          12'h30A: menvcfg_q <= wdata_i & 64'h2000_0000_0000_0001;  // ADUE|FIOM
+          12'h30A: menvcfg_q <= wdata_i & {2'b0, HAS_MMU, 60'b0, 1'b1};  // ADUE|FIOM
           12'h320: mcountinhibit_q <= wdata_i & 64'h7FD;  // CY|IR|HPM3-10 exist
           12'h340: mscratch_q <= wdata_i;
           12'h341: mepc_q <= {wdata_i[63:1], 1'b0};

@@ -16,6 +16,10 @@
 #define SLOP_VECTOR 1  // 0: slop_csr with HAS_V = 0, for the core without the vector unit
 #endif
 
+#ifndef SLOP_MMU
+#define SLOP_MMU 1  // 0: slop_csr with HAS_MMU = 0, for a Bare-only core
+#endif
+
 static uint64_t g_checks = 0;
 static bool g_fail = false;
 
@@ -130,7 +134,7 @@ int main(int argc, char** argv) {
   wr(0x140, 0x1122334455667788ULL);
   CHECK(rd(0x140) == 0x1122334455667788ULL);
   wr(0x30A, ~0ull);
-  CHECK(rd(0x30A) == ((1ull << 61) | 1));  // menvcfg: ADUE and FIOM
+  CHECK(rd(0x30A) == (SLOP_MMU ? (1ull << 61) | 1 : 1));  // ADUE needs paging, FIOM always
   wr(0x10A, ~0ull);
   CHECK(rd(0x10A) == 1);                   // senvcfg: FIOM
   wr(0x306, 0xffffffffULL);
@@ -169,8 +173,13 @@ int main(int argc, char** argv) {
   wr(0x300, (1ull << 17));  // MIE back to 0 so the next check can tell
   wr(0x100, (1ull << 1) | (1ull << 18) | (1ull << 3));  // bit3 must not land
   CHECK(((rd(0x300) >> 1) & 1) == 1);   // SIE set via sstatus
-  CHECK(((rd(0x300) >> 18) & 1) == 1);  // SUM set via sstatus
+  CHECK(((rd(0x300) >> 18) & 1) == SLOP_MMU);  // SUM via sstatus
   CHECK(((rd(0x300) >> 3) & 1) == 0);   // MIE not writable via sstatus
+  CHECK(d->sum_o == SLOP_MMU);
+  wr(0x300, (1ull << 18) | (1ull << 19));  // SUM is fixed at 0 on Bare-only harts
+  CHECK(((rd(0x100) >> 18) & 1) == SLOP_MMU);
+  CHECK(d->sum_o == SLOP_MMU);
+  CHECK(((rd(0x100) >> 19) & 1) == 1 && d->mxr_o);
   wr(0x300, 3ull << 38);  // GVA and MPV belong to the hypervisor extension
   CHECK((rd(0x300) & (3ull << 38)) == 0);
   wr(0x300, 0);
@@ -536,11 +545,21 @@ int main(int argc, char** argv) {
   CHECK((rd(0x344) & (1ull << 1)) != 0);
   wr(0x144, 0);
   wr(0x303, 0);
-  // satp storage reaches the MMU-facing output.
-  wr(0x180, (8ull << 60) | 0x12345ull);
-  CHECK(rd(0x180) == ((8ull << 60) | 0x12345ull));
-  CHECK(d->satp_o == ((8ull << 60) | 0x12345ull));
+  // Both CSR readback and the MMU-facing output reflect the accepted satp.
+  const uint64_t sv39 = (8ull << 60) | (0x1234ull << 44) | 0x12345ull;
+  CHECK(rd(0x180) == 0 && d->satp_o == 0);
+  wr(0x180, sv39);
+  CHECK(rd(0x180) == (SLOP_MMU ? sv39 : 0));
+  CHECK(d->satp_o == (SLOP_MMU ? sv39 : 0));
+  wr(0x180, ~0ull);  // unsupported MODE ignores the entire write
+  CHECK(rd(0x180) == (SLOP_MMU ? sv39 : 0));
+  CHECK(d->satp_o == (SLOP_MMU ? sv39 : 0));
   wr(0x180, 0);
+  CHECK(rd(0x180) == 0 && d->satp_o == 0);
+  if (!SLOP_MMU) {
+    wr(0x180, (1ull << 60) - 1);  // neither ASID nor PPN can stick
+    CHECK(rd(0x180) == 0 && d->satp_o == 0);
+  }
   // mstatus TVM/TW/TSR storage.
   wr(0x300, (1ull << 20) | (1ull << 21) | (1ull << 22));
   CHECK((rd(0x300) & ((1ull << 20) | (1ull << 21) | (1ull << 22))) ==
@@ -693,6 +712,9 @@ int main(int argc, char** argv) {
       CHECK(d->priv_o == mode);
       const bool want[] = {false, mode != 3, mode == 0 || (mode == 1 && tsr),
                            mode != 3 && tw, mode == 0 || (mode == 1 && tvm)};
+      // satp reads and writes have the same privilege/TVM gate as SFENCE.VMA.
+      CHECK(illegal(0x180, false) == want[4]);
+      CHECK(illegal(0x180, true) == want[4]);
       for (int op = 0; op < 5; ++op) {
         d->sys_op_i = static_cast<uint8_t>(op);
         d->eval();

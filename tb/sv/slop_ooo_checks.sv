@@ -432,7 +432,7 @@ bind slop_ooo_core slop_ooo_checks #(
     .put_i(store_put), .put_ready_i(store_put_ready),
     .head_runs_i(head_runs), .head_req_i(head_req), .head_op_i(head_op), .head_rsp_i(head_rsp),
     .head_pa_i(head_pa), .walk_req_i(walk_req), .walk_addr_i(walk_addr),
-    .walk_for_data_i(u_mmu.req_is_data_q), .walk_va_i(u_mmu.req_va_q), .data_must_i(data_must && u_mmu.d_walk_i),
+    .walk_for_data_i(walk_for_data), .walk_va_i(walk_va), .data_must_i(data_must && !(head_asks && head_early)),
     .data_va_i(data_va),
     .head_asks_i(head_asks), .page_rob_i(u_mem.ask_q.rob),
     .fetch_must_i(nothing_older && page_first), .fetch_va_i(fetch_va),

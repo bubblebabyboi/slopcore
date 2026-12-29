@@ -101,7 +101,8 @@ endpackage
 //            now on, and fetch goes on at next_i
 //   look_i   only a look: is the page of this one here, and not split?
 module slop_ooo_fetch_pages #(
-    parameter int unsigned PAGES = 16
+    parameter int unsigned PAGES = 16,
+    parameter bit HAS_MMU = 1'b1
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -145,11 +146,12 @@ module slop_ooo_fetch_pages #(
   assign e = ram[pc_i[12+:AW]];
   // With word_q the entry has just been written for this pc, and split_q still belongs to it.
   assign ok_o = word_q || (valid_q[pc_i[12+:AW]] && (e.tag == pc_i[63:12+AW]));
-  assign page_o = e.page;
+  // In Bare the tag and permission checks stay, only the physical pages drop out.
+  assign page_o = HAS_MMU ? e.page : pc_i[55:12];
   assign split_o = word_q && split_q;
   assign l = ram[look_i[12+:AW]];
   assign look_ok_o = valid_q[look_i[12+:AW]] && (l.tag == look_i[63:12+AW]);
-  assign look_page_o = l.page;
+  assign look_page_o = HAS_MMU ? l.page : look_i[55:12];
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;
   assign va_o = {va_q, 2'b00};
@@ -188,9 +190,13 @@ module slop_ooo_fetch_pages #(
     else if (!ask_q && !keep_q) va_q <= pc_i[63:2];
   end
 `ifndef SYNTHESIS
-  always @(posedge clk_i or negedge rst_ni) if (rst_ni)
+  always @(posedge clk_i or negedge rst_ni) if (rst_ni) begin
     if (word_q && ((valid_q[pc_i[12+:AW]] == split_q) || (e.tag != pc_i[63:12+AW])))
       $error("slop_ooo_fetch_pages: the answer for %h is not in the table", {pc_i, 1'b0});
+    if (!HAS_MMU && ((ok_o && (pc_i[63:12] != {8'd0, e.page})) ||
+                     (look_ok_o && (look_i[63:12] != {8'd0, l.page}))))
+      $error("slop_ooo_fetch_pages: a permitted Bare fetch changed its address");
+  end
 `endif
 endmodule
 
@@ -553,7 +559,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     parameter int unsigned FAR     = 4096,  // and its second level in block RAM. 0: there is none
     parameter int unsigned TAG     = 13,    // bits of an address that the tables compare
     parameter int unsigned PAGES   = 16,
-    parameter int unsigned PLACES  = 32     // for instructions in the queue. Every step on its way has four
+    parameter int unsigned PLACES  = 32,    // for instructions in the queue. Every step on its way has four
+    parameter bit HAS_MMU = 1'b1
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -792,7 +799,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     f2_pc_q <= pc_q;                          // whether a step was made comes late: f2_new_q says it
   end
 
-  slop_ooo_fetch_pages #(.PAGES(PAGES)) u_pages (
+  slop_ooo_fetch_pages #(.PAGES(PAGES), .HAS_MMU(HAS_MMU)) u_pages (
       .clk_i, .rst_ni, .pc_i(pc_q), .wants_i(!boot_q && !stop_q),
       .moves_i(clear || undo || late_moves || known_far || boot_q), .step_i(goes),
       .empty_i(steer && !flush_i.to_head), .next_i(flush_i.pc[63:1]), .ok_o(page_ok), .page_o(page),

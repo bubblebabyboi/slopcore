@@ -1764,7 +1764,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
                      exmem_ctrl_q.jal || exmem_ctrl_q.jalr,
                      exmem_ctrl_q.branch};
   assign itlb_wait = !mmu_if_xl && !mmu_if_fault;
-  assign dtlb_wait = data_access && !mmu_d_xl && !mmu_d_fault;
+  assign dtlb_wait = HAS_MMU && data_access && !mmu_d_xl && !mmu_d_fault;
   logic ev_move;  // the pipeline moves
   assign ev_move = !trap_fire && !mem_stall;
   always_comb begin
@@ -1808,7 +1808,7 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   logic [25:0] hw_ev;
   assign hw_ev = {ev_q, 1'b0} | (26'(ev_imiss_i) << 17) | (26'(ev_dmiss_i) << 20);
 
-  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .HAS_V(HAS_V)) u_csr (
+  slop_csr #(.FPGA_TIMING(FPGA_TIMING), .HAS_V(HAS_V), .HAS_MMU(slop_pkg::HAS_MMU)) u_csr (
       .ev_i          (hw_ev),
       .ev_two_i      ('0),          // lane 1 has none of the counted kinds
       .clk_i         (clk_i),
@@ -1967,63 +1967,132 @@ module slop_core import slop_pkg::*, slop_cache_pkg::*; #(
   // data walk is running then: it would stall MEM.)
   assign mmu_abort = trap_take || (ex_ctx_write && !mem_stall);
 
-  slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
-      .tlb2_hit_o       (mmu_tlb2_hit),
-      .clk_i            (clk_i),
-      .rst_ni           (rst_ni),
-      .satp_i           (csr_satp),
-      .sum_i            (csr_sum),
-      .mxr_i            (csr_mxr),
-      .flush_i          (sfence_fire),
-      .flush_one_i      (idex_rs1_addr_q != 5'd0),
-      .flush_va_i       (ex_rs1),
-      .abort_i          (mmu_abort),
-      .if_va_i          (fetch_va),
-      .if_priv_i        (priv),
-      .if_pa_o          (mmu_if_pa),
-      .if_ok_o          (mmu_if_xl),
-      .if_fault_o       (mmu_if_fault),
-      .if_fault_page_o  (mmu_if_fault_page),
-      // This core does not ask: a walk on a wrong path reads any table (docs/CORE.md).
-      .if_first_i       (1'b1),
-      .walk_later_i     (1'b0),
-      .d_va_i           (mem_va),
-      .d_write_i        (exmem_ctrl_q.mem_write),
-      .d_priv_i         (eff_priv_data),
-      .d_valid_i        (data_xlate),
-      .d_walk_i         (1'b1),
-      .d_done_i         (!freeze && !mem_stall),
-      .d_look_i         (1'b0),
-      .d_must_i         (data_xlate),
-      .d_pa_o           (mmu_d_pa),
-      .d_ok_o           (mmu_d_xl),
-      .d_fault_o        (mmu_d_fault),
-      .d_fault_page_o   (mmu_d_fault_page),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .d_needs_sum_o    (),
-      .d_needs_mxr_o    (),
-      .d_big_o          (),
-      .d_none_o         (),
-      .d_miss_o         (),
-      .walk_guess_o     (),
-      /* verilator lint_on PINCONNECTEMPTY */
-      .dl_va_i          (dl_va),
-      .dl_write_i       (dl_write),
-      .dl_mem_i         (dl_mem),
-      .dl_ld_i          (dl_ld),
-      .dl_vld_i         (dl_vld),
-      .walk_req_o       (walk_req),
-      .walk_abandon_o   (walk_abandon),
-      .walk_lock_o      (walk_lock),
-      .walk_addr_o      (walk_addr),
-      .walk_we_o        (walk_we),
-      .walk_wdata_o     (walk_wdata),
-      .walk_acc_o       (walk_acc),
-      .walk_grant_i     (walk_grant),
-      .walk_rdata_i     (drsp_rdata_i),
-      // A read that comes back was allowed when it was sent.
-      .walk_pmp_allow_i (pmp_allow_walk || !pmp_rdy[2])
-  );
+  // Keep the simulation probes available in both builds.
+`ifndef SYNTHESIS
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire mmu_is_data;
+  wire [63:0] mmu_va;
+  wire [1:0] mmu_level;
+  wire [1:0] mmu_state;
+  wire mmu_miss_d;
+  wire mmu_miss_f;
+  /* verilator lint_on UNUSEDSIGNAL */
+`endif
+  if (slop_pkg::MMU > 1) begin : g_invalid_mmu
+    $error("SLOP_MMU must be 0 or 1");
+  end
+  if (slop_pkg::HAS_MMU) begin : g_mmu
+    slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
+        .tlb2_hit_o       (mmu_tlb2_hit),
+        .clk_i            (clk_i),
+        .rst_ni           (rst_ni),
+        .satp_i           (csr_satp),
+        .sum_i            (csr_sum),
+        .mxr_i            (csr_mxr),
+        .flush_i          (sfence_fire),
+        .flush_one_i      (idex_rs1_addr_q != 5'd0),
+        .flush_va_i       (ex_rs1),
+        .abort_i          (mmu_abort),
+        .if_va_i          (fetch_va),
+        .if_priv_i        (priv),
+        .if_pa_o          (mmu_if_pa),
+        .if_ok_o          (mmu_if_xl),
+        .if_fault_o       (mmu_if_fault),
+        .if_fault_page_o  (mmu_if_fault_page),
+        // This core does not ask: a walk on a wrong path reads any table (docs/CORE.md).
+        .if_first_i       (1'b1),
+        .walk_later_i     (1'b0),
+        .d_va_i           (mem_va),
+        .d_write_i        (exmem_ctrl_q.mem_write),
+        .d_priv_i         (eff_priv_data),
+        .d_valid_i        (data_xlate),
+        .d_walk_i         (1'b1),
+        .d_done_i         (!freeze && !mem_stall),
+        .d_look_i         (1'b0),
+        .d_must_i         (data_xlate),
+        .d_pa_o           (mmu_d_pa),
+        .d_ok_o           (mmu_d_xl),
+        .d_fault_o        (mmu_d_fault),
+        .d_fault_page_o   (mmu_d_fault_page),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .d_needs_sum_o    (),
+        .d_needs_mxr_o    (),
+        .d_big_o          (),
+        .d_none_o         (),
+        .d_miss_o         (),
+        .walk_guess_o     (),
+        /* verilator lint_on PINCONNECTEMPTY */
+        .dl_va_i          (dl_va),
+        .dl_write_i       (dl_write),
+        .dl_mem_i         (dl_mem),
+        .dl_ld_i          (dl_ld),
+        .dl_vld_i         (dl_vld),
+        .walk_req_o       (walk_req),
+        .walk_abandon_o   (walk_abandon),
+        .walk_lock_o      (walk_lock),
+        .walk_addr_o      (walk_addr),
+        .walk_we_o        (walk_we),
+        .walk_wdata_o     (walk_wdata),
+        .walk_acc_o       (walk_acc),
+        .walk_grant_i     (walk_grant),
+        .walk_rdata_i     (drsp_rdata_i),
+        // A read that comes back was allowed when it was sent.
+        .walk_pmp_allow_i (pmp_allow_walk || !pmp_rdy[2])
+    );
+`ifndef SYNTHESIS
+    assign mmu_is_data = u_mmu.req_is_data_q;
+    assign mmu_va = u_mmu.req_va_q;
+    assign mmu_level = u_mmu.level_q;
+    assign mmu_state = u_mmu.state_q;
+    assign mmu_miss_d = u_mmu.miss_d;
+    assign mmu_miss_f = u_mmu.miss_f;
+`endif
+  end else begin : g_bare
+    wire unused_mmu = &{1'b0, csr_sum, csr_mxr, csr_satp, dl_va, dl_write, dl_mem, dl_ld, dl_vld, mmu_abort};
+    // Pass full physical addresses to PMP. The FPGA data port still samples
+    // the lookahead address so the access and its protection check line up.
+    assign mmu_if_pa = fetch_va;
+    assign mmu_if_xl = 1'b1;
+    assign mmu_if_fault = 1'b0;
+    assign mmu_if_fault_page = 1'b0;
+    if (FPGA_TIMING) begin : g_registered
+      logic valid_q, changed_q;
+      always_ff @(posedge clk_i or negedge rst_ni)
+        if (!rst_ni) begin
+          mmu_d_pa <= '0;
+          valid_q <= 1'b0;
+          changed_q <= 1'b0;
+        end else begin
+          changed_q <= sfence_fire || mmu_abort;
+          if (dl_ld) begin
+            mmu_d_pa <= dl_va;
+            valid_q <= dl_vld;
+          end
+        end
+      assign mmu_d_xl = valid_q && !changed_q;
+    end else begin : g_direct
+      assign mmu_d_pa = mem_va;
+      assign mmu_d_xl = 1'b1;
+    end
+    assign mmu_d_fault = 1'b0;
+    assign mmu_d_fault_page = 1'b0;
+    assign mmu_tlb2_hit = 1'b0;
+    assign walk_req = 1'b0;
+    assign walk_abandon = 1'b0;
+    assign walk_lock = 1'b0;
+    assign walk_addr = '0;
+    assign walk_we = 1'b0;
+    assign walk_wdata = '0;
+    assign walk_acc = '0;
+`ifndef SYNTHESIS
+    assign mmu_is_data = '0;
+    assign mmu_va = '0;
+    assign mmu_level = '0;
+    assign mmu_state = '0;
+    assign mmu_miss_d = '0;
+    assign mmu_miss_f = '0;
+`endif
+  end
 
   // ------------------------------------------------------------
   // PC and pipeline registers
