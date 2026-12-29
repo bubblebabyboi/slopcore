@@ -38,6 +38,7 @@ jobs:
     # core_tb in each job: Spike does not run the programs with the test device.
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         core: [in-order, out-of-order, 'out-of-order, FPGA version']
         vector: [0, 1]
@@ -58,8 +59,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install host tools
-        run: |
-          scripts/ci_apt_install.sh verilator build-essential gcc-riscv64-unknown-elf \
+        timeout-minutes: 15
+        uses: ./.github/actions/tools
+        with:
+          packages: >-
+            verilator ccache gcc-riscv64-unknown-elf build-essential
             device-tree-compiler libboost-regex-dev libboost-system-dev
 
       - name: Replace python3 by a script that fails
@@ -77,6 +81,11 @@ jobs:
       - name: Build pinned Spike
         if: steps.spike-cache.outputs.cache-hit != 'true'
         run: scripts/build_spike.sh "$HOME/opt/spike"
+
+      - name: Cache compiled C++
+        uses: ./.github/actions/build-cache
+        with:
+          name: spike-${{ strategy.job-index }}
 
       - name: Build the cores with the retire trace
         run: |

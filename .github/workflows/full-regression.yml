@@ -56,8 +56,9 @@ jobs:
     timeout-minutes: 110  # the slowest one took 67 on a good machine
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        core: [default, inorder, fpga, ooo-fpga]
+        core: [fpga, ooo-fpga, default, inorder]  # the longest first
         vector: [0, 1]
         include:
           - core: default
@@ -83,9 +84,9 @@ jobs:
 
       - name: Install Verilator and the device tree compiler
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator build-essential clang device-tree-compiler
-          verilator --version
+        uses: ./.github/actions/tools
+        with:
+          packages: verilator build-essential clang device-tree-compiler
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
@@ -137,6 +138,7 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         tests: ${{ fromJSON(needs.plan.outputs.act) }}
         core: [core_tb, core_tb_ooo]          # and its FPGA version
@@ -145,17 +147,15 @@ jobs:
       ELFS: third_party/riscv-arch-test/work/slop-core-v${{ matrix.tests.vector }}/elfs
       COV: "0"
       BJOBS: "4"
-      OBJCACHE: ccache
-      CCACHE_SLOPPINESS: pch_defines,time_macros
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
 
       - name: Install host tools
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache build-essential
-          verilator --version
+        uses: ./.github/actions/tools
+        with:
+          packages: verilator ccache build-essential
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
@@ -168,7 +168,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.ELFS }}
-          key: act-elfs-${{ matrix.tests.shard }}-v${{ matrix.tests.vector }}-${{ hashFiles('sw/act4-core/*', '!sw/act4-core/README.md', '!sw/act4-core/waivers.txt', 'scripts/build_act4_core.sh', 'scripts/generate_act_tests.sh', 'tools/act-tests/*', 'tools/act-generator/*', 'scripts/setup.sh', '.github/actions/*/action.yml') }}
+          key: act-elfs-${{ matrix.tests.shard }}-v${{ matrix.tests.vector }}-${{ hashFiles('sw/act4-core/*', '!sw/act4-core/README.md', '!sw/act4-core/waivers.txt', 'scripts/build_act4_core.sh', 'scripts/generate_act_tests.sh', 'tools/act-tests/*', 'tools/act-generator/*', 'scripts/setup.sh', '.github/actions/act4/action.yml', '.github/actions/no-python/action.yml', '.github/actions/riscv-toolchain/action.yml') }}
 
       - name: Install the ACT4 tools
         if: steps.elfs.outputs.cache-hit != 'true'
@@ -187,12 +187,10 @@ jobs:
           path: ${{ env.ELFS }}
           key: ${{ steps.elfs.outputs.cache-primary-key }}
 
-      - name: Restore compiled C++
-        uses: actions/cache/restore@v4
+      - name: Cache compiled C++
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-core-
-          restore-keys: ccache-core-
+          name: act-${{ matrix.core }}-v${{ matrix.tests.vector }}
 
       - name: Build both harnesses
         run: make -C sim ../build/sim-v$VECTOR/${{ matrix.core }} ../build/sim-v$VECTOR/${{ matrix.core }}_fpga

@@ -1,0 +1,74 @@
+name: Build cache
+
+# Compiles for main what the jobs of a pull request compile, because they can only read
+# what a run on main has saved (.github/actions/build-cache). No test runs here: if it is
+# red, pull requests only take longer. One machine: 2 minutes if little is new, 23 if
+# everything is.
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - "rtl/**"
+      - "tb/**"
+      - "sim/**"
+      - "fpga/**"
+      - "tools/core-model/**"
+      - "scripts/ci_*"
+      - ".github/actions/**"
+      - ".github/workflows/build-cache.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write  # to delete old entries
+
+# One after the other, and only for the newest commit of those that wait.
+concurrency:
+  group: build-cache-${{ github.ref }}
+
+jobs:
+  build-cache:
+    name: Compile the simulators
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out Slopcore
+        uses: actions/checkout@v4
+
+      - name: Fetch pinned Berkeley SoftFloat (FPU TB oracle)
+        uses: actions/checkout@v4
+        with:
+          repository: ucb-bar/berkeley-softfloat-3
+          ref: a0c6494cdc11865811dec815d5c0049fba9d82a8
+          path: third_party/berkeley-softfloat-3
+
+      - name: Install Verilator and RISC-V toolchain
+        timeout-minutes: 15
+        uses: ./.github/actions/tools
+
+      - name: Replace python3 by a script that fails
+        uses: ./.github/actions/no-python
+
+      - name: What was compiled for the last commit
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache-main
+          key: ccache-main-
+          restore-keys: ccache-main-
+
+      - name: Compile
+        run: |
+          mkdir -p ~/.cache/ccache-main
+          scripts/ci_fill_cache.sh ~/.cache/ccache-main
+
+      - name: Save it
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache-main
+          key: ccache-main-${{ github.sha }}
+
+      - name: Delete what nobody will read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci_clean_caches.sh

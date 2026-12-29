@@ -22,9 +22,6 @@ permissions:
 env:
   COV: "0"
   BJOBS: "4"
-  OBJCACHE: ccache
-  CCACHE_MAXSIZE: 200M
-  CCACHE_SLOPPINESS: pch_defines,time_macros
 
 jobs:
   directed:
@@ -33,6 +30,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.suites == 'all' && 1 || 2 }}
       matrix:
         # On the reference core. quick: every program, sweeps thinned out. all: every
         # run, on it and on its FPGA version, with L1 caches on and random memory
@@ -47,23 +45,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Verilator and RISC-V toolchain
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
-            build-essential
-          verilator --version
-          riscv64-unknown-elf-gcc --version
+        timeout-minutes: 15
+        uses: ./.github/actions/tools
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-core-${{ matrix.suite }}-v${{ matrix.vector }}-${{ github.sha }}
-          restore-keys: |
-            ccache-core-${{ matrix.suite }}-v${{ matrix.vector }}-
-            ccache-core-
+          name: core-${{ matrix.suite }}-v${{ matrix.vector }}
 
       - name: Run directed core tests
         shell: bash
@@ -75,6 +66,9 @@ jobs:
           make -C sim "$SUITE" 2>&1 | tee build-ci-core.log
           grep -E "directed suite" build-ci-core.log >> "$GITHUB_STEP_SUMMARY"
           ccache -s
+
+      - name: Did it read a file that the plan leaves out?
+        run: scripts/ci_plan.sh --check code
 
       - name: Upload core TB log
         if: failure()
