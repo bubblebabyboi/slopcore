@@ -672,11 +672,15 @@ for who can still fail:
 - **Devices**: memory that is not cached is read and written only for the head
   or the page walker, when nothing older can fail. What did it is not removed
   after that, and a scalar access does it once. Fetch, and a page walk for
-  fetch, go there only for the next instruction of the program. A page walk for
-  data starts only when nothing older can fail, also if the tables are cached.
+  fetch, go there only for the next instruction of the program. The device sees
+  the older stores of the program first.
+- **Page walks for data**: only an instruction that nothing older can remove asks
+  for one, also if the tables are cached. A store, which may set a D bit, asks
+  only when the older stores are written.
 - **Stores**: the cache gets each store of the window once, after it has
   retired, in program order, with the address, bytes and data that the program
-  gave it.
+  gave it. A load behind a FENCE that names devices and orders
+  writes before reads waits for the stores before the FENCE.
 
 A new block is ready when bugs planted in it are found: by its proof, by its
 assertions, or by the random programs.
