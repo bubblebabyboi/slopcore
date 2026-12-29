@@ -2,9 +2,11 @@
 # This is the only list. scripts/build_act4_core.sh reads it (SHARD=<shard>)
 # and full-regression.yml runs one job per line. A listed suite that yields no
 # test for the configuration in slop-core.yaml is an error.
+# The shards vector-* are for the core with the vector unit (VECTOR=1), scalar
+# is for both.
 # Tests that may fail are in waivers.txt, tests without an ELF in no_elf.txt.
-scalar I,M,F,D,Zaamo,Zalrsc,Zba,Zbb,Zbc,Zbs,Zbkb,Zbkc,Zbkx,Zicond,Zkne,Zknd,Zknh,Zca,Zcb,Zcd,Zicsr,ZicsrF,Zifencei,Zicntr,ZicntrS,ZicntrSm,ZicntrU,Zihpm,Zmmul,U,UF,InterruptsS,InterruptsSm,ExceptionsF,ExceptionsS,ExceptionsSm,ExceptionsU,ExceptionsZaamo,ExceptionsZalrsc,ExceptionsZc,ExceptionsSv,ExceptionsSvSm,ExceptionsSvZaamo,ExceptionsSvZaamoSm,ExceptionsSvZalrsc,ExceptionsSvZalrscSm,PMPS,PMPSm,PMPU,PMPF,PMPZaamo,PMPZalrsc,PMPZca,Sv,SvPMP,SvSm,Svbare,SvbareSm,Svnapot,Svadu,SvaduPMP,S,Sm,SmF,SmV,SmVF,Ssccptr,Sscounterenw,Sstvala,Sstvecd,Ssu64xl,UV
-vector-int-a Vx8,Vx64
+scalar I,M,F,D,Zaamo,Zalrsc,Zba,Zbb,Zbc,Zbs,Zbkb,Zbkc,Zbkx,Zicond,Zkne,Zknd,Zknh,Zca,Zcb,Zcd,Zicsr,ZicsrF,Zifencei,Zicntr,ZicntrS,ZicntrSm,ZicntrU,Zihpm,Zmmul,U,UF,InterruptsS,InterruptsSm,ExceptionsF,ExceptionsS,ExceptionsSm,ExceptionsU,ExceptionsZaamo,ExceptionsZalrsc,ExceptionsZc,ExceptionsSv,ExceptionsSvSm,ExceptionsSvZaamo,ExceptionsSvZaamoSm,ExceptionsSvZalrsc,ExceptionsSvZalrscSm,PMPS,PMPSm,PMPU,PMPF,PMPZaamo,PMPZalrsc,PMPZca,Sv,SvPMP,SvSm,Svbare,SvbareSm,Svnapot,Svadu,SvaduPMP,S,Sm,SmF,Ssccptr,Sscounterenw,Sstvala,Sstvecd,Ssu64xl
+vector-int-a Vx8,Vx64,SmV,SmVF,UV
 vector-int-b Vx16,Vx32
 vector-fp Vf32,Vf64
 vector-mem-a Vls8,Vls16

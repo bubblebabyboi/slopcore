@@ -25,8 +25,8 @@
 #     configuration) and OUT_DIR/runs.csv (one row per test x
 #     configuration).
 #
-# Prereqs: EXTENSIONS=Zalrsc scripts/build_act4_core.sh has run in
-# this tree, and build/sim/core_tb exists (make -C sim ../build/sim/core_tb).
+# Prereqs: EXTENSIONS=Zalrsc VECTOR=1 scripts/build_act4_core.sh has run in
+# this tree, and build/sim-v1/core_tb exists (make -C sim VECTOR=1 ../build/sim-v1/core_tb).
 #   scripts/act_zalrsc_sc_probe.sh [OUT_DIR]   (default build/act-zalrsc-probe)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,13 +34,13 @@ ROOT=$PWD
 OUT=$(mkdir -p "${1:-build/act-zalrsc-probe}" && cd "${1:-build/act-zalrsc-probe}" && pwd)
 ACT=third_party/riscv-arch-test
 SRC=$ACT/tests/rv64i/Zalrsc
-WORK=$ACT/work/slop-core
-TB=$ROOT/build/sim/core_tb
+WORK=$ACT/work/slop-core-v1
+TB=$ROOT/build/sim-v1/core_tb
 SEEDS=${SEEDS:-16}
 JOBS=${JOBS:-4}
-[ -x "$TB" ] || { echo "build core_tb first: make -C sim ../build/sim/core_tb"; exit 1; }
+[ -x "$TB" ] || { echo "build core_tb first: make -C sim VECTOR=1 ../build/sim-v1/core_tb"; exit 1; }
 [ -f "$WORK/elfs/rv64i/Zalrsc/Zalrsc-sc.w-00.elf" ] ||
-  { echo "generate first: EXTENSIONS=Zalrsc scripts/build_act4_core.sh"; exit 1; }
+  { echo "generate first: EXTENSIONS=Zalrsc VECTOR=1 scripts/build_act4_core.sh"; exit 1; }
 make -s build/tools/act_sig_cases
 mkdir -p "$OUT/src" "$OUT/elf" "$OUT/dump"
 
@@ -55,7 +55,7 @@ for t in sc.w sc.d; do
   [ "$n_up" = "$n_nr" ] || { echo "sed did not rewrite every retry budget"; exit 1; }
   cp "$up" "$nr" "$OUT/src/"
 done
-EXTENSIONS=Zalrsc scripts/build_act4_core.sh > "$OUT/act_gen.log" 2>&1 ||
+EXTENSIONS=Zalrsc VECTOR=1 scripts/build_act4_core.sh > "$OUT/act_gen.log" 2>&1 ||
   { tail -20 "$OUT/act_gen.log"; exit 1; }
 for t in sc.w sc.d sc.w-noretry sc.d-noretry; do
   n=Zalrsc-$t-00

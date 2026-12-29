@@ -6,8 +6,8 @@
 #   EXTENSIONS=<suite,...>   default I
 set -euo pipefail
 cd "$(dirname "$0")/.."
-EXTENSIONS=${EXTENSIONS:-I} ./scripts/build_act4_core.sh
-ELFS=third_party/riscv-arch-test/work/slop-core/elfs
+EXTENSIONS=${EXTENSIONS:-I} VECTOR=1 ./scripts/build_act4_core.sh
+ELFS=third_party/riscv-arch-test/work/slop-core-v1/elfs
 SUMMARY=build/act-sail.log
 : > $SUMMARY
 passed=0 failed=0
