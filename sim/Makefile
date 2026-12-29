@@ -986,16 +986,17 @@ $(BUILD)/fpga_top_tb_f2$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DAXI_DW_BYTES=64 -CFLAGS -DSLOP_F2_MAP \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
-# The whole F2: that map and its core, the in-order one. With the retire trace,
-# for tools/core-model/replay_rtl.sh.
-$(BUILD)/fpga_top_tb_f2_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgatop_f2_fpga$(L2X) --top-module slop_fpga_top $(L2_DEF) \
-	  $(INORDER) $(SRAM_DEF_fpga) +define+SLOP_COMMIT_TRACE -GAXI_DATA_W=512 "-GRAM_SIZE=64'h1400000000" \
+# The whole F2: that map and the structures of the F2 build, with the reference core or
+# with _ooo the out-of-order one, which the image has. With the retire trace, for
+# tools/core-model/replay_rtl.sh.
+$(BUILD)/fpga_top_tb_f2_fpga$(L2X) $(BUILD)/fpga_top_tb_f2_ooo_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$(@F) --top-module slop_fpga_top $(L2_DEF) \
+	  $(if $(findstring _ooo_,$(@F)),,$(INORDER)) $(SRAM_DEF_fpga) +define+SLOP_COMMIT_TRACE -GAXI_DATA_W=512 "-GRAM_SIZE=64'h1400000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DAXI_DW_BYTES=64 -CFLAGS -DSLOP_F2_MAP \
 	  -o $(abspath $@) $(FPGA_RTL) $(abspath $(ROOT)/tb/cpp/fpga_top_tb.cpp)
 
 # With the structures of the F2 build, such as the AES tables in block RAM: the
-# core that the F2 image has today, and with _ooo the out-of-order one.
+# reference core, and with _ooo the out-of-order one.
 $(BUILD)/fpga_top_tb_fpga$(L2X) $(BUILD)/fpga_top_tb_ooo_fpga$(L2X): $(ROOT)/tb/cpp/fpga_top_tb.cpp $(AXI_TB_H) $(FPGA_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$(@F) --top-module slop_fpga_top $(L2_DEF) \
 	  $(if $(findstring _ooo_,$(@F)),,$(INORDER)) $(SRAM_DEF_fpga) -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
@@ -1085,7 +1086,7 @@ fpgatop-aes-reset: $(BUILD)/fpga_top_tb_fpga$(L2X) $(BUILD)/fpga_top_tb_ooo_fpga
 # off, saved by the host, loaded for a second boot and compared there;
 # cpu_soc_test on the 80 GiB window; f2_memtest with a 16 MiB stride
 # (mailbox) over all of DDR4 and HBM; both ends of the RAM.
-# F2_TB=fpga_top_tb_f2_fpga runs these and the examples on the F2 build.
+# F2_TB=fpga_top_tb_f2_ooo_fpga runs these and the examples on the F2 build.
 F2_TB     ?= fpga_top_tb_f2
 F2_RTC_NS := 1761091200000000000
 F2_MAILBOX := 0x80080000
@@ -1165,7 +1166,7 @@ fpgatop-l2-16: $(L2_FW)
 fpgatop-l2-1024: $(L2_FW)
 	$(MAKE) L2_KIB=1024 slop-host-sim fpgatop-f2-quick fpgatop-f2-examples
 	$(MAKE) L2_KIB=1024 fpgatop-f2-examples FPGA_AXI_ARGS="$(FPGA_AXI_ARGS) --no-l2"
-# The F2 build with it, which has the in-order core, and that core with slop_host.
+# The F2 build with the reference core, and that core with slop_host.
 fpgatop-l2-f2: $(L2_FW)
 	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga HOST_TB=slop_host_tb_inorder slop-host-sim fpgatop-f2-quick fpgatop-f2-examples
 
@@ -1211,6 +1212,29 @@ fpgaocl: fpgaocl-quick $(FPGA_FW)
 	  --load 0x80000000=$(SOCFW)/fpga_smoke_test.bin \
 	  --uart-in $(abspath $(ROOT)/sw/fpga-tests/fpga_smoke_uart_in.txt) \
 	  --exit-string "FPGA SMOKE PASS"
+
+# The F2 image itself (docs/FPGA_F2.md): the core-clock half of the CL from the files
+# and defines that the build script gives to Vivado, SYNTHESIS among them, with the
+# parameters of cl_slop.sv. It boots the firmware and the smoke test. Then the tests of
+# the F2 memory map and devices, on the same core and structures.
+.PHONY: fpga-image
+all: fpga-image
+$(BUILD)/fpga_ocl_tb_image: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) \
+    $(wildcard $(ROOT)/fpga/test/* $(ROOT)/fpga/scripts/* $(ROOT)/fpga/cl_slop/build/scripts/*.tcl) | $(BUILD) $(OBJ)
+	bash $(ROOT)/fpga/test/build_test.sh
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgaocl_image --top-module slop_fpga_ocl -Wno-UNUSEDSIGNAL \
+	  "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" "-GCORE_CLK_KHZ=32'd100000" \
+	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DSLOP_F2_IMAGE \
+	  -o $(abspath $@) -f $(ROOT)/build/fpga-image/out-of-order/cl_slop.f $(abspath $(ROOT)/tb/cpp/fpga_ocl_tb.cpp)
+fpga-image: $(BUILD)/fpga_ocl_tb_image $(FPGA_FW) \
+    $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin)
+	cd $(BUILD) && ./fpga_ocl_tb_image 50000000 $(FPGA_AXI_ARGS) \
+	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS"
+	cd $(BUILD) && ./fpga_ocl_tb_image 100000000 $(FPGA_AXI_ARGS) \
+	  --load 0x80000000=$(SOCFW)/fpga_smoke_test.bin \
+	  --uart-in $(abspath $(ROOT)/sw/fpga-tests/fpga_smoke_uart_in.txt) \
+	  --exit-string "FPGA SMOKE PASS"
+	$(MAKE) F2_TB=fpga_top_tb_f2_ooo_fpga fpgatop-f2-quick
 
 # fpga/host/slop_host.c against the simulated FPGA with a second-level cache
 # of L2_KIB: a disk larger than the cache is written, saved, booted again.

@@ -88,7 +88,7 @@ jobs:
             concerns reference 'rtl/core/slop_(core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
             concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_|sim/Makefile:.*(example|EXAMPLE|soc_rtl|crypto-header)'
             concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile:.*(crypto|CRYPTO|aes)'
-            concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/host/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
+            concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
           } | tee -a "$GITHUB_OUTPUT"
 
   unit-tbs:
@@ -400,9 +400,10 @@ jobs:
             sw/examples/aes/aes.c sw/sdk/lib/slop_crypto_lib.c -o build/aes
           qemu-riscv64 -cpu "$CPU" build/aes
 
-  # The FPGA top with the second-level cache on. No F2 image has it yet.
+  # The FPGA top with the second-level cache on, which no F2 image has yet, and the F2
+  # image from the files and defines that its build script gives to Vivado.
   l2-cache:
-    name: SoC with a second-level cache (${{ matrix.size }})
+    name: SoC on the FPGA (${{ matrix.part }})
     needs: plan
     if: needs.plan.outputs.l2 == 'true'
     runs-on: ubuntu-24.04
@@ -411,12 +412,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - size: 16 KiB
+          - part: second-level cache, 16 KiB
             target: fpgatop-l2-16
-          - size: 1024 KiB
+          - part: second-level cache, 1024 KiB
             target: fpgatop-l2-1024
-          - size: 1024 KiB, F2 build
+          - part: second-level cache, 1024 KiB, F2 build
             target: fpgatop-l2-f2
+          - part: F2 image
+            target: fpga-image
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -425,7 +428,7 @@ jobs:
         timeout-minutes: 15
         run: |
           scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
-            build-essential
+            build-essential tcl
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
@@ -437,7 +440,7 @@ jobs:
           key: ccache-${{ matrix.target }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.target }}-
 
-      - name: Resets, reboots, the F2 memory map and the SDK examples
+      - name: Boot, resets, the F2 memory map and the SDK examples
         shell: bash
         run: |
           set -o pipefail

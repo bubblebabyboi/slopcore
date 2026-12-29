@@ -22,7 +22,13 @@
 
 namespace {
 constexpr uint64_t kRamBase = 0x80000000ULL;
-constexpr uint64_t kRamSize = 0x8000000ULL;
+constexpr uint64_t kRamSize = 0x8000000ULL;  // of the model
+// What the registers say about the build.
+#ifdef SLOP_F2_IMAGE  // the parameters of fpga/cl_slop/design/cl_slop.sv
+constexpr uint32_t kClkKhz = 100000, kRamMb = 81920, kCaps = 0x11, kRtcInc = 0x0A000000;
+#else
+constexpr uint32_t kClkKhz = 62500, kRamMb = 128, kCaps = 0, kRtcInc = 0x10000000;
+#endif
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -74,7 +80,7 @@ int main(int argc, char** argv) {
   // Register map after reset.
   h.Check("ID", h.Rd(R_ID), 0x534C4F50u);
   h.Check("VERSION", h.Rd(R_VERSION), 0x00040001u);
-  h.Check("CLK_KHZ", h.Rd(R_CLK_KHZ), 62500u);
+  h.Check("CLK_KHZ", h.Rd(R_CLK_KHZ), kClkKhz);
   h.Check("CTRL", h.Rd(R_CTRL), 0x3u);
   h.Check("STATUS", h.Rd(R_STATUS), 0x41u);  // held, DDR ready
   h.Check("BOOT_PC_LO", h.Rd(R_BOOT_PC_LO), 0x1000u);
@@ -86,8 +92,8 @@ int main(int argc, char** argv) {
   h.Wr(R_BOOT_PC_HI, 0x12345678u);
   h.Check("BOOT_PC_HI rw", h.Rd(R_BOOT_PC_HI), 0x12345678u);
   h.Wr(R_BOOT_PC_HI, 0);
-  h.Check("RAM_SIZE_MB", h.Rd(R_RAM_SIZE_MB), 128u);
-  h.Check("CAPS", h.Rd(R_CAPS), 0u);
+  h.Check("RAM_SIZE_MB", h.Rd(R_RAM_SIZE_MB), kRamMb);
+  h.Check("CAPS", h.Rd(R_CAPS), kCaps);
   h.Check("HOST_FLAGS reset", h.Rd(R_HOST_FLAGS), 0u);
   h.Wr(R_HOST_FLAGS, 0x3);
   h.Check("HOST_FLAGS rw", h.Rd(R_HOST_FLAGS), 0x3u);
@@ -99,8 +105,8 @@ int main(int argc, char** argv) {
   h.Check("CTRL l2_en without the cache", (h.Wr(R_CTRL, 0x13), h.Rd(R_CTRL)), 0x3u);
   h.Check("L2_HITS without the cache", h.Rd(R_L2_HITS_LO), 0u);
   h.Wr(R_CTRL, 0x3);
-  // RTC: default increment 16 ns (62.5 MHz, Q8.24), host set, advance.
-  h.Check("RTC_INC default", h.Rd(R_RTC_INC), 0x10000000u);
+  // RTC: default increment one clock period in ns (Q8.24), host set, advance.
+  h.Check("RTC_INC default", h.Rd(R_RTC_INC), kRtcInc);
   const uint64_t rtc_set = 1761091200000000000ULL;
   h.Wr(R_RTC_LO, uint32_t(rtc_set));
   h.Wr(R_RTC_HI, uint32_t(rtc_set >> 32));
