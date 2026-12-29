@@ -464,10 +464,11 @@ core, that question took 12 levels.
   missing line, stores of whole words for it are taken all the same. They wait in the
   register that the line comes into, and the words of memory do not overwrite them. If they
   write all eight, the line goes in without memory. Most of the time the bus is busy with
-  the last old line for as long as that takes. If the bus is free, it waits only when the
-  line before was written like that, too, one word after the other: when it always waited, a
-  loop that copies was 1.5% slower. It ends that at the first other store and after four
-  cycles without one.
+  the last old line for as long as that takes. If the bus is free, it waits when stores
+  have written a line like that just before, one word after the other. Lines of loads in between
+  do not matter, so a loop that copies fetches only what it reads. It ends that at the first
+  other store, after eight cycles without one, and when it has waited for as long as the last
+  fetched line took. If that was in vain twice in a row, only every 33rd such line tries it again.
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place. Stores are written meanwhile, but not between the two halves
   of an AMO, and not between the walker's look at an entry and its write. A walk for

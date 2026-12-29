@@ -61,9 +61,11 @@
 // Stores for the line that is missing. Until memory is asked for it, those of whole words
 // are taken all the same (joins): they go into fill_q, and what memory has of these words
 // does not count (have_q). If they write all of the line, memory is never asked (enters).
-// The bus is often busy with the last old line for as long as that takes. If it is free,
-// it waits for them (hold_q) only if the line before was written like that, too, one word
-// after the other, and only while such stores come.
+// If the bus is free, it waits for them (hold_q) if stores have written a line like that
+// just now, one word after the other (row_q). A line that loads fetch in between does not
+// matter: a copy has one for each line that it writes. The next word has to come within 8
+// cycles, and all of them in the time that the last fetched line took (took_q). If the cache
+// waited in vain twice in a row, only every 33rd such line tries it again (trust_q).
 //
 // Bus: one transaction at a time, as in slop_dcache. An old line that was written
 // goes to memory in the cycle behind the new one, before anything else. Accesses to
@@ -227,10 +229,9 @@ module slop_ooo_dcache
   word_t            way_q;
   word_t            count_q;                      // words, of the new line or of the old one
   ways_t            same_q;                       // the way with the same PART bits
-  ways_t            have_q;                       // words that stores have written, of the new line. When no line
-                                                  // is on its way: those written since the last store to a word 0
+  ways_t            have_q;                       // words that stores have written, of the new line
   logic             whole_q;                      // they have written all of the new line: it is not fetched
-  logic             hold_q;                       // they probably will: memory is not asked yet
+  logic             hold_q;                       // they probably will soon: memory is not asked yet
   logic             collects;                     // stores for the new line are taken
   logic             enters;                       // all of it is written: it goes in with the next cycle
   logic             joins, joined_q;              // one is; one was in the last cycle: it is in w_at_q, w_data_q
@@ -681,29 +682,52 @@ module slop_ooo_dcache
 
   // Stores for the line that is missing.
   ways_t      have, joining;
-  logic [1:0] idle_q;                             // so many cycles without a store: there is none, or the head has its turn
+  logic [2:0] idle_q;                             // so many cycles without one: there is none, or the head has its turn
+  ways_t      row, row_q;                         // what stores have written since the last first word of a line
+  logic       next_q;                             // the store that misses comes behind a line that was written whole
+  logic [5:0] trust_q;                            // 32 and more: then the next line will be, too
+  logic       held_q;                             // for this line it was so
+  logic [5:0] time_q, took_q;                     // cycles for this step of the line; the last one from memory took so many
   assign have = (line_q == PICK) ? '0 : have_q;
   assign joining = ways_t'(1) << put_i.addr[3+:WORD_W];
+  assign row = !((w_q || joined_q) && (&w_bytes_q)) ? row_q
+             : (w_at_q[WORD_W-1:0] == '0) ? ways_t'(1) : row_q | (ways_t'(1) << w_at_q[WORD_W-1:0]);
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       have_q   <= '0;
       whole_q  <= 1'b0;
       hold_q   <= 1'b0;
       joined_q <= 1'b0;
+      row_q    <= '0;
+      next_q   <= 1'b0;
+      trust_q  <= '1;
+      took_q   <= '1;
+      held_q   <= 1'b0;
     end else begin
       joined_q <= joins;
+      row_q    <= row;
+      next_q   <= (line_q == IDLE) && put_looks && (&put_i.bytes) && (&row) && !load_misses;
+      if (line_q == PICK) begin
+        held_q <= hold_q;
+        if (next_q && !hold_q) trust_q <= trust_q + 1'b1;
+      end else if (held_q && (line_q inside {FILL, SWAP})) begin
+        held_q  <= 1'b0;
+        trust_q <= (line_q == SWAP) ? '1 : (trust_q == '1) ? 6'd32 : '0;
+      end
+      if ((line_q == FILL) && bus_rsp_valid_i && last_word) took_q <= time_q;
       if (line_q inside {PICK, ASK}) begin
         have_q  <= have | ({WAYS{joins}} & joining);
         whole_q <= whole_q || (joins && (&(have | joining)));
-        hold_q  <= hold_q && !load_misses && !missed_q && (joins || (!put_may && (idle_q != '1)));
+        hold_q  <= hold_q && !missed_q && (time_q < took_q) && (joins || (!put_may && (idle_q != '1)));
       end else begin
-        if ((line_q == IDLE) && put_hits && (&put_i.bytes))
-          have_q <= (put_i.addr[3+:WORD_W] == '0) ? joining : have_q | joining;
         whole_q <= 1'b0;
-        hold_q  <= (line_q == IDLE) && put_looks && (&put_i.bytes) && (&have_q) && !load_misses;
+        hold_q  <= (line_q == IDLE) && put_looks && (&put_i.bytes) && (&row) && !load_misses && trust_q[5];
       end
     end
-  always_ff @(posedge clk_i) idle_q <= (joins || (line_q == IDLE)) ? '0 : idle_q + 2'd1;
+  always_ff @(posedge clk_i) begin
+    idle_q <= (joins || (line_q == IDLE)) ? '0 : idle_q + 3'd1;
+    time_q <= ((line_q == IDLE) || line_goes) ? '0 : (time_q == '1) ? time_q : time_q + 6'd1;
+  end
 
   ways_t choice;
   word_t fill_at;                                 // the RAM of the next word
@@ -810,7 +834,7 @@ module slop_ooo_dcache
     bus_req_valid_o = ((old_state_q == SEND) && (line_q != FILL)) ||
                       ((old_state_q == NONE) && (((line_q inside {PICK, ASK}) && !hold_q && !whole_q) ||
                                                  ((side_q == DEVICE) && (line_q == IDLE))));
-    bus_req_wdata_o = old_word;  // it must not change during a request, not even to read
+    bus_req_wdata_o = old_word;  // to read, it means nothing
     bus_req_be_o = 8'hFF;
     bus_req_last_o = 1'b1;
     if (old_state_q == SEND) begin

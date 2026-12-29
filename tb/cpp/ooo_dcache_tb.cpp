@@ -156,7 +156,8 @@ struct {
       puts_filling, puts_writing, puts_in_a_row, head_reads, head_writes, quick_reads, reads_at_once,
       quick_writes, all_used, cleans, walk_reads, walk_writes, later, guess_reads, refused, refused_writes, paused, gone, dropped, device_reads,
       device_writes, table_reads, table_writes, fetches, same_part, evictions, written_back, resets, uncached,
-      amos, early_reads, early_writes, early_devices, puts_beside, puts_between;
+      amos, early_reads, early_writes, early_devices, puts_beside, puts_between,
+      waited;    // cycles in which a line is missing, and neither memory is asked for it nor an old line leaves
 } n;
 
 // A line is on its way: it was asked for, or stores have written all of it.
@@ -699,6 +700,7 @@ void Cycle(const Mix& mix) {
   asked_before = asks;
   said = dut->head_pre_i || dut->head_then_i;
   const auto req = MbusSample(dut.get());
+  n.waited += misses && !dut->bus_req_valid_o && !dut->whole_o;
   words += dut->bus_rsp_valid_i;
   if (dut->bus_rsp_valid_i && dut->bus_rsp_last_i) {
     if (filling) {
@@ -840,6 +842,86 @@ void Fill(const MbusConfig& config, int most) {
   steady = false;
 }
 
+// A copy: the loads of one line, then the stores of the line before, `gap` cycles apart. The
+// stores write whole lines, so only the lines that are read are fetched, although a line for
+// loads comes between any two of them. `most` is for one line.
+//
+// Then what must not get slower because the cache waits for the rest of a line: lines that
+// come in two halves far apart (it learns that), and a load beside stores that never
+// write the rest.
+void Copy(const MbusConfig& config, int gap, int most) {
+  pool = {kCached};
+  Reset(config);
+  Drain();
+  steady = one_by_one = true;
+  const int lines = SETS * WAYS;
+  const auto load = [](u64 line) {
+    for (int w = 0; w < WAYS; w++) {
+      Load l;
+      l.valid = l.certain = true;
+      l.addr = kCached + line * kLine + 8 * u64(w);
+      l.since = cycle;
+      resting.push_back(l);
+    }
+  };
+  int patient = 5000;            // cycles: in vain so often, and the cache hangs
+  const auto finish = [&] {
+    for (; patient && (!resting.empty() || x.valid || m1.valid || m2.valid); patient--) Cycle({0, 0, 0, 0});
+    if (patient) patient = 5000;
+  };
+  const auto store = [&](u64 line, int from, int words) {
+    for (int w = from; w < from + words; w++) {
+      queue.push_back({kCached + line * kLine + 8 * u64(w), rng(), 0xFF});
+      for (; patient && gap && !queue.empty(); patient--) Cycle({0, 0, 0, 0});
+      for (int i = 0; i < gap; i++) Cycle({0, 0, 0, 0});
+    }
+  };
+  long before = n.fetches - n.whole;
+  u64 since = cycle;
+  for (int i = 0; i <= lines; i++) {
+    if (i < lines) load(u64(i));
+    if (i > 0) store(u64(lines + i - 1), 0, WAYS);
+    finish();
+  }
+  Drain();
+  const long copied = n.fetches - n.whole - before;
+  std::printf("  a copy of %d lines, %d cycles between two stores: %llu cycles, %ld lines fetched\n", lines, gap,
+              (unsigned long long)(cycle - since), copied);
+  Check("cycles to copy many lines", 0, cycle - since <= u64(lines * most + 2 * most), 1);
+  Check("lines that are fetched only to be written", 0, copied <= lines + 1, 1);
+
+  int fresh = 2 * lines;         // the next line that nobody has touched
+  const int halves = 256;
+  before = n.waited;
+  store(u64(fresh), 0, WAYS / 2);
+  for (int i = 0; i < halves; i++) {
+    store(u64(fresh + i), WAYS / 2, WAYS / 2);
+    store(u64(fresh + i + 1), 0, WAYS / 2);
+    load(u64(fresh + halves + 1 + i));
+    finish();
+    for (int k = 0; k < 40; k++) Cycle({0, 0, 0, 0});
+  }
+  Drain();
+  fresh += 2 * halves + 1;
+  std::printf("  %d lines written in two halves: the cache waits %ld cycles for the rest of a line\n", halves, n.waited - before);
+  Check("cycles that the cache waits for stores in vain", 0, n.waited - before <= 2 * halves, 1);
+
+  for (const int again : {0, 500}) {
+    store(u64(fresh), 0, WAYS);
+    for (int i = 0; i <= again; i++) store(u64(fresh + 1), 0, 1);
+    for (int i = 0; i < WAYS + 4; i++) Cycle({0, 0, 0, 0});
+    load(u64(fresh + 2));
+    since = cycle;
+    finish();
+    Check("cycles of a load beside a line that never gets whole", 0,
+          cycle - since <= u64(2 * (config.lat_max + 2 * WAYS) + 40), 1);
+    Drain();
+    fresh += 3;
+  }
+  Check("the cache goes on", 0, patient != 0, 1);
+  steady = one_by_one = false;
+}
+
 // A load alone, for each word of a line that is not there: it does not wait for the words
 // behind its own. But it does if a line with the same PART bits is in the set. Then it hears
 // nothing before that: a try that is too early only takes time.
@@ -965,6 +1047,9 @@ int main(int argc, char** argv) {
   Stream(buses[0]);
   Fill(buses[0], WAYS + 4);
   Fill(buses[3], WAYS + 80);
+  Copy(buses[0], 0, 4 * WAYS + 12);
+  Copy(buses[3], 0, 2 * WAYS + 70);
+  Copy(buses[3], 2, 6 * WAYS + 80);
   if (WAYS == 8) Early(buses[0]);          // shorter lines are there sooner than the load tries again
   AnyPool();
   for (int i = 0; i < 4; i++) {
