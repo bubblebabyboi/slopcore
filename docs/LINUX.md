@@ -528,13 +528,17 @@ so vector programs just work; the kernel saves the 2 KiB vector state
 per task lazily (first use traps once).
 
 ```sh
-gcc -O2 -march=rv64gc_zve64d rvv_vadd.c -o rvv_vadd     # RVV intrinsics
+gcc -O2 rvv_vadd.c -o rvv_vadd                          # RVV intrinsics
 gcc -O3 -march=rv64gc_zve64d_zvl512b prog.c             # auto-vectorization
 ```
 
 `rvv_vadd.c` asks the kernel with `riscv_hwprobe` (it reports
 `ZVE32X/ZVE64X/ZVE64D`, not `IMA_V`), prints VLEN (512) and checks a
-daxpy and an int64 reduction against scalar code. `zvl512b` tells GCC
+daxpy and an int64 reduction against scalar code. A program that is to run
+on both kinds of core has to be built like this one: `-march` without vectors, and
+`__attribute__((target("arch=+zve64d")))` at the functions that need them. With
+vectors in `-march`, GCC may use them anywhere, also before the program has asked.
+`zvl512b` tells GCC
 the vector length so it vectorizes loops; without it GCC assumes the
 Zve64d minimum (64 bits) and usually does not. Do not use
 `-march=rv64gcv` (or `rv64gcv_zvl512b`) yet: a program that asks the
