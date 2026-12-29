@@ -105,7 +105,7 @@ jobs:
           EOF
 
       # Built like this, the FPGA version boots about a quarter faster than
-      # with the GCC build of the other jobs.
+      # with GCC.
       # UNOPTTHREADS: two threads may not get equal shares. That is only slower.
       # The FPGA version gets one: with the PMP tables (#333) two threads took
       # 2,531 and 2,714 s, before that 926 and 1,199 s.
@@ -143,6 +143,7 @@ jobs:
     env:
       VECTOR: ${{ matrix.tests.vector }}
       ELFS: third_party/riscv-arch-test/work/slop-core-v${{ matrix.tests.vector }}/elfs
+      COMPILER: clang
       COV: "0"
       BJOBS: "4"
       OBJCACHE: ccache
@@ -195,7 +196,7 @@ jobs:
           restore-keys: ccache-core-
 
       - name: Build both harnesses
-        run: make -C sim ../build/sim-v$VECTOR/${{ matrix.core }} ../build/sim-v$VECTOR/${{ matrix.core }}_fpga
+        run: make -C sim -j4 ../build/sim-v$VECTOR/${{ matrix.core }} ../build/sim-v$VECTOR/${{ matrix.core }}_fpga
 
       # Both run even if the first one fails.
       - name: Run on the core and on its FPGA version

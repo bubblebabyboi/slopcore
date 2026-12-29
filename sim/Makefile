@@ -26,8 +26,9 @@ export SIM_BUILD := $(abspath $(BUILD))
 VERILATOR ?= verilator
 # For recipes. The "+" gives the C++ build that Verilator starts a share of the jobs of
 # make -j; without it make lets that build run only one compiler at a time. With make -n
-# there is none, or make would start Verilator all the same.
-VERILATOR_CMD := $(VERILATOR)
+# there is none, or make would start Verilator all the same. VERILATOR_CMD is without it;
+# a make in a recipe can get the variable with it from the environment.
+VERILATOR_CMD := $(subst ^,,$(subst ^+,^,^$(VERILATOR)))
 override VERILATOR = $(if $(findstring n,$(filter-out --%,$(firstword -$(MAKEFLAGS)))),,+)$(VERILATOR_CMD)
 # Verilator build/verilation jobs; 0 = all cores. CI sets VJOBS=1: Ubuntu's
 # Verilator 5.020 intermittently aborts with "attempted to destroy locked
@@ -37,8 +38,17 @@ override VERILATOR = $(if $(findstring n,$(filter-out --%,$(firstword -$(MAKEFLA
 # Verilator would first join them with a Python script (#247).
 VJOBS     ?= 0
 BJOBS     ?=
-VJFLAGS   := $(if $(BJOBS),--verilate-jobs 1 --build-jobs $(BJOBS),-j $(VJOBS)) \
-             -MAKEFLAGS VM_PARALLEL_BUILDS=1
+# COMPILER=clang (CI) is for the simulators of a whole core or SoC: against GCC it builds them
+# in about two thirds of the time, and they are faster, too. The testbenches of single modules
+# keep the compiler of the system: many draw two random numbers in one expression, clang draws
+# them in another order, and then other cases are tested. ccache needs the same precompiled
+# header from every build, so without the time in it.
+COMPILER  ?=
+COMPILER_clang := --compiler clang -MAKEFLAGS CXX=clang++ -MAKEFLAGS LINK=clang++ \
+                  -CFLAGS -Xclang -CFLAGS -fno-pch-timestamp
+WHOLE_CORES := core_tb% soc_tb% soc_rtl_tb% fpga_top_tb% fpga_ocl_tb% slop_host_tb%
+VJFLAGS    = $(if $(BJOBS),--verilate-jobs 1 --build-jobs $(BJOBS),-j $(VJOBS)) \
+             -MAKEFLAGS VM_PARALLEL_BUILDS=1 $(if $(filter $(WHOLE_CORES),$(@F)),$(COMPILER_$(COMPILER)))
 # COV=0 builds the testbenches without line and toggle coverage: the same
 # checks, many times faster (CI; `make coverage` needs the default COV=1).
 # --coverage-user only links the coverage library the testbenches call.
@@ -50,13 +60,13 @@ COVFLAGS_0 := --coverage-user -O3
 # the compiler minutes to optimize for nothing.
 OPTFLAGS  := -MAKEFLAGS OPT_FAST=-O2 -MAKEFLAGS OPT_GLOBAL=-O2
 VECTOR_DEF := $(if $(VDIR),+define+SLOP_VECTOR=$(VECTOR))
-VFLAGS    := --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME \
+VFLAGS     = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME \
              $(COVFLAGS_$(COV)) --assert $(VECTOR_DEF) -I$(RTL) \
              -CFLAGS -std=c++17 $(OPTFLAGS) --Mdir
 # The platform harness writes no coverage; build it without the
 # (expensive) coverage instrumentation for long OS boots.
-VFLAGS_FAST := --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME --assert -O3 $(VECTOR_DEF) -I$(RTL) \
-               -CFLAGS "-std=c++17 -O2" --Mdir
+VFLAGS_FAST = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME --assert -O3 $(VECTOR_DEF) -I$(RTL) \
+               -CFLAGS -std=c++17 $(OPTFLAGS) --Mdir
 # `included by slop_fpu_pkg.sv and slop_fpu.sv (dependency only)
 FPU_INC   := $(RTL)/slop_fpu_ops.svh
 # Everything that elaborates slop_cpu also `includes the simulation-only
@@ -148,7 +158,7 @@ TESTS    += icache_index_directed icache_size_directed
 # additions to these two lists collide in every merge.
 .PHONY: core-single all alu muldiv muldiv_mc decoder regfile csr csr-desc plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc vec vec-xinit icache dcache core core-par core-quick core-quick-fpga core-par-fpga core-par-fpga-nocache core-ds1 core-xinit sw coverage clean riscv-tests \
         core-mdcomb srammacro directed-bins \
-        axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
+        axibridge l2cache fpgatop-l2 fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 slop-host-l2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop fpgatop-rvtests fpgatop-hello \
         fpgaocl-quick fpgaocl examples examples-bins crypto-header fpgatop-examples fpgatop-f2-examples \
         crypto-lib crypto-lib-files crypto-lib-secrets
 all: alu muldiv muldiv_mc decoder regfile csr plic mmu fpu fpu-ds1 bext crypto_pipe bpred rvc $(if $(filter 1,$(VECTOR)),vec vec-xinit) icache dcache core core-ds1 core-single core-mdcomb core-xinit srammacro axibridge l2cache fpgatop-l2 fpgatop-quick fpgatop-aes-reset fpgatop-f2-quick fpgatop-f2-examples fpgaocl-quick \
@@ -721,11 +731,19 @@ ooo-levels_cpu:
 # +slop_slower=<slower_t in hex>: 00, the default, lets everything into the window;
 # ff runs every instruction alone; 1f lets loads and stores into the window; 80 is 00
 # without the early wakeup of loads.
-.PHONY: ooo-core ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
+.PHONY: ooo-core ooo-riscv-elfs ooo-riscv-tests ooo-alone ooo-open ooo-fpga ooo-random
 ooo-core: ooo-alone ooo-open ooo-fpga ooo-random
-ooo-riscv-tests: $(BUILD)/core_tb_ooo
+ooo-riscv-elfs:
+	BUILD_ONLY=1 bash $(ROOT)/sim/run_riscv_tests.sh
+ooo-riscv-tests: $(BUILD)/core_tb_ooo ooo-riscv-elfs
 	CORE_TB=$(SIM_BUILD)/core_tb_ooo bash $(ROOT)/sim/run_riscv_tests.sh
-ooo-alone ooo-open ooo-fpga: ooo-riscv-tests directed-bins $(BUILD)/core_tb
+ooo-alone ooo-open: ooo-riscv-tests
+# ooo-open also checks that the parts of the lists (PART=1/4) are together the whole lists.
+.PHONY: ooo-parts-test
+ooo-open: ooo-parts-test
+ooo-parts-test:
+	bash $(ROOT)/sim/test_run_ooo.sh
+ooo-alone ooo-open ooo-fpga: ooo-riscv-elfs directed-bins $(BUILD)/core_tb
 ooo-alone:
 	CORE_TB=./core_tb_ooo JOBS=$(JOBS) bash run_ooo.sh alone +slop_slower=ff
 ooo-open:
@@ -1187,9 +1205,9 @@ fpgatop-aes-reset: $(BUILD)/fpga_top_tb_fpga$(L2X) $(BUILD)/fpga_top_tb_ooo_fpga
 F2_TB     ?= fpga_top_tb_f2
 F2_RTC_NS := 1761091200000000000
 F2_MAILBOX := 0x80080000
-# Two parts of about the same length, which -j runs side by side.
-.PHONY: fpgatop-f2-platform fpgatop-f2-memtest
-fpgatop-f2-quick: fpgatop-f2-platform fpgatop-f2-memtest
+# Three parts, which -j runs side by side. The memory test is one long run, so it starts first.
+.PHONY: fpgatop-f2-memtest fpgatop-f2-platform fpgatop-f2-disk
+fpgatop-f2-quick: fpgatop-f2-memtest fpgatop-f2-platform fpgatop-f2-disk
 fpgatop-f2-platform: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin $(SOCFW)/cpu_soc_test.bin \
 		$(SOCFW)/ram_range_test.bin
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 20000000 $(FPGA_AXI_ARGS) --engine-test --rtc-ns $(F2_RTC_NS) \
@@ -1205,18 +1223,20 @@ fpgatop-f2-platform: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin $(SOC
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
 	  --poke $(F2_MAILBOX)=0x202 --load 0xC80000000=$(SOCFW)/f2_pmem_marker.bin \
 	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
-	  --poke $(F2_MAILBOX)=0x4 --save 0xC80000000=$(SOCFW)/f2_disk$(L2X).bin:0x80000 \
-	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
-	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
-	  --poke $(F2_MAILBOX)=0x8 --load 0xC80000000=$(SOCFW)/f2_disk$(L2X).bin \
-	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 50000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS"
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
 	  --poke $(F2_MAILBOX)=0x1480000001
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 1000000 $(FPGA_AXI_ARGS) $(RAM_RANGE) \
 	  --poke $(F2_MAILBOX)=0x1480000000 --expect-err 0x1480000000
+# The second run reads the disk that the first one saved.
+fpgatop-f2-disk: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_platform_test.bin
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	  --poke $(F2_MAILBOX)=0x4 --save 0xC80000000=$(SOCFW)/f2_disk$(L2X).bin:0x80000 \
+	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
+	cd $(BUILD) && ./$(F2_TB)$(L2X) 40000000 $(FPGA_AXI_ARGS) --rtc-ns $(F2_RTC_NS) --finisher \
+	  --poke $(F2_MAILBOX)=0x8 --load 0xC80000000=$(SOCFW)/f2_disk$(L2X).bin \
+	  --load 0x80000000=$(SOCFW)/f2_platform_test.bin --fail-string "F2 PLATFORM FAIL"
 fpgatop-f2-memtest: $(BUILD)/$(F2_TB)$(L2X) $(SOCFW)/f2_memtest.bin
 	cd $(BUILD) && ./$(F2_TB)$(L2X) 200000000 $(FPGA_AXI_ARGS) --finisher --poke $(F2_MAILBOX)=0x0618 \
 	  --load 0x80000000=$(SOCFW)/f2_memtest.bin --fail-string "F2 MEMTEST FAIL"
@@ -1252,20 +1272,25 @@ fpgatop-f2-examples: $(addprefix fpgatop-f2-example-,$(F2_EXAMPLES))
 # With the second-level cache: resets, reboots, the F2 map and the examples.
 # 16 KiB, no more than the L1 has, so that lines are evicted all the time;
 # 1 MiB on the F2 map. The last run has the cache but switched off. Both
-# sizes also with slop_host and a disk (slop-host-sim).
+# sizes also with slop_host and a disk (slop-host-sim, slop-host-l2).
 # fpgaocl-quick: the registers of an image without the cache.
 # The firmware is built here first: the makes below may run side by side.
 L2_FW := $(FPGA_FW) $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin disk_test.bin) \
          $(addprefix example-bin-,$(EXAMPLES) $(F2_EXAMPLES))
-fpgatop-l2: fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2
+fpgatop-l2: fpgatop-l2-16 fpgatop-l2-1024 fpgatop-l2-f2 slop-host-l2
 fpgatop-l2-16: $(L2_FW)
 	$(MAKE) L2_KIB=16 fpgatop-quick fpgatop-examples fpgatop-aes-reset fpgatop-ram-range slop-host-sim fpgaocl-quick
 fpgatop-l2-1024: $(L2_FW)
-	$(MAKE) L2_KIB=1024 slop-host-sim fpgatop-f2-quick fpgatop-f2-examples
+	$(MAKE) L2_KIB=1024 fpgatop-f2-quick fpgatop-f2-examples
 	$(MAKE) L2_KIB=1024 fpgatop-f2-examples FPGA_AXI_ARGS="$(FPGA_AXI_ARGS) --no-l2"
-# The F2 build with the reference core, and that core with slop_host.
+# The F2 build with the reference core.
 fpgatop-l2-f2: $(L2_FW)
-	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga HOST_TB=slop_host_tb_inorder slop-host-sim fpgatop-f2-quick fpgatop-f2-examples
+	$(MAKE) L2_KIB=1024 F2_TB=fpga_top_tb_f2_fpga fpgatop-f2-quick fpgatop-f2-examples
+# slop_host with 1 MiB, on both cores.
+.PHONY: slop-host-l2-slop_host_tb slop-host-l2-slop_host_tb_inorder
+slop-host-l2: slop-host-l2-slop_host_tb slop-host-l2-slop_host_tb_inorder
+slop-host-l2-slop_host_tb slop-host-l2-slop_host_tb_inorder: slop-host-l2-%: $(SOCFW)/disk_test.bin $(OBJ)/slop_host_sim.o
+	$(MAKE) L2_KIB=1024 HOST_TB=$* slop-host-sim
 
 fpgatop: fpgatop-quick fpgatop-examples
 	cd $(BUILD) && ./fpga_top_tb_w512$(L2X) 400000000 $(FPGA_AXI_ARGS) \
@@ -1315,7 +1340,7 @@ fpgaocl: fpgaocl-quick $(FPGA_FW)
 # parameters of cl_slop.sv (build_test.sh compares them). With VECTOR=1 or 0 it is the
 # image of --vector or --no-vector. It boots the firmware and the smoke test. Then the
 # tests of the F2 memory map and devices, on the same core and structures.
-.PHONY: fpga-image
+.PHONY: fpga-image fpga-image-boot fpga-image-f2
 all: fpga-image
 $(BUILD)/fpga_ocl_tb_image: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) \
     $(wildcard $(ROOT)/fpga/test/* $(ROOT)/fpga/scripts/* $(ROOT)/fpga/cl_slop/build/scripts/*.tcl \
@@ -1326,14 +1351,15 @@ $(BUILD)/fpga_ocl_tb_image: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OC
 	  -o $(abspath $@) -f $(ROOT)/build/fpga-image/parameters.f \
 	  -f $(ROOT)/build/fpga-image/$(IMAGE)/cl_slop.f $(abspath $(ROOT)/tb/cpp/fpga_ocl_tb.cpp)
 IMAGE := $(if $(VDIR),$(if $(filter 1,$(VECTOR)),vector,no-vector),out-of-order)
-fpga-image: $(BUILD)/fpga_ocl_tb_image $(FPGA_FW) \
-    $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin)
+fpga-image: fpga-image-boot fpga-image-f2
+fpga-image-boot: $(BUILD)/fpga_ocl_tb_image $(FPGA_FW)
 	cd $(BUILD) && ./fpga_ocl_tb_image 50000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/cpu_soc_test.bin --exit-string "SOC CPU PASS" --vlenb
 	cd $(BUILD) && ./fpga_ocl_tb_image 100000000 $(FPGA_AXI_ARGS) \
 	  --load 0x80000000=$(SOCFW)/fpga_smoke_test.bin \
 	  --uart-in $(abspath $(ROOT)/sw/fpga-tests/fpga_smoke_uart_in.txt) \
 	  --exit-string "FPGA SMOKE PASS"
+fpga-image-f2: $(FPGA_FW) $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin)
 	$(MAKE) F2_TB=fpga_top_tb_f2_ooo_fpga fpgatop-f2-quick
 
 # fpga/host/slop_host.c against the simulated FPGA with a second-level cache
@@ -1353,7 +1379,8 @@ slop-host-sim:
 	$(MAKE) L2_KIB=16 $@
 else
 slop-host-sim: $(BUILD)/$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin
-	cd $(BUILD) && ./$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin $$(($(L2_KIB) + 256)) $(FPGA_AXI_ARGS)
+	mkdir -p $(BUILD)/$(HOST_TB)$(L2X).disks
+	cd $(BUILD)/$(HOST_TB)$(L2X).disks && ../$(HOST_TB)$(L2X) $(SOCFW)/disk_test.bin $$(($(L2_KIB) + 256)) $(FPGA_AXI_ARGS)
 endif
 
 # The programs of vector_tests.txt that need the vector unit, or must not have it.

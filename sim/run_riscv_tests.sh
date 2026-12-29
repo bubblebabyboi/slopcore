@@ -9,6 +9,7 @@
 # RISCV_TESTS_DIR overrides the source tree location.
 # RISCV_TESTS_LIST (a file of test names, one per line) limits
 # the run to a smoke subset; default is every test.
+# BUILD_ONLY=1 builds the ELFs and runs none.
 # FPGA_TB (e.g. build/sim/fpga_top_tb) runs every test on the FPGA
 # SoC top instead (issue #52): raw image at 0x8000_0000, L1 caches
 # off so the HTIF tohost store reaches the AXI DDR model, exit on
@@ -69,6 +70,7 @@ for suite in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do
       $GCC $OPTS "$src" -o "$elf" || { echo "BUILD-FAIL $name"; continue; }
     fi
     total=$((total + 1))
+    [ -z "${BUILD_ONLY:-}" ] || continue
     # One ELF run contributes coverage (notably the boot_pc_i
     # pin, which directed binaries tie to 0).
     if [ -n "$FPGA_TB" ]; then
@@ -94,5 +96,9 @@ for suite in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do
     [ $# -ge 1 ] && echo "$name,$res,$cycles" >> "$1"
   done
 done
+if [ -n "${BUILD_ONLY:-}" ]; then
+  echo "$total ELFs of riscv-tests"
+  [ "$total" -gt 0 ]; exit
+fi
 echo "riscv-tests rv64ui+um+ua+uf+ud+uc+mi+si${FPGA_TB:+ on $(basename "$FPGA_TB")}: $pass/$total PASS, $fail FAIL"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

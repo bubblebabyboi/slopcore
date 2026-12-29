@@ -26,6 +26,7 @@ permissions:
 # workflows: apt Verilator 5.020 intermittently aborts with "attempted to
 # destroy locked Thread Pool" when verilating with -j 0.
 env:
+  COMPILER: clang  # as in core-regression.yml
   VJOBS: "1"
 
 concurrency:
@@ -81,7 +82,7 @@ jobs:
       - name: Build the cores with the retire trace
         run: |
           read -ra builds <<< "$BUILDS"
-          make -C sim "${builds[@]/#/../build/sim-v$VECTOR/}" COV=0 BJOBS=4
+          make -C sim -j4 "${builds[@]/#/../build/sim-v$VECTOR/}" COV=0 BJOBS=4
 
       # A failing program: make -C sim random-programs VECTOR=<0|1> SEEDS=<seed> SPIKE=...
       # New seeds from 1100: riscv-dv.yml, as this file was called before, had

@@ -8,15 +8,20 @@
 #   e.g. run_ooo.sh rand --mem-lat 1:6 --mem-gap 2 --mem-ready 70
 # A build without the vector unit leaves out the programs that need it (vector_tests.txt).
 # ONLY=vector runs only the programs of that list.
-# PART=1/2 runs the first half: every second line of the list, with the same seeds as in
-# the whole list. Prints a line for each run that passes, with its cycles and the CPU time of
-# the simulations, and the output of each one that fails; exit status 1 if there is any.
+# PART=1/2 runs one half, with the same seeds as in the whole list: every run is in exactly
+# one part, and the parts take about the same time (ooo_cycles.txt; test_run_ooo.sh checks
+# both). LIST=1 only lists the runs.
+# Prints a line for each run that passes, with its cycles and the CPU time of the
+# simulations, and the output of each one that fails; exit status 1 if there is any.
 set -euo pipefail
 TAG=$1; shift
 EXTRA="$*"
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "${SIM_BUILD:-$HERE/../build/sim}"
-export CORE_TB=${CORE_TB:-./core_tb_ooo} REFERENCE=${REFERENCE:-./core_tb} D=$PWD/ooo_$TAG
+export CORE_TB=${CORE_TB:-./core_tb_ooo} REFERENCE=${REFERENCE:-./core_tb} D=$PWD/ooo_$TAG EXTRA
+JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN)} PART=${PART:-1/1}
+[[ $PART =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] && [ "${PART%/*}" -le "${PART#*/}" ] ||
+  { echo "no such part: $PART" >&2; exit 2; }
 rm -rf "$D"; mkdir -p "$D"; touch "$D/results"
 cat > "$D/one" <<'END'
 #!/bin/bash
@@ -60,21 +65,39 @@ awk -v vector="$vector" -v only="${ONLY:-}" '
   FNR == NR                                  { uses[$2 ".bin"] = $1; next }
   uses[$2] == (vector ? "without" : "with")  { next }
   only == "" || uses[$2] ~ /^(with|both)$/
-' "$HERE/vector_tests.txt" "$HERE/ooo_tests.txt" | while read -r line; do
+' "$HERE/vector_tests.txt" "$HERE/ooo_tests.txt" > "$D/list"
+# A%..B%/N: how many cycles these programs take without the interrupt.
+cat > "$D/count" <<'END'
+#!/bin/bash
+# count LINE same|own PROGRAM MOST-CYCLES...
+"$CORE_TB" "$3" "$4" $EXTRA 2>&1 | sed -n 's/.*(\([0-9]*\) cycles).*/\1/p' > "$D/cycles.$1"
+END
+chmod +x "$D/count"
+awk '/%\.\..*%\// { print NR, $0 }' "$D/list" | xargs -P "$JOBS" -L 1 "$D/count"
+number=0
+while read -r line; do
+  number=$((number + 1))
   case $line in
     *-p-*)     read -r kind pattern most <<< "$line"
                for program in $pattern; do echo "$kind $program $most"; done ;;
-    *%..*%/*) set -- $line; range=${line##* }; n=${range#*/}; range=${range%/*}; range=${range//%/}
-               cycles=$({ "$CORE_TB" "$2" "$3" $EXTRA 2>&1 || true; } | sed -n "s/.*(\([0-9]*\) cycles).*/\1/p")
+    *%..*%/*) range=${line##* }; n=${range#*/}; range=${range%/*}; range=${range//%/}
+               cycles=$(cat "$D/cycles.$number")
                for ((i = 0; i < n; i++)); do
                  echo "${line% *} $(((cycles * ${range%..*} + cycles * (${range#*..} - ${range%..*}) * i / n) / 100))"
                done ;;
     *)         echo "$line" ;;
   esac
-done | awk -v extra="$EXTRA" -v part="${PART:-1/1}" 'BEGIN { split(part, p, "/") }
-  NR % p[2] == p[1] % p[2] { print NR, $0, extra, "--mem-seed", NR }' > "$D/jobs"
-xargs -P "${JOBS:-$(getconf _NPROCESSORS_ONLN)}" -L 1 "$D/one" < "$D/jobs"
+done < "$D/list" | awk -v extra="$EXTRA" '{ print NR, $0, extra, "--mem-seed", NR }' > "$D/all"
+# The longest runs start first, and each goes to the part that has the least to do so far.
+# A program that is not in ooo_cycles.txt counts as a short one.
+awk 'FNR == NR { if (!/^#/) thousands[$1] = $2; next }
+     { print ($3 in thousands ? thousands[$3] : 12), $0 }' "$HERE/ooo_cycles.txt" "$D/all" |
+  sort -k 1,1nr -k 2,2n | awk -v part="$PART" 'BEGIN { split(part, p, "/") }
+    { to = 1; for (i = 2; i <= p[2]; i++) if (sum[i] < sum[to]) to = i
+      sum[to] += $1; $1 = ""; if (to == p[1]) print substr($0, 2) }' > "$D/jobs"
+if [ -n "${LIST:-}" ]; then cat "$D/jobs"; exit; fi
+xargs -P "$JOBS" -L 1 "$D/one" < "$D/jobs"
 sort -n -k 2 "$D/results" | sed -n "s/^PASS [0-9]*/PASS [$TAG]/p"
 total=$(wc -l < "$D/jobs") pass=$(grep -c '^PASS' "$D/results" || true)
 echo "directed tests of the out-of-order core [$TAG, VECTOR=$vector]: $pass of $((total)) runs pass"
-[ "$pass" -eq "$total" ]
+[ "$pass" -eq "$total" ] && [ "$total" -gt 0 ]

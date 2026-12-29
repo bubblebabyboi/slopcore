@@ -1,0 +1,64 @@
+# How long the programs of ooo_tests.txt take on the FPGA version of the core, in thousands of
+# cycles, longest first. run_ooo.sh makes its parts equally long with this. A program that is
+# not here counts as a short one: then the parts are less even, but no run is lost. From the
+# logs of ooo-fpga (VECTOR=0) and ooo-vector (VECTOR=1), programs of 100,000 cycles and more:
+#   sed -n 's/.*PASS \[[a-z-]*fpga\] \([^ ]*\) .*: \([0-9]*\) cycles.*/\1 \2/p' LOG... |
+#     sort -k 2nr | awk '$2 >= 100000 && !seen[$1]++ { print $1, int($2 / 1000) }'
+vls_pack_directed.bin 5576
+write_lines_directed.bin 2065
+pipe53_page_rand_user_1_directed.bin 1913
+bpred_directed.bin 1813
+viota_directed.bin 1707
+no_vec_directed.bin 1572
+load_chain_directed.bin 1546
+viota_vstart_directed.bin 1455
+ptw_svadu_race_directed.bin 1418
+viota_overlap_directed.bin 1378
+pipe53_page_rand_1_directed.bin 1355
+pipe53_page_rand_2_directed.bin 1350
+no_hyp_directed.bin 1278
+crypto_pipe_results_directed.bin 1076
+mem53r_race_directed.bin 901
+ptw_preempt_sled_directed.bin 763
+shift_directed.bin 570
+ptw_preempt_pmp_directed.bin 561
+vec_vm_directed.bin 444
+return_stack_directed.bin 437
+tlb2_directed.bin 411
+pipe53_page_hazard_directed.bin 400
+judge_directed.bin 363
+write_back_buffer_directed.bin 348
+ptw_preempt_trapdrop_directed.bin 316
+page_ask_directed.bin 296
+jpred_directed.bin 294
+jump_level_directed.bin 283
+vls_mask_fault_directed.bin 267
+irq_mie_io_sweep_directed.bin 264
+mem53r_pmpwalk_directed.bin 259
+crypto_pipe_directed.bin 250
+mem53r_vst_ad_directed.bin 223
+verdict_directed.bin 211
+ptw_preempt_cached_directed.bin 200
+ptw_preempt_b2b_directed.bin 195
+vm_fetch_directed.bin 185
+irq_mie_sweep_directed.bin 183
+ptw_preempt_twoload_directed.bin 177
+fetch_queue_directed.bin 174
+mem53r_tlbthrash_directed.bin 163
+mem53r_pmpvec_directed.bin 162
+vec_follow_directed.bin 156
+vec_atomic_directed.bin 140
+sc_fp_directed.bin 135
+fetch_page_directed.bin 134
+mem53r_vmisal_directed.bin 133
+mem53r_vmisal_dbit_directed.bin 131
+mem53r_vmisal_fault_directed.bin 131
+vm_vec_directed.bin 128
+spec_walk_io_directed.bin 127
+ptw_preempt_directed.bin 117
+walk_denied_directed.bin 114
+fp_flags_directed.bin 111
+big_pages_directed.bin 111
+vm_satp_fetch_directed.bin 108
+amo_window_directed.bin 107
+ptw_drop_directed.bin 103
