@@ -652,5 +652,26 @@ queue have theirs already, the rest comes with each ticket.
 | The load pipe reads the result of the head: it is there in time, also when the FPU has booked before it was done, and it stays, also when a slow unit took its cycle | head: done, `slop_ooo_head.sv` (#188, #192) | no |
 | Something retires at least every 100,000 cycles, not counting those in which memory has not answered. WFI does not sleep | `slop_cpu.sv` (#188, #370) | no |
 
+`tb/sv/slop_ooo_checks.sv` looks at the whole core once more, from outside. It
+is bound to `slop_ooo_core`, so it runs in every simulation that has this core,
+and it is no part of the hardware. It keeps books of its own from the wires
+between the blocks and asks no block for its opinion, except the reorder buffer
+for who can still fail:
+
+- **Order**: each instruction that retires is the next one of the program. After
+  a branch that is where it really went, after a flush where that leads. A trap
+  names the instruction that is next.
+- **Registers**: a register has one user from rename until the next writer of
+  the same name retires, or until a flush. Every operand names the last writer.
+  Nothing retires before its register is written.
+- **Devices**: memory that is not cached is read and written only for the head
+  or the page walker, when nothing older can fail. What did it is not removed
+  after that, and a scalar access does it once. Fetch, and a page walk for
+  fetch, go there only for the next instruction of the program. A page walk for
+  data starts only when nothing older can fail, also if the tables are cached.
+- **Stores**: the cache gets each store of the window once, after it has
+  retired, in program order, with the address, bytes and data that the program
+  gave it.
+
 A new block is ready when bugs planted in it are found: by its proof, by its
 assertions, or by the random programs.

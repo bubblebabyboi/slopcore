@@ -80,12 +80,14 @@ CACHE_RTL := $(RTL)/slop_cache_pkg.sv $(RTL)/slop_sram_sp.sv \
 # slop_cpu with both cores, packages first: the out-of-order one, or with
 # $(INORDER) the in-order one. That is the reference for the traces
 # (sim/ooo_tests.txt) and what the F2 and the chips have (rtl/slop_soc_files.mk).
+# The last file is no part of the core: its checks, in every simulation of it.
 OOO_RTL  := $(ROOT)/rtl/ooo
 CPU_PKG  := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_vec_pkg.sv
 CPU_RTL  := $(CPU_PKG) \
             $(addprefix $(OOO_RTL)/slop_ooo_,pkg.sv alu.sv branch.sv regfile.sv iq.sv rename.sv exec.sv rob.sv \
               sq.sv slow.sv mem.sv fetch.sv decode.sv vec.sv head.sv pages.sv dcache.sv core.sv) \
-            $(filter-out $(CPU_PKG),$(CORE_RTL) $(CACHE_RTL)) $(RTL)/slop_cpu.sv
+            $(filter-out $(CPU_PKG),$(CORE_RTL) $(CACHE_RTL)) $(RTL)/slop_cpu.sv \
+            $(ROOT)/tb/sv/slop_ooo_checks.sv
 INORDER  := +define+SLOP_INORDER
 TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_directed irq_exc_race_directed amo_directed amo_window_directed csr_window_directed mode_edges_directed vec_atomic_directed sc_fp_directed fp_directed fp_stall_directed fp_irq_directed bext_directed crypto_pipe_directed crypto_pipe_results_directed crypto_irq_directed rvc_directed pipeline_directed priv_directed counter_time_directed no_hyp_directed vec_directed fpvec_directed fpvec_nanbox_directed vfcvt_sew16_directed vec_trap_directed viota_directed viota_cases_directed \
             viota_vstart_directed viota_overlap_directed vstart_illegal_directed \
