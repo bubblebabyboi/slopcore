@@ -53,8 +53,8 @@ are named. (m): measured with the core model or Yosys, (e): an
 | Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.464
-instructions per cycle, 5.58 CoreMark/MHz.** Quicksort is slower per cycle than on the
+That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.474
+instructions per cycle, 5.62 CoreMark/MHz.** Quicksort is slower per cycle than on the
 reference core, because a wrong guess costs 9 cycles instead of 3. **The larger part must
 come from the clock.** Each part alone has at most 8 LUT levels between two registers (m),
 as many as 300 MHz allows (#149), only the front end 9. Joined, [one path has 9](#size-and-longest-paths),
@@ -230,7 +230,7 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-In the RTL 20 iterations of CoreMark take **3,582,557** cycles, that is 5.58 CoreMark/MHz.
+In the RTL 20 iterations of CoreMark take **3,558,484** cycles, that is 5.62 CoreMark/MHz.
 Measured in #336, before the early wakeup, with `slop_fetch` in this core and with this front
 end:
 

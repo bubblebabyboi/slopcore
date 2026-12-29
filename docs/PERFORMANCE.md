@@ -207,10 +207,11 @@ program counts them; `make perf` shows 40 more, those of its markers.
 | Lines that stores write as a whole are not fetched (#368) | 3,652,351 | 5.48 | unchanged |
 | Shorter paths, cheaper atomics and page lookups (#366 to #397) | 3,652,347 | 5.48 | unchanged |
 | A new carry-less multiply every cycle (#240) | 3,582,557 | 5.58 | 1.019x |
+| 8,192 more branch counters, in block RAM (#328) | 3,558,484 | 5.62 | 1.007x |
 
-The last row is from 2026-12-28. It retires 1.46 instructions per cycle there. GCC 16.2 built
-the binary and computes the checksum in it with carry-less multiplies; a binary without them
-gains nothing from the last row. To run it:
+The last row is from 2026-12-29, 1.47 instructions per cycle. The vector unit makes no
+difference to it. GCC 16.2 built the binary and computes the checksum in it with carry-less
+multiplies; a binary without them gains nothing from #240. To run it:
 
 ```sh
 make -C sim perf BENCHES=coremark VARIANTS=scalar MEM=soc

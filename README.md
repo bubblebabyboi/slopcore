@@ -22,11 +22,11 @@ from a test in this repository or from a dated log in
 
 ## Results
 
-As of 2026-12-28.
+As of 2026-12-29.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark** | **5.58 per MHz** in simulation, compiled with GCC 16.2 | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
+| **CoreMark** | **5.62 per MHz** in simulation, without the vector unit, compiled with GCC 16.2 | [`PERFORMANCE.md`](docs/PERFORMANCE.md#coremark-over-time) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 2,720 of 2,729, with the normal and with the F2 settings. The other nine are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52258249796), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Own core tests** | 1,014 of 1,014 runs pass, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
