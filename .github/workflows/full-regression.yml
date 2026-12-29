@@ -53,7 +53,7 @@ jobs:
     name: Linux boot (${{ matrix.core }}, VECTOR=${{ matrix.vector }})
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 110  # the slowest one took 67 on a good machine
     strategy:
       fail-fast: false
       matrix:
