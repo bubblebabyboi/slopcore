@@ -305,9 +305,14 @@ csr-desc: $(BUILD)/csr_desc_tb $(BUILD)/csr_desc_tb_fpga $(BUILD)/csr_desc_tb_no
 	cd $(BUILD) && COV_FILE=nocov_csr_desc_fpga.dat ./csr_desc_tb_fpga | sed 's/TB PASS.*/& [FPGA_TIMING]/' | tee csr_desc_fpga.log; \
 	  grep -q "TB PASS" csr_desc_fpga.log
 
-csr: csr-desc $(BUILD)/csr_tb $(BUILD)/csr_tb_fpga $(BUILD)/csr_tb_novec
+# Each long run gets a target so make -j can schedule it as soon as its build finishes.
+.PHONY: csr-default csr-novec csr-fpga
+csr: csr-desc csr-default csr-novec csr-fpga
+csr-default: $(BUILD)/csr_tb
 	cd $(BUILD) && COV_FILE=cov_csr.dat ./csr_tb
+csr-novec: $(BUILD)/csr_tb_novec
 	cd $(BUILD) && COV_FILE=nocov_csr_novec.dat ./csr_tb_novec
+csr-fpga: $(BUILD)/csr_tb_fpga
 	cd $(BUILD) && { COV_FILE=nocov_csr_fpga.dat ./csr_tb_fpga > csr_fpga.log 2>&1 || { cat csr_fpga.log; exit 1; }; } && \
 	  tail -1 csr_fpga.log | sed 's/$$/ [FPGA_TIMING]/'
 
@@ -360,11 +365,11 @@ $(BUILD)/mmu_random_tb_%: $(ROOT)/tb/cpp/mmu_random_tb.cpp $(MMU_RTL) | $(BUILD)
 	  $(abspath $(ROOT)/tb/cpp/mmu_random_tb.cpp)
 
 MMU_RANDOM := 16_0 16_1 0_0
-.PHONY: mmu-random
+.PHONY: mmu-random $(MMU_RANDOM:%=mmu-random-%)
 all: mmu-random
-mmu-random: $(MMU_RANDOM:%=$(BUILD)/mmu_random_tb_%)
-	cd $(BUILD) && for t in $(MMU_RANDOM); do \
-	  COV_FILE=nocov_mmu_random.dat ./mmu_random_tb_$$t || exit 1; done
+mmu-random: $(MMU_RANDOM:%=mmu-random-%)
+$(MMU_RANDOM:%=mmu-random-%): mmu-random-%: $(BUILD)/mmu_random_tb_%
+	cd $(BUILD) && COV_FILE=nocov_mmu_random_$*.dat ./mmu_random_tb_$*
 
 mmu: $(BUILD)/mmu_tb $(BUILD)/mmu_tb_fpga $(BUILD)/mmu_tb_asic
 	cd $(BUILD) && COV_FILE=cov_mmu.dat ./mmu_tb

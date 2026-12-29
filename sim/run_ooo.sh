@@ -39,16 +39,19 @@ else
   "$REFERENCE" "$@" +slop_trace=$t.old > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why="fails on the in-order core"
   reference=", $(cycles) on the in-order core"
   "$CORE_TB" "$@" +slop_trace=$t.new > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why=${why:-fails}
-  [ -s $t.old ] || why=${why:-"no trace"}
-  trace $t.old; trace $t.new
-  # They stop at another place behind the end of the program: in a loop there, of at
-  # most 8 instructions.
-  n=$(($(wc -l < $t.old.cut))) m=$(($(wc -l < $t.new.cut)))
-  [ $m -lt $n ] && n=$m
-  [ $(awk -v n=$n 'FNR > n && !seen[$3]++ { k++ } END { print k + 0 }' $t.old.cut $t.new.cut) -le 8 ] ||
-    why=${why:-"retires more or less"}
-  [ $n = 0 ] || cmp -s <(head -$n $t.old.cut) <(head -$n $t.new.cut) ||
-    { why=${why:-"retires something else"}; diff $t.old.cut $t.new.cut | head -8 >> $t.log; }
+  if [ ! -s $t.old ] || [ ! -s $t.new ]; then
+    why=${why:-"no trace"}
+  elif ! trace $t.old || ! trace $t.new; then
+    why=${why:-"cannot read trace"}
+  else
+    # They can stop at different places in a loop of up to eight instructions.
+    n=$(($(wc -l < $t.old.cut))) m=$(($(wc -l < $t.new.cut)))
+    [ $m -lt $n ] && n=$m
+    [ $(awk -v n=$n 'FNR > n && !seen[$3]++ { k++ } END { print k + 0 }' $t.old.cut $t.new.cut) -le 8 ] ||
+      why=${why:-"retires more or less"}
+    cmp -s <(head -$n $t.old.cut) <(head -$n $t.new.cut) ||
+      { why=${why:-"retires something else"}; diff $t.old.cut $t.new.cut | head -8 >> $t.log; }
+  fi
 fi
 if [ -z "$why" ]; then
   times > $t.times  # its second line: the programs that this script started
@@ -81,7 +84,11 @@ while read -r line; do
     *-p-*)     read -r kind pattern most <<< "$line"
                for program in $pattern; do echo "$kind $program $most"; done ;;
     *%..*%/*) range=${line##* }; n=${range#*/}; range=${range%/*}; range=${range//%/}
+               # Some tests fail without the interrupt. They must still report their
+               # duration, or every offset in this sweep would silently become zero.
                cycles=$(cat "$D/cycles.$number")
+               [[ $cycles =~ ^[1-9][0-9]*$ ]] ||
+                 { echo "No cycle count for $line" >&2; exit 1; }
                for ((i = 0; i < n; i++)); do
                  echo "${line% *} $(((cycles * ${range%..*} + cycles * (${range#*..} - ${range%..*}) * i / n) / 100))"
                done ;;

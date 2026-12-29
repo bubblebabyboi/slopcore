@@ -15,7 +15,7 @@
 # off so the HTIF tohost store reaches the AXI DDR model, exit on
 # the tohost write; FPGA_TB_ARGS adds harness options.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 RT=${RISCV_TESTS_DIR:-third_party/riscv-tests}
 BUILD=build/riscv-tests
@@ -67,10 +67,10 @@ for suite in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do
     elf=$BUILD/$name
     if [ ! -x "$elf" ]; then
       # shellcheck disable=SC2086
-      $GCC $OPTS "$src" -o "$elf" || { echo "BUILD-FAIL $name"; continue; }
+      $GCC $OPTS "$src" -o "$elf" || { echo "BUILD-FAIL $name" >&2; exit 1; }
     fi
     total=$((total + 1))
-    [ -z "${BUILD_ONLY:-}" ] || continue
+    [ "${BUILD_ONLY:-0}" = 1 ] && continue
     # One ELF run contributes coverage (notably the boot_pc_i
     # pin, which directed binaries tie to 0).
     if [ -n "$FPGA_TB" ]; then
@@ -96,7 +96,7 @@ for suite in rv64ui rv64um rv64ua rv64uf rv64ud rv64uc rv64mi rv64si; do
     [ $# -ge 1 ] && echo "$name,$res,$cycles" >> "$1"
   done
 done
-if [ -n "${BUILD_ONLY:-}" ]; then
+if [ "${BUILD_ONLY:-0}" = 1 ]; then
   echo "$total ELFs of riscv-tests"
   [ "$total" -gt 0 ]; exit
 fi

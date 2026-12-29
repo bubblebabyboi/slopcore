@@ -52,7 +52,7 @@ version, random programs, the directed programs on the reference core, and a ris
 subset. The job `Plan` in
 [`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
 change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. All this runs without the vector unit; one more job runs the programs
+the reference core. All this runs without the vector unit. Three more jobs run the programs
 that use vectors, the test of the unit and a few random programs with it. The proofs of a
 unit run when it changes, and all of them when the proof flow does. If only documents
 change, no core is built. When the installation script or `make test` changes, both run on
