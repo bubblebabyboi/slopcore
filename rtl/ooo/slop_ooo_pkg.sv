@@ -23,7 +23,7 @@ package slop_ooo_pkg;
   localparam int unsigned NUM_BRANCHES = 16;  // branches and JALR between fetch and commit
   localparam int unsigned NUM_PAGES    = 128; // entries of the small TLB in the load pipe, direct-mapped
   localparam int unsigned NUM_BIG      = 32;  // and of the table beside it for blocks of 2 MiB
-  localparam bit          LINES_EARLY  = 0;   // a load may ask memory for a missing line while something older can still fail
+  localparam bit          LINES_EARLY  = 1;   // a load may ask memory for a missing line while something older can still fail. 0: it waits
 
   // Who writes registers: the ALU of each lane, and the load pipe, which also
   // carries the results of the slow units and of the head. Every writer has

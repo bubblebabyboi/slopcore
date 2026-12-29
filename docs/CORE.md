@@ -415,8 +415,8 @@ Defaults: C0 = `0x8000_0000..0xFFFF_FFFF`, C1 off, so the
 
 **Make a window exactly as large as the memory behind it.** The core
 reads cacheable addresses on a guess: it fetches behind a wrongly
-predicted branch, jump or return, and with `LINES_EARLY = 1` loads there would
-ask memory, too. Such a read outside the memory would be reported as a bus
+predicted branch, jump or return, and the loads there ask memory, too (`LINES_EARLY = 1`
+in `slop_ooo_pkg.sv`). Such a read outside the memory would be reported as a bus
 error although the program did nothing wrong (#276). The windows of our builds, all from
 `0x8000_0000`:
 
