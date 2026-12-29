@@ -1454,8 +1454,10 @@ $(BUILD)/core_tb_xinit: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $
 	  -o $(abspath $(BUILD)/core_tb_xinit) $(CPU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 
+# Seeds 1 and 2: newer Verilators take the lowest bit of a register from the lowest bit of the
+# seed, so with two odd seeds every one-bit register would start the same in both runs.
 core-xinit: $(BUILD)/core_tb_xinit $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS)))
-	for s in 1 3; do \
+	for s in 1 2; do \
 	  CORE_TB=./core_tb_xinit JOBS=$(CORE_JOBS) bash $(ROOT)/sim/run_directed_par.sh xinit$$s $(CORE_RAND_ARGS) \
 	    +verilator+rand+reset+2 +verilator+seed+$$s || exit 1; \
 	done
