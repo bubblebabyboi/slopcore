@@ -4,7 +4,8 @@
 # openroad/orfs image, then OpenSTA on the unrepaired netlist (liberty
 # wire-load model, no placement or timing repair: the same view as
 # a post-synthesis SoC report) at a 10 ns clock with zero I/O
-# delays. Reports the worst reg->reg, in->reg, reg->out and in->out
+# delays. The block has the defines of the chips (SLOP_SOC_DEFINES in
+# rtl/slop_soc_files.mk). Reports the worst reg->reg, in->reg, reg->out and in->out
 # paths and the synthesized area.
 #
 # Usage: scripts/synth_block_orfs.sh <tag> <src-root> <top> <file>...
@@ -39,12 +40,13 @@ IMAGE=${ORFS_IMAGE:-openroad/orfs@sha256:63981d1ac8990a9bee8bf874c95ee2c1ee3fe7b
 cd "$(dirname "$SELF")/.."
 B=$PWD/build/orfs-blk/$TAG
 rm -rf "$B"; mkdir -p "$B"/{design,results,logs,reports,objects}
+DEF=$(sed -n 's/^SLOP_SOC_DEFINES = //p' rtl/slop_soc_files.mk | sed 's/[^ ][^ ]*/-D&/g')
 cat > "$B/design/config.mk" <<EOF
 export DESIGN_NAME = $TOP
 export DESIGN_NICKNAME = $TAG
 export PLATFORM    = nangate45
 export SYNTH_HDL_FRONTEND = slang
-export SYNTH_SLANG_ARGS = --unroll-limit=200000 -DSYNTHESIS
+export SYNTH_SLANG_ARGS = --unroll-limit=200000 -DSYNTHESIS $DEF
 export VERILOG_FILES = $FILES
 export VERILOG_INCLUDE_DIRS = \$(DESIGN_HOME)/src/blk/rtl/core
 export SDC_FILE = \$(DESIGN_HOME)/nangate45/blk/constraint.sdc

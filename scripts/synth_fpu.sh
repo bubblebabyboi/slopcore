@@ -40,9 +40,10 @@ case "$TOP" in
        $RTL/slop_vlegal.sv $RTL/slop_amo.sv $RTL/slop_vls.sv $RTL/slop_fetch.sv $RTL/slop_core.sv" ;;
 esac
 # SKIP_SYNTH=1 re-runs only the STA on the existing netlist;
-# SV2V_FLAGS passes extra defines (e.g. -DSLOP_FPU_DS_BITS=1).
+# SV2V_FLAGS passes extra defines (e.g. -DSLOP_FPU_DS_BITS=1). The others are those of the chips.
+DEF=$(sed -n 's/^SLOP_SOC_DEFINES = //p' rtl/slop_soc_files.mk | sed 's/[^ ][^ ]*/-D&/g')
 # shellcheck disable=SC2086
-[ -n "${SKIP_SYNTH:-}" ] || "$SV2V" ${SV2V_FLAGS:-} -DSYNTHESIS -I"$RTL" --top="$TOP" $SRCS -w "$OUT/$TOP.v"
+[ -n "${SKIP_SYNTH:-}" ] || "$SV2V" $DEF ${SV2V_FLAGS:-} -DSYNTHESIS -I"$RTL" --top="$TOP" $SRCS -w "$OUT/$TOP.v"
 # sv2v turns elaboration-time $error (e.g. the FPU's div/sqrt
 # configuration guard) into an initial $display; fail here instead.
 if grep -q 'Error \[elaboration\]' "$OUT/$TOP.v"; then

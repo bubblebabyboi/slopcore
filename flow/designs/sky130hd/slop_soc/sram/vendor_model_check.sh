@@ -53,10 +53,11 @@ CPU="$R/slop_pkg.sv $R/slop_cache_pkg.sv $R/slop_regfile.sv $R/slop_fpregfile.sv
   $R/slop_vec.sv $R/slop_rvc.sv $R/slop_decoder.sv $R/slop_pmp.sv $R/slop_csr.sv $R/slop_tlb2.sv $R/slop_mmu.sv $R/slop_bpred.sv $R/slop_jpred.sv \
   $R/slop_vlegal.sv $R/slop_amo.sv $R/slop_vls.sv $R/slop_fetch.sv $R/slop_core.sv $R/slop_sram_sp.sv $R/slop_icache.sv \
   $R/slop_dcache.sv $R/slop_bus_arb.sv $R/slop_cpu.sv"
-# sky130 SoC cache geometry (SLOP_SOC_PARAMS_SKY130 in rtl/slop_soc_files.mk).
+# The defines of the chips and the sky130 SoC cache geometry (rtl/slop_soc_files.mk).
+DEF=$(sed -n 's/^SLOP_SOC_DEFINES *= *//p' rtl/slop_soc_files.mk | sed 's/[^ ][^ ]*/+define+&/g')
 GEO=$(sed -n 's/^SLOP_SOC_PARAMS_SKY130 *= *//p' rtl/slop_soc_files.mk | sed 's/[^ ][^ ]*/-G&/g')
 # shellcheck disable=SC2086
-verilator $VFL --Mdir "$OUT/obj_core" --top-module slop_cpu +define+SLOP_INORDER "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" $GEO \
+verilator $VFL --Mdir "$OUT/obj_core" --top-module slop_cpu $DEF "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" $GEO \
   -CFLAGS "-I$(pwd)/tb/cpp" -o "$(pwd)/$OUT/core_tb_vendor" $V $CPU "$(pwd)/tb/cpp/core_tb.cpp" \
   > "$OUT/build_core.log" 2>&1 || { tail -20 "$OUT/build_core.log"; exit 1; }
 make -s -C sim directed-bins >/dev/null || exit 1

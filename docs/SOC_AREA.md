@@ -30,6 +30,9 @@ The layouts and numbers on this page are of an earlier core, `slop_core`, from O
 2026. The crypto engine in these tables was removed on 2026-12-26; the
 numbers were measured with it.
 
+The chips have the vector unit, whatever the default of the core is:
+`SLOP_SOC_DEFINES` in `rtl/slop_soc_files.mk` says `SLOP_VECTOR=1`.
+
 This is ORFS synthesis of the whole `slop_soc_top`: the core with
 the element-serial vector unit (FP on the shared multi-cycle FPU,
 #47), the multi-cycle M unit, the L1 I$/D$ with bus arbiter (#44), the
