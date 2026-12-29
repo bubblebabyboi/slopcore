@@ -445,24 +445,12 @@ static const VInsn kFloat[] = {        // OPFVV, OPFVF
     {"1111-- - ----- -----", "VF", ""},    // vfwmacc, nmacc, msac, nmsac
 };
 
-// The manual reserves these, so a program must not have them and anything may
-// happen. slop_decoder takes them, and so does this one. The loads and stores
-// with a mask still trap later, in slop_vlegal, which the head needs, too. If the
-// decoder learns to trap, the line here has to go.
+// The manual reserves these, too: loads and stores with a mask that have none.
+// slop_decoder takes them, and so does this one. They trap later, in slop_vlegal,
+// which the head needs, too. If the decoder learns to trap, the line here has to go.
 static std::vector<Insn> reserved = {
     {"0000000 01011 ----- 000 ----- 0000111", kHead, 0, "1zv"},        // VLM, VSM with a mask
     {"0000000 01011 ----- 000 ----- 0100111", kHead, 0, "1zvm"},
-    {"000010- ----- ----- 011 ----- 1010111", kHead, 0, "v"},          // vsub.vi
-    {"0001--- ----- ----- 011 ----- 1010111", kHead, 0, "v"},          // vminu.vi, vmin, vmaxu, vmax
-    {"0100100 ----- ----- 011 ----- 1010111", kHead, 0, "v"},          // vsbc.vim
-    {"010011- ----- ----- 011 ----- 1010111", kHead, 0, "v"},          // vmsbc.vi
-    {"011010- ----- ----- 011 ----- 1010111", kHead, 0, "v"},          // vmsltu.vi
-    {"1001110 ----- 0000- 011 ----- 1010111", kHead, 0, "v"},          // vmv1r, vmv2r with a mask
-    {"1001110 ----- 00-11 011 ----- 1010111", kHead, 0, "v"},          // vmv4r, vmv8r
-    {"0100000 ----- 00000 010 ----- 1010111", kHead, 0, "dv"},         // vmv.x.s
-    {"0100000 00000 ----- 110 ----- 1010111", kHead, 0, "1v"},         // vmv.s.x
-    {"0100000 ----- 00000 001 ----- 1010111", kHead, 0, "Dv"},         // vfmv.f.s
-    {"0100000 00000 ----- 101 ----- 1010111", kHead, 0, "av"},         // vfmv.s.f
 };
 
 // ---- The list, 16 bits ----
@@ -613,12 +601,12 @@ static void ReadManual() {
     vector(v, "001", 'V', "f");
     vector(v, "101", 'F', "a");
   }
-  // VL1RE to VL8RE and VS1R to VS8R with a mask, and the stores with another width.
+  // VL1RE to VL8RE and VS1R to VS8R with a mask.
   for (const char* nf : {"000", "001", "011", "111"})
     for (const char* width : {"000", "101", "11-"}) {
       const std::string low = std::string(" 01000 ----- ") + width + " ----- 0";
       reserved.push_back({std::string(nf) + "0000" + low + "000111", kHead, 0, "1zv"});
-      reserved.push_back({std::string(nf) + (width[0] == '0' ? "0000" : "000-") + low + "100111", kHead, 0, "1zvm"});
+      if (width[0] == '0') reserved.push_back({std::string(nf) + "0000" + low + "100111", kHead, 0, "1zvm"});
     }
   listing.insert(listing.end(), reserved.begin(), reserved.end());  // the first one that fits counts
   for (Insn& x : listing) Parse(x.bits.c_str(), 32, &x.mask, &x.match);

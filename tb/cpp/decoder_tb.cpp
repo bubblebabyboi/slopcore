@@ -122,7 +122,7 @@ Ctrl Golden(uint32_t insn) {
         if (mop == 0) {
           if (lumop == 0) { vec_ls = true; vclass = 100; }
           else if (lumop == 8) {
-            vec_ls = nf == 0 || nf == 1 || nf == 3 || nf == 7;
+            vec_ls = (nf == 0 || nf == 1 || nf == 3 || nf == 7) && (!is_store || f3 == 0);
             vclass = 103;
           } else if (!is_store && lumop == 16) {
             vec_ls = true; vclass = 104;
@@ -450,8 +450,8 @@ Ctrl Golden(uint32_t insn) {
             else { vop = 9; ok = vf && vs2f == 0; }
             break;
           case 16:
-            if (vf) { vop = 10; ok = vs2f == 0; }
-            else { vop = 97; ok = vs1f == 0; }
+            if (vf) { vop = 10; ok = vm && vs2f == 0; }
+            else { vop = 97; ok = vm && vs1f == 0; }
             break;
           case 14: vop = 76; ok = vf; break;
           case 15: vop = 77; ok = vf; break;
@@ -460,12 +460,12 @@ Ctrl Golden(uint32_t insn) {
       } else if (!opm) {
         switch (f6) {
           case 0: vop = 0; break;
-          case 2: vop = 1; break;
+          case 2: vop = 1; ok = f3 != 3; break;
           case 3: vop = 2; ok = f3 != 0; break;
-          case 4: vop = 13; break;
-          case 5: vop = 12; break;
-          case 6: vop = 15; break;
-          case 7: vop = 14; break;
+          case 4: vop = 13; ok = f3 != 3; break;
+          case 5: vop = 12; ok = f3 != 3; break;
+          case 6: vop = 15; ok = f3 != 3; break;
+          case 7: vop = 14; ok = f3 != 3; break;
           case 9: vop = 3; break;
           case 10: vop = 4; break;
           case 11: vop = 5; break;
@@ -474,15 +474,15 @@ Ctrl Golden(uint32_t insn) {
           case 15: vop = 75; ok = f3 != 0; break;
           case 16: vop = 28; ok = !vm; break;
           case 17: vop = 29; break;
-          case 18: vop = 30; ok = !vm; break;
-          case 19: vop = 31; break;
+          case 18: vop = 30; ok = !vm && f3 != 3; break;
+          case 19: vop = 31; ok = f3 != 3; break;
           case 23:
             if (!vm) vop = 32;
             else { vop = 9; ok = vs2f == 0; }
             break;
           case 24: vop = 33; break;
           case 25: vop = 34; break;
-          case 26: vop = 35; break;
+          case 26: vop = 35; ok = f3 != 3; break;
           case 27: vop = 36; ok = f3 != 3; break;
           case 28: vop = 37; break;
           case 29: vop = 38; break;
@@ -496,7 +496,7 @@ Ctrl Golden(uint32_t insn) {
           case 39:
             if (f3 == 3) {
               vop = 86;
-              ok = vs1f == 0 || vs1f == 1 || vs1f == 3 || vs1f == 7;
+              ok = vm && (vs1f == 0 || vs1f == 1 || vs1f == 3 || vs1f == 7);
             } else vop = 52;
             break;
           case 40: vop = 7; break;
@@ -523,8 +523,8 @@ Ctrl Golden(uint32_t insn) {
           case 14: vop = 76; ok = f3 == 6; break;
           case 15: vop = 77; ok = f3 == 6; break;
           case 16:
-            if (f3 == 6) { vop = 10; ok = vs2f == 0; }
-            else if (vs1f == 0) vop = 11;
+            if (f3 == 6) { vop = 10; ok = vm && vs2f == 0; }
+            else if (vs1f == 0) { vop = 11; ok = vm; }
             else if (vs1f == 16) vop = 84;
             else if (vs1f == 17) vop = 85;
             else ok = false;
@@ -788,6 +788,42 @@ int main(int argc, char** argv) {
   if (!run_one(0x5e020157u)) return 1;  // VMV.V.V
   if (!run_one(0x4205e157u)) return 1;  // VMV.S.X
   if (!run_one(0x42202557u)) return 1;  // VMV.X.S
+  // Reserved, and next to each an instruction that differs in one field or two.
+  static const struct { uint32_t reserved, legal; } kPairs[] = {
+      {0x0b00b457, 0x0b00c457}, {0x0900b457, 0x0900c457},  // vsub.vi, .vx; under a mask
+      {0x1300b457, 0x1300c457}, {0x1100b457, 0x1100c457},  // vminu
+      {0x1700b457, 0x1700c457}, {0x1500b457, 0x1500c457},  // vmin
+      {0x1b00b457, 0x1b00c457}, {0x1900b457, 0x1900c457},  // vmaxu
+      {0x1f00b457, 0x1f00c457}, {0x1d00b457, 0x1d00c457},  // vmax
+      {0x6b00b457, 0x6f00c457}, {0x6900b457, 0x6d00c457},  // vmsltu.vi, vmslt.vx
+      {0x4900b457, 0x4100b457}, {0x4b00b457, 0x4900c457},  // vsbc.vim, vadc.vim; without a mask, vsbc.vxm
+      {0x4f00b457, 0x4700b457}, {0x4d00b457, 0x4500b457},  // vmsbc.vi, vmadc.vi; .vim
+      {0x9d003457, 0x9f003457}, {0x9d00b457, 0x9f00b457},  // vmv1r, vmv2r: with a mask, without
+      {0x9d01b457, 0x9f01b457}, {0x9d03b457, 0x9f03b457},  // vmv4r, vmv8r
+      {0x41002557, 0x43002557}, {0x40056457, 0x42056457},  // vmv.x.s, vmv.s.x
+      {0x41001557, 0x43001557}, {0x40055457, 0x42055457},  // vfmv.f.s, vfmv.s.f
+      {0x02865427, 0x02860427}, {0x02866427, 0x02865407},  // vs1r with other widths, vs1r and vl1re16
+      {0x22867427, 0x22860427}, {0x62865427, 0x62860427},  // vs2r, vs4r
+      {0xe2866427, 0xe2860427},                            // vs8r
+  };
+  for (const auto& pair : kPairs) {
+    if (!run_one(pair.reserved) || !run_one(pair.legal)) return 1;
+    if (Golden(pair.reserved).valid || !Golden(pair.legal).valid) {
+      std::printf("FAIL the model of 0x%08x or 0x%08x\n", pair.reserved, pair.legal);
+      return 1;
+    }
+  }
+  // OP-V: funct6, vm, funct3 and all of rs1, which is part of some operations, with rs2 0 and not.
+  for (uint32_t f = 0; f < (1u << 15); ++f) {
+    const uint32_t insn = ((f >> 8) << 25) | ((f >> 3 & 31) << 15) | ((f & 7) << 12) | (8u << 7) | 0x57u;
+    if (!run_one(insn) || !run_one(insn | (16u << 20))) return 1;
+  }
+  // FP and vector loads and stores: all but rs1 and rd.
+  for (uint32_t op : {0x07u, 0x27u}) {
+    for (uint32_t f = 0; f < (1u << 15); ++f) {  // nf to vm, rs2, funct3
+      if (!run_one(((f >> 3) << 20) | (12u << 15) | ((f & 7) << 12) | (8u << 7) | op)) return 1;
+    }
+  }
   if (!run_one(0x300010f3u)) return 1;  // CSRRW x2, mstatus, x0-ish fields
   // A extension: LR.W x13,(x9) / SC.W x13,x17,(x9) / AMOADD.D /
   // AMOMAXU.W with aq+rl / illegal funct5 / LR with rs2 != x0.
