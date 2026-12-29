@@ -148,8 +148,10 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 
 | Unit | Proven for every input sequence |
 |---|---|
+| `slop_icache`, both cores | A cached fetch returns the watched word from a read since the last FENCE.I, even across a refill interrupted by a fence. Each completed uncached fetch made exactly one read of the requested 32-bit half of the bus. Speculative requests cannot reach a device. |
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | the beats of a written line stay together, also if the cache pauses; every answer goes to the cache that asked, with up to 4 line reads open; a single beat is alone on the bus |
+| `slop_l2cache`, clean read misses | up to four fills reserve different sets. Every beat passes to the L1 in order. The cycle after the last beat, all eight words go to the reserved way and set. No other access uses a reserved set early. A flush waits until the last write to the data array. |
 | `slop_mbus_axi4`, the bridge to DDR4 | every request becomes the right AXI transaction, once; a read gets nothing older than what the last write before it wrote, although the next request does not wait until DDR4 has a written line; up to 4 line reads are open and answered in the order of the requests; `idle_o` comes exactly when nothing is open on either side; every error is counted, and the first one is reported with its address, also if two come in one cycle |
 | `slop_dcache`, of the reference core | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` in the reference core | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch, and of the counters the one for the directions of the two branches before it |
@@ -195,7 +197,20 @@ may be one the unit never reaches: then a fact is missing. What stands behind
 `NO ANSWER IN TIME` was not found wrong, but the solver had used up its 30 minutes
 for this step; the first one there is the hard one.
 
-What the proofs do not say: they hold for the sizes in `run.cpp` (the cache
+The instruction cache proof checks all 64 bits of one arbitrary word in a
+10-bit address space, with two sets and two ways. It uses 16-byte lines
+with and without registered SRAM outputs, and 64-byte lines with the FPGA
+settings. Memory can change between beats. A fence takes effect on the
+next cycle. Stalls and fences may repeat forever, so this proves safety
+and leaves eventual completion open.
+
+The L2 proof uses 1 KiB with four ways, 1 MiB and 4 MiB with eight ways,
+and 8 MiB with sixteen ways. It keeps the cache on and asks only for aligned
+lines in RAM. Memory answers in order, with arbitrary stalls and data.
+The proof checks the fill queue from the memory request to the data RAM port.
+Hit detection, victim selection, write-back and progress are outside its scope.
+
+What the proofs do not say: they hold for the sizes in `run.cpp` (the L1 data cache
 has 2 sets, 2 ways and 16-byte lines there, that of the reference core and that of the
 core, the latter with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
 rename has a window of 8 places and 40 registers of each kind in a pull request,
@@ -203,8 +218,8 @@ and its real size, 32 and 64, only at night; `slop_bpred` with 16 branches has f
 entries and histories of 3 to 24 branches in a pull request, and the sizes of the chips and of the
 core only at night; all others have their real size, but the small TLB of the memory queue has only 2
 pages there, and its table for 2 MiB 2 blocks), and only simulation checks that the neighbours keep to the
-assumptions. The cache variant with registered
-SRAM outputs (`SLOP_SRAM_OREG`) has no proof.
+assumptions. The L1 data caches with registered SRAM outputs
+(`SLOP_SRAM_OREG`) have no proof.
 
 ### The direction predictor with 16 branches
 
