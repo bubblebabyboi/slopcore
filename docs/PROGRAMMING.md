@@ -281,7 +281,7 @@ builds it with or without the vector unit, in `build/sim-v1` or
 build/sim/soc_rtl_tb [max_cycles] --load 0x80000000=build/myprog.bin \
     --exit-string "SLOP TEST PASS myprog" --fail-string "SLOP TEST FAIL" \
     [--uart-log FILE] [--uart-in FILE] [--trace-traps] [--no-cache] \
-    [--mem-lat A:B] [--mem-gap N] [--mem-ready PCT] [--mem-seed S] [--boot 0xADDR]
+    [--mem-lat A:B] [--mem-gap N] [--mem-ready PCT] [--mem-open N] [--mem-seed S] [--boot 0xADDR]
 ```
 
 | Option | Meaning |

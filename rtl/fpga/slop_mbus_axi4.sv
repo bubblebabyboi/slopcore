@@ -37,7 +37,8 @@
 // Open reads: up to OPEN line reads may be on their way, too. The next
 // one is taken as soon as the AR of the one before has left; the answers
 // come in the order of the requests, without a gap if the slave has the
-// data. Everything else - a write, a single beat - comes only when no
+// data. A written line may come meanwhile. If it is for a line that is being
+// read, that read may give old or new words. A single beat comes only when no
 // answer is owed, as the bus promises.
 //
 // Address map: requests in the RAM window [MEM_BASE, MEM_BASE +
@@ -512,8 +513,8 @@ module slop_mbus_axi4 #(
     else $error("mbus_axi4: burst that is not a 64-byte line");
   // rd_line_q, the kind of the last read, is that of all that are open.
   a_alone: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      (req_fire && req_first && answering) |-> (!req_write_i && req_line && rd_line_q))
-    else $error("mbus_axi4: before the last answer only a line read may come, and only behind line reads");
+      (req_fire && req_first && answering) |-> (req_line && rd_line_q))
+    else $error("mbus_axi4: a single beat before the last answer, or another request beside a single beat");
   // The beats of a written line come in order, the last one with req_last.
   a_wlast: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (req_fire && req_write_i) |->

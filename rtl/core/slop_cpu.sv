@@ -1,9 +1,9 @@
 // Slopcore CPU subsystem: one of the two cores + L1 I$ + L1 D$ + bus
 // arbiter, presenting one memory-bus master port.
 //
-// Memory bus ("mbus", one transaction in flight, in order):
+// Memory bus ("mbus", in order):
 //   Request channel, valid/ready (valid never waits for ready;
-//   payload, req_wdata included, stable while valid && !ready):
+//   payload stable while valid && !ready, req_wdata on writes):
 //     req_addr   byte address (PA). Bursts: line-aligned on the
 //                first beat; each write beat carries its own
 //                beat address.
@@ -11,25 +11,30 @@
 //     req_len    beats - 1 (0 = single beat; line bursts are
 //                LINE_BYTES/8 - 1, incrementing, 8 bytes/beat)
 //     req_wdata, req_be   write data / byte lanes of the aligned
-//                64-bit word (req_wdata is 0 on I$ beats).
+//                64-bit word (req_wdata means nothing on reads).
 //                Single-beat reads also carry the
 //                accessed lanes in req_be (I/O devices see the
 //                exact access width).
 //     req_last   last write beat (always 1 on reads)
 //     req_inst   instruction fetch (AXI ARPROT[2] equivalent)
 //   A read takes one request beat and returns len+1 response
-//   beats. A write takes len+1 request beats. A single one
-//   returns one response beat, a line gets no answer: it is
-//   over for the master when its last beat is taken. The slave
-//   performs requests in the order in which it takes them, so
-//   a read behind a written line gets the new data.
+//   beats. A write takes len+1 request beats; nothing else comes
+//   between them. A single one returns one response beat, a line
+//   gets no answer: it is over for the master when its last beat
+//   is taken.
 //   Response channel: rsp_valid (no ready: the
 //   master is always waiting for it), rsp_rdata, rsp_last
 //   (last beat of the transaction; 1 on write acks). The first
 //   response beat may come no earlier than the cycle after the
-//   request beat that completes the request. Maps 1:1 onto
-//   AXI4 (AR/R for reads; AW+W/B for writes, RREADY=BREADY=1)
-//   or onto a BRAM controller.
+//   request beat that completes the request.
+//   Up to 4 line reads may wait for their answer. The answers
+//   come in the order of the requests; a slave may take fewer at
+//   a time. Written lines may go beside them. A single beat is
+//   offered only when no answer is owed, and nothing else before
+//   its own answer: so devices are accessed in order.
+//   The slave performs requests in the order in which it takes
+//   them: a read behind a written line gets the new data. One
+//   that was taken before it may get old or new words.
 //
 // Cacheability (PMA): a PA is cacheable iff cache_en_i and it
 // lies in [C0_BASE, C0_BASE+C0_SIZE) or [C1_BASE, C1_BASE+
@@ -302,16 +307,16 @@ module slop_cpu import slop_cache_pkg::*; #(
   // us wait do not count: a second-level cache of 1 MiB that is switched off
   // writes its lines back first, and that takes longer.
   int unsigned chk_quiet_q;       // cycles without a commit
-  logic        chk_owed_q;        // memory has a whole request and has not answered yet
+  logic [2:0]  chk_owed_q;        // so many requests memory has not answered yet
   always @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       chk_quiet_q <= 0;
-      chk_owed_q  <= 1'b0;
+      chk_owed_q  <= 3'd0;
     end else begin
-      if (bus_req_valid_o && bus_req_ready_i) chk_owed_q <= !bus_req_write_o || (bus_req_len_o == 8'd0);
-      else if (bus_rsp_valid_i && bus_rsp_last_i) chk_owed_q <= 1'b0;
+      chk_owed_q <= chk_owed_q + 3'(bus_req_valid_o && bus_req_ready_i && (!bus_req_write_o || (bus_req_len_o == 8'd0)))
+                               - 3'(bus_rsp_valid_i && bus_rsp_last_i);
       if (u_core.commit[0].valid) chk_quiet_q <= 0;
-      else if (!chk_owed_q && !(bus_req_valid_o && !bus_req_ready_i)) chk_quiet_q <= chk_quiet_q + 1;
+      else if ((chk_owed_q == 3'd0) && !(bus_req_valid_o && !bus_req_ready_i)) chk_quiet_q <= chk_quiet_q + 1;
       if (chk_quiet_q == 100_000) $error("slop_cpu: nothing has retired for 100,000 cycles");
     end
 `endif

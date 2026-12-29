@@ -417,19 +417,27 @@ uncached instruction fetches are also single beats.
 
 ### Memory bus (mbus)
 
-One master port; one transaction on the bus at a time.
-Request channel (valid/ready; the master never withdraws a
+One master port. Request channel (valid/ready; the master never withdraws a
 presented beat): `req_addr`, `req_write`, `req_len` (beats-1),
 `req_wdata`, `req_be`, `req_last`, `req_inst` (instruction
 fetch, like AXI `ARPROT[2]`). A read is one request beat
 answered by `len+1` response beats; a write is `len+1` request
 beats (each with its own address). A written single beat is
 answered by one response beat, a written line not at all: it is
-over for the master when its last beat is taken (#178). Memory performs
-requests in the order in which it takes them, so a read behind a
-written line gets the new data. Response channel: `rsp_valid` (no ready — the master is
+over for the master when its last beat is taken (#178).
+Response channel: `rsp_valid` (no ready — the master is
 always waiting), `rsp_rdata`, `rsp_last`. Line transfers are
 `LINE_BYTES/8` incrementing 64-bit beats from the line base.
+
+Up to 4 line reads may wait for their answers, which come in the order of the
+requests; a slave may take fewer at a time. `slop_bus_arb` keeps a queue of who asked,
+the I$ or the D$. Written lines may go beside them. A single beat is alone: it is
+offered only when no answer is owed, and nothing else before its own answer, so
+devices are accessed in order. Memory performs requests in the order in which it
+takes them. So a read behind a written line gets the new data; one that was taken before
+it may get old or new words. Only the I$ can meet that, and FENCE.I drops what it
+is reading. Each cache asks for one line at a time today.
+
 This maps 1:1 onto AXI4 (AR/R; AW+W/B with RREADY=BREADY=1) or
 directly onto a BRAM controller; there is no error response
 yet (no bus-fault pin on the core, as before). So below 2^56 an access to
@@ -465,8 +473,7 @@ writes among themselves, but not that of a write and a read, so a read of a line
 whose write is open waits until DDR4 has answered it. A single uncached beat waits for
 all writes before it, and a written one is answered only when it is there.
 Up to 4 line reads may be open there, too. Their answers come in the order of the
-requests, without a gap between two lines. The core asks for one line at a time today, so
-this saves no cycle yet.
+requests, without a gap between two lines. A line may be written meanwhile, too.
 `idle_o` of the bridge, which a SoC reset waits for, comes when no read and no write is
 open: only then may the host read the memory.
 
@@ -550,12 +557,10 @@ counter is checked) and `make -C sim fpgatop-l2` (the SoC tests with the
 cache on, and `slop-host-sim`: `slop_host` with a disk larger than the cache
 that is written, saved after the power-off, compared and booted again).
 
-**How the interface will grow.** Today one request is in flight. None of
+**How it can grow.** The cache serves one request at a time, although the memory
+bus carries up to 4 line reads. Switched off it passes them all on. None of
 this is built, but nothing here has to be undone for it:
 
-- *Several open requests* (prefetching, #178; two misses at once, #191). The memory bus gets a small number, `req_id`,
-  that comes back as `rsp_id`; the beats of one line stay together, but
-  answers may change places. With one possible value it is today's bus.
 - *Inside the cache*, `S_REQ` and `S_FILL` move out of the state machine
   into a few miss registers: address, way, number, and which beats have
   come. Hits are then answered while a miss waits. A request for a line
@@ -564,8 +569,6 @@ this is built, but nothing here has to be undone for it:
 - *The arrays already fit.* A line needs one access to the data array and
   eight cycles on the bus, so the array is free seven cycles of eight. An
   UltraRAM has a second port that fills can use.
-- *The bridge* passes the number on as the AXI ID. Today it uses one ID: 4 written
-  lines and 4 line reads may be open there, answered in order.
 - *More cores and devices that write memory* (#60) become further masters
   in front of this cache. Whatever goes through it sees the same data;
   keeping the L1 caches coherent is a separate matter. The host's DMA goes
@@ -576,8 +579,9 @@ this is built, but nothing here has to be undone for it:
 `core_tb`, `core_tb_ooo` and `soc_tb` instantiate `slop_cpu` and model the
 bus slave (`tb/cpp/mbus_model.h`) with seeded random latency,
 inter-beat gaps and request backpressure (`--mem-lat A:B`,
-`--mem-gap N`, `--mem-ready PCT`, `--mem-seed S`) and can turn
-the caches off (`--no-cache`). `core_tb` observes the stores of the
+`--mem-gap N`, `--mem-ready PCT`, `--mem-seed S`), with fewer than 4 line reads
+at a time (`--mem-open N`), and can turn the caches off (`--no-cache`). It stops at a request
+that breaks the rules above. `core_tb` observes the stores of the
 core (`dbg_st_*`) for the exit/HTIF protocol,
 because `tohost` is cacheable and may never be written back.
 `make core-test` runs every directed test on the reference core with caches
