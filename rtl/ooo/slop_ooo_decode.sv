@@ -34,9 +34,9 @@ module slop_ooo_decode_op import slop_ooo_pkg::*; (
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire [31:15]          insn_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  wire [10:0]           konst_i,       // that of all others. The rest is 0 for a vset*
+    input  wire [63:0]           konst_i,       // that of all others
     output logic [OP_W-1:0]      op_o,
-    output logic [10:0]          konst_o
+    output logic [63:0]          konst_o
 );
   // vl of a vset* with its type in the instruction is the smaller one of VLMAX and rs1, x0
   // there means VLMAX, or for vsetivli the number in its place.
@@ -45,7 +45,7 @@ module slop_ooo_decode_op import slop_ooo_pkg::*; (
     vlmax = ((insn_i[29:28] != 2'b00) || (insn_i[31:30] == 2'b01)) ? '0   // vtype[10:8] are reserved
                                                                    : vlmax_of(insn_i[25:20]);
     vl = insn_i[31] ? at_most({5'd0, insn_i[19:15]}, vlmax) : vlmax;
-    konst_o = (vset_i && (insn_i[31:30] != 2'b10)) ? {1'b0, vl} : konst_i;
+    konst_o = (vset_i && (insn_i[31:30] != 2'b10)) ? 64'(vl) : konst_i;
   end
 
   op_e alu;
@@ -252,8 +252,7 @@ module slop_ooo_decode_one import slop_ooo_pkg::*; (
       sum = in_i.rvc ? 64'd2 : 64'd4;
     sum = in_i.pc + sum;
     dec_o.use_konst = jumps || (opcode inside {OP_IMM, OP_IMM_32, LUI, AUIPC, OP_V});
-    dec_o.konst = fault_i ? in_i.ptgt : (jumps || (opcode == AUIPC)) ? sum
-                                       : {imm[63:11] & {53{!vset}}, imm[10:0]};   // vset*: slop_ooo_decode_op
+    dec_o.konst = fault_i ? in_i.ptgt : (jumps || (opcode == AUIPC)) ? sum : imm;   // vset*: slop_ooo_decode_op
     dec_o.offset = imm[11:0];
     dec_o.target = ((opcode == JALR) && in_i.pred) ? in_i.ptgt : sum;
     dec_o.taken = in_i.pred;
@@ -389,7 +388,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
   // window is empty. So is the one behind it.
   out_t [1:0]           oldest;
   logic [1:0][OP_W-1:0] op;
-  logic [1:0][10:0]     konst;
+  logic [1:0][63:0]     konst;
   logic                 behind_q;         // the last one that went has to run alone
   logic                 waits;
   for (genvar l = 0; l < 2; l++) begin : g_oldest
@@ -399,7 +398,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
         .unit_i(oldest[l].d.unit), .ctrl_i(oldest[l].c), .stop_i(oldest[l].stop),
         .copy_i(oldest[l].d.insn[6:2] inside {5'b00101, 5'b11011}), .alu_i(oldest[l].d.alu),
         .reads_i(oldest[l].d.uses1), .vset_i(oldest[l].d.safe), .insn_i(oldest[l].d.insn[31:15]),
-        .konst_i(oldest[l].d.konst[10:0]), .op_o(op[l]), .konst_o(konst[l]));
+        .konst_i(oldest[l].d.konst), .op_o(op[l]), .konst_o(konst[l]));
   end
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) behind_q <= 1'b0;
@@ -409,7 +408,7 @@ module slop_ooo_decode import slop_ooo_pkg::*; (
     for (int l = 0; l < 2; l++) begin
       dec_o[l] = oldest[l].d;
       dec_o[l].op = op[l];
-      dec_o[l].konst[10:0] = konst[l];
+      dec_o[l].konst = konst[l];
       ctrl_o[l] = oldest[l].c;
     end
     dec_o[0].valid = rows_q.there[0] && (!waits || alone_i);
