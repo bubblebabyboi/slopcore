@@ -14,7 +14,8 @@
 //              at the head, or by the page walker, when nothing older can fail any more. It is
 //              not removed after that, and a scalar one does it once. Fetch, and a walk for
 //              fetch, go there only for the next instruction of the program, when nothing is
-//              in the window. Lines never come from there
+//              in the window, and fetch calls no walk certain before that. Lines never
+//              come from there
 //   Stores     the cache gets each store of the window once, after it has retired, in program
 //              order, with its address, bytes and data. What the head writes is not removed.
 //              Older stores are written before an access to a device, before a page walk for a
@@ -67,6 +68,8 @@ module slop_ooo_checks
     input wire            [63:0]        data_va_i,
     input wire                          head_asks_i,    // the head,
     input wire rob_t                    page_rob_i,     // or this load or store
+    input wire                          fetch_must_i,   // fetch calls its page walk certain:
+    input wire            [63:0]        fetch_va_i,     // for this address
     // Fetch, and the bus of the data cache
     input wire                          ireq_valid_i,
     input wire                          ireq_ready_i,
@@ -337,6 +340,8 @@ module slop_ooo_checks
       $error("slop_ooo_checks: the store at %h may set a D bit before an older store is written", item[at].pc);
     must_q = data_must_i;
     must_page = data_va_i[63:12];
+    if (fetch_must_i && !is_next(fetch_va_i, 12, 63))
+      $error("slop_ooo_checks: fetch calls a page walk for %h certain, but %h is next", fetch_va_i, pc);
   endtask
 
   always @(posedge clk_i or negedge rst_ni)
@@ -427,6 +432,7 @@ bind slop_ooo_core slop_ooo_checks #(
     .head_pa_i(head_pa), .walk_req_i(walk_req), .walk_addr_i(walk_addr),
     .walk_for_data_i(u_mmu.req_is_data_q), .walk_va_i(u_mmu.req_va_q), .data_must_i(data_must), .data_va_i(data_va),
     .head_asks_i(head_asks), .page_rob_i(u_mem.ask_q.rob),
+    .fetch_must_i(nothing_older && page_first), .fetch_va_i(fetch_va),
     .ireq_valid_i(ireq_valid_o), .ireq_ready_i(ireq_ready_i), .ireq_addr_i(ireq_addr_o),
     .bus_valid_i(dbus_req_valid_o), .bus_ready_i(dbus_req_ready_i), .bus_addr_i(dbus_req_addr_o),
     .bus_len_i(dbus_req_len_o)

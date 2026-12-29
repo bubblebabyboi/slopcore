@@ -672,8 +672,9 @@ for who can still fail:
 - **Devices**: memory that is not cached is read and written only for the head
   or the page walker, when nothing older can fail. What did it is not removed
   after that, and a scalar access does it once. Fetch, and a page walk for
-  fetch, go there only for the next instruction of the program. The device sees
-  the older stores of the program first.
+  fetch, go there only for the next instruction of the program. That is also
+  when fetch may call its walk certain. The device sees the older stores of the
+  program first.
 - **Page walks for data**: only an instruction that nothing older can remove asks
   for one, also if the tables are cached. A store, which may set a D bit, asks
   only when the older stores are written.
