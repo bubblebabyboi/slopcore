@@ -1,0 +1,58 @@
+name: Clean install
+
+# What the README tells a new user to do, on an Ubuntu 24.04 with nothing
+# installed: scripts/install_deps.sh, then make test. The other workflows have
+# their own lists of packages and start from GitHub's image, which has many
+# more, so they stay green when install_deps.sh lacks one. Every night on main,
+# and on a pull request that changes one of these files.
+
+"on":
+  workflow_dispatch:
+  schedule:
+    - cron: "47 1 * * *"
+  pull_request:
+    paths:
+      - ".github/workflows/clean-install.yml"
+      - "scripts/install_deps.sh"
+      - "scripts/setup.sh"
+      - "Makefile"
+      - "fpga/test/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-install-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VJOBS: "1"                            # see regression.yml
+
+jobs:
+  readme:
+    name: README on a clean Ubuntu 24.04
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:24.04
+      options: --init                   # as on a real Ubuntu, a process 1 that collects orphans
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Whoever clones the repository has git. The action below needs sudo.
+      - name: Install git and sudo
+        run: apt-get update -qq && apt-get install -y -qq git ca-certificates sudo
+
+      - name: Check out Slopcore
+        uses: actions/checkout@v4
+
+      - name: scripts/install_deps.sh
+        timeout-minutes: 20
+        run: ./scripts/install_deps.sh
+
+      - name: Replace python3 by a script that fails
+        uses: ./.github/actions/no-python
+
+      - name: make test
+        run: source deps/env.sh && make test
