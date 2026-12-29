@@ -85,6 +85,7 @@ same vls_pack_directed.bin 20000000
 same vls_mask_fault_directed.bin 4000000
 same vec_follow_directed.bin
 same vseg_legal_directed.bin
+same vreserved_directed.bin
 same vec_vm_directed.bin 4000000
 same vm_vec_directed.bin 4000000
 same vm_bound_trap_directed.bin
