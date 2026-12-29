@@ -193,7 +193,7 @@ spike --isa=rv64imafdcbv_zicsr_zifencei_zicntr_zbc_zbkb_zbkc_zbkx_zkne_zknd_zknh
 
 | Slopcore | Spike setting |
 |---|---|
-| RV64IMAFDC, B (Zba/Zbb/Zbs), Zbc, Zbkb/c/x, Zkn, Zicond, Zcb | ISA string above. With it Spike's `misa` reads `0x8000_0000_0034_112F`, the value Slopcore's read-only `misa` returns (checked on both) |
+| RV64IMAFDC, B (Zba/Zbb/Zbs), Zbc, Zbkb/c/x, Zkn, Zicond, Zcb | ISA string above. With it Spike's `misa` reads `0x8000_0000_0034_112F`, the value Slopcore's read-only `misa` returns with the vector unit (checked on both) |
 | RVV Zve64d, VLEN 512, ELEN 64 | `v` (Zve64d + Zvl128b) plus `_zvl512b`; Spike 1.1.1-dev takes VLEN from the ISA string (there is no `--varch`) |
 | M/S/U | `--priv=msu` |
 | 16 PMP entries, G=0 | `--pmpregions=16 --pmpgranularity=4` |

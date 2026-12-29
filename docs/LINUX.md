@@ -39,12 +39,13 @@ FPGA, and how to use it. To boot it on your own F2, go to
 |---|---|---|
 | Firmware | OpenSBI generic `fw_jump` at `0x8000_0000` | v1.9 (`cbf9f673`) |
 | Kernel | Linux 6.12 LTS, `sw/linux/kernel/slop_defconfig`, `Image` at `0x8020_0000` | 6.12.114 |
-| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000` | this repo |
+| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`; each also as `slop-...-v.dtb` for a core with the vector unit | this repo |
 | Root file system | Debian 13 trixie riscv64, ext4, 8 GiB file system on the 16 GiB pmem disk | snapshot.debian.org `20261020T000000Z` (Debian 13.7) |
 
 **Hardware view from Linux** (F2 build): one RV64 hart
 (`rv64imafdc` + Zicntr, Zicond, Zba/Zbb/Zbc/Zbs, Zbkb/Zbkc/Zbkx,
-Zkne/Zknd/Zknh, Zca/Zcb/Zcd, Zve32x..Zve64d with VLEN 512), Sv39, a
+Zkne/Zknd/Zknh, Zca/Zcb/Zcd; with the [vector unit](#55-vector-code-zve64d-vlen-512) also
+Zve32x..Zve64d with VLEN 512), Sv39, a
 16550 console on `ttyS0`, the PLIC and CLINT, a test finisher for
 power-off/reboot, a goldfish RTC, and
 
@@ -100,7 +101,7 @@ sudo bash scripts/build_debian_rootfs.sh # Debian 13 ext4 image + .zst + manifes
 ```
 
 Outputs: `build/linux/{fw_jump.bin,Image,Image-initramfs,slop-f2.dtb,
-slop-f2-100.dtb,slop-qemu.dtb,slop-sim.dtb}` and `build/debian/slop-debian-13-riscv64.ext4`
+slop-f2-100.dtb,slop-qemu.dtb,slop-sim.dtb}`, the four `slop-...-v.dtb`, and `build/debian/slop-debian-13-riscv64.ext4`
 (+ `.ext4.zst`, `manifest.txt`, `rootfs.sha256`). The kernel takes about a
 minute on 16 cores; the root file system about six minutes (package
 maintainer scripts run under qemu-user). Versions, checksums and the
@@ -123,7 +124,8 @@ of the built image; it is the pmem window, file-backed and shared, so
 whatever the guest writes stays in that file across QEMU runs (like
 saving the F2 window back). `--fresh` starts again from the built image,
 `--disk FILE` uses another disk, `--net` adds a NIC (it passes no traffic yet, §6),
-`--initramfs` boots the `SLOP_LINUX_BOOT_OK` smoke kernel instead.
+`--initramfs` boots the `SLOP_LINUX_BOOT_OK` smoke kernel instead. `--vector`
+gives the hart the vector unit, and takes `slop-qemu-v.dtb`.
 
 The QEMU machine follows the contract: one hart with Slopcore's
 extensions and none it lacks (no full V, Sstc, Svpbmt, Zicbo*, Zfa,
@@ -143,13 +145,16 @@ kernel and disk image as the F2. Deviations, all from QEMU:
 - QEMU is fast: its timings say nothing about the FPGA (§7).
 
 The automated acceptance run boots, logs in on the console, compiles and
-runs the examples, checks NUMA placement and RVV, sudo, a file surviving a
+runs the examples, checks NUMA placement, sudo, a file surviving a
 reboot, and power-off:
 
 ```sh
 make -C tools/linux-check
-build/linux-check/qemu_slop_check [--fresh]
+build/linux-check/qemu_slop_check [--fresh] [--vector]
 ```
+
+Linux must see no vector unit then, and `rvv_vadd` must say so. With `--vector` the hart has
+one, and two vector programs run.
 
 It ends with exit status 1 and the names of the failed checks when
 something is wrong, also when Linux does not boot or a command hangs:
@@ -284,10 +289,17 @@ per core clock, so `/cpus/timebase-frequency` is the core clock:
 | 62.5 MHz (AWS_CLK_GEN recipe B1; the public Linux AFIs before 2026-12-26) | `slop-f2.dtb` | `62500000` |
 | 100 MHz (recipe B5, #53; the current public AFI) | `slop-f2-100.dtb` | `100000000` |
 
+**It must also match the vector unit.** Every tree exists twice, and the two differ only in the
+five names `zve32x` to `zve64d`: `slop-f2-100.dtb` names no vectors and boots on every AFI, but
+then Linux does not use a vector unit. `slop-f2-100-v.dtb` is for AFIs that have one. On a core
+without it, that tree would stop the kernel at boot, because it reads the CSR `vlenb` as soon as
+the tree names vectors, so `slop_host` refuses it with exit status 3. Releases up to
+`slop-linux-f2-2026-12-26` have no `-v` files; their trees name the vectors, which their AFIs have.
+
 `slop_host` prints the core clock of the loaded AFI on every run (`core
 clock 100.000 MHz (the AFI's build recipe, OCL CLK_KHZ)`) and, with
 `--linux`, the DTB to use; `sudo slop_host --info` prints it for
-scripts (`core_clk_khz=100000`, `dtb=slop-f2-100.dtb`) without
+scripts (`core_clk_khz=100000`, `vector_bits=0`, `dtb=slop-f2-100.dtb`) without
 touching the SoC. `slop-linux` uses `--info` to pick the DTB. If the
 `--dtb` you pass has another timebase, `slop_host` loads it with the
 core clock instead and prints a warning naming the right DTB
@@ -341,7 +353,7 @@ D=$PWD          # the directory you downloaded and unpacked into above
 cd ~/slopcore
 make -C tools/linux-check
 H="sudo fpga/host/slop_host --linux --fw $D/fw_jump.bin --image $D/Image --dtb $D/slop-f2.dtb --console --on-reboot exit"
-build/linux-check/qemu_slop_check --label F2 --scale 40 --no-reboot --stamp 1 --log f2-check.log \
+build/linux-check/qemu_slop_check --label F2 --vector --scale 40 --no-reboot --stamp 1 --log f2-check.log \
   --cmd "$H --load 0xC80000000=$D/slop-debian-13-riscv64.ext4 --save 0xC80000000=$D/saved.ext4:8G"
 build/linux-check/qemu_slop_check --label F2 --scale 40 --persist-check 1 --log f2-persist.log \
   --cmd "$H --load 0xC80000000=$D/saved.ext4"
@@ -502,8 +514,14 @@ node     0    1
 
 ### 5.5 Vector code (Zve64d, VLEN 512)
 
-The device tree announces the embedded vector profile **Zve64d** (all SEW
-up to 64, single and double FP) with VLEN = 512. The core has the rest of
+Vector programs need a core with the vector unit, which is an
+[option of the build](CORE.md#with-or-without-the-vector-unit). `/proc/cpuinfo` has `zve64d`
+in its `isa` line if there is one. Without it, `rvv_vadd` says so, any other vector program
+stops with `SIGILL`, and `make run` leaves both examples out. Debian itself needs no vectors: its
+packages are built for `rv64gc`.
+
+The `-v` device trees announce the embedded vector profile **Zve64d** (all SEW
+up to 64, single and double FP); the kernel reads VLEN = 512 from the core. The core has the rest of
 V too (`vmulh` and `vsmul` on 64-bit elements), but Linux does not know.
 Linux 6.12 enables vector for user space on Zve* (6.6 needed full V),
 so vector programs just work; the kernel saves the 2 KiB vector state
@@ -670,7 +688,7 @@ shows where the time goes.
 - No network on the F2 yet (#72); install packages from the host (§6).
 - No swap; no Sv48 (Sv39 maps up to 128 GiB physical, enough for the
   80 GiB here).
-- Linux reports Zve64d, not V: build vector code for Zve64d (§5.5).
+- On a core with the vector unit Linux reports Zve64d, not V: build vector code for Zve64d (§5.5).
 - No Sstc/Svpbmt/Zicbo*: timers go through SBI; DMA coherence is moot
   (no DMA devices).
 - The RTC keeps time only if the host sets it; otherwise the clock
@@ -691,7 +709,7 @@ shows where the time goes.
 | Path | What |
 |---|---|
 | `sw/linux/kernel/slop.config`, `slop_defconfig` | kernel configuration (fragment and full defconfig) |
-| `sw/linux/dts/slop.dtsi` + `slop-{f2,f2-100,qemu,sim}.dts` | device trees, one source (`f2-100`: the 100 MHz timebase) |
+| `sw/linux/dts/slop.dtsi` + `slop-{f2,f2-100,qemu,sim}.dts` | device trees, one source (`f2-100`: the 100 MHz timebase); `build_dtbs.sh` makes the `-v` files from them |
 | `sw/linux/slop.dts` | historic name, = `slop-sim.dts` (Verilator gate) |
 | `sw/linux/opensbi/*.patch` | applied to OpenSBI v1.9 by `build_opensbi.sh` (D$ write-back before a system reset) |
 | `sw/linux/debian/overlay/` | files the image adds to Debian (fstab, issue, motd, systemd tuning, boot marker, helpers) |

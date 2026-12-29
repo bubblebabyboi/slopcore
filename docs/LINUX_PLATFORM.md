@@ -109,5 +109,8 @@ power-off; a finisher reboot never reloads the pmem window. Console
 ## ISA string for the kernel / toolchains
 
 `rv64imafdc` + `zicsr zifencei zba zbb zbc zbs zbkb zbkc zbkx zkne zknd
-zknh zicond zca zcb zcd zve32x zve32f zve64x zve64f zve64d` + `h`; VLEN 512.
+zknh zicond zca zcb zcd`. For a core with the [vector unit](CORE.md#with-or-without-the-vector-unit)
+also `zve32x zve32f zve64x zve64f zve64d`, in the device trees `slop-*-v.dtb`; VLEN is 512, which
+the kernel reads from the CSR `vlenb`. A tree with these names must not go to a core without the
+unit: the read of `vlenb` is an illegal instruction there.
 Linux 6.12 LTS (Zve support for user-space vector).

@@ -45,6 +45,11 @@ around it.
 | Event counters | eight, `mhpmcounter3` to `mhpmcounter10`, each counting one of [25 events](#mhpmevent) |
 | Our own | `sloptime` (cycles since reset) and `sloptraps` (traps taken), for timing code |
 
+This page describes the core with the vector unit, which is an
+[option of the build](CORE.md#with-or-without-the-vector-unit). Without it, the seven vector
+registers trap as an illegal instruction, `VS` in `mstatus` and `sstatus` is always 0, `SD`
+follows only `FS`, and `misa` has no V.
+
 **Present, but they do nothing:** event counters 11 to 31 with their
 selectors, and the debug trigger registers (`tselect`, `tdata1` to
 `tdata3`, `tinfo`, `tcontrol`): there are no triggers.

@@ -291,7 +291,7 @@ addrmap slop_csrs {
   } mstatus @ 0x300*8;
   reg {
     name = "Instruction set"; spec = "Machine: Machine ISA (misa) Register";
-    desc = "RV64 with A, B, C, D, F, I, M, S, U and V. Cannot be changed.";
+    desc = "RV64 with A, B, C, D, F, I, M, S, U and V. Cannot be changed. Without the vector unit there is no V: bit 21 is 0, and it reads 0x800000000014112F.";
     field { sw = r; hw = na; desc = "One bit per letter, A = bit 0"; } EXTENSIONS[25:0] = 0x34112F;
     field { sw = r; hw = na; desc = "2 = 64-bit"; } MXL[63:62] = 2;
   } misa @ 0x301*8;

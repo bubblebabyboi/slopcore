@@ -289,12 +289,24 @@ converter. Unmapped reads return `0xBAAD_DEC0`; registers alias every
 ```
 # on the F2 Developer AMI (Vivado 2025.2), aws-fpga v2.3.5 at
 # $AWS_FPGA_REPO_DIR (default ~/src/project_data/aws-fpga)
-fpga/scripts/build_cl_slop.sh --recipe-b B1 [--reference-core] [--tag NAME]
+fpga/scripts/build_cl_slop.sh --recipe-b B1 [--vector|--no-vector] [--reference-core] [--tag NAME]
 ```
 
 The image has the out-of-order core, or with `--reference-core` the core of the public image.
 Both get the structures that the FPGA needs for its clock (`SLOP_FPGA_TIMING`,
 `SLOP_VRF_OREG`). No image has the [second-level cache](#second-level-cache) yet.
+
+**The vector unit** is an [option](CORE.md#with-or-without-the-vector-unit): `--vector` puts it
+into the image (the define `SLOP_VECTOR=1`), `--no-vector` leaves it out (`SLOP_VECTOR=0`).
+With neither, the line in `rtl/core/slop_pkg.sv` decides. `<tag>.slop_source.txt` next to the
+checkpoint records `vector=1` or `vector=0` for every build. On an image without the unit,
+programs with vector instructions stop with an illegal instruction, under Linux with `SIGILL`.
+All other programs run as before.
+
+An image tells what it has: `slop_host` prints it on every run, and `slop_host --info` has the
+line `vector_bits=512` or `vector_bits=0`. For an image from before `VERSION` `0x0004_0002`,
+which cannot tell, it assumes 512 bits and warns. `slop_host --linux` ends with exit status 3
+before Linux starts if the device tree names vectors and the image has none.
 
 The script starts Vivado with the HDK's `build_all.tcl` for the Small Shell, not
 encrypted, with the clock recipes A1, B1, C0 and H0 (`--recipe-hbm` for
@@ -335,6 +347,9 @@ The shortest run that answers for the whole core is this one. It needs no F2 and
 vivado -mode batch -source fpga/f0/f0_ooc.tcl -tclargs build/f0 10.0
 ```
 
+Defines at the end of the line are passed on: `... build/f0 10.0 SLOP_VECTOR=0` measures the
+SoC without the vector unit.
+
 It prints the worst slack at 100 MHz. The numbers to compare it with are those of the reference
 core with the same flow and settings: [+0.782 ns](#f0-result-2026-10-21-51), which is 108.5 MHz,
 and +0.133 ns in the [100 MHz image](evidence/f2-100mhz-release-2026-12-26/README.md). Both are
@@ -345,15 +360,19 @@ No time is recorded for this flow. The two clock runs in the table are of the ol
 FPGA settings and came to about 68 MHz, the second had only `SLOP_VRF_OREG` and came to about
 70 MHz.
 
+
 #### Checking the build without Vivado
 
 `bash fpga/test/build_test.sh` (20 seconds, part of `make test`) runs the build script, the HDK
 steps and the clock scripts with `fpga/test/vivado`, which stands in for Vivado. It checks the
 arguments, that every file exists, the defines, which core comes out, the cells that the
-constraints name, the archive, and that the XSIM list has the same files. With an aws-fpga
+constraints name, the archive, and that the XSIM list has the same files. It builds the image as
+it is, with `--vector` and with `--no-vector`, and lists the modules of the finished design: with
+`--no-vector` none of the vector unit may be left. With an aws-fpga
 checkout as its argument it runs the Tcl files of the real HDK. Then Verilator reads the files
 as synthesis gets them. `make -C sim fpga-image` compiles the same list with the same defines
-and boots two test programs on it. Then the tests of the F2 memory map run on the same core
+and boots two test programs on it; `VECTOR=1` or `VECTOR=0` takes the image of `--vector` or
+`--no-vector`. Then the tests of the F2 memory map run on the same core
 and structures.
 
 #### The first image
@@ -671,7 +690,7 @@ not the host.
   0x101000 0x0 0x1000>; interrupt-parent = <&plic>; interrupts = <11>; }`
   (the Linux goldfish driver requires the interrupt).
 
-### OCL register map, version 4 (`VERSION` = `0x0004_0001`)
+### OCL register map, version 4 (`VERSION` = `0x0004_0002`)
 
 Registers `0x000`–`0x04C` as in F3, with these additions/changes:
 
@@ -682,7 +701,7 @@ Registers `0x000`–`0x04C` as in F3, with these additions/changes:
 | 0x038 | HOST_FLAGS | RW | host bookkeeping, cleared only by a CL reset (`slop_host`: bit 0 DDR4 scrubbed, bit 1 HBM scrubbed) |
 | 0x050 | UART_TX_DATA3 | RO, pops | bits 25:24 = n (0–3) bytes popped, bytes in 7:0, 15:8, 23:16; bit 31 = n ≠ 0 |
 | 0x054 | RAM_SIZE_MB | RO | SoC RAM window (81920 = 80 GiB) |
-| 0x058 | CAPS | RO | bit 0 HBM present, 1 second-level cache present, bits 7:4 HBM clock recipe + 1 (`0x11` = H0), 31:16 size of the second-level cache in KiB |
+| 0x058 | CAPS | RO | bit 0 HBM present, 1 second-level cache present, bits 7:4 HBM clock recipe + 1 (`0x11` = H0), 15:8 bytes of a vector register (the CSR `vlenb`: 64 for 512 bits, 0 without the vector unit; from `VERSION` `0x0004_0002`), 31:16 size of the second-level cache in KiB |
 | 0x060 / 0x064 | ERR_ADDR_LO / HI | RO | SoC address of the first memory error since clear |
 | 0x068 | ERR_INFO | RO | 31 valid, 30 write, 29 out of window, 28 ID mismatch, 27:26 xRESP, 23:16 request length, 15:0 response ID |
 | 0x06C | ERR_COUNT | RO | memory errors since clear |
@@ -787,7 +806,8 @@ bare-metal programs see [`PROGRAMMING.md`](PROGRAMMING.md#8-running-on-aws-f2).
 | Memory | DDR4 64 GiB at PA `0x8000_0000`, HBM 16 GiB at PA `0x10_8000_0000` ([`LINUX_PLATFORM.md`](LINUX_PLATFORM.md)) |
 | Built from | commit `6d9bb6b` with `--recipe-b B5 --recipe-hbm H0 --fpga-timing`, aws-fpga v2.3.5, Vivado 2025.2, unencrypted DCP (release asset `slop_f2_linux_cl_dcp_6d9bb6b.Developer_CL.tar`, sha256 `c5de4485a6fe4920c9a639e15205fdbf15e2c11f7cedeff18110694437541fa1`) |
 | Timing, size | all constraints met: core clock +0.133 ns at 10 ns, HBM AXI +0.347 ns at 4 ns, hold +0.010 ns; 131,424 LUTs (10.10% of the VU47P) for the CL, 82,553 for the SoC + OCL block ([`evidence/f2-100mhz-release-2026-12-26/`](evidence/f2-100mhz-release-2026-12-26/README.md)) |
-| Linux device tree | `slop-f2-100.dtb` (`timebase-frequency` 100000000) |
+| Vector unit | yes, 512 bits (the image is from before the register that says so) |
+| Linux device tree | `slop-f2-100.dtb` of its release (`timebase-frequency` 100000000, with vectors) |
 
 Earlier AFIs, kept as history:
 
