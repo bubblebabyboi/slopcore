@@ -1,6 +1,7 @@
 // slop_mbus_axi4, the bridge to DDR4: every request of the memory bus becomes
 // the right AXI transaction, exactly once, and a read gets what the last write
 // before it wrote, although a written line is acked long before memory has it.
+// Answers come in the order of the requests, also with several reads open.
 // idle_o says exactly when nothing is open on either side. What the bridge
 // reports about errors is right, also if two come in one cycle.
 //
@@ -13,8 +14,9 @@
 // (64, 128 or 512 bits).
 //
 // Assumptions, all on inputs and built in by gating them:
-//   - the memory bus master has one transaction at a time; a burst is a line of 64
-//     bytes, and the beats of a written line come in order
+//   - the memory bus master asks for a line beside other lines that it reads, for
+//     all else only when no answer is owed; a burst is a line of 64 bytes, and the
+//     beats of a written line come in order
 //   - the slave answers a write after its AW and all its W beats, a read after its
 //     AR, in order, as late as it likes and with any code and ID
 //   - bridge and slave are reset together
@@ -54,14 +56,21 @@ module fv_mbus_axi4 #(
   localparam logic [3:0]  WIDE_BEATS = 4'(8 / RATIO);
 
   // ---- The master ----
-  logic        active_q, sending_q;       // a transaction; more beats of a written line to come
+  logic        active_q, sending_q;       // a write; more beats of a line to come
   logic [2:0]  beat_q;                    // the next one of these
-  logic [63:0] t_addr_q;                  // the transaction: address of the first beat,
+  logic [63:0] t_addr_q;                  // the last transaction: address of the first beat,
   logic        t_write_q, t_line_q, t_inst_q, t_in_q;   // in the window
-  logic [3:0]  answered_q;                // beats of the answer that have come
+  // Reads whose answer is not complete, oldest first: at most one whose last R beat is
+  // being handed on, and four behind it.
+  logic [2:0]  owed_q;
+  logic [63:0] q_addr_q [5];
+  logic [4:0]  q_in_q;
+  logic [3:0]  answered_q;                // beats of the first one that have come
+  logic        owes;
+  assign owes = owed_q != '0;
   logic        valid, ready, write, line, last, fire, in;
   logic [63:0] addr;
-  assign valid = valid_i && (!active_q || sending_q);
+  assign valid = valid_i && (sending_q || (!active_q && (!owes || (t_line_q && line_i && !write_i))));
   assign write = sending_q || write_i;
   assign line = sending_q || line_i;
   assign last = !write || !line || (sending_q && (beat_q == 3'd7));
@@ -127,19 +136,32 @@ module fv_mbus_axi4 #(
   // ---- The slave ----
   logic [2:0] aws_q, wlasts_q;            // without a B
   logic [2:0] wbeats_q;                   // of the write whose data come
-  logic       reading_q, known_q;         // known: memory had the watched byte when the AR came
-  logic [3:0] rbeats_q;                   // sent
+  logic [2:0] ars_q;                      // reads without their last beat
+  logic [3:0] known_q;                    // memory had the watched byte when the AR came, oldest first
+  logic [3:0] rbeats_q;                   // sent, of the oldest
+  // The oldest read of the window that has not all its R beats.
+  logic        handed;                    // the last R beat of the first read that is owed is here
+  logic [63:0] r_addr;
+  assign handed = (dut.rcnt_q != '0) && dut.rlast_q;
+  assign r_addr = q_addr_q[3'(handed)];
   assign bvalid = b_go_i && (aws_q != '0) && (wlasts_q != '0);
-  assign rvalid = r_go_i && reading_q;
+  assign rvalid = r_go_i && (ars_q != '0);
   assign rlast = !t_line_q || (rbeats_q == WIDE_BEATS - 1'b1);
   logic       r_here;                     // the watched byte is in this R beat
-  if (RATIO == 8) assign r_here = t_addr_q[63:6] == watch_q[63:6];
-  else            assign r_here = (t_addr_q[63:6] == watch_q[63:6]) &&
-                                  ((t_line_q ? rbeats_q[2:0] : t_addr_q[5:3] >> (LB - 3)) ==
+  if (RATIO == 8) assign r_here = r_addr[63:6] == watch_q[63:6];
+  else            assign r_here = (r_addr[63:6] == watch_q[63:6]) &&
+                                  ((t_line_q ? rbeats_q[2:0] : r_addr[5:3] >> (LB - 3)) ==
                                    (watch_q[5:3] >> (LB - 3)));
   always_comb begin
     rdata = rdata_i;
-    for (int i = 0; i < RATIO; i++) if (r_here && known_q && (word == 3'(i))) rdata[64*i + 8*LANE +: 8] = now_q;
+    for (int i = 0; i < RATIO; i++) if (r_here && known_q[0] && (word == 3'(i))) rdata[64*i + 8*LANE +: 8] = now_q;
+  end
+
+  // No write of the watched byte is on its way.
+  logic clean;
+  always_comb begin
+    clean = 1'b1;
+    for (int i = 0; i < 4; i++) if ((3'(i) < opens_q) && o_hit_q[i]) clean = 1'b0;
   end
 
   // ---- Errors ----
@@ -161,10 +183,15 @@ module fv_mbus_axi4 #(
       e_on = 1'b1;
       e_count = e_count + 1'b1;
     end
-    if (r_bad || outside_q) begin
+    if (outside_q) begin
       if (!e_on) e_addr = t_addr_q;
-      if (!e_on) e_info = outside_q ? {1'b1, t_write_q, 6'b101100, 5'd0, {3{t_line_q}}, 16'd0}
-                                    : {3'b100, rid_i != '0, rresp_i, 2'd0, 5'd0, {3{t_line_q}}, rid_i};
+      if (!e_on) e_info = {1'b1, t_write_q, 6'b101100, 5'd0, {3{t_line_q}}, 16'd0};
+      e_on = 1'b1;
+      e_count = e_count + 1'b1;
+    end
+    if (r_bad) begin
+      if (!e_on) e_addr = r_addr;
+      if (!e_on) e_info = {3'b100, rid_i != '0, rresp_i, 2'd0, 5'd0, {3{t_line_q}}, rid_i};
       e_on = 1'b1;
       e_count = e_count + 1'b1;
     end
@@ -175,7 +202,8 @@ module fv_mbus_axi4 #(
   always_ff @(posedge clk_i) begin
     started <= started || !rst_ni;
     if (!rst_ni) begin
-      {active_q, sending_q, beat_q, answered_q, opens_q, aws_q, wlasts_q, wbeats_q, reading_q, outside_q} <= '0;
+      {active_q, sending_q, beat_q, answered_q, opens_q, aws_q, wlasts_q, wbeats_q, outside_q} <= '0;
+      {owed_q, ars_q, rbeats_q} <= '0;
       {e_on_q, e_info_q, e_count_q} <= '0;
       watch_q <= watch_i;
       now_q <= old_i;
@@ -184,22 +212,27 @@ module fv_mbus_axi4 #(
         if (write) {w_be_q, w_data_q, w_hit_q} <= {w_be, w_data, w_hit};
         if (write && in && (addr[63:3] == watch_q[63:3]) && be_i[LANE]) now_q <= w_data;
         if (!sending_q) begin
-          active_q <= 1'b1;
+          active_q <= write;
           t_addr_q <= addr;
           t_write_q <= write;
           t_line_q <= line;
           t_inst_q <= inst_i;
           t_in_q <= in;
-          answered_q <= '0;
-          rbeats_q <= '0;
         end
         sending_q <= !last;
         beat_q <= sending_q ? beat_q + 1'b1 : 3'd1;
       end
-      if (rsp) begin
-        answered_q <= answered_q + 1'b1;
-        if (rsp_last) active_q <= 1'b0;
+      if (rsp && !owes) active_q <= 1'b0;
+      if (rsp && owes) answered_q <= rsp_last ? '0 : answered_q + 1'b1;
+      if (rsp && rsp_last && owes) begin
+        for (int i = 0; i < 4; i++) q_addr_q[i] <= q_addr_q[i+1];
+        q_in_q <= q_in_q >> 1;
       end
+      if (fire && !write) begin
+        q_addr_q[owed_q - 3'(rsp && rsp_last && owes)] <= addr;
+        q_in_q[owed_q - 3'(rsp && rsp_last && owes)] <= in;
+      end
+      owed_q <= owed_q + 3'(fire && !write) - 3'(rsp && rsp_last && owes);
       outside_q <= fire && !sending_q && !in;
       // Open writes.
       opens_q <= opens_q + 3'(push) - 3'(b_fire);
@@ -217,15 +250,12 @@ module fv_mbus_axi4 #(
       aws_q <= aws_q + 3'(awvalid && aw_ready_i) - 3'(b_fire);
       wlasts_q <= wlasts_q + 3'(wvalid && w_ready_i && wlast) - 3'(b_fire);
       if (wvalid && w_ready_i) wbeats_q <= wlast ? '0 : wbeats_q + 1'b1;
-      if (arvalid && ar_ready_i) begin
-        reading_q <= 1'b1;
-        known_q <= 1'b1;
-        for (int i = 0; i < 4; i++) if ((3'(i) < opens_q) && o_hit_q[i]) known_q <= 1'b0;
-      end
       if (rvalid && rready) begin
-        rbeats_q <= rbeats_q + 1'b1;
-        if (rlast) reading_q <= 1'b0;
+        rbeats_q <= rlast ? '0 : rbeats_q + 1'b1;
+        if (rlast) known_q <= known_q >> 1;
       end
+      if (arvalid && ar_ready_i) known_q[2'(ars_q - 3'(rvalid && rready && rlast))] <= clean;
+      ars_q <= ars_q + 3'(arvalid && ar_ready_i) - 3'(rvalid && rready && rlast);
       {e_on_q, e_addr_q, e_info_q, e_count_q} <= {e_on, e_addr, e_info, e_count};
     end
   end
@@ -258,9 +288,14 @@ module fv_mbus_axi4 #(
   else assign w_here = (v_line ? wbeats_q : v_addr[5:3] >> (LB - 3)) == (watch_q[5:3] >> (LB - 3));
 
   logic [63:0] beat_addr;
-  assign beat_addr = t_line_q ? {t_addr_q[63:6], answered_q[2:0], 3'd0} : t_addr_q;
+  assign beat_addr = t_line_q ? {q_addr_q[0][63:6], answered_q[2:0], 3'd0} : q_addr_q[0];
   logic [3:0] beats;
-  assign beats = (t_line_q && !t_write_q) ? 4'd8 : 4'd1;
+  assign beats = t_line_q ? 4'd8 : 4'd1;
+  // The read that was taken last, and how many of the window are owed.
+  logic       outside;                        // that one gets zeros
+  logic [2:0] windows;
+  assign outside = owes && !t_in_q;
+  assign windows = owed_q - 3'(outside);
 
   logic [5:0] flushed;                        // words of the line that is being taken, in W beats so far
   assign flushed = (6'(wbeats_q) + 6'(dut.wvalid_q)) * 6'(RATIO);
@@ -273,31 +308,31 @@ module fv_mbus_axi4 #(
     assign w_byte[i] = wdata[64*i + 8*LANE +: 8];
     assign g_byte[i] = dut.gdata_q[64*i + 8*LANE +: 8];
     assign r_byte[i] = dut.rbuf_q[64*i + 8*LANE +: 8];
+    always_comb if (started && rst_ni && (4'(i) >= 4'(dut.rcnt_q))) h_behind: assert (dut.rbuf_q[64*i +: 64] == '0);
   end
 
   // The state of the bridge for the induction.
-  localparam logic [2:0] IDLE = 3'd0, RD = 3'd1, WR = 3'd2, WB = 3'd3, ORD = 3'd4, OWR = 3'd5;
-  logic reads;
-  assign reads = active_q && !t_write_q && t_in_q;
+  localparam logic [2:0] IDLE = 3'd0, WR = 3'd1, WB = 3'd2, ORD = 3'd3, OWR = 3'd4;
   logic [2:0] at;                             // of the watched word in rbuf_q, if it is there
   logic       in_read;                        // it is in the line or the word that is read
   assign at = t_line_q ? 3'(watch_q[5:3] - answered_q[2:0]) : 3'd0;
-  assign in_read = (t_addr_q[63:6] == watch_q[63:6]) && (t_line_q || (t_addr_q[5:3] == watch_q[5:3]));
+  assign in_read = (q_addr_q[0][63:6] == watch_q[63:6]) && (t_line_q || (q_addr_q[0][5:3] == watch_q[5:3]));
 
   always_comb if (started && rst_ni) begin
     // The bus.
-    a_answer:  assert (!rsp || (active_q && !sending_q && (rsp_last == (answered_q == beats - 1'b1))));
-    if (rsp && !t_write_q && t_in_q && (beat_addr[63:3] == watch_q[63:3]))
+    a_answer:  assert (!rsp || (owes ? rsp_last == (answered_q == beats - 1'b1) : active_q && !sending_q && rsp_last));
+    if (rsp && owes && q_in_q[0] && (beat_addr[63:3] == watch_q[63:3]))
       a_read:  assert (rsp_data[8*LANE +: 8] == now_q);
-    if (rsp && !t_write_q && !t_in_q) a_zero: assert (rsp_data == '0);
-    if (active_q && t_write_q && !sending_q) begin
+    if (rsp && owes && !q_in_q[0]) a_zero: assert (rsp_data == '0);
+    if (active_q && !sending_q) begin
       if (t_line_q || !t_in_q) a_at_once: assert (rsp);
       else if (rsp) a_single: assert (opens_q == '0);
     end
     if (!active_q)
-      a_ready: assert (ready == (!quiesce_i && !(write && ((opens_q == 3'd4) || awvalid || wvalid))));
-    a_idle:    assert (idle == (!active_q && (opens_q == '0)));
-    if (idle)  a_silent: assert (!awvalid && !wvalid && !arvalid && !rsp && !reading_q && (aws_q == '0) && (wlasts_q == '0));
+      a_ready: assert (ready == (!quiesce_i && !outside &&
+                                 !(write ? (opens_q == 3'd4) || awvalid || wvalid : (dut.reads_q == 3'd4) || dut.arvalid_q)));
+    a_idle:    assert (idle == (!active_q && !owes && (opens_q == '0)));
+    if (idle)  a_silent: assert (!awvalid && !wvalid && !arvalid && !rsp && (ars_q == '0) && (aws_q == '0) && (wlasts_q == '0));
     // AXI.
     if (aw_waits_q) a_aw_stays: assert (awvalid && (aw == aw_q));
     if (w_waits_q)  a_w_stays:  assert (wvalid && (w == w_q));
@@ -316,12 +351,13 @@ module fv_mbus_axi4 #(
       end
     end
     if (arvalid) begin
-      a_ar:    assert (reads && !reading_q && (answered_q == '0) && (arburst == 2'b01) &&
+      a_ar:    assert (owes && t_in_q && (3'(ars_q + 1'b1) == windows - 3'(handed)) && (arburst == 2'b01) &&
                        (araddr == ((t_addr_q - BASE) & ~(t_line_q ? 64'd63 : 64'd7))) && (arprot == {t_inst_q, 2'b00}) &&
                        (arlen == (t_line_q ? 8'(WIDE_BEATS - 1'b1) : 8'd0)) && (arsize == (t_line_q ? 3'(LB) : 3'd3)));
       if (!t_line_q) a_alone: assert (opens_q == '0);
     end
     a_b:       assert (bready && (opens_q <= 3'd4));
+    if (rvalid && (dut.rcnt_q <= 1)) a_r: assert (rready);
     // Errors.
     a_errors:  assert ((err == e_on_q) && (err_count == e_count_q[31:0]) && (err_info == e_info_q) &&
                        (!e_on_q || (err_addr == e_addr_q)));
@@ -343,19 +379,33 @@ module fv_mbus_axi4 #(
                                           (!t_line_q || (o_addr_q[i][17:6] == t_addr_q[17:6]))));
     end
   end
+  // The reads of the window that have not all their R beats, oldest first.
+  for (genvar i = 0; i < 4; i++) begin : g_read
+    logic [1:0] p;                            // of the read number i
+    logic [2:0] n;                            // among those that are owed
+    assign p = dut.rd_oldest_q + 2'(i);
+    assign n = 3'(i) + 3'(handed);
+    always_comb if (started && rst_ni && (3'(i) < dut.reads_q)) begin
+      h_queue: assert (q_in_q[n] && (dut.txn_ram[{1'b1, p}] == {t_line_q, q_addr_q[n]}));
+      if ((3'(i) < ars_q) && (q_addr_q[n][63:6] == watch_q[63:6])) h_known: assert (known_q[i]);
+    end
+  end
   always_comb if (started && rst_ni) begin
-    h_state: assert (!active_q ? (dut.st_q == IDLE) && !dut.ack_q :
-                     !t_write_q ? (dut.st_q == (t_in_q ? RD : ORD)) && !dut.ack_q :
+    h_state: assert (!active_q ? (dut.st_q == (outside ? ORD : IDLE)) && !dut.ack_q :
                      sending_q ? (dut.st_q == (t_in_q ? WR : OWR)) && !dut.ack_q :
                      (t_line_q || !t_in_q) ? (dut.st_q == IDLE) && dut.ack_q :
                      dut.ack_q ? (dut.st_q == IDLE) && (opens_q == '0) : (dut.st_q == WB));
-    h_sending: assert ((!sending_q || (active_q && t_write_q && t_line_q && (beat_q != '0))) &&
-                       (!active_q || (answered_q < beats)) && (!t_line_q || (t_addr_q[5:0] == '0) || !active_q) &&
-                       (!active_q || (t_in_q == ((t_addr_q >= BASE) && ((t_addr_q - BASE) < SIZE)))));
+    h_sending: assert ((!sending_q || (active_q && t_line_q && (beat_q != '0))) &&
+                       (!active_q || (t_write_q && !owes)) && (!owes || !t_write_q) &&
+                       (!t_line_q || (t_addr_q[5:0] == '0) || !(active_q || owes)) &&
+                       (!(active_q || owes) || (t_in_q == ((t_addr_q >= BASE) && ((t_addr_q - BASE) < SIZE)))));
     h_opens:   assert ((opens_q <= (taking ? 3'd3 : 3'd4)) && (dut.put_q == 2'(dut.oldest_q + opens_q[1:0])));
-    if (active_q && (!t_write_q || outside_q || taking))
-      h_txn:   assert (dut.txn_ram[{!t_write_q, dut.put_q}] == {t_line_q, t_addr_q});
-    h_outside: assert ((dut.out_q == outside_q) && (!outside_q || (active_q && !t_in_q && (dut.out_write_q == t_write_q))));
+    if (active_q && (outside_q || taking))
+      h_txn:   assert (dut.txn_ram[{1'b0, dut.put_q}] == {t_line_q, t_addr_q});
+    if (outside)
+      h_txn_r: assert (dut.txn_ram[{1'b1, dut.rd_put_q}] == {t_line_q, t_addr_q});
+    h_outside: assert ((dut.out_q == outside_q) &&
+                       (!outside_q || ((active_q || owes) && !t_in_q && (dut.out_write_q == t_write_q))));
     h_errors:  assert (!e_count_q[32]);
     // Writes on the AXI side.
     h_aw:      assert ((4'(aws_q) + 4'(dut.awvalid_q)) == (4'(opens_q) + 4'(taking)));
@@ -375,26 +425,37 @@ module fv_mbus_axi4 #(
     else if ((watch_q[5:3] >> (LB - 3)) == (beat_q >> (LB - 3)))
       h_gather: assert ((g_strobe[word] == w_be_q) &&
                         (!w_be_q || (g_byte[word] == w_data_q)));
-    // The read.
-    h_read:    assert (!(dut.arvalid_q || reading_q || (dut.rcnt_q != '0)) || reads);
-    if (dut.arvalid_q) h_ar: assert ((araddr == ((t_addr_q - BASE) & ~(t_line_q ? 64'd63 : 64'd7))));
-    if (active_q && !t_write_q && !t_in_q) h_zeros: assert (dut.ocnt_q == beats - answered_q);
-    if (reads) begin
+    // The reads.
+    h_owed:    assert ((owed_q <= 3'd5) && (3'(dut.reads_q) == windows - 3'(handed)) && (windows >= 3'(handed)) &&
+                       (dut.reads_q <= 3'd4) && ((4'(ars_q) + 4'(dut.arvalid_q)) == 4'(dut.reads_q)) &&
+                       (dut.rd_put_q == 2'(dut.rd_oldest_q + dut.reads_q[1:0])) &&
+                       (!outside || (dut.reads_q <= 3'd3)));
+    if (dut.arvalid_q) h_ar: assert (t_in_q && (araddr == ((t_addr_q - BASE) & ~(t_line_q ? 64'd63 : 64'd7))));
+    if (outside) h_zeros: assert (dut.ocnt_q == ((owed_q == 3'd1) ? beats - answered_q : beats));
+    if (owes) begin
+      h_first: assert ((answered_q < beats) && ((owed_q == 3'd1) || t_line_q) &&
+                       (q_addr_q[3'(owed_q - 1'b1)] == t_addr_q) && (q_in_q[3'(owed_q - 1'b1)] == t_in_q));
       h_asked: assert ((dut.rd_line_q == t_line_q) && (dut.inst_q == t_inst_q) &&
-                       (3'(dut.rd_lane_q) == (t_addr_q[5:3] & 3'(RATIO - 1))) && (!dut.arvalid_q || (rbeats_q == '0)) &&
-                       (reading_q == (!dut.arvalid_q && (rbeats_q != (t_line_q ? WIDE_BEATS : 4'd1)))));
-      h_words: assert ((4'(answered_q + 4'(dut.rcnt_q)) == (t_line_q ? 4'(rbeats_q * 4'(RATIO)) : rbeats_q)) &&
-                       (rbeats_q <= (t_line_q ? WIDE_BEATS : 4'd1)) && (4'(dut.rcnt_q) <= 4'(RATIO)));
-      if (dut.rcnt_q != '0) h_rlast: assert (dut.rlast_q == !reading_q);
-      if (in_read && !dut.arvalid_q) h_known: assert (known_q);
-      if (in_read && (4'(at) < 4'(dut.rcnt_q)) && (!t_line_q || (watch_q[5:3] >= answered_q[2:0])))
-        h_data: assert (r_byte[at] == now_q);
-    end
+                       (3'(dut.rd_lane_q) == (t_addr_q[5:3] & 3'(RATIO - 1))));
+    end else h_none: assert ((dut.rcnt_q == '0) && (answered_q == '0));
+    h_rbeats:  assert ((rbeats_q < (t_line_q ? WIDE_BEATS : 4'd1)) && ((ars_q != '0) || (rbeats_q == '0)));
+    h_here:    assert ((dut.here_q == (dut.rcnt_q != '0)) && (!dut.zeros_q || (outside && (owed_q == 3'd1))));
+    // The words of the R beat that is here belong to the first read.
+    h_words:   assert ((4'(dut.rcnt_q) <= 4'(RATIO)) &&
+                       ((handed ? 4'(answered_q + 4'(dut.rcnt_q)) == beats :
+                         (windows == '0) ? dut.rcnt_q == '0 :
+                         4'(answered_q + 4'(dut.rcnt_q)) == (t_line_q ? 4'(rbeats_q * 4'(RATIO)) : 4'd0))) &&
+                       (!handed || ((rbeats_q == '0) && q_in_q[0])));
+    if ((dut.rcnt_q != '0) && in_read && (4'(at) < 4'(dut.rcnt_q)) && (!t_line_q || (watch_q[5:3] >= answered_q[2:0])))
+      h_data:  assert (r_byte[at] == now_q);
     c_wait:    cover (dut.arvalid_q && !arvalid && t_line_q);
     c_beside:  cover (arvalid && t_line_q && (opens_q != '0));
     c_writes:  cover ((opens_q == 3'd2) && fire && write);
-    c_read:    cover (rsp && reads && (beat_addr[63:3] == watch_q[63:3]) && (opens_q != '0));
+    c_read:    cover (rsp && owes && q_in_q[0] && (beat_addr[63:3] == watch_q[63:3]) && (opens_q != '0));
     c_two:     cover (b_bad && r_bad && !e_on_q);
+    c_reads:   cover ((dut.reads_q == 3'd4) && valid && !write);
+    c_no_gap:  cover (rsp && rsp_last && rvalid && rready);
+    c_between: cover (outside && (owed_q == 3'd3));
     c_idle:    cover (idle && w_hit_q && t_write_q);
   end
 endmodule
