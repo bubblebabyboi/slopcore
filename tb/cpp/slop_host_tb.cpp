@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
   CheckFile(a, 4);
   Check(stale == 0 && counters() == n3, "the cache did nothing");
 
-  flip_every = 100000 + 400 * L2_KIB;
+  flip_every = 80000 + 320 * L2_KIB;
   rc = RunHost("5 the switch changes during the run, which ends with a fail code",
                {"--l2", "--bin", bin, "--mailbox", Mode(4, 5, 1), "--load", load + a, "--save", load + b + size}, 5);
   Check(rc == 1 && flips >= 4, "exit 1 after at least four changes");
