@@ -3,7 +3,8 @@
 # in place of building anything,
 #   - stops if a file of this repository that the script reads, or that such a
 #     file includes, does not exist, or if a constraint names a cell that
-#     cl_slop.sv does not have
+#     cl_slop.sv or slop_soc_top.sv does not have. It cannot check a filter or a
+#     cell further inside, so it stops there, too
 #   - writes what synth_design gets to $STANDIN_OUT/<top>.f, for Verilator
 #   - writes its own arguments to $STANDIN_OUT/arguments
 # A command that is not known here is an error, so that a slip does not pass.
@@ -38,13 +39,16 @@ proc read_xdc {args} {
 }
 proc get_cells {args} {
   if {"-quiet" in $args} { return {} }     ;# no error in Vivado, either
+  if {[lindex $args 0] eq "-of_objects"} { return {} }     ;# of paths in a report
+  if {![standin_ours [info script]]} { return {} }         ;# the HDK asks for its own cells
   foreach cell [concat {*}$args] {
-    if {![regsub {^WRAPPER/CL/([^/]*).*} $cell {\1} name]} continue
-    set top [lsearch -inline $::standin_files */cl_slop.sv]
+    if {![regexp {^(WRAPPER/CL/)?([\w.]+\*?)$} $cell - image name]} { error "get_cells $args: this test cannot check $cell" }
+    set module [expr {$image eq "" ? "slop_soc_top" : "cl_slop"}]
+    set top [lsearch -inline $::standin_files */$module.sv]
     foreach part [split $name .] {      ;# label of a generate block . instance
       set part [string trimright $part *]
       if {![regexp "(\\)|\[a-z0-9_\]+) +$part\\w* *(\\\[.*\\\])? *\\(|: *$part\\M" [standin_text $top]]} {
-        error "cl_slop.sv has no $cell"
+        error "$module.sv has no $cell"
       }
     }
   }

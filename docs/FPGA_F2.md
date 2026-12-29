@@ -366,11 +366,13 @@ FPGA settings and came to about 68 MHz, the second had only `SLOP_VRF_OREG` and 
 `bash fpga/test/build_test.sh` (20 seconds, part of `make test`) runs the build script, the HDK
 steps and the clock scripts with `fpga/test/vivado`, which stands in for Vivado. It checks the
 arguments, that every file exists, the defines, which core comes out, the cells that the
-constraints name, the archive, and that the XSIM list has the same files. It builds the image as
+constraints name, the archive, the parameters in `cl_slop.sv`, and that the simulation in XSIM
+has the same files and takes the core that its options name. It builds the image as
 it is, with `--vector` and with `--no-vector`, and lists the modules of the finished design: with
 `--no-vector` none of the vector unit may be left. With an aws-fpga
-checkout as its argument it runs the Tcl files of the real HDK. Then Verilator reads the files
-as synthesis gets them. `make -C sim fpga-image` compiles the same list with the same defines
+checkout as its argument it runs the Tcl files of the real HDK, and Verilator reads `cl_slop.sv`,
+too, if it knows the option `MODMISSING` (5.020 of Ubuntu 24.04 does not). Then Verilator reads
+the files as synthesis gets them. `make -C sim fpga-image` compiles the same list with the same defines
 and boots two test programs on it; `VECTOR=1` or `VECTOR=0` takes the image of `--vector` or
 `--no-vector`. Then the tests of the F2 memory map run on the same core
 and structures.
