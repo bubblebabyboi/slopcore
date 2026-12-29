@@ -3,7 +3,7 @@
  * Counts branches, wrong guesses and cache misses of three small
  * programs, and checks counts that are known in advance:
  *   - a loop of n iterations has n branches
- *   - reading n new cache lines misses n times, and not at all again
+ *   - reading n new cache lines misses n times, and not at all again (see read_lines)
  * Returning 0 from main prints "SLOP TEST PASS event_counters". */
 #include "slop.h"
 #include "slop_events.h"
@@ -27,8 +27,11 @@ static void show(const char *what, const slop_events_t *e) {
 /* Not all zero: the startup code clears .bss, which would cache it. */
 static uint64_t g_data[LINES * 8] __attribute__((aligned(64))) = {1};
 
+/* Without a loop. The last branch of a loop is guessed to go round once more, and behind such
+ * a guess the core may already fetch the next lines behind the array: they count, too. */
 __attribute__((noinline)) static uint64_t read_lines(void) {
   uint64_t s = 0;
+#pragma GCC unroll 64
   for (int i = 0; i < LINES; i++) s += *(volatile uint64_t *)&g_data[i * 8];
   return s;
 }
