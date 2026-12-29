@@ -69,7 +69,7 @@ module slop_vec_fpu_synth (
   logic [4:0]  f_op;
   logic [2:0]  f_rm;
   logic [1:0]  f_aux;
-  logic [63:0] f_a, f_b, f_c;
+  logic [63:0] f_a, f_b, f_c, f_late;
   slop_vec u_vec (
       .clk_i, .rst_ni, .kill_i, .start_i, .ack_i, .op_i, .form_i, .sew_i,
       .vl_i, .vstart_i, .vlmax_i, .vta_i, .vma_i, .vm_i, .vs2_i, .vs1_i,
@@ -80,7 +80,7 @@ module slop_vec_fpu_synth (
       .fpu_req_o(f_req), .fpu_strm_o(f_strm), .fpu_sdone_i(f_sdone),
       .mul_req_o(m_req), .mul_sgn_o(m_sgn), .mul_a_o(m_a), .mul_b_o(m_b), .mul_prod_i(m_prod), .fpu_op_o(f_op), .fpu_fmt_d_o(f_d), .fpu_rm_o(f_rm),
       .fpu_a_o(f_a), .fpu_b_o(f_b), .fpu_c_o(f_c), .fpu_aux_o(f_aux),
-      .fpu_done_i(s_done_o), .fpu_result_i(s_result_o), .fpu_flags_i(s_flags_o));
+      .fpu_done_i(s_done_o), .fpu_result_i(f_late), .fpu_flags_i(s_flags_o));
   /* verilator lint_off PINCONNECTEMPTY */
   slop_mul_pipe u_mul (
       .clk_i     (clk_i),
@@ -111,6 +111,7 @@ module slop_vec_fpu_synth (
       .c_i     (busy_o ? f_c : s_c_i),
       .aux_i   (busy_o ? f_aux : s_aux_i),
       .result_o(s_result_o),
+      .late_o  (f_late),      // what the vector unit reads, one cycle after done
       .flags_o (s_flags_o));
 endmodule
 `default_nettype wire

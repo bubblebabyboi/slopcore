@@ -671,7 +671,8 @@ the core from 22,460 LUTs and 8,773 registers to 24,986 and 9,403.
 
 The tool makes every path of the whole core as long as the longest one may be, because that
 saves LUTs. So 11 says little about a single path. Before the clock cuts it was 17. These
-paths were looked at then, each mapped alone, and the longest one has 13 levels:
+paths were looked at then, each mapped alone, and the longest one has 12 levels. The row of
+the FPU is newer: its result ends in registers now, so nothing of its readers is in it:
 
 | Longest path | Levels | Way out if it does not fit |
 |---|---|---|
