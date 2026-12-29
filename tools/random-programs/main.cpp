@@ -1,7 +1,7 @@
 // Runs random programs on builds of the core and on Spike.
 //
 //   random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH]
-//                   [directed=DIR] SIMULATOR...
+//                   [vector=1] [directed=DIR] SIMULATOR...
 //
 // Three programs for each seed:
 // - one that fills the window of an out-of-order core,
@@ -14,6 +14,8 @@
 // Each runs on every simulator (builds of core_tb, each with options of its own if
 // they are in one argument: "core_tb +x=1"), and on Spike if there is
 // one. All must retire the same instructions with the same results.
+//
+// vector=0: the simulators have no vector unit (SLOP_VECTOR=0), and Spike gets none.
 //
 // What happened is counted (measure.cpp, coverage.cpp), and a run of 20 seeds
 // or more fails if something that must happen never did. All counts are in
@@ -43,21 +45,23 @@ struct Options {
 };
 
 
-// Spike as the core is, docs/VERIFICATION.md. It counts up to 5,000 of
-// --instructions for each trap.
-const char kSpike[] =
-    " --isa=rv64imafdcbv_zicsr_zifencei_zicntr_zbc_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zcb_zvl512b_svnapot_svadu"
+// Spike as the core is, docs/VERIFICATION.md; v goes into the gap if the core has it.
+// Spike counts up to 5,000 of --instructions for each trap.
+const char kSpike[] = " --isa=rv64imafdcb", kSpikeVector[] = "v_zvl512b";
+const char kSpikeOptions[] =
+    "_zicsr_zifencei_zicntr_zbc_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zcb_svnapot_svadu"
     " --priv=msu --triggers=0 --pmpregions=16 --pmpgranularity=4 --wfi-as-nop"
     " --instructions=100000000 -l --log-commits";
 const char kBus[] = " --mem-lat 1:6 --mem-gap 2 --mem-ready 70";
 
-// The programs written by hand, and what defines a variant of one.
+// The programs written by hand, and what defines a variant of one. The first ones run
+// without the vector unit, too.
 const struct { const char *name, *file, *defines; } kDirected[] = {
     {"bitmanip_crypto", "slop_bitmanip_crypto_test.S", ""},
     {"hint", "slop_hint_test.S", ""},
     {"pmp", "slop_pmp_test.S", ""},
-    {"pmp_whole64", "slop_pmp_test.S", " -DPMP_WHOLE64"},
     {"priv", "slop_priv_test.S", ""},
+    {"pmp_whole64", "slop_pmp_test.S", " -DPMP_WHOLE64"},
     {"vector", "slop_vector_test.S", ""},
     {"vf_nanbox", "slop_vf_nanbox_test.S", ""},
     {"vfcvt_sew16", "slop_vfcvt_sew16_test.S", ""},
@@ -66,6 +70,7 @@ const struct { const char *name, *file, *defines; } kDirected[] = {
     {"viota_vstart", "slop_viota_test.S", " -DVIOTA_VSTART=1"},
     {"viota_overlap", "slop_viota_test.S", " -DVIOTA_OVERLAP=1"},
 };
+constexpr size_t kScalar = 4;     // of kDirected
 constexpr size_t kGenerated = 3;  // programs for a seed, without directed=
 constexpr uint64_t kEnough = 20;  // seeds in which everything must happen
 
@@ -88,7 +93,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   string source = base + ".S", flags;
   if (!o.directed.empty()) {
     source = o.directed + "/" + kDirected[which].file;
-    flags = " -Wl,--no-relax -DSEED=" + to_string(seed) + kDirected[which].defines;
+    flags = " -Wl,--no-relax -DSEED=" + to_string(seed) + " -DSLOP_VECTOR=" + (has_vectors ? "1" : "0") + kDirected[which].defines;
   } else {
     std::ofstream(source) << (isa ? GenerateIsa(seed) : GenerateWindow(seed, device));
   }
@@ -136,7 +141,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
     check(where, run, ended);
   }
   if (!o.spike.empty() && !device) {
-    if (!Call(o.spike + kSpike + " --log=" + base + ".spike " + base + ".elf > " + base + ".spike.log 2>&1"))
+    if (!Call(o.spike + kSpike + (has_vectors ? kSpikeVector : "") + kSpikeOptions + " --log=" + base + ".spike " + base + ".elf > " + base + ".spike.log 2>&1"))
       wrong += "  Spike: " + LastLine(base + ".spike.log") + "\n";
     bool ended;
     const Run run = ReadSpike(base + ".spike", &ended);
@@ -166,6 +171,12 @@ int main(int argc, char** argv) {
       o.out = value;
     } else if (a.rfind("spike=", 0) == 0) {
       o.spike = value;
+    } else if (a.rfind("vector=", 0) == 0) {
+      if (value != "0" && value != "1") {
+        std::fprintf(stderr, "vector must be 0 or 1, not %s\n", value.c_str());
+        return 2;
+      }
+      has_vectors = value == "1";
     } else if (a.rfind("directed=", 0) == 0) {
       o.directed = value;
     } else {
@@ -173,13 +184,13 @@ int main(int argc, char** argv) {
     }
   }
   if (o.simulators.empty() || o.last < o.first) {
-    std::fprintf(stderr, "random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH] [directed=DIR]"
+    std::fprintf(stderr, "random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH] [vector=1] [directed=DIR]"
                          " SIMULATOR...\n");
     return 2;
   }
   std::filesystem::create_directories(o.out);
 
-  const size_t each = o.directed.empty() ? kGenerated : std::size(kDirected);
+  const size_t each = o.directed.empty() ? kGenerated : has_vectors ? std::size(kDirected) : kScalar;
   const size_t programs = each * size_t(o.last - o.first + 1);
   std::atomic<size_t> next{0};
   std::mutex mutex;

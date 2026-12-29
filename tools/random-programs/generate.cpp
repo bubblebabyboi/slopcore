@@ -39,6 +39,11 @@ const Words kAmo = {"amoadd", "amoswap", "amoxor", "amoand", "amoor", "amomin", 
 const Words kLoads[4] = {{"lb", "lbu"}, {"lh", "lhu"}, {"lw", "lwu"}, {"ld"}};
 const Words kStores = {"sb", "sh", "sw", "sd"};
 const Words kIllegal = {".word 0x0000000b", ".half 0x0000", ".word 0xc0001073", "csrw mhartid, x0"};
+// Illegal too if the core has no vector unit.
+const Words kNoVector = {"vsetivli x0, 4, e64, m1, ta, ma", "vsetvli a0, a1, e8, m8, ta, ma", "vadd.vv v8, v16, v24",
+                         "vfadd.vv v8, v16, v24", "vmv.x.s a0, v8", "vfmv.f.s f1, v8", "vle64.v v8, (s0)",
+                         "vse64.v v8, (s0)", "vl1re8.v v8, (s0)", "vs1r.v v8, (s0)", "csrr a0, vl", "csrr a0, vlenb",
+                         "csrw vstart, x0", "csrrs a0, vcsr, x0"};
 const Words kFences = {"fence", "fence rw, w", "fence.i", "sfence.vma"};
 
 string at(int offset, const string& base) { return to_string(offset) + "(" + base + ")"; }
@@ -295,7 +300,7 @@ struct Generator : Writer {
   // One of the instructions that run alone, one after the other. Nothing is reserved here
   // (memory() ends each LR with an SC), so SC fails, and is over sooner than all others.
   void lone() {
-    const int kind = from(0, 20);
+    const int kind = from(0, has_vectors ? 20 : 18);
     if (kind < 6) put({one(kFp), freg(), freg(), freg()});
     else if (kind < 8) put({"fmadd.d", freg(), freg(), freg(), freg()});
     else if (kind < 9) put({"fcvt.l.d", reg(), freg()});
@@ -343,7 +348,7 @@ struct Generator : Writer {
     else mixed(0, 8);
     const int kind = from(0, 10), code = from(1, 4);
     const string wrong = at(8 * from(0, 7) + 1, "s0");
-    if (kind < 3) put({one(kIllegal)});
+    if (kind < 3) put({one(!has_vectors && chance(50) ? kNoVector : kIllegal)});
     else if (kind < 5) put({one({"ecall", "ebreak", "c.ebreak"})});
     else if (kind < 8) put({one(kLoads[code]), reg(), wrong});
     else put({kStores[size_t(code)], reg(), wrong});
@@ -483,13 +488,13 @@ struct Generator : Writer {
     // Not in all of them: FP and vector instructions run one at a time, so
     // that the window would never fill.
     with_fp = chance(30);
-    with_vector = chance(15);
+    with_vector = chance(15) && has_vectors;
     int kind = from(0, device ? 142 : 132);
     if ((kind -= 10) < 0) chain();
     else if ((kind -= 14) < 0) slow();
     else if ((kind -= 34) < 0) tree(from(2, 5));
     else if ((kind -= 20) < 0) memory();
-    else if ((kind -= 12) < 0) vectors();
+    else if ((kind -= 12) < 0) has_vectors ? vectors() : memory();
     else if ((kind -= 8) < 0) results();
     else if ((kind -= 10) < 0) trap();
     else if ((kind -= 5) < 0) interrupt();
@@ -593,9 +598,11 @@ string GenerateWindow(uint64_t seed, bool device) {
     g.put({"ld", "t0", at(8 * i, "s1")});
     g.put({i % 2 ? "fmv.d.x" : "fcvt.d.l", "f" + to_string(i), "t0"});
   }
-  g.put({"vsetvli", "t0", "x0", "e8, m8, ta, ma"});  // as many as possible: x0, x0 would keep vl
-  g.put({"vle8.v", "v8", "(s1)"});
-  for (const char* rd : {"v0", "v16", "v24"}) g.put({"vadd.vv", rd, "v8", rd[1] == '0' ? "v8" : "v0"});
+  if (has_vectors) {
+    g.put({"vsetvli", "t0", "x0", "e8, m8, ta, ma"});  // as many as possible: x0, x0 would keep vl
+    g.put({"vle8.v", "v8", "(s1)"});
+    for (const char* rd : {"v0", "v16", "v24"}) g.put({"vadd.vv", rd, "v8", rd[1] == '0' ? "v8" : "v0"});
+  }
   if (device) g.out += "\tli t0, 0x80\n\tcsrs mie, t0\n";  // the timer
   g.out += "\tcsrsi mstatus, 8\nmain_loop:\n";
   for (int i = 0; i < kBlocks; i++) g.block();

@@ -9,7 +9,11 @@
 #include <string>
 #include <vector>
 
-// All that the core has. For the assembler alone: GCC 13 does not know some.
+// Whether the core has the vector unit (vector=0 or 1). If not, all vector instructions and
+// CSRs are reserved encodings; the programs still have some, and they must trap.
+inline bool has_vectors = true;
+
+// All that a core can have. For the assembler alone: GCC 13 does not know some.
 inline const char kMarch[] =
     " -mabi=lp64 -march=rv64gcv"
     " -Wa,-march=rv64gcv_zba_zbb_zbc_zbs_zbkb_zbkc_zbkx_zkne_zknd_zknh_zicond_zcb";
@@ -25,6 +29,8 @@ std::string GenerateIsa(uint64_t seed);
 // and the CSRs it reads and writes.
 std::vector<std::string> IsaInstructions();
 
+// Whether an instruction would be one of the vector unit, or use one of its CSRs.
+bool OfVectors(uint32_t insn);
 // Whether no such instruction exists on this core, so that it must trap. Of
 // vector instructions only what does not depend on vtype and the registers.
 bool Reserved(uint32_t insn);

@@ -112,8 +112,17 @@ uint32_t Opcode(uint32_t w) { return (w & 0x73) == 0x43 ? 0x43 : w & 127; }
 
 }  // namespace
 
+bool OfVectors(uint32_t w) {
+  const uint32_t opcode = w & 127, function = w >> 12 & 7, csr = w >> 20;
+  if (opcode == 0x57) return true;
+  if (opcode == 0x07 || opcode == 0x27) return function == 0 || function > 4;
+  // vstart, vxsat, vxrm, vcsr; vl, vtype, vlenb
+  return opcode == 0x73 && (function & 3) != 0 && ((csr >= 8 && csr <= 10) || csr == 15 || (csr >= 0xc20 && csr <= 0xc22));
+}
+
 bool Reserved(uint32_t w) {
   if ((w & 3) != 3) return ReservedShort(w);
+  if (!has_vectors && OfVectors(w)) return true;
   const uint32_t funct7 = w >> 25, function = 1u << (w >> 12 & 7);
   const uint32_t rs2 = 1u << (w >> 20 & 31), rs1 = 1u << (w >> 15 & 31);
   // These have no registers; SFENCE.VMA has no rd.
@@ -148,6 +157,7 @@ const std::vector<ReservedKind>& ReservedKinds() {
     auto near = [&](const std::string& name, uint32_t bits, uint32_t open) {
       found.push_back({"reserved encoding, " + name, bits, open, true});
     };
+    if (!has_vectors) return found;
     for (const ReservedKind& kind : kNear) near(kind.name, kind.bits, kind.open);
     for (const uint32_t registers : {1, 2, 4, 8})
       for (const uint32_t width : {5, 6, 7})  // 16, 32, 64 bits
