@@ -24,6 +24,11 @@
 namespace {
 
 using u64 = uint64_t;
+#ifdef SLOP_DCACHE_COPY
+constexpr bool kCopyWait = true;
+#else
+constexpr bool kCopyWait = false;
+#endif
 constexpr u64 kLine = WAYS * 8, kCached = 0x80000000;
 constexpr u64 kDevice = 0x10000000, kTable = 0x10001000;  // a page of devices; page tables that are not cached
 enum { LOAD, STORE, CLEAN };
@@ -843,8 +848,8 @@ void Fill(const MbusConfig& config, int most) {
 }
 
 // A copy: the loads of one line, then the stores of the line before, `gap` cycles apart. The
-// stores write whole lines, so only the lines that are read are fetched, although a line for
-// loads comes between any two of them. `most` is for one line.
+// default policy forgets the last whole line on the intervening load miss. The copy
+// predictor remembers it. Allow one extra read per line for the default policy.
 //
 // Then what must not get slower because the cache waits for the rest of a line: lines that
 // come in two halves far apart (it learns that), and a load beside stores that never
@@ -895,8 +900,10 @@ void Copy(const MbusConfig& config, int gap, int most) {
   const long copied = n.fetches - n.whole - before;
   std::printf("  a copy of %d lines, %d cycles between two stores: %llu cycles, %ld lines fetched\n", lines, gap,
               (unsigned long long)(cycle - since), copied);
+  if (!kCopyWait) most += config.lat_max + WAYS;
   Check("cycles to copy many lines", 0, cycle - since <= u64(lines * most + 2 * most), 1);
-  Check("lines that are fetched only to be written", 0, copied <= lines + 1, 1);
+  if (kCopyWait) Check("lines that are fetched only to be written", 0, copied <= lines + 1, 1);
+  else Check("default fetches both source and destination", 0, copied, 2 * lines);
 
   int fresh = 2 * lines;         // the next line that nobody has touched
   const int halves = 256;
@@ -928,8 +935,8 @@ void Copy(const MbusConfig& config, int gap, int most) {
   }
   verify();
 
-  // After a whole line, a store that starts in the middle of the next line
-  // should ask for it at once. There is no write-back to occupy the bus.
+  // With the bus free, a miss on word one after a whole line waits through
+  // the store and four idle cycles by default. The copy predictor skips it.
   Reset(config);
   Drain();
   store(0, 0, WAYS);
@@ -937,22 +944,23 @@ void Copy(const MbusConfig& config, int gap, int most) {
   before = n.waited;
   store(1, 1, 1);
   Drain();
-  Check("cycles waiting for a line that starts at word one", 0, n.waited - before, 0);
+  Check("cycles waiting for a line that starts at word one", 0, n.waited - before, kCopyWait ? 0 : 5);
 
   // Two lines whose first word comes far ahead of the others, then four
-  // written in full. Recover in time to avoid most of those four reads.
+  // written in full. Word one above broke the default history, so only the
+  // copy predictor waits on the first slow line. Both wait on the second.
   for (int i = 2; i < 4; i++) {
     before = n.waited;
     store(u64(i), 0, 1);
     Drain();
-    Check("waited for the rest of the slow line", 0, n.waited > before, 1);
+    Check("waited for the rest of the slow line", i, n.waited > before, kCopyWait || i == 3);
     store(u64(i), 1, WAYS - 1);
     Drain();
   }
   before = n.whole;
   for (int i = 4; i < 8; i++) store(u64(i), 0, WAYS);
   Drain();
-  Check("whole lines after two failed waits", 0, n.whole - before >= 3, 1);
+  Check("whole lines after two slow lines", 0, n.whole - before >= 3, 1);
   verify();
   Check("the cache goes on", 0, patient != 0, 1);
   steady = one_by_one = false;
@@ -1148,7 +1156,8 @@ int main(int argc, char** argv) {
   Happened("lines written back", n.written_back);
   Happened("accesses with the cache off", n.uncached);
   char name[64];
-  std::snprintf(name, sizeof name, "[data cache, %d sets, %d ways, %d bits pick the way]", SETS, WAYS, PART);
+  std::snprintf(name, sizeof name, "[data cache%s, %d sets, %d ways, %d bits pick the way]",
+                kCopyWait ? " copy" : "", SETS, WAYS, PART);
   const int wrong = Finish(dut.get(), name);
   dut.reset();
   return wrong;

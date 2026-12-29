@@ -61,10 +61,9 @@
 // Stores for the line that is missing. Until memory is asked for it, those of whole words
 // are taken all the same (joins): they go into fill_q, and what memory has of these words
 // does not count (have_q). If they write all of the line, memory is never asked (enters).
-// If the bus is free, only a miss on word zero can start a wait (hold_q). A copy writes
-// every word offset (row_q) again and again, with a line that loads fetch in between.
-// The next word has to come within 8 cycles, and all of them in the time that the last
-// fetched line took (took_q). If that fails often, try less often (skip_q).
+// If the bus is free, wait for stores only when the preceding stores wrote every word
+// and no load misses. SLOP_DCACHE_COPY instead remembers the word offsets across loads
+// and limits the wait to the time of the last refill.
 //
 // Bus: one transaction at a time, as in slop_dcache. An old line that was written
 // goes to memory in the cycle behind the new one, before anything else. Accesses to
@@ -681,24 +680,27 @@ module slop_ooo_dcache
 
   // Stores for the line that is missing.
   ways_t      have, joining;
-  logic [2:0] idle_q;                             // so many cycles without one: there is none, or the head has its turn
+  logic       start_wait, keep_wait;
+  assign have = (line_q == PICK) ? '0 : have_q;
+  assign joining = ways_t'(1) << put_i.addr[3+:WORD_W];
+
+`ifdef SLOP_DCACHE_COPY
+  // A copy writes every word offset again and again, with loads in between.
+  // Allow eight cycles between words and back off after failed predictions.
+  logic [2:0] idle_q;
   ways_t      row, row_q;                         // what stores have written since the last first word of a line
   logic       candidate, next_q;                  // a first word after stores to every offset
   logic [4:0] skip_q, penalty_q;                  // candidates to skip now and after the next failed wait
   logic       held_q;                             // this line started with a wait
   logic [5:0] time_q, took_q;                     // cycles for this step of the line; the last one from memory took so many
-  assign have = (line_q == PICK) ? '0 : have_q;
-  assign joining = ways_t'(1) << put_i.addr[3+:WORD_W];
   assign row = !((w_q || joined_q) && (&w_bytes_q)) ? row_q
              : (w_at_q[WORD_W-1:0] == '0) ? ways_t'(1) : row_q | (ways_t'(1) << w_at_q[WORD_W-1:0]);
   assign candidate = (line_q == IDLE) && put_looks && (&put_i.bytes) && (put_i.addr[3+:WORD_W] == '0) &&
                      (&row) && !load_misses;
+  assign start_wait = candidate && (skip_q == '0);
+  assign keep_wait = time_q < took_q;
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      have_q   <= '0;
-      whole_q  <= 1'b0;
-      hold_q   <= 1'b0;
-      joined_q <= 1'b0;
       row_q    <= '0;
       next_q   <= 1'b0;
       skip_q   <= '0;
@@ -706,7 +708,6 @@ module slop_ooo_dcache
       took_q   <= '1;
       held_q   <= 1'b0;
     end else begin
-      joined_q <= joins;
       row_q    <= row;
       next_q   <= candidate;
       if (line_q == PICK) begin
@@ -723,19 +724,38 @@ module slop_ooo_dcache
         end
       end
       if ((line_q == FILL) && bus_rsp_valid_i && last_word) took_q <= time_q;
+    end
+  always_ff @(posedge clk_i)
+    time_q <= ((line_q == IDLE) || line_goes) ? '0 : (time_q == '1) ? time_q : time_q + 6'd1;
+`else
+  // Between misses have_q doubles as the record of full-word stores since word zero.
+  logic [1:0] idle_q;
+  assign start_wait = (line_q == IDLE) && put_looks && (&put_i.bytes) && (&have_q) && !load_misses;
+  assign keep_wait = !load_misses;
+`endif
+
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      have_q   <= '0;
+      whole_q  <= 1'b0;
+      hold_q   <= 1'b0;
+      joined_q <= 1'b0;
+    end else begin
+      joined_q <= joins;
       if (line_q inside {PICK, ASK}) begin
         have_q  <= have | ({WAYS{joins}} & joining);
         whole_q <= whole_q || (joins && (&(have | joining)));
-        hold_q  <= hold_q && !missed_q && (time_q < took_q) && (joins || (!put_may && (idle_q != '1)));
+        hold_q  <= hold_q && keep_wait && !missed_q && (joins || (!put_may && (idle_q != '1)));
       end else begin
+`ifndef SLOP_DCACHE_COPY
+        if ((line_q == IDLE) && put_hits && (&put_i.bytes))
+          have_q <= (put_i.addr[3+:WORD_W] == '0) ? joining : have_q | joining;
+`endif
         whole_q <= 1'b0;
-        hold_q  <= candidate && (skip_q == '0);
+        hold_q  <= start_wait;
       end
     end
-  always_ff @(posedge clk_i) begin
-    idle_q <= (joins || (line_q == IDLE)) ? '0 : idle_q + 3'd1;
-    time_q <= ((line_q == IDLE) || line_goes) ? '0 : (time_q == '1) ? time_q : time_q + 6'd1;
-  end
+  always_ff @(posedge clk_i) idle_q <= (joins || (line_q == IDLE)) ? '0 : idle_q + 1'b1;
 
   ways_t choice;
   word_t fill_at;                                 // the RAM of the next word

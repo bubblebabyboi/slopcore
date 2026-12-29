@@ -464,10 +464,13 @@ core, that question took 12 levels.
   missing line, stores of whole words for it are taken all the same. They wait in the
   register that the line comes into, and the words of memory do not overwrite them. If they
   write all eight, the line goes in without memory. Most of the time the bus is busy with
-  the last old line for as long as that takes. When the bus is free, the cache predicts
-  whether it pays to wait. Only a full-word store that misses at word zero can start a
-  wait. The cache looks for stores to every word offset since the last full-word store
-  at offset zero (`row_q`). They can belong to different lines, and intervening loads
+  the last old line for as long as that takes. With the bus free, the default policy
+  waits if stores wrote every word of the last line. It stops on a load miss, a
+  conflicting store or four idle cycles. An intervening load miss clears the history.
+- **Optional copy predictor** (`SLOP_DCACHE_COPY`, off by default). Only a full-word
+  store that misses at word zero can start a wait. The cache looks for stores to
+  every word offset since the last full-word store at offset zero (`row_q`).
+  They can belong to different lines, and intervening loads
   leave the prediction intact. Only stores to the missing line count towards `have_q`,
   so a bad prediction can delay a fetch but can never suppress a needed one.
   The wait ends on a conflicting store, after eight cycles without another word, or
@@ -477,16 +480,27 @@ core, that question took 12 levels.
   trying again. A successful wait halves the penalty for the next failure. That lets
   a short copy recover quickly after a few isolated stores.
 
-  The F2 simulator counted 38,454 cycles, 1,027 D-cache misses and 515 fill requests
-  in each copy region of `micro_dmem` (#178, 38-cycle reads, 22-cycle write
-  responses, no L2). The test times 32 KiB after copying the entire buffer once.
+  With the predictor enabled, the F2 simulator counted 38,454 cycles, 1,027 D-cache
+  misses and 515 fill requests in each copy region of `micro_dmem` (#178, 38-cycle
+  reads, 22-cycle write responses, no L2). The test times 32 KiB after copying
+  the entire buffer once.
   The two buffers together occupy 256 KiB or 2 MiB.
 
   A separate test of the same loop with two 128 KiB buffers compared the cache
-  before and after this change. Fill requests fell from 1,028 to 517 and cycles
+  with and without the predictor. Enabling it cut fill requests from 1,028 to 517 and cycles
   from 60,325 to 41,256 without L2 and from 27,391 to 24,711 with 1 MiB of L2.
   The gain depends on the store pattern. With L2, copying nine words at a time
   saved 1.1% while two loads for every store cost 0.2% more.
+
+  The default keeps the earlier policy because the predictor slowed down two
+  recorded programs. These are cycles between trace positions 300,000 and 1,000,000
+  with 1 MiB L2, using #448 as the baseline.
+
+  | Program | Default | `SLOP_DCACHE_COPY` |
+  |---|---:|---:|
+  | Python | 754,648 | 755,925 |
+  | GCC | 787,836 | 788,743 |
+
 - **Head and walker** do one access at a time, and read when no load does, or after
   three cycles in its place. Stores are written meanwhile, but not between the two halves
   of an AMO, and not between the walker's look at an entry and its write. A walk for
@@ -635,7 +649,8 @@ waited a cycle for its translation there, and the head did not tell the cache ab
 ## Run it
 
 ```sh
-make -C sim ooo          # all testbenches
+make -C sim ooo          # all testbenches, including both D-cache policies at 2, 4 and 8 ways
+make -C sim ooo_dcache_8 ooo_dcache_8_copy   # default and SLOP_DCACHE_COPY at full size
 make -C sim ooo-levels   # the table above, needs Yosys and sv2v
 ```
 
