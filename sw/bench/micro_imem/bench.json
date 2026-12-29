@@ -1,10 +1,10 @@
 {
   "name": "micro_imem",
-  "description": "Microbenchmarks: instruction fetch over straight-line code footprints 1..32 KiB (cycles per instruction)",
+  "description": "Microbenchmarks: instruction fetch over straight-line code footprints 1..96 KiB (cycles per instruction)",
   "iterations": 49152,
   "max_cycles": 40000000,
   "expect": [
-    "MICRO CHECK OK micro_imem iterations={iterations} regions=11"
+    "MICRO CHECK OK micro_imem iterations={iterations} regions=14"
   ],
   "units": "instructions per region (cycles/iter = cycles per instruction)",
   "window_region": 1,
@@ -19,7 +19,10 @@
     "8": "ifoot_12k",
     "9": "ifoot_16k",
     "10": "ifoot_24k",
-    "11": "ifoot_32k"
+    "11": "ifoot_32k",
+    "12": "ifoot_48k",
+    "13": "ifoot_64k",
+    "14": "ifoot_96k"
   },
   "region_ops": {
     "1": "region overhead: call + return of an empty kernel (cycles/iter is not per-op)",
@@ -32,6 +35,9 @@
     "8": "addi (32-bit) of a 12 KiB straight-line footprint, run repeatedly",
     "9": "addi (32-bit) of a 16 KiB straight-line footprint, run repeatedly",
     "10": "addi (32-bit) of a 24 KiB straight-line footprint, run repeatedly",
-    "11": "addi (32-bit) of a 32 KiB straight-line footprint, run repeatedly"
+    "11": "addi (32-bit) of a 32 KiB straight-line footprint, run repeatedly",
+    "12": "addi (32-bit) of a 48 KiB straight-line footprint, run repeatedly",
+    "13": "addi (32-bit) of a 64 KiB straight-line footprint, run repeatedly",
+    "14": "addi (32-bit) of a 96 KiB straight-line footprint, run repeatedly"
   }
 }

@@ -15,8 +15,8 @@
 # tools/benchmarks; it also compares two results and writes other tables.
 #
 # CONFIG (RTL build; any of):
-#   default  the default SoC build: the out-of-order core, I$ and D$ of
-#            32 KiB, 8 ways each
+#   default  the default SoC build: the out-of-order core, I$ of 64 KiB
+#            and D$ of 32 KiB, 8 ways each
 #   inorder  the in-order core with the same caches. These have it, too:
 #   sky130   the sky130hd chip configuration: SRAM macro models with
 #            registered reads (SRAM_OREG) and 4 KiB direct-mapped L1s

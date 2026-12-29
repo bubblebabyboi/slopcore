@@ -487,7 +487,7 @@ stores. In M2 it gets one of three answers, always after the same time:
   ([circuit](OOO_CIRCUITS.md#data-cache)). So consecutive, strided and segment accesses that hit
   take as long as there, but for the first one of a load. Loads and stores with an index take up
   to one cycle more for each element.
-- **Eight ways at a high clock,** [as in the I$](CORE.md#32-kib-at-the-same-clock):
+- **Eight ways at a high clock,** [as in the I$](CORE.md#larger-caches-at-the-same-clock):
   comparing eight whole tags and joining the words with an AND-OR takes one level more
   than four ways, as long as nothing waits for the number of the way. So the store
   buffer or store queue is compared by its own tag, and valid, dirty and used bits are

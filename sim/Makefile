@@ -137,6 +137,7 @@ TESTS    += vls_mask_fault_directed
 TESTS    += spec_walk_io_directed walk_uncached_directed
 TESTS    += jump_level_directed
 TESTS    += big_pages_directed wait_cycles_directed
+TESTS    += icache_index_directed icache_size_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -815,6 +816,22 @@ $(foreach c,icache dcache,$(foreach w,$(CACHE_TB_WAYS),\
 
 icache dcache: %: $(foreach w,$(CACHE_TB_WAYS),$(BUILD)/%_tb_w$(w))
 	cd $(BUILD) && for w in $(CACHE_TB_WAYS); do COV_FILE=cov_$*_w$$w.dat ./$*_tb_w$$w || exit 1; done
+
+# The instruction cache in the size of the core, and with the structures of the FPGA.
+IC_PARAM = $(shell sed -n "s/.* IC_$(1) = \([0-9]*\),.*/\1/p" $(RTL)/slop_cpu.sv)
+IC_LINE := 64
+$(BUILD)/icache_tb_core $(BUILD)/icache_tb_core_fpga: $(ROOT)/tb/cpp/icache_tb.cpp $(ROOT)/tb/cpp/mbus_model.h \
+    $(CACHE_RTL) $(RTL)/slop_cpu.sv | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/$(@F) --top-module slop_icache $(if $(filter %_fpga,$@),$(SRAM_DEF_fpga)) \
+	  -GSETS=$(call IC_PARAM,SETS) -GWAYS=$(call IC_PARAM,WAYS) -GLINE_BYTES=$(IC_LINE) \
+	  "-GC0_BASE=64'h1000" "-GC0_SIZE=64'd$$((64 * $(call IC_PARAM,SETS) * $(IC_LINE)))" \
+	  "-GC1_BASE=64'h0080000000000000" "-GC1_SIZE=64'h0080000000000000" \
+	  -CFLAGS "-I$(abspath $(ROOT)/tb/cpp) -DSETS=$(call IC_PARAM,SETS) -DWAYS=$(call IC_PARAM,WAYS) -DLINE_BYTES=$(IC_LINE)" \
+	  -o $(abspath $@) $(CACHE_RTL) $(abspath $(ROOT)/tb/cpp/icache_tb.cpp)
+.PHONY: icache_core
+icache: icache_core
+icache_core: $(BUILD)/icache_tb_core $(BUILD)/icache_tb_core_fpga
+	cd $(BUILD) && for b in core core_fpga; do COV_FILE=nocov_icache_$$b.dat ./icache_tb_$$b || exit 1; done
 
 ## ---- Core harness + directed software ---------------------------------
 # core_tb and its versions core_tb_... have the in-order core, the reference of

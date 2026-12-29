@@ -57,10 +57,10 @@ SLOP_SOC_RTL = \
 # direct-mapped L1 I$ and D$ (64 sets x 64 B lines, one way each),
 # set as slop_soc_top / slop_cpu parameter overrides by the
 # sky130hd ORFS config and by the sky130 SRAM-macro simulation
-# builds (sim/Makefile srammacro, make lint). Each way is the same
-# 512x64 data / 64x44 tag geometry as the default caches, so the
-# same OpenRAM macros map it: 2 data + 2 tag + 3 VRF = 7 macros.
-SLOP_SOC_PARAMS_SKY130 = IC_WAYS=1 DC_WAYS=1
+# builds (sim/Makefile srammacro, make lint). The macros are for ways
+# of 64 sets (512x64 data, 64x44 tag), so IC_SETS must stay at 64 here; the
+# default is 128. 2 data + 2 tag + 3 VRF = 7 macros.
+SLOP_SOC_PARAMS_SKY130 = IC_SETS=64 IC_WAYS=1 DC_WAYS=1
 # nangate45 SoC configuration: the 8 KiB I$ and 16 KiB D$ that its layout
-# was made with (15 macros; the default 32 KiB each would take 35).
-SLOP_SOC_PARAMS_NANGATE45 = IC_WAYS=2 DC_WAYS=4
+# was made with (15 macros, also for ways of 64 sets).
+SLOP_SOC_PARAMS_NANGATE45 = IC_SETS=64 IC_WAYS=2 DC_WAYS=4

@@ -3,7 +3,7 @@
  * One operation = one 32-bit addi of the straight-line block. */
 #include "micro_asm.h"
 
-#define BLOCK_BYTES (32 * 1024)
+#define BLOCK_BYTES (96 * 1024)
 
 	.option norvc
 
@@ -23,7 +23,7 @@ MICRO_FUNC(k_ifoot)
 	jr	t6
 MICRO_ENDF(k_ifoot)
 
-/* 32 KiB of straight-line `addi a1, a1, 1` (8192 instructions), then
+/* 96 KiB of straight-line `addi a1, a1, 1` (24576 instructions), then
  * ret. Entering at k_block_end - S runs a footprint of S bytes. */
 MICRO_FUNC(k_block)
 	.rept BLOCK_BYTES / 4

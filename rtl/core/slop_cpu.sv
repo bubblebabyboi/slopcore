@@ -41,7 +41,7 @@
 // bus under write-back) and can be left unconnected.
 `default_nettype none
 module slop_cpu import slop_cache_pkg::*; #(
-    parameter int unsigned IC_SETS = 64,
+    parameter int unsigned IC_SETS = 128,
     parameter int unsigned IC_WAYS = 8,
     parameter int unsigned DC_SETS = 64,
     parameter int unsigned DC_WAYS = 8,

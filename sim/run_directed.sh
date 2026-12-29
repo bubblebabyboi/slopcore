@@ -309,3 +309,7 @@ run vls_mask_fault vls_mask_fault_directed.bin 4000000
 run walk_uncached walk_uncached_directed.bin
 # A core without the vector unit (vector_tests.txt).
 run no_vec no_vec_directed.bin 4000000
+# The instruction cache goes by physical addresses, and it holds 64 KiB. (The ASIC builds
+# have smaller ones.)
+run icache_index icache_index_directed.bin
+case $TAG in fakeram45|sky130|vendor) ;; *) run icache_size icache_size_directed.bin ;; esac

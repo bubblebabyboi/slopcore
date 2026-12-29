@@ -16,13 +16,13 @@
 >   through a two-flop synchronizer (asynchronous assert,
 >   synchronous release).
 > - **sky130 cache size.** The sky130hd config builds 4 KiB
->   direct-mapped I$ and D$ (`IC_WAYS=1 DC_WAYS=1`, set by
->   `SLOP_SOC_PARAMS_SKY130` in `rtl/slop_soc_files.mk`): **7
+>   direct-mapped I$ and D$ (`IC_SETS=64 IC_WAYS=1 DC_WAYS=1`,
+>   set by `SLOP_SOC_PARAMS_SKY130` in `rtl/slop_soc_files.mk`): **7
 >   macros** (3 VRF + 2 L1 data + 2 L1 tag), **2.914 mm²** of macro
 >   area instead of 6.225 mm². See "sky130 configuration (W7.2)".
 >   nangate45 keeps 8 KiB 2-way + 16 KiB 4-way
 >   (`SLOP_SOC_PARAMS_NANGATE45`), as in all its numbers here. All other
->   builds have 32 KiB each (#176).
+>   builds have 64 KiB for code (#171) and 32 KiB for data (#176).
 >
 > Evidence: `evidence/w7-sram-oreg-2026-10-20.log`.
 
@@ -462,7 +462,7 @@ than as an achievable fmax.
 Owner default for the Caravel fit, reversible: **4 KiB I$ and 4 KiB
 D$**, direct-mapped (64 sets × 1 way × 64 B lines), sky130 only.
 `flow/designs/sky130hd/slop_soc/config.mk` passes
-`-G IC_WAYS=1 -G DC_WAYS=1` (from `SLOP_SOC_PARAMS_SKY130` in
+`-G IC_SETS=64 -G IC_WAYS=1 -G DC_WAYS=1` (from `SLOP_SOC_PARAMS_SKY130` in
 `rtl/slop_soc_files.mk`) to the new `slop_soc_top` parameters,
 which pass them to `slop_cpu`. The sky130 simulation builds
 (`srammacro`, `make lint`) use the same overrides.
@@ -470,7 +470,7 @@ which pass them to `slop_cpu`. The sky130 simulation builds
 Why direct-mapped: ORFS ships four sky130 OpenRAM macros
 (`sky130ram/`: `sky130_sram_1rw1r_{64x256,128x256,44x64,80x64}_8`).
 A 4 KiB way (64 sets × 64 B) has the same 512×64 data / 64×44 tag
-geometry as today's ways, so the existing 128x256 and 44x64 macros
+geometry as the ways of the caches then, so the existing 128x256 and 44x64 macros
 map it unchanged. A 2-way 4 KiB cache needs 2 KiB ways: 256×64 data
 (fits `64x256` directly) but 45-bit tags, which do not fit the 44-bit
 tag macro, so the tags would need the `80x64` macro (half its rows

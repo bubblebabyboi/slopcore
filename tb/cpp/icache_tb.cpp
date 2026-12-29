@@ -1,8 +1,9 @@
 // Unit testbench for slop_icache (L1 I$, read-only).
 //
 // Build geometry (sim/Makefile): 4 sets of 32-byte lines and 1, 2, 4
-// or 8 ways (WAYS); cacheable C0 = [0x1000, 0x3000), C1 = [2^55,
-// 2^56); I/O fetches elsewhere are single beats.
+// or 8 ways (WAYS), and the size that the core has (SETS, LINE_BYTES);
+// cacheable C0 = 64 ways from 0x1000 on, C1 = [2^55, 2^56); I/O fetches
+// elsewhere are single beats.
 //
 // Random fetch streams (aligned 32-bit words, both halves of
 // each bus word) over a conflict-heavy line pool and I/O
@@ -23,6 +24,7 @@
 //     lookup is compared with it, so a wrong victim, a line that
 //     survives inval_i or reset in one of the ways, or a refill of
 //     a line that is there is found;
+//   - code as large as the cache misses once for each line and then no more;
 //   - I/O fetches are single beats with the exact address and
 //     lanes, line refills are aligned full-line bursts of the line
 //     that was missing.
@@ -41,8 +43,12 @@
 #include <vector>
 
 namespace {
-constexpr int kSets = 4, kWays = WAYS, kLineBytes = 32;
-constexpr uint64_t kC0Base = 0x1000, kC0Size = 0x2000;
+#ifndef SETS
+#define SETS 4
+#define LINE_BYTES 32
+#endif
+constexpr int kSets = SETS, kWays = WAYS, kLineBytes = LINE_BYTES;
+constexpr uint64_t kC0Base = 0x1000, kC0Size = 64 * kSets * kLineBytes;
 // C1 is the upper half of the 56-bit PA space so random lines
 // in it toggle every tag bit.
 constexpr uint64_t kC1Base = 0x0080000000000000ULL, kC1Size = 0x0080000000000000ULL;
@@ -104,15 +110,20 @@ int main(int argc, char** argv) {
   // More lines for a set than there are ways.
   std::vector<uint64_t> lines_fixed;
   for (int i = 0; i < 2 * kWays + 2; ++i) lines_fixed.push_back(kC0Base + uint64_t(i) * kSets * kLineBytes);
-  for (int i = 0; i < kWays + 2; ++i) lines_fixed.push_back(kC1Base + 0x20 + uint64_t(i) * kSets * kLineBytes);
-  const std::vector<uint64_t> io_fixed = {0x0, 0x900, 0x3000, 0x80001000ULL, 0x10000000};
+  for (int i = 0; i < kWays + 2; ++i) lines_fixed.push_back(kC1Base + kLineBytes + uint64_t(i) * kSets * kLineBytes);
+  // The same tags in the other half of the sets.
+  for (int i = 0; i < kWays + 2; ++i) lines_fixed.push_back(kC0Base + (uint64_t(i) * kSets + kSets / 2) * kLineBytes);
+  const std::vector<uint64_t> io_fixed = {0x0, 0x900, kC0Base + kC0Size, 0x80001000ULL, 0x10000000};
 
   long checks = 0, n_fetch = 0, n_inval = 0, n_kill = 0, n_io = 0, n_b2b = 0;
   std::map<std::string, long> seen;
   for (int w = 0; w < kWays; w++)
     for (const char* what : {"hit", "victim"}) seen["way " + std::to_string(w) + ": " + what] = 0;
   auto way = [&](int w, const char* what) -> long& { return seen["way " + std::to_string(w) + ": " + what]; };
-  for (int phase = 0; phase < 10; ++phase) {
+  // The last phase goes twice through code as large as the cache.
+  constexpr int kSweep = 10, kAll = kSets * kWays;
+  long sweep_misses = 0;
+  for (int phase = 0; phase <= kSweep; ++phase) {
     MbusConfig cfg;
     cfg.seed = 900 + phase;
     switch (phase % 5) {
@@ -163,7 +174,7 @@ int main(int argc, char** argv) {
 
     bool have_req = false, pending = false;
     uint64_t req_addr = 0, inflight_addr = 0, inflight_ver = 0;
-    int ops_left = 3000, idle = 0;
+    int ops_left = phase == kSweep ? 2 * kAll : 3000, idle = 0;
     Tags tags, last;                 // in this cycle and in the one before
     int fill_way = -1;               // of the refill under way, -1: none
     bool killed = false;             // inval_i came during it
@@ -174,7 +185,9 @@ int main(int argc, char** argv) {
         break;
       }
       if (!have_req && ops_left > 0 && idle == 0) {
-        if (rnd(12) == 0) {
+        if (phase == kSweep) {
+          req_addr = kC0Base + uint64_t(2 * kAll - ops_left) % kAll * kLineBytes + 4 * rnd(kLineBytes / 4);
+        } else if (rnd(12) == 0) {
           req_addr = io[rnd(io.size())] + 4 * rnd(4);
         } else {
           req_addr = lines[rnd(lines.size())] + 4 * rnd(kLineBytes / 4);
@@ -188,7 +201,7 @@ int main(int argc, char** argv) {
       const Tags now_tags = tags;
       // Code modification + FENCE.I, sometimes mid-refill.
       bool inval = false;
-      if (rnd(150) == 0) {
+      if (phase != kSweep && rnd(150) == 0) {
         ++version;
         inval = true;
         ++n_inval;
@@ -209,6 +222,7 @@ int main(int argc, char** argv) {
         CHECK(pending && last.Find(inflight_addr) < 0, "phase %d missed 0x%llx, which is there",
               phase, (unsigned long long)inflight_addr);
         fill_way = last.Victim(inflight_addr);
+        if (phase == kSweep) ++sweep_misses;
         if (last.Set(inflight_addr)[fill_way].valid) way(fill_way, "victim")++;
         for (int w = 0; w < kWays; w++)
           tags.Set(inflight_addr)[w].used = last.Set(inflight_addr)[w].used;
@@ -304,6 +318,7 @@ int main(int argc, char** argv) {
   std::printf("icache_tb: %ld checks, %ld fetches, %ld invals (%ld during a miss), %ld I/O, %ld back to back, %d errors\n",
               checks, n_fetch, n_inval, n_kill, n_io, n_b2b, g_errors);
   CHECK(n_b2b > 1000, "only %ld back-to-back requests", n_b2b);
+  CHECK(sweep_misses == kAll, "%ld misses in two passes over %d lines", sweep_misses, kAll);
   for (const auto& [what, n] : seen) CHECK(n != 0, "never happened: %s", what.c_str());
   dut->final();
   if (const char* cov = std::getenv("COV_FILE")) context.coveragep()->write(cov);

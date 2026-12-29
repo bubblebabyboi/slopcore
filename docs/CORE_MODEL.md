@@ -511,10 +511,11 @@ the model now fits the F2 build, too. `replay_rtl.sh` prints the cycles spent wa
   trace. In the out-of-order cores such loads throw lines out, or bring some in early.
 - **Physical addresses in the speed model.** The traces say where every page is, and
   `misses` looks the caches up with physical addresses. The speed model uses virtual ones.
-  For the L1 caches that is the same, because their index lies inside the page. In a
-  second-level cache of 1 MiB it counts too many misses, 5.76 instead of 5.39 per 1,000
-  instructions (boot 19.3 and 18.4, gcc 2.96 and 2.92, Python 2.98 and 2.44, gzip 0.51
-  and 0.50, SSH 3.05 and 2.67; `misses virtual` against `misses`).
+  For the data cache that is the same, because its index lies inside the page. In the
+  instruction cache of 64 KiB one bit of the index does not. In a second-level cache of
+  1 MiB it counts too many misses, 5.76 instead of 5.39 per 1,000 instructions (boot 19.3 and
+  18.4, gcc 2.96 and 2.92, Python 2.98 and 2.44, gzip 0.51 and 0.50, SSH 3.05 and 2.67;
+  `misses virtual` against `misses`).
 - **Interrupts at real times.** QEMU's clock gives every instruction 16 ns, so the
   timer comes every 625,000 instructions. In the RTL real programs have only done 115,000
   to 200,000 by then, so there the kernel runs more often in between.
@@ -559,8 +560,8 @@ the predictors of #180 and #182 the model expected 9,106 wrong branches on CoreM
 and the RTL made 9,115. For `interp` it expected 1,366,124 cycles, and the RTL took
 1,366,127. That was before the 8,192 counters of #328; no comparison with those is
 recorded here.
-The caches of 32 KiB (#176) are not in the presets:
-`today icache=32 iways=8 dcache=32 dways=8 used=1`.
+The caches of today (#176, #171) are not in the presets:
+`today icache=64 iways=8 dcache=32 dways=8 used=1`.
 
 On real programs the model is 3 to 15% too fast against the F2 build, because it
 describes the reference core without `SLOP_FPGA_TIMING`. There it is 1.2% too fast on

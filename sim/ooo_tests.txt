@@ -67,6 +67,7 @@ own  crypto_pipe_directed.bin 4000000 +slop_slower=00
 own  wait_cycles_directed.bin 4000000 +slop_slower=00
 own  crypto_pipe_results_directed.bin 4000000
 own  hpm_directed.bin
+own  icache_size_directed.bin
 own  csr_intent_directed.bin
 same mmio_bypass_directed.bin
 same write_back_buffer_directed.bin
@@ -153,6 +154,7 @@ same vm_fetch_directed.bin
 same vm_fetch_fill_directed.bin
 same vm_satp_fetch_directed.bin
 same vm_sfence_cache_directed.bin
+same icache_index_directed.bin
 same vm_stale_fetch_directed.bin
 same vm_walk_overlap_directed.bin 3000000
 # A timer interrupt in the part of the program that waits for one

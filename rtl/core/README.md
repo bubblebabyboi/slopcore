@@ -58,7 +58,7 @@ uses the units above, and these files are its own: `slop_fetch.sv`, `slop_dcache
 
 L1 caches: the integration top is
 `slop_cpu` = `slop_ooo_core`, which has its data cache inside (32 KiB, 8-way,
-write-back + write-allocate), + `slop_icache` (32 KiB, 8-way) + `slop_bus_arb`,
+write-back + write-allocate), + `slop_icache` (64 KiB, 8-way) + `slop_bus_arb`,
 exposing one memory-bus master port. With the reference core `slop_dcache` stands beside
 it. The fetch port is request/response (one request in flight, response no
 earlier than the next cycle). The arrays of `slop_icache` and `slop_dcache` are

@@ -85,7 +85,7 @@ Streamed vector integer multiplies, through the core's multiplier (#112, commit
 None of the 122 measured regions got slower.
 
 32 KiB with eight ways for each first-level cache (#176, commit `2c51985b`,
-[CORE.md](CORE.md#32-kib-at-the-same-clock)). Before, it was 8 KiB with two ways
+[CORE.md](CORE.md#larger-caches-at-the-same-clock)). Before, it was 8 KiB with two ways
 for code and 16 KiB with four for data. Memory answers after 40 cycles here
 (`MEM=soc PERF_SOC_ARGS="--mem-lat 40:40 --mem-gap 0 --mem-ready 100"`), and the programs
 are those of [`programs`](../sw/bench/programs/README.md):
@@ -165,8 +165,9 @@ What to know when building the rest:
 - **Second-level cache:** 512 KiB instead of 1 MiB costs 3 to 4%. 4 MiB instead of 1 brings
   2 to 4%, and 8 to 11% where memory takes 120 cycles (250 MHz); all of these are (e). It
   takes 114 to 128 of the 960 UltraRAMs ([CORE.md](CORE.md#second-level-cache)).
-- **L1 caches:** a way must stay at 4 KiB, so 32 KiB needs 8 ways and 64 KiB would need 16.
-  64 KiB would bring another 3 to 4% for code and 5 to 7% for data (gzip 21%).
+- **L1 caches:** 64 KiB instead of 32 bring another 3 to 4% for code and 5 to 7% for data (gzip 21%).
+  The instruction cache has them now (#171). In the data cache a way must stay at 4 KiB, because it
+  is read before the address is translated, so 64 KiB would need 16 ways.
 - **TLB:** SFENCE.VMA should drop only what it names; emptying everything costs 0.7 to 1.0%.
   As built it drops the [sets of the address](CORE.md#second-level-tlb).
   If 64 entries are too slow for the clock, 32 in front of the 1,024 cost the planned cores
@@ -467,7 +468,7 @@ synthesized design, with the same defines and parameters:
 
 | `CONFIG` | Build | L1 geometry | SRAM read latency |
 |---|---|---|---|
-| `default` | default SoC | I$ and D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
+| `default` | default SoC | I$ 64 KiB, D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
 | `inorder` | the same with the [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) (`SLOP_INORDER`), which all the following have, too | default | 1 cycle |
 | `sky130` | sky130hd chip configuration: `SLOP_SRAM_SKY130`, the OpenRAM macro behavioural models, `SLOP_SOC_PARAMS_SKY130` (srammacro family `sky130`) | I$ and D$ 4 KiB direct-mapped | 2 cycles (`SRAM_OREG`: caches and VRF) |
 | `oreg` | `SLOP_SRAM_OREG` on the default arrays (family `oreg`) | default | 2 cycles |
