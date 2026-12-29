@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <set>
 #include <sstream>
 
 #include "../core-model/trace.h"
@@ -166,7 +165,12 @@ void Cover(const Run& run, Coverage* coverage) {
 
     if (r.trap) {
       n[Cause(r.cause) + string(", ") + kModes[priv] + " to " + kModes[to]]++;
-      if (r.cause == 2 && Reserved(uint32_t(r.tval))) n[ReservedName(uint32_t(r.tval))]++;
+      if (r.cause == 2 && Reserved(uint32_t(r.tval))) {
+        // Those near a vector instruction only where that would run.
+        const bool vector = s.vtype >= 0 && (s.csr[0x300] & 0x600) != 0 && (s.csr[0x300] & 0x6000) != 0;
+        for (const ReservedKind& kind : ReservedKinds())
+          if ((uint32_t(r.tval) & ~kind.open) == kind.bits && (vector || !kind.near)) n[kind.name]++;
+      }
       if (r.cause >> 63) {
         if (s.bit(to == 3 ? 0x305 : 0x105, 0)) n[string("interrupt through the table of ") + kModes[to]]++;
         const uint64_t mine = to == 3 ? ~s.csr[0x303] : s.csr[0x303], ready = s.csr[0x344] & s.csr[0x304] & mine;
@@ -404,9 +408,7 @@ std::vector<string> MustHappen() {
   }
   for (const string branch : {"beq", "bne", "blt", "bge", "bltu", "bgeu", "c.beqz", "c.bnez"})
     for (const string way : {", not taken", ", taken backwards", ", taken forwards"}) all.push_back(branch + way);
-  std::set<string> reserved;
-  for (const uint32_t kind : ReservedKinds()) reserved.insert(ReservedName(kind));
-  all.insert(all.end(), reserved.begin(), reserved.end());
+  for (const ReservedKind& kind : ReservedKinds()) all.push_back(kind.name);
   for (const string kind : kKinds)
     for (const string page : {"4 KiB", "64 KiB", "2 MiB", "1 GiB"}) all.push_back(kind + ", " + page + " page");
   for (const string unit : {"scalar", "vector"}) {
