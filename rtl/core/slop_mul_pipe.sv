@@ -1,12 +1,12 @@
 // RV64M multiplier that moves with the pipeline (#135).
 //
 // A multiply does not hold EX. It is sampled as it leaves EX. The low
-// half (MUL, MULW) is complete in MEM, like a load's data. For the high
-// half the four 33x33 partial products are registered as it leaves MEM
-// and summed in WB:
+// half (MUL, MULW) is complete in MEM, like a load's data. The whole
+// product leaves MEM as three numbers, which are added in WB:
 //
 //   EX   operands sampled at the end                       (en_i)
-//   MEM  partial products; lo_o = result of MUL, MULW      (en_i)
+//   MEM  twelve products, counted into three numbers;
+//        lo_o = result of MUL, MULW                        (en_i)
 //   WB   hi_o = result of MULH, MULHSU, MULHU
 //
 // en_i is the pipeline-register enable, so the stages here always hold
@@ -20,7 +20,7 @@
 // while it holds EX: the core feeds its operands, enables the registers
 // and hands it prod_o.
 //
-// The arithmetic is that of slop_muldiv_mc, which keeps the divider.
+// The divider is slop_muldiv_mc.
 `default_nettype none
 module slop_mul_pipe (
     input  wire         clk_i,
@@ -37,29 +37,56 @@ module slop_mul_pipe (
 
   // MEM: operands, extended to 65 bits (MULH both signed, MULHSU a
   // signed, others unsigned: the low half does not depend on it).
+  // No reset, so that they can be the input registers of the DSP blocks.
   logic        m_mul_q, m_word_q;
   logic [64:0] m_a_q, m_b_q;
-  // WB: partial products.
-  logic [63:0] w_ll_q, w_hh_q;
-  logic [65:0] w_lh_q, w_hl_q;
+  // WB: three numbers. Their sum is the product.
+  logic [127:0] w_ones_q, w_twos_q, w_fours_q;
 
-  logic signed [32:0] a_hi, b_hi;
-  logic        [31:0] a_lo, b_lo;
-  logic [65:0]        p_ll, p_lh, p_hl, p_hh;
-  assign a_lo = m_a_q[31:0];
-  assign b_lo = m_b_q[31:0];
-  assign a_hi = m_a_q[64:32];
-  assign b_hi = m_b_q[64:32];
-  /* verilator lint_off WIDTHEXPAND */
-  assign p_ll = a_lo * b_lo;
-  assign p_lh = $signed({1'b0, a_lo}) * b_hi;
-  assign p_hl = a_hi * $signed({1'b0, b_lo});
-  assign p_hh = a_hi * b_hi;
-  /* verilator lint_on WIDTHEXPAND */
+  // Twelve parts, one DSP block each: a in 26, 26 and 13 bits, b in 17, 17, 17
+  // and 14. Only the top parts have a sign.
+  logic signed [26:0] a [3];
+  logic signed [17:0] b [4];
+  /* verilator lint_off UNUSEDSIGNAL */  // the two bits above a part without a sign are 0
+  logic signed [44:0] p [3][4];
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign a[0] = {1'b0, m_a_q[25:0]};
+  assign a[1] = {1'b0, m_a_q[51:26]};
+  assign a[2] = 27'($signed(m_a_q[64:52]));
+  assign b[0] = {1'b0, m_b_q[16:0]};
+  assign b[1] = {1'b0, m_b_q[33:17]};
+  assign b[2] = {1'b0, m_b_q[50:34]};
+  assign b[3] = 18'($signed(m_b_q[64:51]));
+  for (genvar i = 0; i < 3; i++) begin : g_a
+    for (genvar j = 0; j < 4; j++) begin : g_b
+      assign p[i][j] = a[i] * b[j];
+    end
+  end
 
-  // Low half: only the low 32 bits of the middle products reach it.
-  logic [63:0] lo;
-  assign lo = {p_ll[63:32] + p_lh[31:0] + p_hl[31:0], p_ll[31:0]};
+  // They lie in six rows without a gap, for 26 + 17 = 43. So no DSP block waits for
+  // another one, and one LUT level counts the ones in each column. A sign s in bit n
+  // weighs -s * 2^n, which is !s * 2^n - 2^n. The sum of all these -2^n is Signs, in
+  // bits 92 and above, where the last two rows end. These two have theirs in bit 91.
+  localparam logic [35:0] Signs = -((36'd1 << 24) + (36'd1 << 23) + (36'd1 << 6) + 36'd1);
+  logic [127:0] r [6];
+  logic [127:0] s0, s1, c0, c1, ones, twos, fours;
+  assign r[0] = {12'd0, !p[2][2][44], p[2][2][28:0], p[1][1][42:0], p[0][0][42:0]};
+  assign r[1] = {p[2][3][24:0], p[1][2][42:0], p[0][1][42:0], 17'd0};
+  assign r[2] = {11'd0, !p[1][3][44], p[1][3][38:0], p[0][2][42:0], 34'd0};
+  assign r[3] = {29'd0, !p[2][1][44], p[2][1][28:0], p[1][0][42:0], 26'd0};
+  assign r[4] = {Signs, !p[0][3][44], p[0][3][39:0], 51'd0};
+  assign r[5] = {36'd0, !p[2][0][44], p[2][0][38:0], 52'd0};
+  assign s0 = r[0] ^ r[1] ^ r[2];
+  assign s1 = r[3] ^ r[4] ^ r[5];
+  assign c0 = (r[0] & r[1]) | (r[0] & r[2]) | (r[1] & r[2]);
+  assign c1 = (r[3] & r[4]) | (r[3] & r[5]) | (r[4] & r[5]);
+  assign ones  = s0 ^ s1;
+  assign twos  = c0 ^ c1 ^ (s0 & s1);
+  assign fours = (c0 & c1) | (c0 & s0 & s1) | (c1 & s0 & s1);
+
+  logic [63:0]  lo;
+  logic [127:0] prod;
+  assign lo = ones[63:0] + (twos[63:0] << 1) + (fours[63:0] << 2);
   assign lo_o = m_word_q ? {{32{lo[31]}}, lo[31:0]} : lo;
 
   // No reset: a result is only used after its multiply went through.
@@ -71,27 +98,13 @@ module slop_mul_pipe (
         m_a_q    <= {(funct3_i[0] ^ funct3_i[1]) && a_i[63], a_i};
         m_b_q    <= {(funct3_i == 2'b01) && b_i[63], b_i};
       end
-      if (m_mul_q) begin
-        w_ll_q   <= p_ll[63:0];
-        w_lh_q   <= p_lh;
-        w_hl_q   <= p_hl;
-        w_hh_q   <= p_hh[63:0];
-      end
+      if (m_mul_q) {w_ones_q, w_twos_q, w_fours_q} <= {ones, twos, fours};
     end
   end
 
-  logic [127:0] prod;
-  assign prod = {w_hh_q, w_ll_q} +
-                {{30{w_lh_q[65]}}, w_lh_q, 32'd0} +
-                {{30{w_hl_q[65]}}, w_hl_q, 32'd0};
+  assign prod = w_ones_q + (w_twos_q << 1) + (w_fours_q << 2);
   assign hi_o = prod[127:64];
   assign prod_o = prod;
-
-  // The 32x32 product has 64 bits; bits of p_hh above 63 are beyond 128.
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_mp;
-  assign unused_mp = ^{p_ll[65:64], p_hh[65:64]};
-  /* verilator lint_on UNUSEDSIGNAL */
 
 `ifndef SYNTHESIS
   // Every result must equal the combinational reference on the
