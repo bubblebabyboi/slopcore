@@ -475,6 +475,7 @@ module fv_ooo_mem
         a_answer:  assert (leave.valid && at[w][$clog2(PLACES)'(leave.at)]);
         a_gone:    assert (gone == (leave.answer != M_LATER));
         a_line:    assert (!cache_page.fetch || (EARLY != 0) || sure_now[w]);
+        a_may:     assert (!cache_page.fetch || (cache_page.ok && leave.known && !what_q[w].is_store));
         // So the head has to do it, behind a flush.
         a_wrote:   assert (!wrote_for_q[w] || (!leave.known && (leave.answer != M_DATA)));
         a_page:    assert (!leave.known || !known_q[w] || (leave.page == page_q[w]));

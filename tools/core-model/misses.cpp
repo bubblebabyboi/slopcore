@@ -204,8 +204,8 @@ Machine MakeMachine() {
   for (const char* pred :
        {"counters:64", "counters:4096", "ahead:512", "ahead:1024", "ahead:2048", "ahead:4096",
         "ahead:8192", "ahead:16384", "ahead:65536", "ahead:2048+1024", "ahead:2048+4096",
-        "ahead:8192+4096", "ahead:2048+early", "ahead:8192+early", "tage:1024", "tage:4096",
-        "tagebig:4096", "tagebig:16384"})
+        "ahead:8192+4096", "ahead:2048+early", "ahead:8192+early", "ahead4:8192+early",
+        "tage:1024", "tage:4096", "tagebig:4096", "tagebig:16384"})
     m.guessers.push_back({{std::string("direction.") + pred}, kDirections, MakePredictor({pred, 0, 8})});
   for (int returns : {4, 8, 16, 32, 64})
     m.guessers.push_back({{"return." + std::to_string(returns)}, kReturns,

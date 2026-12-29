@@ -169,13 +169,16 @@ on CoreMark but only 1.2% on average. Out of order 512 to 1,024 entries per
 table are enough for these programs. Their code is small; large programs
 want more, see [Real programs](#real-programs).
 
-The model reads all four tables in the cycle of the guess, which block RAM
-cannot do. The RTL has the predictor `ahead:2048` instead
-([`CORE.md`](CORE.md#direction-predictor)), since #328 with more counters
-(`ahead:2048+early`, see [Real programs](#real-programs)): it reads two larger tables two
-branches ahead and is as fast on the reference core. A fast guess that the four
-tables correct a cycle later would only have brought 0.7% on CoreMark there. The
-out-of-order cores lose about 1% with `ahead:2048`, because wrong guesses cost them more.
+The model in this comparison reads all four tables in the cycle of the
+guess. Block RAM takes longer, so the RTL starts the lookup two branches
+ahead ([direction predictor](CORE.md#direction-predictor)). The first
+version used two tables of 2,048 entries (`ahead:2048`). #328 added counters
+(`ahead:2048+early`). #171 enlarged the tables to 8,192 entries each
+(`ahead:8192+early`) and then added two more (`ahead4:8192+early`, see
+[Real programs](#real-programs)). The small ASIC builds keep two tables.
+On the original reference core, correcting a fast guess a cycle later
+would have brought only 0.7% on CoreMark. The out-of-order cores lost
+about 1% with `ahead:2048`, because wrong guesses cost them more.
 
 **Indirect jumps (#182).** Speed against a core that does not guess them, with
 4 returns, on the reference core and with two lanes:
@@ -323,7 +326,8 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 | `ahead:16384` | 4.19 | 11.8 | 4.77 | 9.20 | 5.06 | 7.00 | 6.50 | 7.46 |
 | **`ahead:2048+4096`** | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 | 5.79 | 6.67 |
 | `ahead:2048+early`, before #171 | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 | 5.88 | |
-| **`ahead:8192+early` (as built)** | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | 5.30 | | |
+| `ahead:8192+early` | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | 5.30 | | |
+| **`ahead4:8192+early` (as built)** | 2.75 | 6.59 | 3.15 | 8.44 | 3.16 | 4.82 | | |
 | `tage:1024` | 3.75 | 10.0 | 4.12 | 8.49 | 4.89 | 6.25 | 5.78 | 6.61 |
 | `tage:4096` | 2.67 | 6.18 | 3.02 | 8.25 | 2.97 | 4.62 | 4.39 | 5.09 |
 | Return stack, 4 entries | 0.48 | 1.02 | 0.73 | 0.11 | 0.65 | 0.60 | 0.59 | 0.62 |
@@ -361,7 +365,9 @@ What stands out:
   [8,192 counters early](CORE.md#counters-for-large-programs), picked by the way that
   leads to the branch (`ahead:2048+early`, #328), and is nearly as good. Behind these counters
   larger tables do help: with everything four times as large (`ahead:8192+early`, #171) there
-  are 17% fewer wrong guesses, in gcc 26%.
+  are 17% fewer wrong guesses, in gcc 26%. Four tables of this size, with histories of 6, 17, 47
+  and 130 branches, instead of two with 11 and 64 (`ahead4:8192+early`, #171) bring another
+  9%, in Python 15%.
 - **Target buffer.** The one of the reference core holds code, so every trap, every
   return from one, `fence.i`, SFENCE.VMA and writes to `satp` or the PMP empty it. With
   4,096 entries that causes two thirds of the misses. A second level that holds only

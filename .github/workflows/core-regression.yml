@@ -1,20 +1,24 @@
 name: In-house core regression
 
 # Issue #28: exercise the in-house core in CI.
-#   Pull requests, in about ten minutes: unit tests; on the out-of-order core and
+#   Pull requests: unit tests; on the out-of-order core and
 #     its FPGA version all that it passes (make -C sim ooo-core) but the runs with
 #     every instruction alone; the directed programs on the reference core
 #     (interrupt sweeps thinned to six offsets); a riscv-tests subset. The job
-#     "Plan" adds the SDK examples, the crypto library, the second-level cache or
-#     more of the reference core if the change concerns them, and leaves out
-#     everything if only documents change. All this without the vector unit; one job
-#     (ooo-vector) has the programs with vectors, on the core with the unit.
+#     "Plan" (scripts/ci_plan.sh) adds the SDK examples, the crypto library, the
+#     second-level cache or more of the reference core if the change concerns them, and
+#     leaves out what it cannot concern. The ooo-vector tests use the core with
+#     the vector unit. The other tests use the core without it.
 #   Every night on main, and by hand: all of it, without the vector unit and with it.
 #     A bug that a pull request did not see is on main until then: look at the night's
 #     runs before the next merge.
 #     The whole directed suites run in full-regression.yml, also every night.
 # Full ACT and the Linux boot (full-regression.yml), random programs against Spike
 # (random-programs.yml) and the large proofs (formal.yml) run every night, too.
+#
+# GitHub gives us 20 machines. So that pull requests do not wait for the night, it uses 14 at
+# most, and a run by hand 7: `max-parallel` limits the long lists, and the short jobs of all
+# workflows are in one group, `one-by-one`, where one runs at a time.
 
 "on":
   pull_request:
@@ -29,15 +33,12 @@ permissions:
 # COV=0: no coverage counters (nothing here reads them; they made the
 # simulations many times slower). BJOBS: compile the generated C++ on every core
 # but verilate on one thread, since apt Verilator 5.020 intermittently
-# aborts with "attempted to destroy locked Thread Pool" otherwise.
+# aborts with "attempted to destroy locked Thread Pool" otherwise. With make -j all
+# simulators of a job share those processes (VERILATOR in sim/Makefile).
 env:
+  COMPILER: clang  # builds faster than GCC, and the simulations are faster
   COV: "0"
   BJOBS: "4"
-  # Verilator runs the C++ compiler through ccache: the testbenches share
-  # the Verilator runtime, and unchanged RTL generates the same C++.
-  OBJCACHE: ccache
-  CCACHE_MAXSIZE: 200M
-  CCACHE_SLOPPINESS: pch_defines,time_macros
   # With (1) or without (0) the vector unit, see sim/Makefile. Always said, here or by a
   # job, so no test depends on the default in rtl/core/slop_pkg.sv.
   VECTOR: "0"
@@ -54,6 +55,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      unit: ${{ steps.changed.outputs.unit }}
+      bridge: ${{ steps.changed.outputs.bridge }}
       code: ${{ steps.changed.outputs.code }}
       reference: ${{ steps.changed.outputs.reference }}
       examples: ${{ steps.changed.outputs.examples }}
@@ -67,45 +70,21 @@ jobs:
         with:
           fetch-depth: 2  # a pull request is tested as a merge into main
 
-      # A pull request that changes one of these two workflows runs everything, as
-      # every other event does.
+      # The rules are in scripts/ci_plan.sh.
       - name: What does this change concern?
         id: changed
         run: |
           set -o pipefail
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf '%s=true\n' code reference examples crypto l2 image | tee -a "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # sim/Makefile has the recipes of all jobs, so its changed lines count, too.
-          files=$(git diff --no-renames --name-only HEAD^1
-            git diff --no-renames -U0 HEAD^1 -- sim/Makefile | sed -n 's/^[-+]/sim\/Makefile:/p')
-          echo "$files"
-          concerns() {
-            local status=0
-            grep -qE "^(\.github/workflows/(core-regression|directed)\.yml|$2)" <<< "$files" || status=$?
-            case $status in
-              0) echo "$1=true" ;;
-              1) echo "$1=false" ;;
-              *) exit 1 ;;  # a mistake in the pattern
-            esac
-          }
-          # What every program goes through: these run the SDK examples and the F2 image.
-          core='rtl/core/slop_(pkg|decoder|csr|fpu)\.sv|rtl/ooo/slop_ooo_(core|head|decode)\.sv'
-          l2='rtl/(fpga|soc)/|rtl/core/slop_(pkg|.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
-          {
-            if grep -qvE '^docs/|\.md$' <<< "$files"; then echo code=true; else echo code=false; fi
-            concerns reference 'rtl/core/slop_(pkg|core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
-            concerns examples "$core|"'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_|sim/Makefile:.*(example|EXAMPLE|soc_rtl|crypto-header)'
-            concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile:.*(crypto|CRYPTO|aes)'
-            concerns l2 "$l2"
-            concerns image "$core|$l2"
-          } | tee -a "$GITHUB_OUTPUT"
+          scripts/ci_plan.sh ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'all' }} |
+            tee -a "$GITHUB_OUTPUT"
 
   unit-tbs:
     name: Unit TBs (VECTOR=${{ matrix.vector }})
     needs: plan
-    if: needs.plan.outputs.code == 'true'
+    if: needs.plan.outputs.unit == 'true'
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('unit-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -127,23 +106,17 @@ jobs:
 
       - name: Install Verilator
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache build-essential
-          verilator --version
+        uses: ./.github/actions/tools
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-unit-v${{ matrix.vector }}-${{ github.sha }}
-          restore-keys: |
-            ccache-unit-v${{ matrix.vector }}-
-            ccache-unit-
+          name: unit-v${{ matrix.vector }}
 
-      # The vector unit itself (vec) only where there is one.
+      # The bridge has no vector setting, so test all four widths just once.
       - name: Run unit TBs
         shell: bash
         run: |
@@ -152,9 +125,13 @@ jobs:
           make -C sim -j4 --output-sync=target BJOBS=1 alu muldiv muldiv_mc \
             decoder regfile csr plic tlb2 mmu mmu-random fpu bext crypto_pipe rvc bpred jpred icache dcache l2cache \
             bpred_16 jpred_16 ooo ${{ matrix.vector == 1 && 'vec' || '' }} \
+            ${{ matrix.vector == 0 && needs.plan.outputs.bridge == 'true' && 'axibridge' || '' }} \
             2>&1 | tee build-ci-unit.log
           grep -E "TB PASS" build-ci-unit.log >> "$GITHUB_STEP_SUMMARY"
           ccache -s
+
+      - name: Did it read a file that the plan leaves out?
+        run: scripts/ci_plan.sh --check unit
 
       - name: Upload unit TB log
         if: failure()
@@ -178,6 +155,9 @@ jobs:
     name: Random programs on three builds of the core (VECTOR=${{ matrix.vector }})
     needs: plan
     if: needs.plan.outputs.reference == 'true'
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('random-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -192,27 +172,22 @@ jobs:
 
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf build-essential
+        uses: ./.github/actions/tools
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-core-random-v${{ matrix.vector }}-${{ github.sha }}
-          restore-keys: |
-            ccache-core-random-v${{ matrix.vector }}-
-            ccache-core-
+          name: core-random-v${{ matrix.vector }}
 
       # The nightly run (random-programs.yml) takes new programs and adds Spike.
       - name: Run the programs
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j2 random-programs JOBS=4 2>&1 | tee build-ci-random.log
+          make -C sim -j4 random-programs JOBS=4 2>&1 | tee build-ci-random.log
           grep "^random programs" build-ci-random.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the programs that failed
@@ -232,17 +207,18 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 20 || 2 }}
       matrix:
-        # Make targets; PART splits the longest list. ooo-vector is the one job of a pull
-        # request with the vector unit; at night the whole lists run with it, too.
+        # Make targets; PART splits the longest lists. ooo-vector is what a pull request
+        # runs with the vector unit; at night the whole lists run with it, too.
         part: >-
           ${{ fromJSON(github.event_name == 'pull_request' &&
-          '["ooo-random", "ooo-open", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4"]' ||
-          '["ooo-random", "ooo-open", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4", "ooo-alone"]') }}
+          '["ooo-open ooo-random", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4"]' ||
+          '["ooo-open ooo-random", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4", "ooo-alone"]') }}
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
         include: >-
           ${{ fromJSON(github.event_name == 'pull_request' &&
-          '[{"part": "ooo-vector vec ooo-random SEEDS=1-4", "vector": 1}]' || '[]') }}
+          '[{"part": "ooo-vector PART=1/3", "vector": 1}, {"part": "ooo-vector PART=2/3 vec", "vector": 1}, {"part": "ooo-vector PART=3/3 ooo-random SEEDS=1-4", "vector": 1}]' || '[]') }}
     env:
       VECTOR: ${{ matrix.vector }}
     steps:
@@ -259,30 +235,26 @@ jobs:
 
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf build-essential
+        uses: ./.github/actions/tools
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-ooo-core-v${{ matrix.vector }}-${{ strategy.job-index }}-${{ github.sha }}
-          restore-keys: |
-            ccache-ooo-core-v${{ matrix.vector }}-${{ strategy.job-index }}-
-            ccache-ooo-core-v${{ matrix.vector }}-
-            ccache-ooo-core-
-            ccache-core-
+          name: ooo-core-v${{ matrix.vector }}-${{ strategy.job-index }}
 
       # sim/ooo_tests.txt is the list of what this core passes. It only grows.
       - name: Run what the core passes so far
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j2 ${{ matrix.part }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
+          make -C sim -j4 ${{ matrix.part }} JOBS=4 RISCV_TESTS_DIR="$PWD/third_party/riscv-tests-ci" 2>&1 | tee build-ci-ooo.log
           grep -E "^(directed tests of|riscv-tests|random programs|VEC TB PASS)" build-ci-ooo.log >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Did it read a file that the plan leaves out?
+        run: scripts/ci_plan.sh --check code
 
       - name: Upload what failed
         if: failure()
@@ -299,6 +271,9 @@ jobs:
     name: SDK examples on the RTL SoC (VECTOR=${{ matrix.vector }})
     needs: plan
     if: needs.plan.outputs.examples == 'true'
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('sdk-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -313,27 +288,24 @@ jobs:
 
       - name: Install Verilator, RISC-V toolchains and QEMU
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
-            g++-14-riscv64-linux-gnu qemu-user build-essential
+        uses: ./.github/actions/tools
+        with:
+          packages: >-
+            verilator ccache gcc-riscv64-unknown-elf build-essential tcl
+            g++-14-riscv64-linux-gnu qemu-user libssl-dev zlib1g-dev
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-sdk-v${{ matrix.vector }}-${{ github.sha }}
-          restore-keys: |
-            ccache-sdk-v${{ matrix.vector }}-
-            ccache-sdk-
+          name: sdk-v${{ matrix.vector }}
 
       - name: Run the examples and the SoC firmware test
         shell: bash
         run: |
           set -o pipefail
-          make -C sim ../build/sim-v$VECTOR/soc_rtl_tb
           make -C sim -j4 --output-sync=target examples socrtl socrtl-ram-range crypto-header \
             2>&1 | tee build-ci-sdk.log
           grep -E "EXAMPLE|SOC RTL TB PASS" build-ci-sdk.log >> "$GITHUB_STEP_SUMMARY"
@@ -378,6 +350,9 @@ jobs:
     name: Crypto library (${{ matrix.part }}, VECTOR=${{ matrix.vector }})
     needs: plan
     if: needs.plan.outputs.crypto == 'true'
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('crypto-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -387,10 +362,8 @@ jobs:
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
         include:
           - part: answers
-            simulators: soc_rtl_tb
             targets: crypto-lib-1 crypto-lib-2 crypto-lib-3
           - part: timing
-            simulators: soc_rtl_tb soc_rtl_tb_fpga fpga_top_tb_fpga fpga_top_tb_ooo_fpga
             targets: crypto-lib-secrets fpgatop-aes-reset
     env:
       VECTOR: ${{ matrix.vector }}
@@ -400,23 +373,19 @@ jobs:
 
       - name: Install Verilator, RISC-V toolchains and QEMU
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
-            gcc-14-riscv64-linux-gnu qemu-user build-essential \
-            libssl-dev zlib1g-dev
+        uses: ./.github/actions/tools
+        with:
+          packages: >-
+            verilator ccache gcc-riscv64-unknown-elf build-essential tcl
+            g++-14-riscv64-linux-gnu qemu-user libssl-dev zlib1g-dev
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-cryptolib-${{ matrix.part }}-v${{ matrix.vector }}-${{ github.sha }}
-          restore-keys: |
-            ccache-cryptolib-${{ matrix.part }}-v${{ matrix.vector }}-
-            ccache-cryptolib-
-            ccache-sdk-
+          name: cryptolib-${{ matrix.part }}-v${{ matrix.vector }}
 
       # answers: published ones and OpenSSL's. timing: the same time for
       # different secrets, on both cores, and AES after resets on the F2 build.
@@ -424,7 +393,6 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          for tb in ${{ matrix.simulators }}; do make -C sim ../build/sim-v$VECTOR/$tb; done
           make -C sim -j4 --output-sync=target ${{ matrix.targets }} \
             2>&1 | tee build-ci-cryptolib.log
           grep -E "crypto_|FPGA TOP TB PASS" build-ci-cryptolib.log >> "$GITHUB_STEP_SUMMARY"
@@ -462,11 +430,12 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 20 || 1 }}
       matrix:
-        # The three with the second-level cache only if the change concerns it.
+        # Those with the second-level cache only if the change concerns it.
         target: >-
           ${{ fromJSON(needs.plan.outputs.l2 == 'true' &&
-          '["fpga-image", "fpgatop-l2-16", "fpgatop-l2-1024", "fpgatop-l2-f2"]' || '["fpga-image"]') }}
+          '["fpga-image", "fpgatop-l2-16", "fpgatop-l2-1024", "fpgatop-l2-f2", "slop-host-l2"]' || '["fpga-image"]') }}
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
     env:
       VECTOR: ${{ matrix.vector }}
@@ -476,27 +445,21 @@ jobs:
 
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
-            build-essential tcl
+        uses: ./.github/actions/tools
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-${{ matrix.target }}-v${{ matrix.vector }}-${{ github.sha }}
-          restore-keys: |
-            ccache-${{ matrix.target }}-v${{ matrix.vector }}-
-            ccache-${{ matrix.target }}-
+          name: ${{ matrix.target }}-v${{ matrix.vector }}
 
       - name: Boot, resets, the F2 memory map and the SDK examples
         shell: bash
         run: |
           set -o pipefail
-          make -C sim -j3 --output-sync=target BJOBS=2 ${{ matrix.target }} \
+          make -C sim -j4 --output-sync=target ${{ matrix.target }} \
             2>&1 | tee build-ci-l2.log
           grep -E "TB PASS|EXAMPLE PASS|^L2: " build-ci-l2.log >> "$GITHUB_STEP_SUMMARY"
 
@@ -531,7 +494,7 @@ jobs:
             [ "$2" = "$want" ] || bad=1
           }
           check "plan" "${{ needs.plan.result }}" true
-          check "unit TBs" "${{ needs.unit-tbs.result }}" "${{ needs.plan.outputs.code }}"
+          check "unit TBs" "${{ needs.unit-tbs.result }}" "${{ needs.plan.outputs.unit }}"
           check "out-of-order core" "${{ needs.ooo-core.result }}" "${{ needs.plan.outputs.code }}"
           check "directed tests" "${{ needs.directed.result }}" "${{ needs.plan.outputs.code == 'true' && github.event_name != 'schedule' }}"
           check "random programs" "${{ needs.random-programs.result }}" "${{ needs.plan.outputs.reference }}"
@@ -561,20 +524,15 @@ jobs:
 
       - name: Install Verilator and RISC-V toolchain
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator ccache gcc-riscv64-unknown-elf \
-            build-essential
-          verilator --version
+        uses: ./.github/actions/tools
 
       - name: Replace python3 by a script that fails
         uses: ./.github/actions/no-python
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-core-smoke-${{ github.sha }}
-          restore-keys: ccache-core-
+          name: core-smoke
 
       - name: Build core harness
         run: make -C sim ../build/sim-v0/core_tb
@@ -591,6 +549,9 @@ jobs:
             2>&1 | tee build-ci-riscv-tests.log
           tail -1 build-ci-riscv-tests.log >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Did it read a file that the plan leaves out?
+        run: scripts/ci_plan.sh --check code
+
       - name: Upload riscv-tests logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -605,6 +566,9 @@ jobs:
   act-smoke:
     name: ACT I+M generation + run on the core (nightly, VECTOR=${{ matrix.vector }})
     if: github.event_name != 'pull_request'
+    concurrency:
+      group: one-by-one
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -619,12 +583,17 @@ jobs:
 
       - name: Install host tools
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator build-essential ccache
-          verilator --version
+        uses: ./.github/actions/tools
+        with:
+          packages: verilator ccache build-essential
 
       - name: Install the ACT4 tools
         uses: ./.github/actions/act4
+
+      - name: Cache compiled C++
+        uses: ./.github/actions/build-cache
+        with:
+          name: act-smoke-v${{ matrix.vector }}
 
       - name: Generate ACT I+M ELFs for the core config
         run: EXTENSIONS=I,M bash scripts/build_act4_core.sh

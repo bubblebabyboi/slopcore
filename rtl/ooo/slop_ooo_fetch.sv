@@ -670,14 +670,15 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     logic waits;                            // it cannot be guessed yet
   } guess_t;
   logic [1:0]  guesses;                     // for a branch at pc_q, at really_pc_q
-  logic        jump_known, jump_busy, return_known, no_number;
+  logic        branch_busy, jump_known, jump_busy, return_known, no_number;
   target_t     return_to, jump_to;
   function automatic guess_t guess(input meets_t m, input logic branch_taken, input logic back_known, input logic known,
-                                   input logic busy, input logic none);
+                                   input logic busy, input logic none, input logic wait_branch);
     guess.taken = (m.kind == BRANCH) ? branch_taken : (m.kind == RETURN) ? back_known :
                   ((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) ? known : m.kind != NOTHING;
     guess.ends = (m.kind == BRANCH) ? branch_taken || m.more : m.kind != NOTHING;
-    guess.waits = (has_number(m.kind) && none) || (((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) && busy);
+    guess.waits = (has_number(m.kind) && none) || (((m.kind == INDIRECT) || (m.kind == INDIRECT_CALL)) && busy) ||
+                  ((m.kind == BRANCH) && wait_branch);
   endfunction
   // The step at pc_q
   entry_t      near;
@@ -698,8 +699,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     // Behind the word that this step ends with: no matter
     fits = !page_fault && !(word && info.last[1] && !pc_q[2]);
     known = stored && fits;
-    f1_guess = guess(info, guesses[0], return_known, jump_known, jump_busy, 1'b0);
-    late_guess = guess(really_q, guesses[1], return_known, jump_known, jump_busy, no_number);
+    f1_guess = guess(info, guesses[0], return_known, jump_known, jump_busy, 1'b0, branch_busy);
+    late_guess = guess(really_q, guesses[1], return_known, jump_known, jump_busy, no_number, branch_busy);
     at = bad_q ? really_pc_q[63:3] : pc_q[63:3];
     after = at + 61'd1;
     last = bad_q ? really_q.last : info.last;
@@ -960,12 +961,13 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     else if (undo) went_q <= bad_target_q ? really_to[18:1] : sure_went_q;
     else if (late_go) went_q <= late_to[18:1];
     else went_q <= f1_guess.taken ? to[18:1] : behind[18:1];
-  slop_bpred #(.IW(BPRED_IW), .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES), .PLACES(32)) u_bpred (
+  slop_bpred #(.IW(BPRED_IW), .TABLES(BPRED_TABLES), .TW(BPRED_TAG), .HISTORY(BPRED_HISTORY),
+               .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES), .PLACES(32)) u_bpred (
       .clk_i, .rst_ni, .pc_i(went_q[15:1]), .pc2_i({really_pc_q[6:1], pc_q[6:1]}), .br_i(1'b0),
       /* verilator lint_off PINCONNECTEMPTY */
       .taken_o(),
       /* verilator lint_on PINCONNECTEMPTY */
-      .taken2_o(guesses), .give_i(1'b0), .give2_i(gives.branch),
+      .taken2_o(guesses), .busy_o(branch_busy), .give_i(1'b0), .give2_i(gives.branch),
       .give2_taken_i(bad_q ? late_guess.taken : f1_guess.taken),
       .redirect_i(redirect), .trap_i(steer), .taken_i(back_taken), .done_i(1'b0), .wrong_i(1'b0),
       .mem_go_i(1'b1), .mem_pc_i('0), .jalr_i(leaves_mark || (gives.any && !gives.branch)), .no_i(mark),
@@ -1249,6 +1251,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     if (!went_counts_q && (leave_mark_q || u_bpred.moved_q || u_jpred.jumped_q || u_jpred.start_q))
       $error("slop_ooo_fetch: a predictor looks at went_q too late");
     if (late_go && (really_q.kind == NOTHING)) $error("slop_ooo_fetch: a late guess for nothing");
+    if (gives.branch && branch_busy) $error("slop_ooo_fetch: a branch before its lookup finished");
     if (right_target != (address(said_q) == really_to)) $error("slop_ooo_fetch: wrong about a target");
     if (bad_target_q && !(really_q.kind inside {BRANCH, JUMP, CALL}))
       $error("slop_ooo_fetch: a target of something that is no branch or JAL");

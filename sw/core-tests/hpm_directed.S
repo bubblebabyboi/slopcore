@@ -19,6 +19,13 @@
 #define SETTLE .rept 12; nop; .endr
 #define STOP li t1, 0x7f8; csrs mcountinhibit, t1
 #define START li t1, 0x7f8; csrc mcountinhibit, t1
+.macro LINES                    // a load from each of the 32 lines from a3 on
+    .set line, 0
+    .rept 32
+    ld a0, line * 64(a3)
+    .set line, line + 1
+    .endr
+.endm
 .macro pick n, ev
     li   t1, \ev
     csrw mhpmevent\n, t1
@@ -100,27 +107,19 @@ _start:
     expect 9, 2
     expect 10, 0
 
-    // 2: 32 lines of 64 bytes, twice
+    // 2: 32 lines of 64 bytes, twice. Not in a loop: its last branch is guessed to go round
+    // once more, and on that wrong path the out-of-order core loads the next lines behind
+    // these (LINES_EARLY in slop_ooo_pkg.sv). They are fetched, so they count, too, and how
+    // many it are depends on the time that memory takes. Without a branch it is 32.
     li t0, 2
     pick 3, 20              // DCacheMiss
     START
     SETTLE
     la a3, lines
-    li s2, 32
-1:
-    ld a0, 0(a3)
-    addi a3, a3, 64
-    addi s2, s2, -1
-    bnez s2, 1b
+    LINES
     SETTLE
     csrr s3, mhpmcounter3
-    la a3, lines
-    li s2, 32
-1:
-    ld a0, 0(a3)
-    addi a3, a3, 64
-    addi s2, s2, -1
-    bnez s2, 1b
+    LINES
     SETTLE
     csrr s4, mhpmcounter3
     li a0, 32

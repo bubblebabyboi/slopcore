@@ -406,7 +406,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   end
 
   // (Both predictors: the ports with '0 are for the out-of-order core.)
-  slop_bpred #(.IW(BPRED_IW)) u_bpred (
+  slop_bpred #(.IW(BPRED_IW), .TABLES(BPRED_TABLES), .TW(BPRED_TAG), .HISTORY(BPRED_HISTORY)) u_bpred (
       .clk_i         (clk_i),
       .rst_ni        (rst_ni),
       .pc_i          (pc_q[15:1]),
@@ -414,6 +414,9 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
       .br_i          (bp_br),
       .taken_o       (bp_dir),
       .taken2_o      (f2c_dir),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .busy_o        (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .give_i        (give1_o && !fault_o && bp_br),
       .give2_i       (give2_o && f2_br),
       .give2_taken_i (f2_taken),

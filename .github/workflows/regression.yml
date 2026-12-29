@@ -11,16 +11,15 @@ name: RTL regression
 permissions:
   contents: read
 
+# Nothing here reads coverage; make test on its own (clean-install.yml) still builds the
+# testbenches with it. BJOBS: compile the C++ on every core.
 # Single-threaded Verilator builds (sim/Makefile VJOBS): apt Verilator
 # 5.020 intermittently aborts with "attempted to destroy locked Thread
 # Pool" when verilating with -j 0.
 env:
+  COV: "0"
+  BJOBS: "4"
   VJOBS: "1"
-  # Verilator runs the C++ compiler through ccache: unchanged
-  # RTL generates the same C++.
-  OBJCACHE: ccache
-  CCACHE_MAXSIZE: 200M
-  CCACHE_SLOPPINESS: pch_defines,time_macros
 
 concurrency:
   # PRs: one group per branch (superseded runs cancelled). main: one group
@@ -33,6 +32,9 @@ concurrency:
 jobs:
   rtl:
     name: Crypto RTL KATs, lint and synthesis
+    concurrency:
+      group: ${{ github.event_name != 'schedule' && format('rtl-{0}', github.run_id) || 'one-by-one' }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -50,17 +52,14 @@ jobs:
 
       - name: Install simulators and synthesis tools
         timeout-minutes: 15
-        run: |
-          scripts/ci_apt_install.sh verilator yosys ccache tcl
-          verilator --version
-          yosys --version
+        uses: ./.github/actions/tools
+        with:
+          packages: verilator yosys ccache tcl
 
       - name: Cache compiled C++
-        uses: actions/cache@v4
+        uses: ./.github/actions/build-cache
         with:
-          path: ~/.cache/ccache
-          key: ccache-rtl-${{ github.sha }}
-          restore-keys: ccache-rtl-
+          name: rtl
 
       - name: Validate shell scripts
         run: git ls-files -z "*.sh" | xargs -0 -n 1 bash -n

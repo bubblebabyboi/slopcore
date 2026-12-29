@@ -25,7 +25,7 @@ void Count(int8_t* c, bool up, int low, int high) {
 void PredictDirection(const Predictor& p, const Inst& x, Guess* g) {
   if (p.kind == Predictor::kAhead) {
     g->base = uint32_t(p.ahead.next);
-    g->other_taken = p.ahead.path & 1;
+    g->other_taken = p.ahead.path[0];
     g->taken = p.ahead.Guess(x.pc);
     return;
   }
@@ -91,9 +91,9 @@ Predictor MakePredictor(const PredictorConfig& cfg) {
     std::exit(2);
   }
   p.kind = Predictor::kCounters;
-  if (kind == "ahead") {
+  if (kind == "ahead" || kind == "ahead4") {
     p.kind = Predictor::kAhead;
-    p.ahead = Bpred(n, false, early ? 64 : fast, early);
+    p.ahead = Bpred(n, false, early ? 64 : fast, early, kind == "ahead" ? kTwoTables : kFourTables);
   } else if (kind == "perfect") p.kind = Predictor::kPerfect;
   else if (kind == "gshare") p.kind = Predictor::kGshare;
   else if (kind == "tage") p.lengths = {6, 18, 54, 128};

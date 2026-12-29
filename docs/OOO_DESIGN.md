@@ -53,8 +53,8 @@ are named. (m): measured with the core model or Yosys, (e): an
 | Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.479
-instructions per cycle, 5.64 CoreMark/MHz.** Quicksort is slower per cycle than on the
+That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.499
+instructions per cycle, 5.71 CoreMark/MHz.** Quicksort is slower per cycle than on the
 reference core, because a wrong guess costs 9 cycles instead of 3. **The larger part must
 come from the clock.** Each part alone has at most 8 LUT levels between two registers (m),
 as many as 300 MHz allows (#149). Joined, [one path has 9](#size-and-longest-paths),
@@ -83,7 +83,7 @@ CoreMark are named where they differ much.
 | 5 | One result port for loads and everything slow | Costs nothing, CoreMark 0.5%. Saves a write port and a wake port | Results through ALU 1: -0.9%, CoreMark -2.0% |
 | 6 | A load wakes its users before it knows that it hits: 3 cycles instead of 5. [ALU queues and memory queue take that bet](#the-early-wakeup-of-loads), slow units and head do not | Brings 8%, real programs 2%, CoreMark 12% with `slop_fetch`, 9% in the RTL. It is the only guess inside the window | Multiplies that bet: 0.04% on CoreMark in the RTL |
 | 7 | Only an instruction that can no longer be removed starts a page walk. The others may look into the TLB of the MMU | No page walk for a wrong path, and the D bit is exact. In the RTL loads over 128 pages of 4 KiB take 5.0 cycles each, 16.2 when the others do not look (#350) | Walks for everybody that only read, and the head sets the A and D bits |
-| 8 | A load waits in the same way before it asks memory for a line (`LINES_EARLY = 0`) | A wrong path must not fill the D$ with junk. Costs 0.7%, real programs 1.4%, see [risk 2](#risks) | Every load asks at once |
+| 8 | A load asks memory for a missing line at once, also while something older can still fail (`LINES_EARLY = 1`), but only for a line that its program may read | Five recorded programs average 1.60% faster without a second-level cache and 2.64% faster with 1 MiB. See [risk 2](#risks) | It waits until nothing older can fail (`LINES_EARLY = 0`). The D$ then fetches 2 to 3% fewer lines |
 | 9 | No load queue | Only this core writes memory: one hart, no DMA ([PROGRAMMING.md](PROGRAMMING.md)). A second hart (#60) needs one | |
 | 10 | The store queue is searched by the low 12 address bits | They are the same before and after translation, so the search runs beside it. 633 LUTs and 184 as RAM instead of 1,334, 6 levels instead of 7 | Full addresses, bytes of several stores put together |
 | 11 | FP loads and stores in the window, FP arithmetic at the head | 0.74 instead of 0.13 for about 700 LUTs (e) | The [other ways](#floating-point-and-vector) |
@@ -154,14 +154,23 @@ page says which have one.
 
 - **What a wrong path may do:** run ALU instructions, read the D$, and fetch, with all
   that belongs to it: lines for the I$, page walks, and A bits, as RISC-V allows. With
-  `LINES_EARLY = 1` it may also bring lines into the D$ that the program itself may
-  read. It never writes memory, CSRs, vector registers or `fflags`, and the predictors
+  `LINES_EARLY = 1`, as set now, it also brings lines into the D$ ([choice 8](#decisions)), but only
+  such that the program may read at this moment: page table, privilege level, SUM, MXR and PMP
+  are checked before memory is asked, and a device is never asked. It never writes memory, CSRs, vector registers or `fflags`, and the predictors
   learn only at commit. A load that is not allowed gives no data to anything behind it.
 - **Side channels.** Wrong paths leave traces in the caches, as in every out-of-order
   core. An instruction that closes rename stops them, for instance `csrr` of `cycle`
   or FENCE.I ([Commit](#commit)): it starts when nothing before it can fail any
   more, and nothing behind it runs before it is over. `csrr` of `sscratch`, `sstatus`
   or `time` does not.
+  A load on a wrong path that misses leaves its line in the D$, and which one that is may depend
+  on data. So a bounds check in the kernel that is guessed wrong can show user mode by the
+  time of a later load what lies behind the array (Spectre variant 1), as on every core whose
+  loads do not wait. Software has to stop that where it matters, with a mask on the index
+  or with an instruction that closes rename. `LINES_EARLY = 0` closes only this way: a load on a
+  wrong path then asks for no line, but one that hits still marks its line as used.
+  What a program may not read at all, no wrong path reads (Meltdown): such a load gets no data
+  and asks for no line.
   Where an indirect jump or a return is guessed to go depends only on what the same
   privilege level did since `satp` was written ([whose guesses count](CORE.md#whose-guesses-count),
   #400). So user mode cannot send the wrong path of the kernel to an address of its choice
@@ -230,7 +239,7 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-In the RTL 20 iterations of CoreMark take **3,548,283** cycles, that is 5.64 CoreMark/MHz.
+In the RTL 20 iterations of CoreMark take **3,501,077** cycles, that is 5.71 CoreMark/MHz.
 Measured in #336, before the early wakeup, with `slop_fetch` in this core and with this front
 end:
 
@@ -403,8 +412,8 @@ stores. In M2 it gets one of three answers, always after the same time:
   got "none" waits until its instruction is certain, or until another one asks.
 - **Two pages with one place** in the small TLB could push each other out for ever. So the
   oldest one that can still fail asks at once, whoever else has a question, and its page
-  stays until it was there. A missing line waits until the load is certain, unless
-  `LINES_EARLY` is 1.
+  stays until it was there. With `LINES_EARLY = 0` a missing line, too, waits until the load
+  is certain.
 - **A and D bits** change in program order for a program that reads its own page table. For D
   the privileged architecture asks for that, for A it says that the update comes before
   the access in the order of memory, so a load behind it and a FENCE R,R has to see it. A
@@ -668,7 +677,7 @@ and rename.
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
 | Head, with its queue | 5,445 | 2,441 | 7 |
 | D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 5,737 + 1,472 | 3,935 with those around it | 8 |
-| Front end with its predictors and tables, and 44 block RAMs of 18 Kb | 5,654 + 1,344 | 2,362 | 8 |
+| Front end with its predictors and tables, and 62 block RAMs of 18 Kb | 5,545 + 1,424 | 2,457 | 8 |
 | For comparison `slop_fetch` with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 
 Vector unit, FPU, CSRs and MMU are not in the table; the reference core has the same.
@@ -753,7 +762,7 @@ It has its own list of tests in CI, and that list only grows.
 | | Risk | How to find out early | Way out, or stop |
 |---|---|---|---|
 | 1 | Wires: levels say nothing about the way from the D$ to the ALUs | place and route ALUs, queues and load pipe as one block (`fpga/scripts/ooo_clock.tcl`), before step 4 | the table of [longest paths](#size-and-longest-paths). **Below 200 MHz: stop** |
-| 2 | Loads on a wrong path fill the D$ with junk. The model does not see them | `LINES_EARLY` in steps 6 and 9: count misses and cycles with 0 and 1. **With the new D$ (m):** 1 fetches 6.0% more lines and still takes 1.6% fewer cycles ([five programs](OOO_CIRCUITS.md#data-cache) with much data, memory after 38 cycles); nothing changes where the data fit. Real programs are not measured yet | leave it at 0, for 1.4% |
+| 2 | Loads on a wrong path fill the D$ with junk. The model does not see them | On `928d2f87` (64 KiB I$, before #448), compare `LINES_EARLY` 0 and 1 at 38 cycles per read and 22 per write response (#178). Between instructions 3.4 M and 11.2 M the geometric mean speedup over five replays is 1.60% without L2 and 2.64% with 1 MiB. gzip gains 5.37% and 10.47%. The other changes range from −0.08% to +1.58%. Memory reads per 1,000 instructions rise 1.6% and 3.8%. [Five programs](OOO_CIRCUITS.md#data-cache) with much data: 1 to 11% faster, up to 5% more lines. CoreMark and all that fits in the D$: no change | set it to 0 again |
 | 3 | FPU, vector unit, CSRs, MMU miss the new clock | time them in the run of risk 1 | half the clock (#158) |
 | 4 | Redo is frequent: devices, misaligned data | rare while Linux starts: at most 532 in 3 million instructions (m), about 0.1% of the time (e). For other programs a counter in step 6 | |
 | 5 | Two blocks understand a signal differently | the package; in step 3 everything already goes through all blocks | |

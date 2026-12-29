@@ -24,7 +24,9 @@
 //     branch that was guessed taken in the same cycle
 `default_nettype none
 module fv_bpred #(
-    parameter int unsigned IW = 13
+    parameter int unsigned IW = 13,
+    parameter int unsigned TABLES = 4,       // 2: as in the chip builds
+    parameter bit          SHORT = 1'b0     // shorter histories, for less state
 ) (
     input wire        clk_i,
     input wire        rst_ni,
@@ -43,7 +45,15 @@ module fv_bpred #(
     input wire        mem_go_i,
     input wire [6:1]  mem_pc_i
 );
-  localparam int unsigned HL = 80;         // directions followed
+  localparam int unsigned TW = (TABLES == 2) ? 8 : 10;
+  localparam logic [3:0][7:0] HISTORY = (TABLES == 2) ? {8'd0, 8'd0, 8'd64, 8'd11} :
+                                        SHORT ? {8'd24, 8'd18, 8'd7, 8'd3} : {8'd130, 8'd47, 8'd17, 8'd6};
+  localparam int unsigned DIRECT = TABLES / 2;
+  localparam int unsigned FOLDED = TABLES - DIRECT;
+  localparam int unsigned HD = 32'(HISTORY[DIRECT-1]);    // longest history that is not folded,
+  localparam int unsigned LONG = 32'(HISTORY[TABLES-1]);  // longest of all,
+  localparam int unsigned HT = (HISTORY[DIRECT] < 8'd32) ? 32'(HISTORY[DIRECT]) : 32;  // in the tags
+  localparam int unsigned HL = LONG + 16;  // directions followed
   typedef logic [5:0] wide_t;              // number of a branch, modulo 64
   typedef struct packed {
     logic  valid;                          // read on the path that stays
@@ -82,7 +92,7 @@ module fv_bpred #(
   assign ex_no = next_q - 6'(front);
   assign mem_no = ex_no - 6'(mem_q);
 
-  slop_bpred #(.IW(IW)) dut (
+  slop_bpred #(.IW(IW), .TABLES(TABLES), .TW(TW), .HISTORY(HISTORY)) dut (
     .clk_i, .rst_ni, .pc_i, .pc2_i, .br_i, .taken_o, .taken2_o(),
     .give_i(give), .give2_i(give2), .give2_taken_i(guess2_i),
     .done_i(done), .taken_i(taken), .wrong_i,
@@ -175,18 +185,25 @@ module fv_bpred #(
   logic [IW-1:0] row_q;
   always_ff @(posedge clk_i) begin
     taught_q <= done_dirs[2:0];
-    row_q <= dut.index_ram[3'(train_no_q)][2*IW +: IW];
+    row_q <= dut.index_ram[3'(train_no_q)][TABLES*IW +: IW];
   end
 
   // ---- What must hold ----
-  function automatic logic [IW-1:0] fold_i(input logic [HL-1:0] dirs);
+  function automatic logic [FOLDED-1:0][IW-1:0] fold_i(input logic [HL-1:0] dirs);
     fold_i = '0;
-    for (int i = 0; i < 64; i++) fold_i[i%IW] ^= dirs[i];
+    for (int f = 0; f < int'(FOLDED); f++)
+      for (int i = 0; i < int'(HISTORY[int'(DIRECT)+f]); i++) fold_i[f][i%IW] ^= dirs[i];
   endfunction
-  function automatic logic [7:0] fold_t(input logic [HL-1:0] dirs);
+  function automatic logic [TW-1:0] fold_t(input logic [HL-1:0] dirs);
     fold_t = '0;
-    for (int i = 0; i < 32; i++) fold_t[i%8] ^= dirs[i];
+    for (int i = 0; i < int'(HT); i++) fold_t[i%TW] ^= dirs[i];
   endfunction
+  // What the tables know about the branch that trains.
+  logic [TABLES-1:0] knows, useful;
+  for (genvar t = 0; t < TABLES; t++) begin : g_knows
+    assign knows[t] = dut.was[t].match && (dut.was[t].e.after == dut.train_after_q);
+    assign useful[t] = dut.was[t].e.useful;
+  end
   logic [HL-1:0] past;                     // directions before the looked-up block
   assign past = dirs_q >> (dut.wait_q - 2'd1);
   always_comb if (started && rst_ni) begin
@@ -194,12 +211,13 @@ module fv_bpred #(
                        (dut.mem_q == 3'(mem_no)) && (dut.g_in_order.mem_v_q == mem_q));
     if (dut.retire) a_direction: assert (dut.g_in_order.mem_taken_q == dirs_q[front]);
     if (dut.look) begin
-      a_history: assert ((dut.h0 == past[10:0]) && (dut.fi == fold_i(past)) &&
+      a_history: assert ((dut.h0 == past[HD-1:0]) && (dut.fi == fold_i(past)) &&
                          (dut.ft == fold_t(past)));
       a_read:    assert (is_for(read_q, block + 6'd1));
     end
     if (dut.have1) a_guess: assert (is_for(known_q[3'(next_q)], next_q));
     if (dut.have2) a_guess2: assert (is_for(known_q[3'(next_q + 6'd1)], next_q + 6'd1));
+    if (dut.train_q) a_knows: assert ((dut.knows_q == knows) && (dut.useful_q == useful));
     if (dut.train)
       a_train: assert ((dut.train_no_q == 3'(train_no_q)) &&
                        is_for(index_q[dut.train_no_q], train_no_q) &&
@@ -240,10 +258,10 @@ module fv_bpred #(
     if (!dut.replay_q) h_ahead: assert (dut.ahead_q == 3'(dut.block_q - dut.mem_q));
     h_dirs:    assert (recent && (dut.g_in_order.ex_dir_q == dirs_q[front]) &&
                        (!mem_q || (dut.g_in_order.mem_taken_q == dirs_q[front])));
-    h_old:     assert ((dut.old_q == done_dirs[64:0]) && (dut.g_in_order.old_fi_q == fold_i(done_dirs)) &&
+    h_old:     assert ((dut.old_q == done_dirs[LONG:0]) && (dut.g_in_order.old_fi_q == fold_i(done_dirs)) &&
                        (dut.g_in_order.old_ft_q == fold_t(done_dirs)));
     if (!redirect_q)
-      h_looked: assert ((dut.h0_q == looked[9:0]) && (dut.fi_q == fold_i(looked)) &&
+      h_looked: assert ((dut.h0_q == looked[HD-2:0]) && (dut.fi_q == fold_i(looked)) &&
                         (dut.ft_q == fold_t(looked)) && is_for(read_q, block + 6'd1));
     h_rows:    assert (rows);
     if (dut.train_q) h_train: assert (train_no_q == mem_no - 6'd1);

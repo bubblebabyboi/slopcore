@@ -52,24 +52,56 @@ version, random programs, the directed programs on the reference core, and a ris
 subset. The job `Plan` in
 [`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
 change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. All this runs without the vector unit; one more job runs the programs
+the reference core. All this runs without the vector unit. Three more jobs run the programs
 that use vectors, the test of the unit and a few random programs with it. The proofs of a
-unit run when it changes, and all of them when the proof flow does. If only documents
-change, no core is built. When the installation script or `make test` changes, both run on
+unit run when it changes, and all of them when the proof flow does. What a change cannot
+concern is left out: no core is built for documents or the files of Linux, and no program
+runs on the core for the bridge to the FPGA's memory. Changes to the bridge, its tests
+or their build run `make -C sim axibridge` in the unit job at all four AXI widths.
+The rules, with their reasons, are in
+[`scripts/ci_plan.sh`](../scripts/ci_plan.sh). A file without a rule starts the tests, and
+each of these jobs looks at the end if it has read a file that the rules leave out, and
+fails then. When the installation script or `make test` changes, both run on
 an Ubuntu 24.04 with nothing installed, as the README says
 ([`clean-install.yml`](../.github/workflows/clean-install.yml)). When the
 Linux files change, the released Debian boots in QEMU with the new device trees and
 examples, as on a core without vectors and on one with them
 ([`debian-qemu.yml`](../.github/workflows/debian-qemu.yml)).
 
+CI builds the simulators of whole cores with clang (`COMPILER=clang`), the testbenches of single
+modules with GCC, both without coverage (`COV=0`), and `make -j4` shares its four processes among
+all simulators of a job. The coverage report is only in `make core-test`, which CI does not run.
+
 **Every night** everything runs on `main`, without the vector unit and with it: all of the
 above, the large sizes of the proofs, random programs against Spike, and the full
 regression. The schedule says 1:47 UTC, but GitHub starts such runs six to ten hours late.
+
+GitHub gives us 20 machines at a time. The night uses 14 of them at most, a run by hand 7,
+so that a pull request does not wait for them: each long list of jobs has a `max-parallel`, and
+the short jobs of all workflows run one after the other, in the group `one-by-one`. With the
+times of 2026-12-29 the night takes 2 hours and 20 minutes (1,310 minutes of machine time).
+A new long list needs a `max-parallel`, too.
 
 A branch need not be up to date to be merged. So `main` can have a bug until the next
 morning, either one that only a long test finds, or two changes that do not fit together.
 **Look at the runs of the night before the first merge of the day.** If one is red, repair or
 revert the change that broke it before anything else is merged.
+
+### What CI keeps between runs
+
+GitHub's cache has 10 GB for this repository. A pull request reads what runs on `main` have
+saved, and what it has saved itself.
+
+- **Tools**: the action [`tools`](../.github/actions/tools/action.yml) keeps the packages, one
+  entry per list. After a change of the list or of the runner's image the first job loads them
+  from Ubuntu's servers and makes a new entry.
+- **Compiled simulators**: [`build-cache.yml`](../.github/workflows/build-cache.yml) compiles them
+  after each merge, without a test, and the action
+  [`build-cache`](../.github/actions/build-cache/action.yml) gives that to every job. `ccache`
+  takes a file from there if the C++ that Verilator writes for it is the same, whatever has
+  changed in the RTL. A pull request also keeps what it compiles, for its next push. A simulator
+  that is new in a job of a pull request belongs into
+  [`ci_fill_cache.sh`](../scripts/ci_fill_cache.sh).
 
 ## Full regression
 
@@ -127,8 +159,8 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 | `slop_ooo_iq` | every instruction that goes in leaves once, started or removed by a flush; the ALUs get what has started and nothing else; not before its operands are there; in each queue the oldest ready one first; whoever waits for what the queues name is ready exactly when the register is there. An instruction that starts on a bet leaves only if its operands came, and starts again if not |
 | `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the reference core |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
-| `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; such a result comes out once, under its name, but not if the head did not have it in time; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; no load or store while a CSR instruction before it may still change how it is translated; each try gets one answer; who has to wait can start again after 16 cycles at the latest, one that waits for a page also after every event that may help, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove may start a page walk or, as set now, ask for a line, and a store starts a walk only when all older stores are written and all older loads have their data; such a one gets its question for a page through, and nobody takes its page out of the small TLB before it was there; one whose walk wrote an A or D bit goes to the head, behind a flush |
-| `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write, nor between the two halves of an AMO, also while older stores wait; an answer that the head asked for ahead of time is the newest; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it, and never by a walk that may be for a wrong guess; a line comes only for an access that is certain; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
+| `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; such a result comes out once, under its name, but not if the head did not have it in time; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; no load or store while a CSR instruction before it may still change how it is translated; each try gets one answer; who has to wait can start again after 16 cycles at the latest, one that waits for a page also after every event that may help, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove may start a page walk or, with `LINES_EARLY = 0`, ask for a line, and nobody asks for a line of a page that it may not read; a store starts a walk only when all older stores are written and all older loads have their data; such a one gets its question for a page through, and nobody takes its page out of the small TLB before it was there; one whose walk wrote an A or D bit goes to the head, behind a flush |
+| `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write, nor between the two halves of an AMO, also while older stores wait; an answer that the head asked for ahead of time is the newest; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it, and never by a walk that may be for a wrong guess; a line comes only for an access that asks for one, and for a load only with a page that it may read; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a flush; a new register is used by nobody else, so none is ever lost; nobody gets a place that is not free, and nothing goes in behind a wrong branch or a stop instruction that is not over; each of the two lanes goes in as soon as it has all it needs and the one before it goes, too; a load or store goes to the head instead of its queue only if it is done again |
 | `slop_ooo_rob` | instructions retire in program order, each once, as soon as they are done and cannot fail, and none with or behind one that failed; one cycle after a failed one was the oldest, all that is left is removed; whoever is told that nothing older can fail can rely on it; a place is free only after the cycle in which its instruction retired |
 | `slop_ooo_sq` | a load gets each byte from the youngest older store that writes it, else from the cache, or it is told to wait, and that only if this store cannot help yet or an older atomic of the same 8 bytes is not over; "no older store of these 8 bytes" is said to an atomic only if it is so; every store is reported once, when it has its page and its data; it reaches the cache once, after it retired, in program order, and its offset is named one cycle before; a flush removes exactly the stores that have not retired |
@@ -167,7 +199,9 @@ What the proofs do not say: they hold for the sizes in `run.cpp` (the cache
 has 2 sets, 2 ways and 16-byte lines there, that of the reference core and that of the
 core, the latter with 2 tag bits that pick the way instead of 8; the FIFO has up to 1,024 entries;
 rename has a window of 8 places and 40 registers of each kind in a pull request,
-and its real size, 32 and 64, only at night; all others have their real size, but the small TLB of the memory queue has only 2
+and its real size, 32 and 64, only at night; `slop_bpred` with 16 branches has four tables of 32
+entries and histories of 3 to 24 branches in a pull request, and the sizes of the chips and of the
+core only at night; all others have their real size, but the small TLB of the memory queue has only 2
 pages there, and its table for 2 MiB 2 blocks), and only simulation checks that the neighbours keep to the
 assumptions. The cache variant with registered
 SRAM outputs (`SLOP_SRAM_OREG`) has no proof.
@@ -190,6 +224,11 @@ core (#295). What the second one assumes does not all hold in the core:
 New assumptions there: a branch runs and commits at the earliest two cycles after fetch
 has handed it over, it turns out wrong at most once and not in the cycle in which
 it commits, and no branch commits together with a trap.
+
+If fetch hands over a branch while the predictor replays a lookup, two blocks can be
+waiting in the next cycle. The proof checks that the older lookup uses the previous
+cycle's address. The testbench keeps sending branches even when the predictor is busy
+to exercise this case. In the core, fetch waits one cycle for the guess.
 
 ## Comparing with Spike
 
@@ -506,13 +545,19 @@ the build scripts make it now. Resets in the middle of AES
 ```sh
 make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request, ooo-alone at night
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
+make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as one job of CI runs it
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
   programs, and only grows. [`run_ooo.sh`](../sim/run_ooo.sh) runs each of them on both
   cores: they must retire the same instructions with the same results, only at other
   times. The first difference is the bug. A few programs read the clock or are
-  interrupted from outside; those only have to pass.
+  interrupted from outside; those only have to pass. The log has a line for every run, with
+  its options, seed and cycles, so two runs of CI can be compared.
+- **Parts**: with `PART=2/4` a job runs a quarter of the list, with the same seeds. Every run is
+  in exactly one part (`sim/test_run_ooo.sh` checks this in each pull request), and the parts are
+  equally long, because [`sim/ooo_cycles.txt`](../sim/ooo_cycles.txt) knows the long programs. A
+  new program need not be there: it counts as a short one.
 - **Atomics and CSR instructions close to loads and stores**: `amo_window_directed` and
   `csr_window_directed`, about 1,700 short sequences that the assembler picks at random,
   the same ones in every run. Same bytes, same offset in another page, uncached memory,
@@ -547,6 +592,12 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   reference core fails this one. `walk_uncached_directed` has all its tables in uncached memory
   and must get through: 40 pages of code, wrong guesses, an instruction in two pages, A and D
   bits, page faults, and a table that the PMP forbids.
+- **Loads on a wrong path** (#178). In `spec_load_directed` a return is guessed wrong, and behind its
+  call lies a load of a page that the core knows, but that may not be read there: a page of S-mode
+  from U-mode, a page of the user without SUM, one that can only be executed without MXR, with
+  MPRV, without a page table entry, a page or half of one that the PMP forbids, also inside a block
+  of 2 MiB, and a device. The bus must not read there. In seven more cases it may be read, and
+  there the bus has to: else the test would see nothing.
 - **Vector instructions right behind others**: `vec_follow_directed`, each case with 0 to
   8 instructions in between. The head starts one in the last cycle of the other and has
   read its operands before; results, legality and order are what can go wrong then. Some

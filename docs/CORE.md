@@ -415,8 +415,8 @@ Defaults: C0 = `0x8000_0000..0xFFFF_FFFF`, C1 off, so the
 
 **Make a window exactly as large as the memory behind it.** The core
 reads cacheable addresses on a guess: it fetches behind a wrongly
-predicted branch, jump or return, and with `LINES_EARLY = 1` loads there would
-ask memory, too. Such a read outside the memory would be reported as a bus
+predicted branch, jump or return, and the loads there ask memory, too (`LINES_EARLY = 1`
+in `slop_ooo_pkg.sv`). Such a read outside the memory would be reported as a bus
 error although the program did nothing wrong (#276). The windows of our builds, all from
 `0x8000_0000`:
 
@@ -516,8 +516,8 @@ F2 is 4 MiB, 8 ways.
 | Size | `SIZE_KIB`, a power of two, 1 MiB by default; tested from 1 KiB to 8 MiB |
 | Ways | `WAYS`, a power of two, 8 by default; the victim is an empty way, else pseudo-LRU |
 | Policy | write-back, write-allocate, 64-byte lines, physical addresses |
-| Hit | first beat 5 + `DATA_LAT` cycles after the request (7 for 1 MiB), then a beat per cycle |
-| Miss | 5 cycles more than without the cache; a dirty victim leaves after the answer |
+| Hit, uncontended | first beat 5 + `DATA_LAT` cycles after the request (7 for 1 MiB), then a beat per cycle |
+| Miss, uncontended | request to memory after 5 cycles. A dirty victim leaves after the answer |
 | Uncached access | uses a cached line if there is one, never brings one in |
 
 The tags of a set are read first and then only the way that matches, a
@@ -525,13 +525,30 @@ whole line at once. All array outputs are registers, and long UltraRAM
 columns get more of them with `DATA_LAT`. After `rst_ni` a counter clears
 the tags one set per cycle; until then no request is taken.
 
-`flush_i` writes everything back and empties the cache; `flushed_o` says
-that memory is up to date. `slop_fpga_top` uses it for every SoC reset.
+**Overlapping reads (#178).** Up to four line reads can miss in different
+sets and wait for memory together when the victim ways are clean or empty.
+Each miss reserves its tag and way before asking memory. A four-entry FIFO
+holds the set and way of each outstanding read. The bridge returns the lines
+in order. Each beat goes straight to the L1 and into a shared line buffer.
+On the cycle after the last beat, that buffer writes the data array, even
+if the next answer has already started.
+
+The next tag lookup can run while those reads are pending. A hit on a
+different set can read the data array and hold its result until the older
+answers have passed. Another access to a reserved set waits through the
+fill, so it cannot read stale data or fetch the same line twice. Writes,
+dirty replacements and uncached requests wait for pending reads to drain.
+The data array still has one port. A fill has priority over a read.
+
+`flush_i` drains the reads, writes dirty lines back and empties the cache.
+`flushed_o` means the cache is empty. The bridge may still have writes in
+flight, so `slop_fpga_top` waits for both `flushed_o` and the bridge's
+`idle_o` before releasing memory to the host on a SoC reset.
 `en_i = 0` does the same and then lets the bus pass straight through.
 `fence.i` only writes back the L1 and does not reach this cache: the
 instruction cache reads through it too, so code is always up to date.
 
-Simulated on the F2 build with the reference core, 1 MiB and 8 ways, in cycles. So the
+Measured before overlapping reads, on the simulated F2 with the reference core, 1 MiB and 8 ways, in cycles. So the
 numbers here are not those of the out-of-order core. The memory answers
 after 24 cycles (the harness's default) or after 38, which gives the 52
 cycles per L1 miss that are close to the F2 at 100 MHz:
@@ -566,8 +583,8 @@ files (3.7 MB) written to its disk:
 
 Yosys maps the data to UltraRAM and the tags to block RAM. It uses 29
 UltraRAMs for 1 MiB, because it also puts data into the parity bits; plan
-with 32. The cache alone, with the F2's 80 GiB window (Vivado has not been
-run):
+with 32. These figures for the cache alone with the F2's 80 GiB window
+predate overlapping reads.
 
 | Size | LUTs | Registers | Block RAMs (18 Kbit) | UltraRAMs |
 |---|---:|---:|---:|---:|
@@ -576,21 +593,23 @@ run):
 | 4 MiB, 8 ways | 5,665 | 2,034 | 82 | 114 |
 | 8 MiB, 16 ways | 12,876 | 2,721 | 164 | 228 |
 
+Mapping both versions of the 1 MiB cache again with Yosys 0.69
+(`synth_xilinx -family xcup -uram -flatten -noiopad -noclkbuf`), the
+four-entry queue and fill path bring the total from 2,465 to 3,119 LUTs
+and from 1,542 to 2,134 registers. Both use 25 block RAMs of 18 Kbit and
+29 UltraRAMs. These are synthesis counts. The board clock was not measured.
+
 Tests: `make -C sim l2cache` (random traffic against a memory and a model
 that knows which lines are cached, so every transaction, victim and
 counter is checked) and `make -C sim fpgatop-l2` (the SoC tests with the
 cache on, and `slop-host-sim`: `slop_host` with a disk larger than the cache
 that is written, saved after the power-off, compared and booted again).
 
-**How it can grow.** The cache serves one request at a time, although the memory
-bus carries up to 4 line reads. Switched off it passes them all on. None of
-this is built, but nothing here has to be undone for it:
+**Further work.**
 
-- *Inside the cache*, `S_REQ` and `S_FILL` move out of the state machine
-  into a few miss registers: address, way, number, and which beats have
-  come. Hits are then answered while a miss waits. A request for a line
-  that is being fetched or written back waits for it; that comparison is
-  the only new ordering rule. Uncached accesses stay in order.
+- A separate write-back buffer could allow a dirty victim to leave
+  while later requests proceed. A read of the evicted line would have
+  to wait for that write-back.
 - *The arrays already fit.* A line needs one access to the data array and
   eight cycles on the bus, so the array is free seven cycles of eight. An
   UltraRAM has a second port that fills can use.
@@ -726,13 +745,13 @@ if (a && b) ...    // the first two directions say it all
 A counter per address only learns how often each branch is taken. The
 predictor learns which branch follows which directions.
 
-**Tables.** Two tables of 8,192 entries in block RAM (#171). The last 11 directions
-pick the entry in table 0, the last 64 the one in table 1, always mixed with
-the address. An entry has 8 tag bits (is it for this branch and this
-history?), a 3-bit counter for the direction, the direction of the branch
-before (`after`) and a bit that says whether its last guess was right
-(`useful`). The table with the longer history wins. If no entry knows the
-branch, a [counter](#counters-for-large-programs) guesses. Tagged tables
+**Tables.** Four tables of 8,192 entries in block RAM (#171). The last 6 directions
+pick the entry in table 0, the last 17 the one in table 1, the last 47 and the last 130
+those in tables 2 and 3, always mixed with the address. An entry has 10 tag bits (is it
+for this branch and this history?), a 3-bit counter for the direction, the direction of
+the branch before (`after`) and a bit that says whether its last guess was right
+(`useful`). The table with the longest history that knows the branch wins. If no entry
+knows it, a [counter](#counters-for-large-programs) guesses. Tagged tables
 with several history lengths are the idea of TAGE (Seznec and Michaud, "A case for
 (partially) tagged geometric history length branch prediction", 2006).
 
@@ -751,16 +770,17 @@ block address generation", 2003). Say branches A, B and C follow each other:
 So the next address waits for a small LUT RAM and two LUTs, not for a table.
 
 **Learning.** When a branch commits, nothing can throw it away any more.
-Then the entry that knew it moves its counter. If the guess was wrong, a
+Then the entry that knew it moves its counter. If the guess was wrong, the next
 table with a longer history gets a new entry, in place of one that was not
-useful.
+useful. If all of theirs were useful, they are no longer protected the next time.
 
 **History after a wrong guess.** Branches are numbered, and everything
 that was looked up is stored by number. A wrong guess, a trap, xRET, FENCE.I
 or any other restart of fetch takes the numbers back to the instructions that
 stay. In the next cycle the history comes back from a small RAM that holds it by
-number, and the block RAM reads again what the wrong path had pushed out. The 64
-directions are kept folded into 13 and 8 bits, one step per branch (`fi`, `ft`).
+number, and the block RAM reads again what the wrong path had pushed out. The 47 and
+the 130 directions are kept folded into 13 bits each, and the last 32 into 10 for the
+tags, one step per branch (`fi`, `ft`).
 
 A wrong history would show in no result, only in more wrong guesses. So
 every simulation compares it with the directions themselves in every cycle.
@@ -782,12 +802,35 @@ guess those a little better. The model
 ([`tools/core-model/bpred.h`](../tools/core-model/bpred.h)) is the same
 predictor in C++. `make -C sim bpred` compares it with the RTL in every cycle.
 
-**Size.** The ASIC builds have no memory macro for the tables and get 32
-entries and 32 rows of counters, made of flip-flops (`BPRED_IW` in `slop_cache_pkg.sv`).
+**Why these histories.** Wrong guesses per 1,000 instructions in the core model, for one piece
+each of the five [real programs](CORE_MODEL.md#real-programs) and for CoreMark:
 
-Tests: `bpred_tb.cpp`, `bpred_directed.S` (branches with traps, interrupts,
-FENCE.I and faults between them; it counts the wrong guesses) and
-`bpred_irq_directed.S` (an interrupt at every place in a run of branches).
+| | Real programs, mean | CoreMark |
+|---|---:|---:|
+| 2 tables of 8,192 entries, 11 and 64 directions | 5.52 | 1.69 |
+| 2 tables of 16,384 | 5.19 | 1.97 |
+| 4 tables of 4,096, 6 to 130 directions | 5.43 | 1.60 |
+| **4 tables of 8,192** | 4.98 | 1.08 |
+
+So more than half of what real programs gain comes from the entries, the rest from the
+histories. How far the longest one reaches hardly matters to them: 4.96 to 4.99 with 64 to 200
+directions. For CoreMark it does matter, and not evenly: 1.03 to 1.12 with 80 to 90 and with 128
+to 170 directions, but 1.25 to 1.80 with those in between, below and above. So a part of
+CoreMark's gain belongs to CoreMark alone.
+
+**A weakness.** Two directions cancel in a folded history if a multiple of 13 branches lies
+between them. Then different places in a program can look the same, and the tags do not tell
+them apart, because they cover only the last 32 directions.
+
+**Size.** The ASIC builds have no memory macro for the tables and get two of 32
+entries, with 11 and 64 directions, and 32 rows of counters, made of flip-flops
+(`BPRED_IW` and `BPRED_TABLES` in `slop_cache_pkg.sv`).
+
+Tests: `bpred_tb.cpp` (with the sizes of the core and of the chips), `bpred_directed.S`
+(branches with traps, interrupts, FENCE.I and faults between them; it counts the wrong
+guesses), `bpred_long_directed.S` (loops of 10, 40 and 100 rounds, of which each needs a table
+with a longer history to guess its last round) and `bpred_irq_directed.S` (an interrupt at
+every place in a run of branches).
 
 ### Counters for large programs
 
@@ -804,8 +847,8 @@ its address picked one.
 
 A counter counts from 0 to 3, up if the branch is taken and down if not. 0 guesses not
 taken and 3 taken. In the middle, where all of them start, it does not know yet. Then
-one of 64 counters guesses that the address of the branch picks (`pc[6:1]`). These also
-guess if branches follow so closely that the lookup is not done.
+one of 64 counters guesses that the address of the branch picks (`pc[6:1]`). The reference
+core also uses these counters if branches follow so closely that the lookup is still running.
 
 A counter learns if the tables have no entry for its branch. By then up to 16 other
 branches may have changed the row, so it is read once more, from a second copy of the
@@ -818,24 +861,25 @@ from the core model:
 |---|---:|---:|---:|---:|---:|---:|
 | Tables of 2,048, only the 64 counters | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 |
 | and 8,192 counters (#328) | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 |
-| **Tables of 8,192 and 32,768 counters (#171)** | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | **5.30** |
+| Tables of 8,192 and 32,768 counters (#171) | 3.05 | 7.38 | 3.72 | 8.76 | 3.57 | 5.30 |
+| **four tables of 8,192 (#171)** | 2.75 | 6.59 | 3.15 | 8.44 | 3.16 | **4.82** |
 | Tables of 2,048 and 4,096 counters picked by the address, if block RAM could answer at once | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 |
 
 In the model the first step (#328) makes them 3.2% faster, gcc 7.9% (preset `design` with the
 [chosen sizes](PERFORMANCE.md) of all caches and tables). The small programs have few
 different branches and gain little. In the RTL (`make -C sim perf MEM=soc`, scalar):
 
-| | Cycles before #328 | 8,192 counters | Tables and counters four times as large (#171) | |
-|---|---:|---:|---:|---:|
-| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | 3,548,317 | -0.3% |
-| Dhrystone, 2,000 runs | 612,468 | 612,454 | 612,459 | 0.0% |
-| `sort` | 754,489 | 763,763 | 763,281 | -0.1% |
-| `tree` | 813,769 | 811,951 | 806,422 | -0.7% |
-| `interp` | 772,965 | 766,337 | 766,821 | +0.1% |
-| `lz` | 355,108 | 351,957 | 337,515 | -4.1% |
-| `hash` | 83,240 | 82,883 | 81,368 | -1.8% |
+| | Cycles before #328 | 8,192 counters | Tables and counters four times as large (#171) | Four tables (#171) | |
+|---|---:|---:|---:|---:|---:|
+| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | 3,548,317 | 3,502,505 | -1.3% |
+| Dhrystone, 2,000 runs | 612,468 | 612,454 | 612,459 | 612,566 | 0.0% |
+| `sort` | 754,489 | 763,763 | 763,281 | 765,738 | +0.3% |
+| `tree` | 813,769 | 811,951 | 806,422 | 766,486 | -5.0% |
+| `interp` | 772,965 | 766,337 | 766,821 | 762,876 | -0.5% |
+| `lz` | 355,108 | 351,957 | 337,515 | 311,921 | -7.6% |
+| `hash` | 83,240 | 82,883 | 81,368 | 82,176 | +1.0% |
 
-The last column is the second step alone. `sort`, whose branches depend on random data,
+The last column is the last step alone. `sort`, whose branches depend on random data,
 lost 1.2% with the first one.
 
 ### With 16 branches in any order
@@ -849,6 +893,11 @@ core, where they turn out wrong one after the other.)
 - **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15,
   at most one per cycle, because rename also takes only one. In the core model that
   costs nothing. While all 16 are in use, fetch waits.
+- **A branch can wait one cycle after a redirect.** Replaying the old path uses the
+  table read port. If fetch finds a branch in that cycle, two blocks need a lookup in
+  the next cycle. The older one uses its saved start address while the predictor saves
+  the newer address. A second branch that arrives then waits one cycle for the result.
+  Both the first fetch stage and the decoder use this rule. Other instructions can go on.
 - **An indirect jump waits for its table.** The guess is there in the third cycle
   of a block. A jump that comes sooner waits these one or two cycles, for a wrong
   guess costs many more.
@@ -881,7 +930,7 @@ core, where they turn out wrong one after the other.)
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers | Block RAMs of 18 Kb |
 |---|---:|---:|---:|---:|
-| `slop_bpred` | 5 | 380 | 162 | 22 |
+| `slop_bpred` | 6 | 608 | 257 | 40 |
 | `slop_jpred` | 6 | 565 | 250 | 6 |
 
 So the predictors stay within the 8 levels of the design. The front end gives them 16 more

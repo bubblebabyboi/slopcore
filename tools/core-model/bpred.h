@@ -11,6 +11,8 @@
 #ifndef SLOP_CORE_MODEL_BPRED_H_
 #define SLOP_CORE_MODEL_BPRED_H_
 
+#include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -26,13 +28,23 @@ struct BpredIn {
   uint64_t mem_pc = 0;        // the instruction in MEM
 };
 
+// The tagged tables: how many directions pick the entry of each, and the tag.
+struct BpredTables {
+  static constexpr int kMost = 4;
+  int count;
+  int history[kMost];
+  int tag_bits;
+  int tag_history;       // a tag covers no more directions than this
+};
+constexpr BpredTables kFourTables = {4, {6, 17, 47, 130}, 10, 32};
+constexpr BpredTables kTwoTables = {2, {11, 64}, 8, 32};               // the chip builds
+
 struct Bpred {
-  static constexpr int kTables = 2, kRing = 256;
-  // History that picks the entry, and that its tag covers.
-  static constexpr int kIndexHistory[kTables] = {11, 64}, kTagHistory[kTables] = {11, 32};
+  static constexpr int kTables = BpredTables::kMost, kRing = 256;
+  using Directions = std::bitset<256>;   // newest lowest
 
   struct Entry {
-    uint8_t tag = 0;
+    uint16_t tag = 0;
     bool after = false;    // direction of the branch before the guessed one
     int8_t counter = 0;    // -4..3, taken if >= 0
     bool useful = false;   // its last guess was right
@@ -43,15 +55,17 @@ struct Bpred {
   // The code between two branches: block n ends with branch n. What was
   // looked up when it started is for the branch after its own.
   struct Block {
+    uint64_t start = 0;           // out of order: saved even when a replay delays the lookup
     uint32_t index[kTables] = {};  // read for branch n + 2
     uint32_t place = 0;            // and the row of counters
     Counts counts;                 // the row for branch n + 1, by block n - 1
     bool before = false;           // direction of branch n - 1
     Entry read[kTables];           // read for branch n + 1, by block n - 1
-    uint8_t tag[kTables] = {};     // the tag it should have
+    uint16_t tag[kTables] = {};    // the tag it should have
     bool match[kTables] = {};      // and whether it has it: not before the first lookup
   };
 
+  BpredTables shape;
   std::vector<Entry> table[kTables];
   std::vector<Counts> counts;      // rows by the address where a block starts
   std::vector<uint8_t> fast;       // two-bit counters by address, 0..3
@@ -62,29 +76,31 @@ struct Bpred {
   int64_t next = 0;                // the branch IF hands over next
   int64_t ex = 0, mem = 0;         // the branches that leave EX and MEM next
   int64_t block;                   // the block to look up next
-  unsigned __int128 path = 0;      // directions before `next`, newest lowest
+  Directions path;                 // before `next`
   uint64_t start = 0;              // address fetch went on at after the last branch
   bool moved;                      // a branch or a redirect in the last cycle
   bool replay = false;             // a redirect in the last cycle
+  bool any_order;
   struct { bool valid = false, taken = false, wrong = false; } in_mem, train;
   // A row that has been read to learn. It is written one cycle later.
   struct Learning { bool valid = false; uint32_t place = 0; Counts counts; } learn;
 
   // any_order: it starts one block earlier. early = false: without the rows of
   // counters, as before #328.
-  explicit Bpred(size_t entries = 8192, bool any_order = false, size_t counters = 64, bool early = true)
-      : fast(counters, 1), block(any_order ? 0 : 1), moved(any_order) {
-    for (auto& t : table) t.resize(entries);
+  explicit Bpred(size_t entries = 8192, bool any_order = false, size_t counters = 64, bool early = true,
+                 const BpredTables& tables = kFourTables)
+      : shape(tables), fast(counters, 1), block(any_order ? 0 : 1), moved(any_order), any_order(any_order) {
+    for (int i = 0; i < shape.count; i++) table[i].resize(entries);
     if (early) counts.resize(entries);
   }
 
   Block& At(int64_t n) { return blocks[size_t(n) % kRing]; }
   const Block& At(int64_t n) const { return blocks[size_t(n) % kRing]; }
 
-  // n directions, newest first, folded into `width` bits.
-  static uint32_t Fold(unsigned __int128 h, int n, int width) {
+  // n directions behind the newest `skip`, folded into `width` bits.
+  static uint32_t Fold(const Directions& h, int64_t skip, int n, int width) {
     uint32_t r = 0;
-    for (int i = 0; i < n; i++) r ^= uint32_t(h >> i & 1) << (i % width);
+    for (int i = 0; i < n; i++) r ^= uint32_t(h[size_t(skip + i)]) << (i % width);
     return r;
   }
 
@@ -92,7 +108,7 @@ struct Bpred {
   // they have one they trust, or else that of its counter, if that one knows.
   bool Known(int64_t n, bool after, bool* taken) const {
     const Block& b = At(n - 1);
-    for (int i = kTables - 1; i >= 0; i--) {
+    for (int i = shape.count - 1; i >= 0; i--) {
       const Entry& e = b.read[i];
       if (!b.match[i] || e.after != after || e.counter == 0 || e.counter == -1) continue;
       *taken = e.counter >= 0;
@@ -107,14 +123,15 @@ struct Bpred {
   // same cycle as another branch, which is guessed not taken.
   bool Guess(uint64_t pc, bool second = false) const {
     bool taken;
-    if (block >= next + second && Known(next + second, second ? false : path & 1, &taken))
+    if (block >= next + second && Known(next + second, second ? false : path[0], &taken))
       return taken;
     return fast[pc >> 1 & (fast.size() - 1)] >= 2;
   }
 
   // IF hands over the next branch with this guess. After Clock().
   void Give(bool taken) {
-    path = path << 1 | (taken ? 1 : 0);
+    path <<= 1;
+    path[0] = taken;
     next++;
     moved = true;
   }
@@ -123,20 +140,23 @@ struct Bpred {
   // its own, and read for the one after that.
   void LookUp() {
     Block& b = At(block);
-    const unsigned __int128 h = path >> (next - block);
+    const int64_t skip = next - block;    // directions given since
     const uint32_t pc = uint32_t(start >> 1), mask = uint32_t(table[0].size() - 1);
     int width = 0;
     while (mask >> width) width++;
-    for (int i = 0; i < kTables; i++) {
+    for (int i = 0; i < shape.count; i++) {
       b.read[i] = row[i];
-      b.tag[i] = uint8_t(pc ^ (start >> 12 & 15) << 4 ^ Fold(h, kTagHistory[i], 8));
+      const int length = shape.history[i];
+      b.tag[i] = uint16_t((pc ^ (start >> 12 & 15) << 4 ^
+                           Fold(path, skip, std::min(length, shape.tag_history), shape.tag_bits)) &
+                          ((1u << shape.tag_bits) - 1));
       b.match[i] = b.read[i].tag == b.tag[i];
-      b.index[i] = (pc ^ Fold(h, kIndexHistory[i], width)) & mask;
+      b.index[i] = (pc ^ Fold(path, skip, length, width)) & mask;
       row[i] = table[i][b.index[i]];
     }
     if (!counts.empty()) {
       b.counts = counts_row;
-      b.before = h & 1;
+      b.before = path[size_t(skip)];
       b.place = pc & mask;
       counts_row = counts[b.place];
     }
@@ -149,7 +169,7 @@ struct Bpred {
     const Block& b = At(n - 1);
     const Block& idx = At(n - 2);
     int from = 0;
-    for (int i = kTables - 1; i >= 0; i--) {
+    for (int i = shape.count - 1; i >= 0; i--) {
       Entry e = b.read[i];
       if (!b.match[i] || e.after != after) continue;
       e.useful = (e.counter >= 0) == taken;
@@ -164,12 +184,12 @@ struct Bpred {
       Count(&learn.counts.of[2 * b.before + after], taken);
     }
     if (!wrong) return;
-    for (int i = from; i < kTables; i++) {
+    for (int i = from; i < shape.count; i++) {
       if (b.read[i].useful) continue;
       Write(i, idx.index[i], {b.tag[i], after, int8_t(taken ? 0 : -1), false}, true);
       return;
     }
-    for (int i = from; i < kTables; i++) {
+    for (int i = from; i < shape.count; i++) {
       Entry e = b.read[i];
       e.useful = false;
       Write(i, idx.index[i], e, false);
@@ -195,17 +215,23 @@ struct Bpred {
   // The part of a clock edge that does not depend on what comes back from EX.
   // pc: the next instruction IF hands to ID.
   void LookUpAndTrain(uint64_t pc) {
-    if (moved) start = pc;
+    // Out of order, there is at most one branch per cycle. Keep the start
+    // by block number, so a new block cannot displace one that still waits.
+    if (moved) {
+      if (any_order) At(next).start = pc;
+      else start = pc;
+    }
     const bool training = train.valid && !replay;
     const int64_t trained = mem - 1;
-    const bool after = path >> (next - trained) & 1;
+    const bool after = path[size_t(next - trained)];
     const Learning last = learn;
     learn.valid = false;
     if (replay) {
       // Fetch the entries again that the wrong path has pushed out.
-      for (int i = 0; i < kTables; i++) row[i] = table[i][At(block - 1).index[i]];
+      for (int i = 0; i < shape.count; i++) row[i] = table[i][At(block - 1).index[i]];
       if (!counts.empty()) counts_row = counts[At(block - 1).place];
     } else if (block <= next) {
+      if (any_order) start = At(block).start;
       LookUp();
     }
     // A replay comes first; the next branch may then take the place of this one.
@@ -226,7 +252,7 @@ struct Bpred {
   // one was just found wrong, it stays too, with its real direction, and the
   // block behind it starts now.
   void GoBack(int64_t keep, bool found, bool taken) {
-    path >>= next - keep;
+    path >>= size_t(next - keep);
     next = keep;
     if (found) Give(taken);
     block = found ? next : next + 1;

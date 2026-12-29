@@ -125,7 +125,7 @@ with all other parts at the chosen size:
 | L1 data cache (#176, built) | 16 KiB, 4 ways | 32 KiB, 8 ways | 30.0 → 19.6 | +7% | +7% | +7% |
 | TLB (#177, built with 32, then 2,048) | 32 entries | 64, then 1,024 (4 ways) in block RAM | 17.4 → 0.2 | +8% | +5% | +8% |
 | Target buffer (#181) | 16 entries | 16, then 4,096 (4 ways) in block RAM | 56.5 → 2.6 | +3% | +2% | +9% |
-| Direction (#328, built with 8,192 counters: 6.4; #171: 5.3) | 2 tables of 2,048 and 64 counters | the same tables and 4,096 counters | 9.7 → 6.2 | +1% | +3% | +5% |
+| Direction (#328, built with 8,192 counters: 6.4; #171: 4.8) | 2 tables of 2,048 and 64 counters | the same tables and 4,096 counters | 9.7 → 6.2 | +1% | +3% | +5% |
 | Indirect jumps | 3 tables of 512 | stays | 0.9 | | | |
 | Return stack | 8 | stays | 0.2 | | | |
 | **All together** | | | | **2.5x** (e) | **2.3x** (e) | **2.5x** (e) |
@@ -185,7 +185,7 @@ What to know when building the rest:
   [looks them up early](CORE.md#counters-for-large-programs), by the way that leads to the
   branch, and has 8,192, because one branch needs several. That is nearly as good: 6.4 wrong
   guesses per 1,000 instructions instead of 9.7, and `design` is 3.2% faster. With tables of
-  8,192 entries and 32,768 counters (#171) it is 5.3.
+  8,192 entries and 32,768 counters (#171) it is 5.3, and with four such tables instead of two 4.8.
 - **PMP tables of the F2 build (#327, built):** the old ones kept four blocks of at most 2 MiB
   each for code, data and page tables. All five programs lost 5 to 13% to them. Now a block
   is as large as the PMP allows, and they lose 0 to 1.7%, with a third of the LUTs
@@ -213,9 +213,12 @@ program counts them; `make perf` shows 40 more, those of its markers.
 | A new carry-less multiply every cycle (#240) | 3,582,557 | 5.58 | 1.019x |
 | 8,192 more branch counters, in block RAM (#328) | 3,558,484 | 5.62 | 1.007x |
 | Four times as large tables and counters for branches (#171) | 3,548,283 | 5.64 | 1.003x |
+| Four tables for branches, with histories of up to 130 (#171) | 3,502,471 | 5.71 | 1.013x |
+| Keep the block address and wait for the direction after a redirect (#171) | 3,501,077 | 5.71 | 1.0004x |
 
-The last row is from 2026-12-29, 1.48 instructions per cycle. The vector unit makes no
-difference to it. GCC 16.2 built the binary and computes the checksum in it with carry-less
+The last row is from 2026-12-29, 1.50 instructions per cycle. It depends on the
+[length of the longest history](CORE.md#direction-predictor), which real programs hardly notice.
+The vector unit makes no difference to it. GCC 16.2 built the binary and computes the checksum in it with carry-less
 multiplies; a binary without them gains nothing from #240. To run it:
 
 ```sh
