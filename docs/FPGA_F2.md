@@ -299,7 +299,7 @@ Both get the structures that the FPGA needs for its clock (`SLOP_FPGA_TIMING`,
 
 **The vector unit** is an [option](CORE.md#with-or-without-the-vector-unit): `--vector` puts it
 into the image (the define `SLOP_VECTOR=1`), `--no-vector` leaves it out (`SLOP_VECTOR=0`).
-With neither, the line in `rtl/core/slop_pkg.sv` decides. `<tag>.slop_source.txt` next to the
+With neither, the line in `rtl/core/slop_pkg.sv` decides, and it says without. `<tag>.slop_source.txt` next to the
 checkpoint records `vector=1` or `vector=0` for every build. On an image without the unit,
 programs with vector instructions stop with an illegal instruction, under Linux with `SIGILL`.
 All other programs run as before.

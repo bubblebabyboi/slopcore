@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-A verifiable RV64GCV SoC with hardware acceleration for Solana /
+A verifiable RV64GC SoC, with vectors as an option, and hardware acceleration for Solana /
 Ethereum / Bitcoin primitives, hardened with OpenROAD, on a credible
 path to an MPW shuttle. v1 target is simulation + OpenROAD only.
 
@@ -12,8 +12,8 @@ RV64GCV = RV64I + Zicsr/Zifencei + M + A + F + D + C + V (RVV 1.0),
 privileged spec with M/S/U modes, implemented by the in-house core in
 `rtl/ooo/` and `rtl/core/` (`docs/CORE.md`). Shipped configuration: RV64IMAFDC +
 Zba/Zbb/Zbc/Zbs + Zicond + Zbkb/Zbkc/Zbkx + Zkne/Zknd/Zknh +
-Zca/Zcb/Zcd, and as an [option of the build](CORE.md#with-or-without-the-vector-unit)
-vector as Zve64d at a fixed VLEN of 512 (element-serial
+Zca/Zcb/Zcd, and as an [option of the build](CORE.md#with-or-without-the-vector-unit),
+off by default, vector as Zve64d at a fixed VLEN of 512 (element-serial
 unit). Configuration
 statements, not gaps: virtual memory is Sv39 only (`satp` MODE is
 WARL Bare/Sv39; Sv48/Sv57 are not implemented), there is no hypervisor

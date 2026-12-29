@@ -30,7 +30,7 @@ VECTOR=0 SHARD=scalar scripts/build_act4_core.sh
 ```
 
 Every target of `sim/Makefile` takes `VECTOR`. Without it the default in
-`rtl/core/slop_pkg.sv` counts, and the folder is `build/sim`. CI always says it, so a new
+`rtl/core/slop_pkg.sv` counts, which is without the unit, and the folder is `build/sim`. CI always says it, so a new
 default changes no test.
 
 - **Directed programs.** [`sim/vector_tests.txt`](../sim/vector_tests.txt) lists those that
@@ -489,7 +489,7 @@ in their names what they hold:
 
 Each of them can be built with or without the [vector unit](CORE.md#with-or-without-the-vector-unit):
 `make -C sim VECTOR=1 ...` puts it into `build/sim-v1`, `VECTOR=0` into `build/sim-v0`. With
-neither it goes to `build/sim`, and one line in `rtl/core/slop_pkg.sv` decides. Examples and
+neither it goes to `build/sim`, without the unit (one line in `rtl/core/slop_pkg.sv` decides). Examples and
 benchmarks that need vectors are left out without the unit.
 
 SDK examples, crypto library, second-level cache, Linux and benchmarks run on the first row.
