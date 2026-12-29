@@ -62,8 +62,8 @@ grep -o 'SLOP_PERF v1.*' "$run.log" | tr ' ' '\n' | awk -F= -v name="$name" '
   { v[$1] = $2 }
   END { k = v["instret"] / 1000
     printf "%s: %d instructions, %.3f per cycle\n", name, v["instret"], v["instret"] / v["cycles"]
-    printf "  per 1,000 instructions: %.2f I$ misses, %.2f D$ misses, %.2f wrong branches\n", \
-      v["ic_miss"] / k, v["dc_miss"] / k, v["br_miss"] / k
+    printf "  per 1,000 instructions: %.2f I$ misses, %.2f D$ misses, %.2f wrong branches, %.2f JALR redirects\n", \
+      v["ic_miss"] / k, v["dc_miss"] / k, v["br_miss"] / k, v["jalr_redir"] / k
     if (v["stk_flush"] != "")
       printf "  of all cycles: %.0f%% waiting for code, %.0f%% after a wrong guess, %.0f%% for a load\n", \
         100 * v["stk_fetch"] / v["cycles"], 100 * v["stk_flush"] / v["cycles"], \

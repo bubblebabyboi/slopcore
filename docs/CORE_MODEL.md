@@ -481,7 +481,7 @@ That takes a quarter of an hour for each program.
 | and 1 MiB of second-level cache | 0.424 | 0.371 | 0.378 | 0.463 | 0.538 | 0.431 | 0.455 |
 | L1 caches of 32 KiB each | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 | 0.402 |
 | and 1 MiB | 0.528 | 0.493 | 0.563 | 0.562 | 0.658 | 0.558 | 0.610 |
-| and the second level of the TLB (#177) and the PMP tables of #327, as now | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 | 0.642 |
+| and the second level of the TLB (#177) and the PMP tables of #327 | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 | 0.642 |
 | The model is too fast by, first row | 4.1% | 3.4% | 4.8% | 2.7% | 4.2% | | |
 | second row | 3.7% | 5.8% | 7.9% | 4.3% | 4.7% | | |
 | third row | 6.1% | 6.6% | 10.4% | 3.9% | 7.0% | | |
@@ -502,18 +502,43 @@ no second-level cache:
 |---|---:|---:|---:|---:|---:|---:|
 | Before #171 | 0.493 | 0.385 | 0.597 | 0.391 | 0.614 | 0.486 |
 | Instruction cache of 64 KiB | | 0.460 | 0.837 | | | |
-| and the larger direction predictor, as now | 0.578 | 0.488 | 0.849 | 0.393 | 0.694 | 0.579 |
+| and two direction tables of 8,192 entries (#445) | 0.578 | 0.488 | 0.849 | 0.393 | 0.694 | 0.579 |
 | **Per 1,000 instructions:** | | | | | | |
 | Instruction cache misses, before | 11.95 | 26.08 | 13.00 | 0.78 | 11.16 | 12.59 |
-| now | 7.25 | 15.76 | 2.45 | 0.40 | 7.63 | 6.70 |
+| after #445 | 7.25 | 15.76 | 2.45 | 0.40 | 7.63 | 6.70 |
 | Wrong branches, before | 9.11 | 18.39 | 2.71 | 8.72 | 8.56 | 9.50 |
-| now | 6.54 | 12.99 | 2.34 | 8.53 | 6.63 | 7.41 |
+| after #445 | 6.54 | 12.99 | 2.34 | 8.53 | 6.63 | 7.41 |
 
-These are other pieces of the programs than in the tables of the model above. On the very
-instructions that the RTL ran, the model still counts fewer: in gcc 86,064 wrong branches
-instead of 107,004 now, and 95,243 misses instead of 129,802 (`misses` on the trace that
-`replay_rtl.sh` leaves). It follows no wrong paths; how much of the difference that is, was
-not measured.
+These windows differ from those in the model tables above. On the instructions the RTL
+ran in gcc after #445, the model counted 86,064 wrong branches and 95,243 instruction
+cache misses. The RTL counted 107,004 and 129,802 (`misses` on the trace from
+`replay_rtl.sh`). The model follows no wrong paths and reads the direction tables
+immediately. In the RTL a redirect can delay a lookup by a cycle.
+
+The next two comparisons use the out-of-order F2 simulator with the bus of #448,
+the second-level cache switched off (`L2_KIB=1024`, `--no-l2`) and 38-cycle AXI
+responses. Each comparison starts from one saved Linux snapshot. Timer interrupts
+move the end of the window, so the rates use the instructions each run retired.
+
+**Direction prediction on gcc (#171).** Four tables reduced wrong guesses from
+13.09 to 11.79 per 1,000 instructions. Keeping the [start address of the delayed
+block](CORE.md#with-16-branches-in-any-order) and waiting one cycle for the guess
+brought that down to 9.58. Cycles per instruction fell from 1.922 to 1.903 and then
+1.857. The three runs retired between 8.08 and 8.21 million instructions.
+
+**Indirect jumps on Python (#182).** To isolate the [jump predictor](CORE.md#jump-predictor),
+both builds kept the four direction tables, the fix above and the stack of eight
+return addresses. Only `JPRED_IW` in `slop_cache_pkg.sv` changed. `replay_rtl.sh`
+reports `jalr_redir` per 1,000 instructions, including returns.
+
+| Target tables for indirect jumps | Instructions | Cycles | Instructions per cycle | JALR redirects per 1,000 |
+|---|---:|---:|---:|---:|
+| None (`JPRED_IW = 0`) | 8,001,801 | 11,073,860 | 0.723 | 14.23 |
+| Three of 512 entries (`JPRED_IW = 9`) | 8,001,404 | 8,974,359 | 0.892 | 1.96 |
+
+In this window the core retired 23.4% more instructions per cycle with the tables.
+The [return stack test](../sw/core-tests/return_stack_directed.S) also counted zero
+wrong returns in calls eight deep with both fixed and random memory delays.
 
 The programs do the same as in QEMU until the first interrupt, which comes at another
 time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
