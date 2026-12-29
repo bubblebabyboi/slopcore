@@ -1053,6 +1053,17 @@ $(BUILD)/l2cache_tb_%: $(ROOT)/tb/cpp/l2cache_tb.cpp $(ROOT)/tb/cpp/l2cache_tb.v
 l2cache: $(addprefix $(BUILD)/l2cache_tb_,$(L2_GEOMS))
 	cd $(BUILD) && for g in $(L2_GEOMS); do ./l2cache_tb_$$g || exit 1; done
 
+# Next-line prefetch (#178), including the end of RAM in the middle of a page.
+.PHONY: l2-prefetch
+l2cache: l2-prefetch
+l2-prefetch: $(BUILD)/l2_prefetch_tb
+	$<
+$(BUILD)/l2_prefetch_tb: $(ROOT)/tb/cpp/l2_prefetch_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(L2_RTL) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/l2_prefetch --top-module slop_l2cache \
+	  -GSIZE_KIB=1 -GWAYS=2 -GDATA_LAT=3 "-GPREFETCH=1'b1" "-GMEM_SIZE=64'h1888" \
+	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
+	  -o $(abspath $@) $(L2_RTL) $(abspath $(ROOT)/tb/cpp/l2_prefetch_tb.cpp)
+
 # L2_KIB=1024 on the command line builds the FPGA top harnesses below with
 # a second-level cache of that size (as fpga_top_tb..._l2_1024), and every
 # fpgatop target then runs with it.

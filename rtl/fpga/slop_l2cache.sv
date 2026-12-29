@@ -51,7 +51,8 @@ module slop_l2cache #(
     // UltraRAMs (4 in a row for 1 MiB, 32 for 8 MiB).
     parameter int unsigned DATA_LAT = (SIZE_KIB > 4096) ? 4 : (SIZE_KIB > 1024) ? 3 : 2,
     parameter logic [63:0] MEM_BASE = 64'h0000_0000_8000_0000,
-    parameter logic [63:0] MEM_SIZE = 64'h0000_0000_0800_0000
+    parameter logic [63:0] MEM_SIZE = 64'h0000_0000_0800_0000,
+    parameter bit PREFETCH = 1'b0
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -61,6 +62,9 @@ module slop_l2cache #(
     output logic [63:0] hits_o,
     output logic [63:0] misses_o,
     output logic [63:0] wbacks_o,
+    output logic [63:0] prefetched_o,  // hints accepted by memory
+    output logic [63:0] used_o,        // first demand line read of such a line
+    output logic [63:0] late_o,        // of those, a demand that waited for its own fill
     // From the SoC (mbus slave)
     input  wire         s_req_valid_i,
     output logic        s_req_ready_o,
@@ -114,6 +118,7 @@ module slop_l2cache #(
   typedef struct packed {
     logic             valid;
     logic             dirty;
+    logic             ahead;
     logic [TAG_W-1:0] tag;
   } tag_t;
 
@@ -184,14 +189,56 @@ module slop_l2cache #(
   place_t           fill_at_q;
   logic             install_q;
 
+  // One next-line hint, only from a demand line read. No arithmetic
+  // can carry out of the current 4 KiB page. S_TAG checks the window.
+  logic             wish_q, r_ahead_q, hit_ahead_q;
+  logic [63:0]      wish_addr_q;
+  logic             wish_inst_q, drop, used, background;
+  logic [3:0]       ahead_q;
+  logic             late_q, waiting_fill;
+  assign used = PREFETCH && hit_q && hit_ahead_q && !r_write_q && r_line_q;
+  assign background = PREFETCH && pending && ahead_q[first_q];
+  // A hint may be discarded through S_ACT. After that it owns a way
+  // and must hold its offer until accepted, even across a flush.
+  assign drop = PREFETCH && r_ahead_q &&
+                (closing || s_req_valid_i || !clean_read || !act);
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      wish_q <= 1'b0;
+      r_ahead_q <= 1'b0;
+      wish_addr_q <= '0;
+      wish_inst_q <= 1'b0;
+    end else begin
+      if (state_q == S_IDLE) begin
+        r_ahead_q <= PREFETCH && !closing && !s_req_valid_i && wish_q && !(&valid_q);
+        if (!s_req_valid_i) wish_q <= 1'b0;
+      end
+      if (PREFETCH && state_q == S_ACT && act && !flush_q && !r_ahead_q &&
+          r_in_q && r_line_q && !r_write_q && (!hit_q || used)) begin
+        wish_q <= !(&r_addr_q[11:6]);
+        wish_addr_q <= {r_addr_q[63:12], r_addr_q[11:6] + 6'd1, 6'd0};
+        wish_inst_q <= r_inst_q;
+      end
+      if (closing) wish_q <= 1'b0;
+    end
+  end
+
   assign pending = |valid_q;
   assign clean_read = alloc && !r_write_q && !vdirty_q;
   assign push = (state_q == S_REQ) && clean_read && m_req_ready_i;
   assign pop = pending && m_rsp_valid_i && m_rsp_last_i;
   always_comb begin
     same_set = 1'b0;
-    for (int i = 0; i < 4; i++)
-      if (valid_q[i] && (places_q[i].idx == r_idx)) same_set = 1'b1;
+    // Count a late hit only if this very way is still receiving data.
+    // A different line filling the same set can delay an on-time hit.
+    waiting_fill = install_q && fill_at_q.idx == r_idx && fill_at_q.way == way_q;
+    for (int i = 0; i < 4; i++) begin
+      if (valid_q[i] && (places_q[i].idx == r_idx)) begin
+        same_set = 1'b1;
+        if (places_q[i].way == way_q) waiting_fill = 1'b1;
+      end
+    end
   end
 
   // The compare runs alongside the tag lookup. No new slot can enter
@@ -311,7 +358,7 @@ module slop_l2cache #(
       s_req_ready_o = ((state_q == S_IDLE) && !closing) || (wleft_q != 3'd0);
       // From the cache, from memory, or the answer to a single write: at
       // once if the cache has it, else when memory has it.
-      s_rsp_valid_o = (state_q == S_RSP) || (((state_q == S_FILL) || pending) && m_rsp_valid_i) ||
+      s_rsp_valid_o = (state_q == S_RSP) || (((state_q == S_FILL) || pending) && !background && m_rsp_valid_i) ||
                       ((state_q == S_WR) && r_write_q && !r_line_q) ||
                       ((state_q == S_WBACK) && m_rsp_valid_i);
       s_rsp_rdata_o = ((state_q == S_FILL) || pending) ? m_rsp_rdata_i : lbuf_q[63:0];
@@ -334,7 +381,7 @@ module slop_l2cache #(
   always_comb begin
     tag_en = 1'b0;
     tag_we = '0;
-    tag_wdata = '{valid: 1'b1, dirty: r_write_q, tag: r_tag};
+    tag_wdata = '{valid: 1'b1, dirty: r_write_q, ahead: PREFETCH && r_ahead_q, tag: r_tag};
     plru_en = 1'b0;
     plru_we = 1'b0;
     data_en = 1'b0;
@@ -349,7 +396,7 @@ module slop_l2cache #(
         tag_en = (cnt_q == 3'd0);
         plru_en = (cnt_q == 3'd0);
       end
-      S_ACT: if (act) begin
+      S_ACT: if (act && !drop) begin
         // The line to answer with, or the victim to write back. Its data
         // waits in the array's output register.
         data_en = flush_q || (hit_q ? !r_write_q : (alloc && vdirty_q));
@@ -357,7 +404,7 @@ module slop_l2cache #(
           plru_en = 1'b1;
           plru_we = 1'b1;
         end
-        if (!flush_q && ((hit_q && r_write_q) || clean_read)) begin
+        if (!flush_q && ((hit_q && r_write_q) || clean_read || used)) begin
           tag_en = 1'b1;
           tag_we[way_q] = 1'b1;
         end
@@ -400,6 +447,12 @@ module slop_l2cache #(
   end
 
   // ---- Control ----
+  always_ff @(posedge clk_i) begin
+    if (push) ahead_q[free_q] <= r_ahead_q;
+    if (state_q == S_CMP) hit_ahead_q <= tag_rdata[cmp_way].ahead;
+    if (state_q == S_CMP) late_q <= 1'b0;
+    else if (state_q == S_ACT && waiting_fill) late_q <= 1'b1;
+  end
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       state_q <= S_CLEAR;
@@ -424,7 +477,15 @@ module slop_l2cache #(
       hits_o <= 64'd0;
       misses_o <= 64'd0;
       wbacks_o <= 64'd0;
+      prefetched_o <= 64'd0;
+      used_o <= 64'd0;
+      late_o <= 64'd0;
     end else begin
+      if (PREFETCH && push && r_ahead_q) prefetched_o <= prefetched_o + 64'd1;
+      if (state_q == S_ACT && act && !drop && !flush_q && used) begin
+        used_o <= used_o + 64'd1;
+        if (late_q) late_o <= late_o + 64'd1;
+      end
       if ((wleft_q != 3'd0) && s_req_valid_i) wleft_q <= wleft_q - 3'd1;
       cnt_q <= cnt_q + 3'd1;   // states that wait or hold override it
       unique case (state_q)
@@ -463,11 +524,19 @@ module slop_l2cache #(
             if (s_req_valid_i) begin
               if (s_req_write_i) wleft_q <= s_req_len_i[2:0];
               state_q <= S_TAG;
+            end else if (PREFETCH && wish_q && !(&valid_q)) begin
+              r_addr_q <= wish_addr_q;
+              r_write_q <= 1'b0;
+              r_line_q <= 1'b1;
+              r_inst_q <= wish_inst_q;
+              state_q <= S_TAG;
             end
           end
         end
         S_TAG: begin
-          r_in_q <= (r_addr_q >= MEM_BASE) && ((r_addr_q - MEM_BASE) < MEM_SIZE);
+          r_in_q <= (r_addr_q >= MEM_BASE) && (r_ahead_q ?
+                    ((MEM_SIZE >= 64) && (r_addr_q - MEM_BASE <= MEM_SIZE - 64'd64)) :
+                    ((r_addr_q - MEM_BASE) < MEM_SIZE));
           if (cnt_q == 3'(TAG_LAT - 1)) state_q <= S_CMP;
         end
         S_CMP: begin
@@ -477,13 +546,15 @@ module slop_l2cache #(
           vdirty_q <= tag_rdata[cmp_way].valid && tag_rdata[cmp_way].dirty;
           state_q <= S_ACT;
         end
-        S_ACT: if (act) begin
+        S_ACT: if (drop) begin
+          state_q <= S_IDLE;
+        end else if (act) begin
           cnt_q <= 3'd0;
           if (flush_q) begin
             state_q <= S_RD;
           end else begin
             if (r_in_q && hit_q) hits_o <= hits_o + 64'd1;
-            if (r_in_q && !hit_q) misses_o <= misses_o + 64'd1;
+            if (r_in_q && !hit_q && !r_ahead_q) misses_o <= misses_o + 64'd1;
             if (clean_read) empty_q <= 1'b0;
             if (r_write_q) state_q <= (hit_q || alloc) ? S_WR : S_WB;
             else state_q <= hit_q ? S_RD : S_REQ;
