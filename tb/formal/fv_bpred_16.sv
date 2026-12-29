@@ -213,7 +213,7 @@ module fv_bpred_16 #(
   logic [IW-1:0] row_q;
   always_ff @(posedge clk_i) begin
     taught_q <= done_q[2:0];
-    row_q <= dut.index_ram[row_t'(train_no_q)][2];
+    row_q <= dut.index_ram[row_t'(train_no_q)][2*IW +: IW];
   end
 
   // ---- What must hold ----
