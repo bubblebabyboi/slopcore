@@ -555,8 +555,10 @@ jump predictor and the return stack of 8 (#182), and the data cache that asks fo
 a new line first (#279). The tables on this page, except where they say something
 else, and all traces recorded before need the old ones:
 `core-model rtl pred=counters:64 indirect=0 returns=4 victim=2 : TRACE...`. With
-the new predictors the model expects 9,106 wrong branches on CoreMark, and the RTL
-makes 9,115. For `interp` it expects 1,366,124 cycles, and the RTL takes 1,366,127.
+the predictors of #180 and #182 the model expected 9,106 wrong branches on CoreMark,
+and the RTL made 9,115. For `interp` it expected 1,366,124 cycles, and the RTL took
+1,366,127. That was before the 8,192 counters of #328; no comparison with those is
+recorded here.
 The caches of 32 KiB (#176) are not in the presets:
 `today icache=32 iways=8 dcache=32 dways=8 used=1`.
 

@@ -67,7 +67,7 @@ jobs:
             tb: soc_rtl_tb_inorder
             threads: 2
           - core: fpga
-            tb: soc_rtl_tb_fpga                # the F2 build: in-order, too
+            tb: soc_rtl_tb_fpga                # in-order, with the structures of the F2 build
             threads: 1
           - core: ooo-fpga
             tb: soc_rtl_tb_ooo_fpga
