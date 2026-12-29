@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 8; ++i) h->Tick();
   ctrl = h->Rd(R_CTRL);
   h->Check("CTRL after reset (switch off)", ctrl, 0x3u);
-  h->Check("CAPS", h->Rd(R_CAPS), L2_KIB << 16 | 0x2u);
+  h->Check("CAPS", h->Rd(R_CAPS) & ~0xFF00u, L2_KIB << 16 | 0x2u);  // vlenb: fpga_ocl_tb
 
   const std::string bin = pos[0], load = "0xC80000000=", size = ":" + std::to_string(disk_kib) + "K";
   const char *a = "slop_host_disk_a.bin", *b = "slop_host_disk_b.bin";

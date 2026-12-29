@@ -16,14 +16,15 @@
 //
 // Usage: fpga_ocl_tb [max_cycles] --load 0xADDR=FILE [--load ...]
 //          --exit-string TEXT [--uart-in FILE] [--axi-lat A:B]
-//          [--axi-gap N] [--axi-ready PCT] [--axi-seed S]
+//          [--axi-gap N] [--axi-ready PCT] [--axi-seed S] [--vlenb]
+// --vlenb: the program prints "vlenb N", and CAPS must say the same.
 // Exit status: 0 pass, 1 fail, 2 timeout/usage, 4 AXI protocol error.
 #include "fpga_ocl_harness.h"
 
 namespace {
 constexpr uint64_t kRamBase = 0x80000000ULL;
 constexpr uint64_t kRamSize = 0x8000000ULL;  // of the model
-// What the registers say about the build.
+// What the registers say about the build. CAPS: without the vector registers.
 #ifdef SLOP_F2_IMAGE  // the parameters of fpga/cl_slop/design/cl_slop.sv
 constexpr uint32_t kClkKhz = 100000, kRamMb = 81920, kCaps = 0x11, kRtcInc = 0x0A000000;
 #else
@@ -36,6 +37,7 @@ int main(int argc, char** argv) {
   std::vector<std::pair<uint64_t, const char*>> loads;
   const char* uart_in = nullptr;
   std::string exit_string;
+  bool vlenb = false;
   AxiConfig cfg;
   for (int i = 1; i < argc; ++i) {
     const bool more = i + 1 < argc;
@@ -49,6 +51,8 @@ int main(int argc, char** argv) {
       exit_string = argv[++i];
     } else if (!std::strcmp(argv[i], "--uart-in") && more) {
       uart_in = argv[++i];
+    } else if (!std::strcmp(argv[i], "--vlenb")) {
+      vlenb = true;
     } else if (argv[i][0] != '+') {
       max_cycles = std::strtoull(argv[i], nullptr, 0);
     }
@@ -79,7 +83,7 @@ int main(int argc, char** argv) {
 
   // Register map after reset.
   h.Check("ID", h.Rd(R_ID), 0x534C4F50u);
-  h.Check("VERSION", h.Rd(R_VERSION), 0x00040001u);
+  h.Check("VERSION", h.Rd(R_VERSION), 0x00040002u);
   h.Check("CLK_KHZ", h.Rd(R_CLK_KHZ), kClkKhz);
   h.Check("CTRL", h.Rd(R_CTRL), 0x3u);
   h.Check("STATUS", h.Rd(R_STATUS), 0x41u);  // held, DDR ready
@@ -93,7 +97,8 @@ int main(int argc, char** argv) {
   h.Check("BOOT_PC_HI rw", h.Rd(R_BOOT_PC_HI), 0x12345678u);
   h.Wr(R_BOOT_PC_HI, 0);
   h.Check("RAM_SIZE_MB", h.Rd(R_RAM_SIZE_MB), kRamMb);
-  h.Check("CAPS", h.Rd(R_CAPS), kCaps);
+  const uint32_t caps = h.Rd(R_CAPS);
+  h.Check("CAPS", caps & ~0xFF00u, kCaps);
   h.Check("HOST_FLAGS reset", h.Rd(R_HOST_FLAGS), 0u);
   h.Wr(R_HOST_FLAGS, 0x3);
   h.Check("HOST_FLAGS rw", h.Rd(R_HOST_FLAGS), 0x3u);
@@ -240,6 +245,11 @@ int main(int argc, char** argv) {
   if (!axi.Idle()) {
     std::fprintf(stderr, "FPGA OCL TB FAIL: AXI traffic in flight while held\n");
     return 1;
+  }
+  if (vlenb) {
+    const size_t at = out.find("vlenb ");
+    h.Check("the program prints vlenb", at != std::string::npos, 1u);
+    if (at != std::string::npos) h.Check("CAPS: vlenb", caps >> 8 & 0xFF, uint32_t(std::atoi(&out[at + 6])));
   }
   h.Check("TRAP_COUNT cleared while held", h.Rd(R_TRAP_COUNT), 0u);
   h.Check("ERR_INFO after the run", h.Rd(R_ERR_INFO), 0u);

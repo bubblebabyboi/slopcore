@@ -22,6 +22,8 @@
 // Second-level cache (#160): CAPS says whether the build has one and how
 // large it is, CTRL.l2_en switches it on, L2_* are its counters. Reading
 // the low half of a counter snapshots its upper half.
+// Revision 2: CAPS also has the bytes of a vector register (the CSR vlenb),
+// 0 if the core has no vector unit.
 //
 // Reset (rst_ni, active low, synchronous to clk_i's domain): CTRL
 // comes up with soc_reset_req = 1 and cache_en = 1, BOOT_PC with
@@ -168,7 +170,8 @@ module slop_ocl_regs #(
   localparam logic [11:0] A_L2_WBACK_HI = 12'h0EC;
 
   localparam logic [31:0] ID_VALUE      = 32'h534C_4F50;  // "SLOP"
-  localparam logic [31:0] VERSION_VALUE = 32'h0004_0001;  // platform v4, rev 1
+  localparam logic [7:0]  VLENB = slop_pkg::HAS_V ? 8'(slop_pkg::VLEN / 8) : 8'd0;
+  localparam logic [31:0] VERSION_VALUE = 32'h0004_0002;  // platform v4, rev 2
   // Default RTC increment: 10^6 / CORE_CLK_KHZ ns per cycle, Q8.24.
   localparam logic [63:0] RTC_INC_DEF64 = (64'd1000000 << 24) / 64'(CORE_CLK_KHZ);
 
@@ -264,7 +267,7 @@ module slop_ocl_regs #(
       A_RAM_SIZE_MB:   rd_mux = RAM_SIZE_MB;
       // bit 0 HBM present; 7:4 = HBM clock recipe + 1 (0 = not reported);
       // bit 1 second-level cache present, 31:16 its size in KiB
-      A_CAPS:          rd_mux = {L2_KIB, 8'd0, HBM_PRESENT ? HBM_RECIPE + 4'd1 : 4'd0,
+      A_CAPS:          rd_mux = {L2_KIB, VLENB, HBM_PRESENT ? HBM_RECIPE + 4'd1 : 4'd0,
                                  2'd0, L2_KIB != 16'd0, HBM_PRESENT};
       A_ERR_ADDR_LO:   rd_mux = err_addr_i[31:0];
       A_ERR_ADDR_HI:   rd_mux = err_addr_i[63:32];

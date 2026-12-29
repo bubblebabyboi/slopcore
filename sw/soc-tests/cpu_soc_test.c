@@ -5,6 +5,8 @@
  *   1  SHA-256("abc"), 448-bit message (FIPS 180-4), Zknh instructions
  *   2  AES-128 block (FIPS 197 C.1), Zkne/Zknd key schedule and rounds
  *   3  X25519 (RFC 7748 5.2, first vector): 64x64->128 multiplies
+ * It also prints the bytes of a vector register, 0 without the vector unit:
+ * fpga_ocl_tb compares them with what the FPGA image says.
  * Reference code for tests, not reviewed for side channels.
  * Builds with crt.S + link.ld. */
 #include <stdint.h>
@@ -252,10 +254,21 @@ static const uint8_t kShared[32] = {
     0x4d, 0xf2, 0x8d, 0x08, 0x4f, 0x32, 0xec, 0xcf, 0x03, 0x49, 0x1c,
     0x71, 0xf7, 0x54, 0xb4, 0x07, 0x55, 0x77, 0xa2, 0x85, 0x52};
 
+/* vlenb by its number, because this file is compiled without V. */
+static uint64_t vlenb(void) {
+  uint64_t misa, v;
+  __asm__ volatile("csrr %0, misa" : "=r"(misa));
+  if (!(misa >> ('V' - 'A') & 1)) return 0;
+  __asm__ volatile("csrs mstatus, %1; csrr %0, 0xc22" : "=r"(v) : "r"(1UL << 9)); /* VS */
+  return v;
+}
+
 int main(void) {
   uint8_t d[32];
   uint64_t t;
-  puts("SOC CPU START\r\n");
+  puts("SOC CPU START\r\nvlenb ");
+  putdec(vlenb());
+  puts("\r\n");
 
   sha256((const uint8_t *)"abc", 3, d);
   if (!same(d, kAbc, 32)) fail(1);

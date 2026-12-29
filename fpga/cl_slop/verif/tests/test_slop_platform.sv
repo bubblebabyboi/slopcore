@@ -51,9 +51,9 @@ module test_slop_platform();
     slop_power_up();
     slop_ocl_rd(`SLOP_STATUS, d);
     slop_check("STATUS DDR4 + HBM ready, held", d & 32'hC1, 32'hC1);
-    slop_ocl_rd(`SLOP_VERSION, d); slop_check("VERSION", d, 32'h0004_0001);
+    slop_ocl_rd(`SLOP_VERSION, d); slop_check("VERSION", d, 32'h0004_0002);
     slop_ocl_rd(32'h054, d);        slop_check("RAM_SIZE_MB", d, 32'd81920);
-    slop_ocl_rd(32'h058, d);        slop_check("CAPS (HBM, recipe H0)", d, 32'h11);
+    slop_ocl_rd(32'h058, d);        slop_check("CAPS (HBM, recipe H0, vlenb)", d, slop_pkg::HAS_V ? 32'h4011 : 32'h11);
 
     // 2. Memory engine.
     eng_run(1, 64'h0_FFFF_C000, 64'h8000, SEED, ctrl);
