@@ -481,7 +481,7 @@ That takes a quarter of an hour for each program.
 | and 1 MiB of second-level cache | 0.424 | 0.371 | 0.378 | 0.463 | 0.538 | 0.431 | 0.455 |
 | L1 caches of 32 KiB each | 0.381 | 0.310 | 0.389 | 0.326 | 0.492 | 0.375 | 0.402 |
 | and 1 MiB | 0.528 | 0.493 | 0.563 | 0.562 | 0.658 | 0.558 | 0.610 |
-| and the second level of the TLB (#177) and the PMP tables of #327, as now | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 | 0.642 |
+| and the second level of the TLB (#177) and the PMP tables of #327 | 0.594 | 0.581 | 0.717 | 0.616 | 0.707 | 0.643 | 0.642 |
 | The model is too fast by, first row | 4.1% | 3.4% | 4.8% | 2.7% | 4.2% | | |
 | second row | 3.7% | 5.8% | 7.9% | 4.3% | 4.7% | | |
 | third row | 6.1% | 6.6% | 10.4% | 3.9% | 7.0% | | |
@@ -502,22 +502,102 @@ no second-level cache:
 |---|---:|---:|---:|---:|---:|---:|
 | Before #171 | 0.493 | 0.385 | 0.597 | 0.391 | 0.614 | 0.486 |
 | Instruction cache of 64 KiB | | 0.460 | 0.837 | | | |
-| and the larger direction predictor, as now | 0.578 | 0.488 | 0.849 | 0.393 | 0.694 | 0.579 |
+| and two direction tables of 8,192 entries (#445) | 0.578 | 0.488 | 0.849 | 0.393 | 0.694 | 0.579 |
 | **Per 1,000 instructions:** | | | | | | |
 | Instruction cache misses, before | 11.95 | 26.08 | 13.00 | 0.78 | 11.16 | 12.59 |
-| now | 7.25 | 15.76 | 2.45 | 0.40 | 7.63 | 6.70 |
+| after #445 | 7.25 | 15.76 | 2.45 | 0.40 | 7.63 | 6.70 |
 | Wrong branches, before | 9.11 | 18.39 | 2.71 | 8.72 | 8.56 | 9.50 |
-| now | 6.54 | 12.99 | 2.34 | 8.53 | 6.63 | 7.41 |
+| after #445 | 6.54 | 12.99 | 2.34 | 8.53 | 6.63 | 7.41 |
 
-These are other pieces of the programs than in the tables of the model above. On the very
-instructions that the RTL ran, the model still counts fewer: in gcc 86,064 wrong branches
-instead of 107,004 now, and 95,243 misses instead of 129,802 (`misses` on the trace that
-`replay_rtl.sh` leaves). It follows no wrong paths; how much of the difference that is, was
-not measured.
+These windows differ from those in the model tables above. On the instructions the RTL
+ran in gcc after #445, the model counted 86,064 wrong branches and 95,243 instruction
+cache misses. The RTL counted 107,004 and 129,802 (`misses` on the trace from
+`replay_rtl.sh`). The model follows no wrong paths and reads the direction tables
+immediately. In the RTL a redirect can delay a lookup by a cycle.
 
-The programs do the same as in QEMU until the first interrupt, which comes at another
-time: the first 17,530 instructions of Python and 120,000 to 370,000 of the others are
-equal, one by one. `replay_rtl.sh` checks that.
+`replay_rtl.sh` checks the trace against QEMU up to the first interrupt, which
+comes at a different time. In the original replays the first 17,530 instructions
+of Python and 120,000 to 370,000 of the others agreed one by one.
+
+The next three comparisons use the out-of-order F2 simulator with the bus of #448
+and 38-cycle AXI responses. All runs bypass the second-level cache. The gcc build
+of #453 omitted it. The others used `L2_KIB=1024` with `--no-l2`. Each comparison
+starts from one saved Linux snapshot. Timer interrupts move the end of the window,
+so the rates use the instructions each run retired.
+
+**Direction prediction on gcc (#171).** Four tables reduced wrong guesses from
+13.09 to 11.79 per 1,000 instructions. Keeping the [start address of the delayed
+block](CORE.md#with-16-branches-in-any-order) and waiting one cycle for the guess
+brought that down to 9.58. Cycles per instruction fell from 1.922 to 1.903 and then
+1.857. The three runs retired between 8.08 and 8.21 million instructions.
+
+**Indirect jumps on Python (#182).** To isolate the [jump predictor](CORE.md#jump-predictor),
+both builds kept the four direction tables, the fix above and the stack of eight
+return addresses. Only `JPRED_IW` in `slop_cache_pkg.sv` changed. `replay_rtl.sh`
+reports `jalr_redir` per 1,000 instructions, including returns.
+
+| Target tables for indirect jumps | Instructions | Cycles | Instructions per cycle | JALR redirects per 1,000 |
+|---|---:|---:|---:|---:|
+| None (`JPRED_IW = 0`) | 8,001,801 | 11,073,860 | 0.723 | 14.23 |
+| Three of 512 entries (`JPRED_IW = 9`) | 8,001,404 | 8,974,359 | 0.892 | 1.96 |
+
+In this window the core retired 23.4% more instructions per cycle with the tables.
+The [return stack test](../sw/core-tests/return_stack_directed.S) also counted zero
+wrong returns in calls eight deep with both fixed and random memory delays.
+
+**Target buffer on Python (#181).** The same Python snapshot ran with both
+[levels of the target buffer](OOO_DESIGN.md#front-end) and with only the first.
+Both runs kept the 256 first-level entries and `JPRED_IW = 9`. Only `FAR` on
+`slop_ooo_fetch` changed.
+
+To count a gap after a jump, a temporary counter in
+[`slop_perf_ooo.svh`](../rtl/core/slop_perf_ooo.svh) watched for a cycle where
+the last instruction retired was a JAL or JALR and the core did not flush.
+It counted the consecutive `stk_fetch` cycles immediately following it, stopping
+on a flush or any other kind of cycle. These gaps include instruction cache
+misses. A delay hidden by the queue costs no cycles here.
+
+| Second level | Instructions | Cycles | Gaps | Cycles in gaps | Per 1,000 instructions |
+|---|---:|---:|---:|---:|---:|
+| None (`FAR = 0`) | 8,002,413 | 9,515,089 | 18,916 | 227,856 | 28.47 |
+| 4,096 entries (`FAR = 4096`) | 8,001,404 | 8,974,359 | 10,619 | 165,942 | 20.74 |
+
+Fetch lost 27.2% fewer cycles in these gaps per 1,000 instructions.
+Throughput in the window rose 6.0%. All the original performance counters
+matched the earlier run with both levels and no extra counter.
+[`target_buffer_directed`](../sw/core-tests/target_buffer_directed.S) passed
+with either value of `FAR`, with both fixed and random memory delays.
+
+<details>
+<summary>How to repeat the target buffer measurement</summary>
+
+In a test copy of `slop_perf_ooo.svh`, add `PE_JUMP_FIRST, PE_JUMP_FETCH,`
+immediately before `PE_COUNT`. Declare `logic perf_jump, perf_streak;` at
+module scope and clear both with blocking assignments where `perf_cnt`
+is cleared. Immediately before `perf(stk, 1'b1);`, insert this block.
+
+```systemverilog
+begin
+  automatic logic last_jump = !u_core.flush.valid &&
+      (u_core.commit[1].valid ? u_core.kind[1].jump : u_core.kind[0].jump);
+  automatic logic gap = perf_jump && (stk == PE_STK_FETCH) && !u_core.flush.valid;
+  perf(PE_JUMP_FIRST, gap && !perf_streak);
+  perf(PE_JUMP_FETCH, gap);
+  perf_jump = last_jump || gap;
+  perf_streak = gap;
+end
+```
+
+Run `CORE=ooo L2_KIB=1024 tools/core-model/replay_rtl.sh python` with
+`--no-l2` added to the simulator arguments in the script. Repeat with
+`slop_ooo_fetch #(.FAR(0)) u_fetch` in `slop_ooo_core.sv`, using the same
+saved pages and restore binary. Save the first log before the second run.
+The two new fields of `SLOP_PERF` give the number of gaps (`jump_first`)
+and their length in cycles (`jump_fetch`). Divide the latter by `instret`
+and multiply by 1,000. The directed runs used `core_tb_ooo` with its default
+memory timing and again with `--mem-lat 1:6 --mem-gap 2 --mem-ready 70 --mem-seed 182`.
+
+</details>
 
 **Where the model was too fast.** It describes the reference core without
 `SLOP_FPGA_TIMING`. The F2 build has that and needs extra cycles for its clock, which are not
