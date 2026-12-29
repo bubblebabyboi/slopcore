@@ -8,17 +8,15 @@
   <img alt="riscv-tests: 123/123" src="https://img.shields.io/badge/riscv--tests-123%2F123-brightgreen">
   <img alt="ACT: 2720/2729, nine waivers" src="https://img.shields.io/badge/ACT-2720%2F2729%20(9%20waivers)-yellowgreen">
   <img alt="AWS F2: Debian boots" src="https://img.shields.io/badge/AWS%20F2-Debian%20boots-brightgreen">
-  <img alt="nangate45 whole-SoC GDS" src="https://img.shields.io/badge/nangate45-whole--SoC%20GDS-blue">
   <a href="LICENSE"><img alt="Licence: GPLv3" src="https://img.shields.io/badge/licence-GPLv3-57D0B8"></a>
 </p>
 
 # Slopcore
 
-Slopcore is an open, from-scratch RISC-V system-on-chip. It is built
-around an in-house 64-bit application core and boots Debian on a real
-FPGA in the cloud. This page holds the current results; each one comes
-from a test in this repository or from a dated log in
-[`docs/evidence/`](docs/evidence/README.md).
+Slopcore is an open, from-scratch RISC-V system-on-chip for the AWS F2 FPGA.
+It has an in-house 64-bit application core and boots Debian. You can
+[simulate the current core](#1-in-simulation-any-linux-or-macos-machine)
+or [boot Debian on an F2](#boot-debian-on-your-own-f2) with the public FPGA image.
 
 ## Results
 
@@ -30,23 +28,16 @@ As of 2026-12-29.
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Own core tests** | 975 of 975 runs pass, and 1,022 of 1,022 with the vector unit, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
-| **Linux 6.12 in simulation** | boots without kernel errors in 69.6 million cycles, 69.8 million with the F2 settings | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`sw/linux`](sw/linux/README.md) |
+| **Linux 6.12 in simulation** | With vectors off, the out-of-order core booted in 65.4 million cycles, or 65.7 million with F2 settings. Both boots passed without kernel errors or warnings. | [Default](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060950) · [F2 settings](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060986) |
 | **Debian 13 on AWS F2** | login prompt after 3 min 58 s, 25 of 25 checks, files on the disk survive a power-off | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
-| **FPGA image for AWS F2** | 100 MHz measured, 64 GiB of DDR4 and 16 GiB of HBM tested without an error, 131,424 LUTs (10.1% of the chip) | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
-| **Chip layout** (nangate45) | 100 MHz met (up to 107.9 MHz), 0 routing errors in OpenROAD's check; KLayout's rules mark 179 places | [log](docs/evidence/README.md) |
+| **FPGA image for AWS F2** | 100 MHz measured, 64 GiB of DDR4 and 16 GiB of HBM tested without an error, 131,424 LUTs (10.1% of the FPGA) | [log](docs/evidence/f2-100mhz-release-2026-12-26/README.md) |
 
-**The FPGA image and the chip layout contain an earlier core**, not the one that was
-simulated here:
-
-- **FPGA image:** published 2026-12-26.
-- **Chip layout:** 2026-10-21. nangate45 is an open research process, and nothing
-  has been made as a real chip.
-- That core runs one instruction per cycle, without branch prediction, with
-  caches of 8 and 16 KiB, address translation without the 2,048 pages in block
-  RAM, no event counters and no block timer. **The CoreMark above is not theirs:**
-  the core of that time started at 1.39 per MHz in simulation (commit `eeaa332`).
-- Both still contain the hash engine and the hypervisor extension, which were
-  removed on 2026-12-26, and the vector unit.
+**The public FPGA image uses an earlier core.** Published on 2026-12-26,
+it runs at 100 MHz and issues one instruction per cycle. It has 8 and 16 KiB
+caches, the vector unit, the hash engine and the hypervisor extension.
+It lacks branch prediction, the second-level TLB, event counters and the
+block timer. The CoreMark and Linux simulation results above describe the
+current out-of-order core.
 
 ## The design
 
@@ -80,10 +71,10 @@ simulated here:
  |  | UART 16550 0x1000_0000 | RAM 0x8000_0000 (external)             |  |
  |  +-----------------------------------------------------------------+  |
  +-----------------------------------------------------------------------+
-        |                         |                          |
-   Verilator sims          AWS F2 FPGA (VU47P)        OpenROAD / ORFS
-   (soc_rtl_tb, core_tb)   CL wrapper, DDR4 + HBM,     nangate45 GDS
-                           virtual UART, host tool
+                  |                                  |
+        Verilator simulation                AWS F2 FPGA (VU47P)
+        soc_rtl_tb, core_tb                 CL wrapper, DDR4 + HBM,
+                                            virtual UART, host tool
 ```
 
 Key files: [`rtl/ooo/slop_ooo_core.sv`](rtl/ooo/slop_ooo_core.sv),
@@ -92,7 +83,7 @@ Key files: [`rtl/ooo/slop_ooo_core.sv`](rtl/ooo/slop_ooo_core.sv),
 [`rtl/fpga/slop_fpga_top.sv`](rtl/fpga/slop_fpga_top.sv),
 [`fpga/cl_slop/`](fpga/cl_slop/). Design records:
 [`docs/CORE.md`](docs/CORE.md) · [`docs/SPEC.md`](docs/SPEC.md) ·
-[`docs/SOC_AREA.md`](docs/SOC_AREA.md) · [`docs/FPGA_F2.md`](docs/FPGA_F2.md) ·
+[`docs/FPGA_F2.md`](docs/FPGA_F2.md) · [FPGA timing comparison](fpga/f0/README.md) ·
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) ·
 [`docs/CORE_MODEL.md`](docs/CORE_MODEL.md) ·
 [`docs/OOO_CIRCUITS.md`](docs/OOO_CIRCUITS.md) ·
@@ -248,7 +239,6 @@ tb/            Verilator C++ testbenches and SV harnesses
 sim/           Simulation targets and suite runners
 tools/         C++ tools: core model, test generators, benchmark runner
 regs/          Control and status registers in SystemRDL
-flow/          OpenROAD (ORFS) designs: nangate45 / sky130hd SoC
 scripts/       Setup, builds, synthesis helpers
 docs/          Specs, guides, plans, and evidence/
 ```
