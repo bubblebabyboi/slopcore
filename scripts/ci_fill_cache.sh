@@ -32,13 +32,15 @@ sims 1 0 core_tb core_tb_ooo core_tb_ooo_fpga vec_tb
 # `make -n` stops at the library that it needs.
 mapfile -t units < <(
   make -C sim -n -k BJOBS=1 COV=0 VECTOR=0 alu muldiv muldiv_mc decoder regfile csr plic tlb2 \
-    mmu mmu-random bext crypto_pipe rvc bpred jpred icache dcache l2cache bpred_16 jpred_16 ooo |
+    mmu mmu-random bext crypto_pipe rvc bpred jpred icache dcache l2cache axibridge bpred_16 jpred_16 ooo |
     grep -oE -- "-o $PWD/build/sim-v0/[a-z0-9_]*_tb[a-z0-9_]*" | sed 's/.*\///' | sort -u)
 [ "${#units[@]}" -ge 60 ] || { echo "only ${#units[@]} unit benches: ${units[*]}"; status=1; }
 sims 0 0 "${units[@]}"
 
-# `make test`, with counters for the coverage
-make -C sim -k -j4 --output-sync=target BJOBS=1 \
+# Match the coverage setting of the job that runs `make test`. Without an
+# override, use the default in sim/Makefile.
+cov=$(sed -nE 's/^  COV: *"?([01])"?.*/\1/p' .github/workflows/regression.yml)
+make -C sim -k -j4 --output-sync=target BJOBS=1 ${cov:+COV="$cov"} \
   ../build/sim/{bext,crypto_pipe,bpred,jpred}_tb ../build/sim/crypto_pipe_tb_fpga || status=1
 
 ccache -s

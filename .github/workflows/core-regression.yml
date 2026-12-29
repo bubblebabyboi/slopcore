@@ -1,14 +1,14 @@
 name: In-house core regression
 
 # Issue #28: exercise the in-house core in CI.
-#   Pull requests, in about ten minutes: unit tests; on the out-of-order core and
+#   Pull requests: unit tests; on the out-of-order core and
 #     its FPGA version all that it passes (make -C sim ooo-core) but the runs with
 #     every instruction alone; the directed programs on the reference core
 #     (interrupt sweeps thinned to six offsets); a riscv-tests subset. The job
 #     "Plan" (scripts/ci_plan.sh) adds the SDK examples, the crypto library, the
 #     second-level cache or more of the reference core if the change concerns them, and
-#     leaves out what it cannot concern. All this without the vector unit; one job
-#     (ooo-vector) has the programs with vectors, on the core with the unit.
+#     leaves out what it cannot concern. The ooo-vector tests use the core with
+#     the vector unit. The other tests use the core without it.
 #   Every night on main, and by hand: all of it, without the vector unit and with it.
 #     A bug that a pull request did not see is on main until then: look at the night's
 #     runs before the next merge.
@@ -54,6 +54,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       unit: ${{ steps.changed.outputs.unit }}
+      bridge: ${{ steps.changed.outputs.bridge }}
       code: ${{ steps.changed.outputs.code }}
       reference: ${{ steps.changed.outputs.reference }}
       examples: ${{ steps.changed.outputs.examples }}
@@ -113,7 +114,7 @@ jobs:
         with:
           name: unit-v${{ matrix.vector }}
 
-      # The vector unit itself (vec) only where there is one.
+      # The bridge has no vector setting, so test all four widths just once.
       - name: Run unit TBs
         shell: bash
         run: |
@@ -122,6 +123,7 @@ jobs:
           make -C sim -j4 --output-sync=target BJOBS=1 alu muldiv muldiv_mc \
             decoder regfile csr plic tlb2 mmu mmu-random fpu bext crypto_pipe rvc bpred jpred icache dcache l2cache \
             bpred_16 jpred_16 ooo ${{ matrix.vector == 1 && 'vec' || '' }} \
+            ${{ matrix.vector == 0 && needs.plan.outputs.bridge == 'true' && 'axibridge' || '' }} \
             2>&1 | tee build-ci-unit.log
           grep -E "TB PASS" build-ci-unit.log >> "$GITHUB_STEP_SUMMARY"
           ccache -s

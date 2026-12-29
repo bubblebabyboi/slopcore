@@ -17,13 +17,21 @@ case $command in
   install)
     dir=$1
     shift
-    if (cd "$dir" && sha256sum --check --strict --quiet SHA256SUMS); then
+    # Hash exactly the files dpkg will see. Checking the manifest alone
+    # would also install any extra .deb that is missing from the manifest.
+    if (cd "$dir" && [ -s SHA256SUMS ] &&
+        sha256sum ./*.deb | sort | cmp -s - <(sort SHA256SUMS)); then
       # A runner is thrown away: no need to wait for its disk.
-      if sudo dpkg --install --force-unsafe-io "$dir"/*.deb; then exit; fi
-      echo "::warning::dpkg failed with the packages from the cache"
-      sudo apt-get install -y --fix-broken
-      "$(dirname "$0")/ci_apt_install.sh" "$@"
-      exit
+      if ! sudo dpkg --install --force-unsafe-io "$dir"/*.deb; then
+        echo "::warning::dpkg failed with the packages from the cache"
+        sudo apt-get install -y --fix-broken
+      elif dpkg-query -W -f '${db:Status-Status}\n' "$@" |
+          awk '$1 != "installed" { bad=1 } END { exit !NR || bad }'; then
+        exit 0
+      else
+        echo "::warning::the cache did not install every requested package"
+      fi
+      exec "$(dirname "$0")/ci_apt_install.sh" "$@"
     fi
     sudo apt-get clean
     "$(dirname "$0")/ci_apt_install.sh" "$@"

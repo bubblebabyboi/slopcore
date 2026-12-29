@@ -25,6 +25,8 @@ elsewhere+='|fpga/|sw/(bench|examples|fpga-tests|sdk|soc-tests)/|tools/benchmark
 
 # The unit benches load no program.
 not_unit="$elsewhere|sw/|tools/random-programs/"
+# The bridge runs in the unit job, only for changes to its RTL, bench or build.
+bridge='rtl/fpga/slop_mbus_axi4\.sv$|tb/cpp/(axi_bridge_tb\.cpp|axi4_slave_model\.h)$|sim/Makefile$'
 # These run on slop_cpu alone, without the SoC around it. Of the benches in tb/cpp they
 # have core_tb and vec_tb; the names here are those of the others.
 not_code="$elsewhere|rtl/(fpga|soc)/"
@@ -55,7 +57,7 @@ if [ "${1-}" = --check ]; then
   exit 0
 fi
 
-names='unit code reference examples crypto l2 image'
+names='unit bridge code reference examples crypto l2 image'
 if [ "$1" = all ]; then
   for name in $names; do echo "$name=true"; done
   exit

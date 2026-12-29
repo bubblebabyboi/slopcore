@@ -56,7 +56,9 @@ the reference core. All this runs without the vector unit; one more job runs the
 that use vectors, the test of the unit and a few random programs with it. The proofs of a
 unit run when it changes, and all of them when the proof flow does. What a change cannot
 concern is left out: no core is built for documents or the files of Linux, and no program
-runs on the core for the bridge to the FPGA's memory. The rules, with their reasons, are in
+runs on the core for the bridge to the FPGA's memory. Changes to the bridge, its tests
+or their build run `make -C sim axibridge` in the unit job at all four AXI widths.
+The rules, with their reasons, are in
 [`scripts/ci_plan.sh`](../scripts/ci_plan.sh). A file without a rule starts the tests, and
 each of these jobs looks at the end if it has read a file that the rules leave out, and
 fails then. When the installation script or `make test` changes, both run on

@@ -17,6 +17,8 @@ name: Build cache
       - "scripts/ci_*"
       - ".github/actions/**"
       - ".github/workflows/build-cache.yml"
+      - ".github/workflows/core-regression.yml"
+      - ".github/workflows/regression.yml"
   workflow_dispatch:
 
 permissions:
