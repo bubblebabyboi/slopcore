@@ -1,0 +1,90 @@
+name: Debian in QEMU
+
+# Does the software side of Linux work on both forms of the core? The released
+# Debian boots in QEMU with the device trees and the examples of this commit, and
+# tools/linux-check logs in and tests it (docs/LINUX.md): once without vectors,
+# once with them. About 4 minutes. Nothing of our RTL runs here.
+
+"on":
+  pull_request:
+    paths:
+      - "sw/linux/**"
+      - "tools/linux-check/**"
+      - "scripts/build_dtbs.sh"
+      - "scripts/build_debian_rootfs.sh"
+      - "scripts/qemu_slop_boot.sh"
+      - "sw/sdk/include/slop_time.h"
+      - "sw/sdk/include/slop_crypto*.h"
+      - "sw/sdk/lib/slop_crypto_lib.c"
+      - "sw/examples/crypto_instr/**"
+      - "sw/examples/aes/**"
+      - ".github/workflows/debian-qemu.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-qemu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debian:
+    name: Debian in QEMU (VECTOR=${{ matrix.vector }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        vector: [0, 1]
+    steps:
+      - name: Check out Slopcore
+        uses: actions/checkout@v4
+
+      - name: Install QEMU
+        timeout-minutes: 15
+        run: |
+          scripts/ci_apt_install.sh qemu-system-misc device-tree-compiler zstd build-essential
+          qemu-system-riscv64 --version
+
+      - name: Build this branch's device trees
+        run: bash scripts/build_dtbs.sh
+
+      - name: Download the kernel, OpenSBI and Debian
+        working-directory: build/linux
+        env:
+          RELEASE: https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-2026-12-26
+        run: |
+          curl -fsSL --retry 5 --remote-name-all "$RELEASE"/{fw_jump.bin,Image,slop-debian-13-riscv64.ext4.zst}
+          sha256sum -c --strict <<'EOF'
+          d98908b4ce2187b3a7e26b27f78747b03eb9bd2ee457e4e974d05a49649cacbf  fw_jump.bin
+          2c716086d2d280d70d0dde05903fc00b0238ad40fb05ad4d32c73cf5692a2fad  Image
+          5b06b971093808e89d4141acc086ddf785db673e9b582483261a24c36cfec8d3  slop-debian-13-riscv64.ext4.zst
+          EOF
+          mkdir -p ../debian
+          zstd -dq --sparse --rm slop-debian-13-riscv64.ext4.zst -o ../debian/slop-debian-13-riscv64.ext4
+
+      # The command of build_debian_rootfs.sh, so that the list of files is the same.
+      - name: Put this branch's examples into the image
+        run: |
+          cmd=$(sed -n '/^install -o 1000 .*debian\/examples/,/examples\/"$/p' scripts/build_debian_rootfs.sh |
+                sed 's/\\$//; s|\$ROOT|/mnt|' | tr -d '\n')
+          test -n "$cmd"
+          sudo mount -o loop build/debian/slop-debian-13-riscv64.ext4 /mnt
+          eval "sudo $cmd"
+          sudo cmp sw/linux/debian/examples/rvv_vadd.c /mnt/home/slop/examples/rvv_vadd.c
+          sudo umount /mnt
+
+      - name: Boot, log in and check
+        run: |
+          make -C tools/linux-check
+          build/linux-check/qemu_slop_check --fresh --scale 4 --log console.log ${{ matrix.vector == 1 && '--vector' || '' }}
+
+      - name: Upload the console log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debian-qemu-v${{ matrix.vector }}-${{ github.sha }}
+          path: console.log
+          if-no-files-found: warn
+          retention-days: 30

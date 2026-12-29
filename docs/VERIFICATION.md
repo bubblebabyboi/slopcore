@@ -57,7 +57,10 @@ that use vectors, the test of the unit and a few random programs with it. The pr
 unit run when it changes, and all of them when the proof flow does. If only documents
 change, no core is built. When the installation script or `make test` changes, both run on
 an Ubuntu 24.04 with nothing installed, as the README says
-([`clean-install.yml`](../.github/workflows/clean-install.yml)).
+([`clean-install.yml`](../.github/workflows/clean-install.yml)). When the
+Linux files change, the released Debian boots in QEMU with the new device trees and
+examples, as on a core without vectors and on one with them
+([`debian-qemu.yml`](../.github/workflows/debian-qemu.yml)).
 
 **Every night** everything runs on `main`, without the vector unit and with it: all of the
 above, the large sizes of the proofs, random programs against Spike, and the full
