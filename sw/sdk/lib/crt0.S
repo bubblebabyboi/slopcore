@@ -3,11 +3,13 @@
 // DTB address; both ignored).
 //
 //   1. gp, sp (top of the .stack region in link.ld)
-//   2. mstatus.FS = mstatus.VS = Initial: FP and vector instructions
-//      trap as illegal while these are Off (their reset value)
+//   2. mstatus.FS = Initial, and mstatus.VS = Initial if misa says that the
+//      core has a vector unit: FP and vector instructions trap as illegal
+//      while these are Off (their reset value)
 //   3. mtvec = slop_trap_entry (direct mode), interrupts off
 //   4. clear .bss
-//   5. slop_exit(main())
+//   5. a program built for vectors stops here on a core without them
+//   6. slop_exit(main())
 	.section .text.init, "ax", @progbits
 	.globl _start
 _start:
@@ -17,8 +19,12 @@ _start:
 	.option pop
 	la	sp, _stack_top
 	csrw	mie, zero
-	li	t0, (1 << 13) | (1 << 9)	// FS = VS = Initial (01)
-	csrs	mstatus, t0
+	csrr	a5, misa
+	srli	a5, a5, 21 - 9		// the bit of V, to VS
+	andi	a5, a5, 1 << 9		// VS = Initial (01)
+	li	a4, 1 << 13		// FS = Initial (01)
+	or	a5, a5, a4
+	csrs	mstatus, a5
 	csrwi	fcsr, 0
 	la	t0, slop_trap_entry
 	csrw	mtvec, t0
@@ -28,7 +34,15 @@ _start:
 	sd	zero, 0(t0)
 	addi	t0, t0, 8
 	j	1b
-2:	call	main
+2:
+#if defined(SLOP_NEEDS_VECTOR) || defined(__riscv_vector)
+	csrr	a5, misa
+	slli	a5, a5, 63 - 21
+	bltz	a5, 4f
+	call	slop_no_vector
+4:
+#endif
+	call	main
 	call	slop_exit
 3:	wfi
 	j	3b

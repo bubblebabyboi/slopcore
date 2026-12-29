@@ -17,7 +17,9 @@ SCALAR=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh
 OUT=build/core-model
 TRACES=$OUT/traces
 MODEL=$OUT/core-model
-SIM=build/sim/soc_rtl_tb_inorder  # the core of the preset `today`
+# The core of the preset `today`, with the vector unit: some kernels need it, and
+# the device tree of the released Linux names it.
+SIM=build/sim-v1/soc_rtl_tb_inorder
 
 # build BENCH DIR [make variables]: builds a benchmark, sets $image
 build() {
@@ -65,7 +67,7 @@ fetch() {
 
 mkdir -p $TRACES
 make -s -C tools/core-model
-make -s -C sim COV=0 ../$SIM
+make -s -C sim VECTOR=1 COV=0 ../$SIM
 
 [ $# -gt 0 ] || set -- coremark dhrystone kernels programs large large40
 for name in "$@"; do
@@ -75,7 +77,7 @@ for name in "$@"; do
       build "$name" "$name" SLOP_MARCH=$SCALAR
       record "$name" 1 names="$name" "SLOP TEST PASS" "$image" ;;
     kernels)
-      build kernels kernels
+      build kernels kernels VECTOR=1
       record "$name" 1 "" "SLOP TEST PASS" "$image" ;;
     programs)
       build programs programs SLOP_MARCH=$SCALAR

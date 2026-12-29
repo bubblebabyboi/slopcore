@@ -8,13 +8,13 @@
 #
 #   sw/bench/kernels/selfcheck_faults.sh [soc_rtl_tb] [scratch-dir]
 #
-# Defaults: <repo>/build/sim/soc_rtl_tb (make -C sim ../build/sim/soc_rtl_tb)
+# Defaults: <repo>/build/sim-v1/soc_rtl_tb (make -C sim VECTOR=1 ../build/sim-v1/soc_rtl_tb)
 # and <repo>/build/kernels-faults. Needs the RISC-V toolchain on PATH
 # (source deps/env.sh).
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-tb=${1:-$root/build/sim/soc_rtl_tb}
+tb=${1:-$root/build/sim-v1/soc_rtl_tb}
 scratch=${2:-$root/build/kernels-faults}
 [ -x "$tb" ] || { echo "no testbench $tb" >&2; exit 2; }
 rm -rf "$scratch"
@@ -36,7 +36,7 @@ run_case() { # name file sed-script
   {
     echo "## case $name: $file"
     diff "$here/$file" "$d/$file" | sed 's/^/   /'
-    if ! make -s -C "$d" SLOP_SDK="$root/sw/sdk" BENCH_ITERATIONS=1 OUT="$d/build" \
+    if ! make -s -C "$d" SLOP_SDK="$root/sw/sdk" VECTOR=1 BENCH_ITERATIONS=1 OUT="$d/build" \
          >"$d/build.log" 2>&1; then
       echo "   build failed"; sed 's/^/   /' "$d/build.log"
     fi

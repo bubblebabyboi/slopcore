@@ -2,9 +2,9 @@
  *
  * Programs run in M-mode, alone on the hart, linked at 0x8000_0000
  * (sw/sdk/link.ld). The startup code (sw/sdk/lib/crt0.S) sets up the
- * stack and gp, clears .bss, turns on the FPU and vector unit
- * (mstatus.FS/VS), installs a trap vector, calls main() and passes its
- * return value to slop_exit(). Guide: docs/PROGRAMMING.md.
+ * stack and gp, clears .bss, turns on the FPU and, if the core has one, the
+ * vector unit (mstatus.FS/VS), installs a trap vector, calls main() and passes
+ * its return value to slop_exit(). Guide: docs/PROGRAMMING.md.
  *
  * Contents:
  *   memory map (docs/SPEC.md section 4) and MMIO helpers
@@ -111,6 +111,12 @@ __attribute__((noreturn)) void slop_check_failed(const char *expr,
   __asm__ volatile("csrs " SLOP_STR(csr) ", %0" ::"rK"((uint64_t)(bits)) : "memory")
 #define slop_csr_clear(csr, bits) \
   __asm__ volatile("csrc " SLOP_STR(csr) ", %0" ::"rK"((uint64_t)(bits)) : "memory")
+
+/* Whether this core has the vector unit (misa.V). Without it every vector
+ * instruction and vector CSR is an illegal instruction. */
+static inline int slop_has_vector(void) {
+  return (slop_csr_read(misa) >> ('V' - 'A')) & 1;
+}
 
 /* The counter reads and the perf-region markers below are always
  * inlined, also under -fno-inline (Dhrystone's ground rules), so a

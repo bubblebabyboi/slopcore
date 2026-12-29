@@ -10,12 +10,13 @@ Two benchmarks share the implementations in this directory:
 | [`sha256chain_bulk`](../sha256chain_bulk/) | hash a buffer once | buffer size in KiB (64) | bytes/cycle (`bytes_per_iteration` 1024) |
 
 ```sh
-make -C sim perf BENCHES="sha256chain sha256chain_bulk"            # both, soc + axi
-make -C sim perf BENCHES=sha256chain MEM=soc REPEAT=2              # determinism check
-make -C sw/bench/sha256chain run                                   # one run on soc_rtl_tb
+make -C sim perf VECTOR=1 BENCHES="sha256chain sha256chain_bulk"   # both, soc + axi
+make -C sim perf VECTOR=1 BENCHES=sha256chain MEM=soc REPEAT=2     # determinism check
+make -C sw/bench/sha256chain VECTOR=1 run                          # one run on soc_rtl_tb
 ```
 
-The build needs a C++ compiler for the host (see *Validation*).
+Both need a core with the vector unit. The build needs a C++ compiler for the host
+(see *Validation*).
 
 ## Implementations
 
@@ -69,9 +70,9 @@ The build needs a C++ compiler for the host (see *Validation*).
 ## Build
 
 Both benchmarks use the SDK flags (`sw/sdk/sdk.mk`: `-O2 -mstrict-align
--mcmodel=medany -ffreestanding -std=gnu11`) with the SDK default
-`-march` (`rv64gcv` plus B, Zbc, Zcb, Zicond, Zbk\* and Zkn\*), so one
-image holds every implementation. The variant is `sdk`. The Makefiles add
+-mcmodel=medany -ffreestanding -std=gnu11`) with the `-march` of `VECTOR=1`
+(`rv64gcv` plus B, Zbc, Zcb, Zicond, Zbk\* and Zkn\*), so one
+image holds every implementation. The variant is `vector`. The Makefiles add
 `-falign-functions=64`, which starts every function on an I$ line:
 
 - The front end of the core of October 2026, an earlier one, fetched 4-byte words, so

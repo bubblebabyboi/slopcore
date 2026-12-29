@@ -134,8 +134,8 @@ Make variables, besides the usual `sdk.mk` ones (`OUT`, `RISCV_PREFIX`,
   seeds and the SDK ISA without V:
   `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`.
   This is the same ISA string as Dhrystone's headline.
-- **`sdk`** uses the performance seeds and the SDK default `-march`,
-  which includes V. GCC's SLP vectorizer turns a few short groups of
+- **`vector`** (called `sdk` in older results) uses the performance seeds and is
+  built with `VECTOR=1`, so with V. It needs a core with the vector unit. GCC's SLP vectorizer turns a few short groups of
   loads and stores into `vsetivli` + `vle32`/`vse32`/`vse16` sequences:
   the state counters in `core_state_transition` and `core_bench_state`,
   and the CRC fields in `iterate`. This core's vector load/store unit

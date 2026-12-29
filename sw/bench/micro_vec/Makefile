@@ -4,6 +4,7 @@
 # here builds build/micro_vec.{elf,bin,dis}; `make run` runs it on
 # soc_rtl_tb.
 PROG := micro_vec
+NEEDS_VECTOR := 1
 
 # Vector instructions per region (the harness passes bench.json's
 # "iterations"); a multiple of 32 keeps every region exact.

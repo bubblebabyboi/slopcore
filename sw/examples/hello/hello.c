@@ -2,7 +2,8 @@
  *
  * Prints over the UART, reads misa and the performance counters, and
  * checks things that must hold on this core:
- *   - misa reports RV64 with I, M, A, F, D, C and V
+ *   - misa reports RV64 with I, M, A, F, D and C; V says whether this core
+ *     has the vector unit
  *   - a counted loop of N iterations retires exactly 2N + 2
  *     instructions (see count_loop below)
  *   - at most two instructions per cycle (the core is two wide)
@@ -41,8 +42,9 @@ int main(void) {
   }
   slop_putc('\n');
   SLOP_CHECK((misa >> 62) == 2);
-  const char *need = "IMAFDCV";
+  const char *need = "IMAFDC";
   for (const char *p = need; *p; p++) SLOP_CHECK(misa & (1UL << (*p - 'A')));
+  slop_printf("vector unit: %s\n", slop_has_vector() ? "yes" : "no");
 
   /* Exact instruction count of a known loop. */
   const uint64_t n = 1000;

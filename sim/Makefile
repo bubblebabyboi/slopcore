@@ -10,8 +10,18 @@
 
 ROOT   := ..
 RTL    := $(ROOT)/rtl/core
-BUILD  := $(ROOT)/build/sim
+PKG    := $(RTL)/slop_pkg.sv
+# VECTOR=1 builds and tests the core with the vector unit, VECTOR=0 without it, each in a
+# folder of its own: build/sim-v1 and build/sim-v0. Whoever does not say it gets the
+# default of slop_pkg.sv, in build/sim.
+VDIR   := $(if $(filter undefined,$(origin VECTOR)),,-v$(VECTOR))
+VECTOR ?= $(shell sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' $(PKG))
+ifeq ($(filter 0 1,$(VECTOR)),)
+$(error VECTOR must be 0 or 1, not "$(VECTOR)")
+endif
+BUILD  := $(ROOT)/build/sim$(VDIR)
 OBJ    := $(BUILD)/obj
+export SIM_BUILD := $(abspath $(BUILD))
 
 VERILATOR ?= verilator
 # Verilator build/verilation jobs; 0 = all cores. CI sets VJOBS=1: Ubuntu's
@@ -34,14 +44,14 @@ COVFLAGS_0 := --coverage-user -O3
 # reach the run-once setup code (OPT_SLOW), where the coverage tables take
 # the compiler minutes to optimize for nothing.
 OPTFLAGS  := -MAKEFLAGS OPT_FAST=-O2 -MAKEFLAGS OPT_GLOBAL=-O2
+VECTOR_DEF := $(if $(VDIR),+define+SLOP_VECTOR=$(VECTOR))
 VFLAGS    := --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME \
-             $(COVFLAGS_$(COV)) --assert -I$(RTL) \
+             $(COVFLAGS_$(COV)) --assert $(VECTOR_DEF) -I$(RTL) \
              -CFLAGS -std=c++17 $(OPTFLAGS) --Mdir
 # The platform harness writes no coverage; build it without the
 # (expensive) coverage instrumentation for long OS boots.
-VFLAGS_FAST := --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME --assert -O3 -I$(RTL) \
+VFLAGS_FAST := --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME --assert -O3 $(VECTOR_DEF) -I$(RTL) \
                -CFLAGS "-std=c++17 -O2" --Mdir
-PKG       := $(RTL)/slop_pkg.sv
 # `included by slop_fpu_pkg.sv and slop_fpu.sv (dependency only)
 FPU_INC   := $(RTL)/slop_fpu_ops.svh
 # Everything that elaborates slop_cpu also `includes the simulation-only
@@ -884,21 +894,22 @@ socrtl-ram-range: $(BUILD)/soc_rtl_tb $(SOCFW)/ram_range_test.bin
 # line, a trap or EXAMPLE_MAX_CYCLES without PASS fails the target.
 # Independent per-example targets, so `make -j` runs them in parallel.
 # Logs: build/examples/<name>.log.
-EXAMPLES     := hello timer_irq sha256 aes crypto_instr vector_dot fp_math block_timer event_counters
+EXAMPLES     := hello timer_irq sha256 aes crypto_instr $(if $(filter 1,$(VECTOR)),vector_dot) fp_math block_timer event_counters
 # Examples that need the F2 memory map (DDR4 64 GiB + HBM 16 GiB): built
 # by examples-bins, run on fpga_top_tb_f2 (fpgatop-f2-examples), not on
 # the 128 MiB window of soc_rtl_tb / fpga_top_tb.
 F2_EXAMPLES  := hbm_touch
-EXDIR        := $(abspath $(ROOT)/build/examples)
+EXDIR        := $(abspath $(ROOT)/build/examples$(VDIR))
 EXAMPLE_MAX_CYCLES ?= 60000000
 EXAMPLES_ARGS ?= $(CORE_RAND_ARGS)
 
 # Always delegate to the example's Makefile (it knows its sources and
-# rebuilds only when something changed).
+# rebuilds only when something changed). With VECTOR=0 it also checks that no
+# vector instruction is in the program.
 .PHONY: $(addprefix example-bin-,$(EXAMPLES) $(F2_EXAMPLES)) $(addprefix example-,$(EXAMPLES)) \
         $(addprefix fpgatop-example-,$(EXAMPLES)) $(addprefix fpgatop-f2-example-,$(F2_EXAMPLES))
 $(addprefix example-bin-,$(EXAMPLES) $(F2_EXAMPLES)): example-bin-%: | $(EXDIR)
-	@$(MAKE) --no-print-directory -s -C $(ROOT)/sw/examples/$* OUT=$(EXDIR)/$* \
+	@$(MAKE) --no-print-directory -s -C $(ROOT)/sw/examples/$* OUT=$(EXDIR)/$* VECTOR=$(VECTOR) \
 	  RISCV_PREFIX=$(RISCV_PREFIX) > $(EXDIR)/$*.build.log 2>&1 || \
 	  { cat $(EXDIR)/$*.build.log; exit 1; }
 $(EXDIR):
@@ -947,7 +958,11 @@ $(CRYPTO_LIB_OUT)/cases $(CRYPTO_LIB_OUT)/trace: $(CRYPTO_LIB_OUT)/%: $(CRYPTO_L
 	@mkdir -p $(CRYPTO_LIB_OUT)
 	$(HOST_CXX) -std=c++17 -O1 -Wall -Wextra -Werror -o $@ $< $(LIBS)
 crypto-lib-files: $(CRYPTO_LIB_OUT)/cases $(CRYPTO_LIB_OUT)/trace
-	$(MAKE) -s -C $(CRYPTO_LIB) OUT=$(CRYPTO_LIB_OUT) RISCV_PREFIX=$(RISCV_PREFIX)
+	$(MAKE) -s -C $(CRYPTO_LIB) OUT=$(CRYPTO_LIB_OUT) VECTOR=$(VECTOR) RISCV_PREFIX=$(RISCV_PREFIX)
+	# No vector instructions, even when it is compiled with V.
+	$(RISCV_GCC) -march=rv64gcv_zba_zbb_zbc_zbs_zbkb_zbkx_zkne_zknd_zknh -mabi=lp64d -mcmodel=medany -O2 -ffreestanding \
+	  -I$(ROOT)/sw/sdk/include -c $(ROOT)/sw/sdk/lib/slop_crypto_lib.c -o $(CRYPTO_LIB_OUT)/with_v.o
+	bash $(ROOT)/sw/sdk/no_vector.sh --compiled-with-v $(RISCV_PREFIX) $(CRYPTO_LIB_OUT)/with_v.o
 	$(CRYPTO_LIB_OUT)/cases $(CRYPTO_LIB_CASES) $(CRYPTO_LIB_PARTS:%=$(CRYPTO_LIB_OUT)/cases%.bin)
 $(addprefix crypto-lib-,$(CRYPTO_LIB_PARTS)): crypto-lib-%: crypto-lib-files $(BUILD)/soc_rtl_tb
 	$(BUILD)/soc_rtl_tb $(CRYPTO_LIB_ARGS) --load 0x84000000=$(CRYPTO_LIB_OUT)/cases$*.bin
@@ -1253,7 +1268,8 @@ fpgaocl: fpgaocl-quick $(FPGA_FW)
 
 # The F2 image itself (docs/FPGA_F2.md): the core-clock half of the CL from the files
 # and defines that the build script gives to Vivado, SYNTHESIS among them, with the
-# parameters of cl_slop.sv. It boots the firmware and the smoke test. Then the tests of
+# parameters of cl_slop.sv. With VECTOR=1 or 0 it is the image of --vector or
+# --no-vector. It boots the firmware and the smoke test. Then the tests of
 # the F2 memory map and devices, on the same core and structures.
 .PHONY: fpga-image
 all: fpga-image

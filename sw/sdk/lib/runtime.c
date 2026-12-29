@@ -201,6 +201,15 @@ void slop_exit(int code) {
   slop_halt();
 }
 
+/* crt0.S calls this in place of main() if the program was built with V and the
+ * core has no vector unit. Only slop_puts, of which the compiler cannot make
+ * vector instructions. */
+#define NO_VECTOR "built for vectors (VECTOR=1), but this core has no vector unit"
+__attribute__((noreturn)) void slop_no_vector(void) {
+  slop_puts("error: " NO_VECTOR "\nSLOP TEST FAIL " SLOP_PROG ": " NO_VECTOR "\n");
+  slop_halt();
+}
+
 void slop_check_failed(const char *expr, const char *file, int line) {
   slop_printf("check failed at %s:%d: %s\n", file, line, expr);
   slop_fail("SLOP_CHECK");

@@ -3,6 +3,7 @@
 # `make` here builds build/kernels.{elf,bin,dis}; `make run` runs it on
 # soc_rtl_tb.
 PROG      := kernels
+NEEDS_VECTOR := 1
 SLOP_SDK := ../../sdk
 OUT       ?= build
 
