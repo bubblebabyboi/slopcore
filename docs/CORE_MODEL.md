@@ -158,7 +158,7 @@ in the out-of-order cores, which also guess indirect jumps:
 | Tagged tables, 4 of 256 (`tage:256`) | +1.1% | 26.5 | -0.6% | -1.0% | -0.9% |
 | 4 of 512 | +1.2% | 25.8 | +0.2% | +0.4% | +0.2% |
 | **4 of 1,024** | +1.2% | 25.6 | 0 | 0 | 0 |
-| **2 of 2,048, looked up early (`ahead:2048`): `slop_bpred`, built in #180** | +1.2% | 26.7 | -0.8% | -0.9% | -1.2% |
+| **2 of 2,048, looked up early (`ahead:2048`): `slop_bpred` as built in #180** | +1.2% | 26.7 | -0.8% | -0.9% | -1.2% |
 | 4 of 4,096 | +1.4% | 24.8 | +0.8% | +0.9% | +1.2% |
 | 6 of 4,096, longer history (`tagebig:4096`) | +1.5% | 24.1 | +1.4% | +2.0% | +2.0% |
 | Never wrong | +7.3% | 0 | +30% | +42% | +50% |
@@ -171,7 +171,8 @@ want more, see [Real programs](#real-programs).
 
 The model reads all four tables in the cycle of the guess, which block RAM
 cannot do. The RTL has the predictor `ahead:2048` instead
-([`CORE.md`](CORE.md#direction-predictor)): it reads two larger tables two
+([`CORE.md`](CORE.md#direction-predictor)), since #328 with more counters
+(`ahead:2048+early`, see [Real programs](#real-programs)): it reads two larger tables two
 branches ahead and is as fast on the reference core. A fast guess that the four
 tables correct a cycle later would only have brought 0.7% on CoreMark there. The
 out-of-order cores lose about 1% with `ahead:2048`, because wrong guesses cost them more.
@@ -318,9 +319,10 @@ of one window of 300 million instructions per program. **Bold** is the chosen si
 | **4,096, 4 ways, never emptied** | 2.10 | 6.30 | 1.39 | 0.08 | 2.89 | 2.55 | 2.08 | 2.41 |
 | 16,384, 4 ways, never emptied | 0.90 | 2.38 | 0.22 | 0.07 | 0.86 | 0.88 | 0.82 | 0.88 |
 | Direction, 64 counters | 15.1 | 36.0 | 37.4 | 15.5 | 22.2 | 25.2 | 25.6 | 26.9 |
-| `ahead:2048` (as built) | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 | 8.68 | 10.1 |
+| `ahead:2048`, before #328 | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 | 8.68 | 10.1 |
 | `ahead:16384` | 4.19 | 11.8 | 4.77 | 9.20 | 5.06 | 7.00 | 6.50 | 7.46 |
 | **`ahead:2048+4096`** | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 | 5.79 | 6.67 |
+| **`ahead:2048+early` (as built)** | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | 6.37 | 5.88 | |
 | `tage:1024` | 3.75 | 10.0 | 4.12 | 8.49 | 4.89 | 6.25 | 5.78 | 6.61 |
 | `tage:4096` | 2.67 | 6.18 | 3.02 | 8.25 | 2.97 | 4.62 | 4.39 | 5.09 |
 | Return stack, 4 entries | 0.48 | 1.02 | 0.73 | 0.11 | 0.65 | 0.60 | 0.59 | 0.62 |
@@ -352,9 +354,10 @@ What stands out:
 - **Direction.** The tables of the predictor are not too small; the 64 counters
   behind them are. They guess every branch that the tables do not know, and large
   programs have many of those. With 4,096 counters (`ahead:2048+4096`) the predictor
-  is better than with tables of 65,536 entries, and as good as `tage:1024`. The model
-  reads the counters in the cycle of the guess. In hardware so many have to be
-  looked up early, like the tables, by the start of the block.
+  is better than with tables of 65,536 entries, and as good as `tage:1024`. But the model
+  reads these in the cycle of the guess, which block RAM cannot do. The RTL looks up
+  [8,192 counters early](CORE.md#counters-for-large-programs), picked by the way that
+  leads to the branch (`ahead:2048+early`, #328), and is nearly as good.
 - **Target buffer.** The one of the reference core holds code, so every trap, every
   return from one, `fence.i`, SFENCE.VMA and writes to `satp` or the PMP empty it. With
   4,096 entries that causes two thirds of the misses. A second level that holds only
@@ -382,6 +385,7 @@ changes most with 4 lanes.
 | TLB of 32 entries, emptied by SFENCE.VMA | -7.2% | -5.1% | -5.6% | -7.0% | Python -14% |
 | Target buffer of 16, 1 way, holds code in `today` | -3.3% | -2.3% | -4.8% | -8.1% | Python -14% |
 | Direction `ahead:2048` | -1.2% | -3.3% | -3.6% | -5.0% | gcc -11% |
+| `ahead:2048+early` (as built) | | -0.2% | | | |
 | **Other sizes:** | | | | | |
 | Instruction cache 16 KiB, 8 ways | -3.8% | -3.6% | -5.1% | -5.2% | Python -12% |
 | 64 KiB | +2.7% | +2.5% | +3.6% | +3.8% | gcc +8% |
@@ -546,7 +550,7 @@ a user starts after 5 cycles and the next one after 4. In the core that is 4 and
 #240 (`clmul=4 clmulbusy=1`), which gives CoreMark 1.590 instructions per cycle instead of
 1.579. Adjusting the rest and recording again is still to do.
 
-Since then the preset `today` has got the new direction predictor (#180), the
+Since then the preset `today` has got the new direction predictor (#180, #328), the
 jump predictor and the return stack of 8 (#182), and the data cache that asks for
 a new line first (#279). The tables on this page, except where they say something
 else, and all traces recorded before need the old ones:

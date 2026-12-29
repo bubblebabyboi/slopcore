@@ -688,7 +688,7 @@ the address. An entry has 8 tag bits (is it for this branch and this
 history?), a 3-bit counter for the direction, the direction of the branch
 before (`after`) and a bit that says whether its last guess was right
 (`useful`). The table with the longer history wins. If no entry knows the
-branch, one of 64 two-bit counters picked by `pc[6:1]` guesses. Tagged tables
+branch, a [counter](#counters-for-large-programs) guesses. Tagged tables
 with several history lengths are the idea of TAGE (Seznec and Michaud, "A case for
 (partially) tagged geometric history length branch prediction", 2006).
 
@@ -700,12 +700,11 @@ block address generation", 2003). Say branches A, B and C follow each other:
 
 | When | What happens for C |
 |---|---|
-| Fetch has handed on A; the code from A to B starts | its address and the history up to A pick C's entries, the block RAM reads |
-| Fetch has handed on B; the code from B to C starts | its address and the history up to B must match the entries' tags. The result is stored for both directions B can have |
+| The code in front of A starts | its address and the history before A pick C's entries, the block RAM reads |
+| Fetch has handed on A; the code from A to B starts | its address and the history up to A must match the entries' tags. The result is stored for both directions B can have |
 | Fetch has C | the direction of B picks the result |
 
-So the next address waits for a small LUT RAM and two LUTs, not for a table. If
-branches follow so closely that the lookup is not done, the 64 counters guess.
+So the next address waits for a small LUT RAM and two LUTs, not for a table.
 
 **Learning.** When a branch commits, nothing can throw it away any more.
 Then the entry that knew it moves its counter. If the guess was wrong, a
@@ -740,11 +739,58 @@ guess those a little better. The model
 predictor in C++. `make -C sim bpred` compares it with the RTL in every cycle.
 
 **Size.** The ASIC builds have no memory macro for the tables and get 32
-entries, made of flip-flops (`BPRED_IW` in `slop_cache_pkg.sv`).
+entries and 32 rows of counters, made of flip-flops (`BPRED_IW` in `slop_cache_pkg.sv`).
 
 Tests: `bpred_tb.cpp`, `bpred_directed.S` (branches with traps, interrupts,
 FENCE.I and faults between them; it counts the wrong guesses) and
 `bpred_irq_directed.S` (an interrupt at every place in a run of branches).
+
+### Counters for large programs
+
+A large program has many more branches than the tables have entries. For those there are
+8,192 two-bit counters in block RAM (#328), 2,048 rows of four. They are looked up
+early, like the tables. So the address of the branch cannot pick them, because nobody
+knows it yet. The way that leads to the branch does. If A, B and C follow each other:
+
+- the address where the code in front of A starts picks the row for C;
+- the directions of A and B pick one of its four counters.
+
+A branch has a counter for each way that leads to it. So it takes more of them than if
+its address picked one; 8,192 fit into the same block RAM as 4,096.
+
+A counter counts from 0 to 3, up if the branch is taken and down if not. 0 guesses not
+taken and 3 taken. In the middle, where all of them start, it does not know yet. Then
+one of 64 counters guesses that the address of the branch picks (`pc[6:1]`). These also
+guess if branches follow so closely that the lookup is not done.
+
+A counter learns if the tables have no entry for its branch. By then up to 16 other
+branches may have changed the row, so it is read once more, from a second copy of the
+block RAM, and written in the next cycle.
+
+Wrong guesses per 1,000 instructions of [real programs](CORE_MODEL.md#real-programs), all
+from the core model:
+
+| | Boot | gcc | Python | gzip | SSH | Mean |
+|---|---:|---:|---:|---:|---:|---:|
+| Before, only the 64 counters | 5.72 | 18.3 | 7.16 | 9.64 | 7.71 | 9.71 |
+| **With the 8,192** | 3.68 | 10.0 | 4.47 | 8.92 | 4.74 | **6.37** |
+| 4,096 picked by the address, if block RAM could answer at once | 3.62 | 9.51 | 4.30 | 9.05 | 4.61 | 6.22 |
+
+In the model that makes them 3.2% faster, gcc 7.9% (preset `design` with the
+[chosen sizes](PERFORMANCE.md) of all caches and tables). The small programs have few
+different branches and gain little. In the RTL (`make -C sim perf MEM=soc`, scalar):
+
+| | Cycles before | Cycles after | |
+|---|---:|---:|---:|
+| CoreMark, 20 iterations | 3,582,591 | 3,558,518 | -0.7% |
+| Dhrystone, 2,000 runs | 612,468 | 612,454 | 0.0% |
+| `sort` | 754,489 | 763,763 | +1.2% |
+| `tree` | 813,769 | 811,951 | -0.2% |
+| `interp` | 772,965 | 766,337 | -0.9% |
+| `lz` | 355,108 | 351,957 | -0.9% |
+| `hash` | 83,240 | 82,883 | -0.4% |
+
+`sort`, whose branches depend on random data, gets slower.
 
 ### With 16 branches in any order
 
@@ -789,7 +835,7 @@ core, where they turn out wrong one after the other.)
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers |
 |---|---:|---:|---:|
-| `slop_bpred` | 5 | 386 | 143 |
+| `slop_bpred` | 5 | 372 | 158 |
 | `slop_jpred` | 6 | 599 | 250 |
 
 So the predictors stay within the 8 levels of the design. The front end gives them 16 more

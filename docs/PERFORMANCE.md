@@ -125,7 +125,7 @@ with all other parts at the chosen size:
 | L1 data cache (#176, built) | 16 KiB, 4 ways | 32 KiB, 8 ways | 30.0 → 19.6 | +7% | +7% | +7% |
 | TLB (#177, built with 32, then 2,048) | 32 entries | 64, then 1,024 (4 ways) in block RAM | 17.4 → 0.2 | +8% | +5% | +8% |
 | Target buffer (#181) | 16 entries | 16, then 4,096 (4 ways) in block RAM | 56.5 → 2.6 | +3% | +2% | +9% |
-| Direction | 2 tables of 2,048 and 64 counters | the same tables and 4,096 counters | 9.7 → 6.2 | +1% | +3% | +5% |
+| Direction (#328, built with 8,192 counters: 6.4) | 2 tables of 2,048 and 64 counters | the same tables and 4,096 counters | 9.7 → 6.2 | +1% | +3% | +5% |
 | Indirect jumps | 3 tables of 512 | stays | 0.9 | | | |
 | Return stack | 8 | stays | 0.2 | | | |
 | **All together** | | | | **2.5x** (e) | **2.3x** (e) | **2.5x** (e) |
@@ -177,9 +177,11 @@ What to know when building the rest:
   way instead of four costs only 0.1 to 0.5%. A wrong or missing target costs the reference
   core less than one cycle, so a second level that answers a cycle late gains nothing there.
   It has to be looked up early, like `slop_bpred`.
-- **Direction:** the 64 counters behind the tables are too few, not the tables. The model
-  reads the 4,096 counters in the cycle of the guess; the hardware has to look them up
-  early as well.
+- **Direction (#328, built):** the 64 counters behind the tables were too few, not the
+  tables. The model reads the 4,096 counters in the cycle of the guess. The hardware
+  [looks them up early](CORE.md#counters-for-large-programs), by the way that leads to the
+  branch, and has 8,192, because one branch needs several. That is nearly as good: 6.4 wrong
+  guesses per 1,000 instructions instead of 9.7, and `design` is 3.2% faster.
 - **PMP tables of the F2 build (#327, built):** the old ones kept four blocks of at most 2 MiB
   each for code, data and page tables. All five programs lost 5 to 13% to them. Now a block
   is as large as the PMP allows, and they lose 0 to 1.7%, with a third of the LUTs

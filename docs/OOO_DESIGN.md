@@ -653,7 +653,7 @@ rename and the front end.
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
 | Head, with its queue | 4,458 | 2,338 | 7 |
 | D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 4,372 + 1,024 | 3,933 with those around it | 8 |
-| Front end with its predictors and tables, and 26 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
+| Front end with its predictors and tables, and 28 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
 | For comparison `slop_fetch` with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 
 Vector unit, FPU, CSRs and MMU are not in the table; the reference core has the same.
