@@ -479,12 +479,17 @@ module slop_bpred #(
   end
 
   // The counters. Many branches may have changed a row since it was read for the
-  // guess. So it is read again to learn, and written one cycle later.
+  // guess. So it is read again to learn, and written one cycle later. Each read has a copy
+  // of its own: a block RAM has one port to write and one to read. (And its output register
+  // has no start value: with one, Vivado takes LUTs.)
   (* ram_style = "block" *) logic [$bits(counts_t)-1:0] counts_ram [2**IW];
+  (* ram_style = "block" *) logic [$bits(counts_t)-1:0] learn_ram [2**IW];
 `ifndef SLOP_RANDOM_TABLES
   initial begin
-    for (int i = 0; i < 2**IW; i++) counts_ram[i] = {4{2'd1}};
-    counts_q = {4{2'd1}};
+    for (int i = 0; i < 2**IW; i++) begin
+      counts_ram[i] = {4{2'd1}};
+      learn_ram[i] = {4{2'd1}};
+    end
   end
 `endif
   logic          learn_q, learn_taken_q;
@@ -505,8 +510,11 @@ module slop_bpred #(
     learn_taken_q <= train_taken_q;
     learn_at_q <= {train_before_q, train_after_q};
     learn_row_q <= index_rd[2];
-    if (learn_q) counts_ram[learn_row_q] <= learn_counts;
-    learn_counts_q <= counts_ram[index_rd[2]];
+    if (learn_q) begin
+      counts_ram[learn_row_q] <= learn_counts;
+      learn_ram[learn_row_q] <= learn_counts;
+    end
+    learn_counts_q <= learn_ram[index_rd[2]];
     if (look || replay_q) counts_q <= counts_ram[raddr[2]];
   end
 `ifndef SLOP_RANDOM_TABLES   // core-xinit
