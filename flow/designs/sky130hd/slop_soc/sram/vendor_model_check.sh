@@ -60,23 +60,24 @@ GEO=$(sed -n 's/^SLOP_SOC_PARAMS_SKY130 *= *//p' rtl/slop_soc_files.mk | sed 's/
 verilator $VFL --Mdir "$OUT/obj_core" --top-module slop_cpu $DEF "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" $GEO \
   -CFLAGS "-I$(pwd)/tb/cpp" -o "$(pwd)/$OUT/core_tb_vendor" $V $CPU "$(pwd)/tb/cpp/core_tb.cpp" \
   > "$OUT/build_core.log" 2>&1 || { tail -20 "$OUT/build_core.log"; exit 1; }
-make -s -C sim directed-bins >/dev/null || exit 1
+make -s -C sim VECTOR=1 directed-bins >/dev/null || exit 1
+export SIM_BUILD=$PWD/build/sim-v1
 rc=0
 for seed in 1 2 3; do
-  (cd build/sim && "../../$OUT/vec_tb_vendor" +verilator+seed+$seed) > "$OUT/vec_$seed.log" 2>&1
+  (cd "$SIM_BUILD" && "../../$OUT/vec_tb_vendor" +verilator+seed+$seed) > "$OUT/vec_$seed.log" 2>&1
   r=$(tail -n 1 "$OUT/vec_$seed.log")
   echo "$r [vendor OpenRAM models, X seed $seed]"
   case "$r" in "VEC TB PASS"*) ;; *) rc=1 ;; esac
 done
-rm -f build/sim/md_irq_*_vendor.log build/sim/fp_irq_*_vendor.log
+rm -f "$SIM_BUILD"/md_irq_*_vendor.log "$SIM_BUILD"/fp_irq_*_vendor.log
 drc=0
 CORE_TB="$(pwd)/$OUT/core_tb_vendor" COV_PREFIX=nocov bash sim/run_directed.sh vendor \
   --mem-lat 1:6 --mem-gap 2 --mem-ready 70 > "$OUT/directed.log" 2>&1 || drc=1
 echo "run_directed exit $drc: $(grep -c 'CORE TB PASS' "$OUT/directed.log") PASS lines [vendor OpenRAM models]"
 [ $drc = 0 ] || rc=1
 # The vendor's same-address read/write WARNING must never appear.
-nw=$(cat "$OUT"/vec_*.log "$OUT/directed.log" build/sim/md_irq_*_vendor.log \
-       build/sim/fp_irq_*_vendor.log 2>/dev/null | grep -c 'WARNING: Writing and reading')
+nw=$(cat "$OUT"/vec_*.log "$OUT/directed.log" "$SIM_BUILD"/md_irq_*_vendor.log \
+       "$SIM_BUILD"/fp_irq_*_vendor.log 2>/dev/null | grep -c 'WARNING: Writing and reading')
 echo "vendor same-address read/write warnings: $nw"
 [ "$nw" = 0 ] || rc=1
 exit $rc

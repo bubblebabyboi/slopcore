@@ -59,6 +59,7 @@ jobs:
       examples: ${{ steps.changed.outputs.examples }}
       crypto: ${{ steps.changed.outputs.crypto }}
       l2: ${{ steps.changed.outputs.l2 }}
+      image: ${{ steps.changed.outputs.image }}
       vector: ${{ github.event_name == 'pull_request' && '[0]' || '[0, 1]' }}
     steps:
       - name: Check out Slopcore
@@ -73,7 +74,7 @@ jobs:
         run: |
           set -o pipefail
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf '%s=true\n' code reference examples crypto l2 | tee -a "$GITHUB_OUTPUT"
+            printf '%s=true\n' code reference examples crypto l2 image | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           # sim/Makefile has the recipes of all jobs, so its changed lines count, too.
@@ -89,12 +90,16 @@ jobs:
               *) exit 1 ;;  # a mistake in the pattern
             esac
           }
+          # What every program goes through: these run the SDK examples and the F2 image.
+          core='rtl/core/slop_(pkg|decoder|csr|fpu)\.sv|rtl/ooo/slop_ooo_(core|head|decode)\.sv'
+          l2='rtl/(fpga|soc)/|rtl/core/slop_(pkg|.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
           {
             if grep -qvE '^docs/|\.md$' <<< "$files"; then echo code=true; else echo code=false; fi
             concerns reference 'rtl/core/slop_(pkg|core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
-            concerns examples 'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_p(erf|kg)|tb/cpp/soc_|sim/Makefile:.*(example|EXAMPLE|soc_rtl|crypto-header)'
+            concerns examples "$core|"'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_|sim/Makefile:.*(example|EXAMPLE|soc_rtl|crypto-header)'
             concerns crypto 'sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|sim/Makefile:.*(crypto|CRYPTO|aes)'
-            concerns l2 'rtl/(fpga|soc)/|rtl/core/slop_(pkg|.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slop_ooo_dcache|sw/(fpga|soc)-tests/|fpga/|tb/cpp/(fpga_|slop_host|axi4_slave_model)|sim/Makefile:.*(fpga|FPGA|l2|L2|slop.host)'
+            concerns l2 "$l2"
+            concerns image "$core|$l2"
           } | tee -a "$GITHUB_OUTPUT"
 
   unit-tbs:
@@ -450,29 +455,19 @@ jobs:
   # The FPGA top with the second-level cache on, which no F2 image has yet, and the F2
   # image from the files and defines that its build script gives to Vivado.
   l2-cache:
-    name: SoC on the FPGA (${{ matrix.part }}, VECTOR=${{ matrix.vector }})
+    name: SoC on the FPGA (${{ matrix.target }}, VECTOR=${{ matrix.vector }})
     needs: plan
-    if: needs.plan.outputs.l2 == 'true'
+    if: needs.plan.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part:
-          - second-level cache, 16 KiB
-          - second-level cache, 1024 KiB
-          - second-level cache, 1024 KiB, F2 build
-          - F2 image
+        # The three with the second-level cache only if the change concerns it.
+        target: >-
+          ${{ fromJSON(needs.plan.outputs.l2 == 'true' &&
+          '["fpga-image", "fpgatop-l2-16", "fpgatop-l2-1024", "fpgatop-l2-f2"]' || '["fpga-image"]') }}
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
-        include:
-          - part: second-level cache, 16 KiB
-            target: fpgatop-l2-16
-          - part: second-level cache, 1024 KiB
-            target: fpgatop-l2-1024
-          - part: second-level cache, 1024 KiB, F2 build
-            target: fpgatop-l2-f2
-          - part: F2 image
-            target: fpga-image
     env:
       VECTOR: ${{ matrix.vector }}
     steps:
@@ -542,7 +537,7 @@ jobs:
           check "random programs" "${{ needs.random-programs.result }}" "${{ needs.plan.outputs.reference }}"
           check "SDK examples" "${{ needs.sdk-examples.result }}" "${{ needs.plan.outputs.examples }}"
           check "crypto library" "${{ needs.crypto-lib.result }}" "${{ needs.plan.outputs.crypto }}"
-          check "second-level cache" "${{ needs.l2-cache.result }}" "${{ needs.plan.outputs.l2 }}"
+          check "SoC on the FPGA" "${{ needs.l2-cache.result }}" "${{ needs.plan.outputs.image }}"
           exit "$bad"
 
   # Without the vector unit. ooo-open has all of riscv-tests, at night in both forms.

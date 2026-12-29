@@ -1520,7 +1520,12 @@ $(addprefix $(BUILD)/soc_rtl_tb_,inorder $(SRAM_MACROS)): $(BUILD)/soc_rtl_tb_%:
 # All directed-test binaries (used by vendor_model_check.sh).
 directed-bins: $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS)))
 
-srammacro: $(if $(filter 1,$(VECTOR)),$(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS))) $(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)) \
+# The chips have the vector unit (SLOP_SOC_DEFINES), so this always runs with it.
+ifneq ($(VECTOR),1)
+srammacro:
+	$(MAKE) VECTOR=1 srammacro
+else
+srammacro: $(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS)) $(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)) \
            $(addprefix $(BUILD)/soc_rtl_tb_,$(SRAM_MACROS)) \
            $(foreach c,icache dcache,$(foreach w,$(CACHE_TB_WAYS),$(BUILD)/$(c)_tb_oreg_w$(w) $(BUILD)/$(c)_tb_fpga_w$(w))) \
            $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS))) $(SOCFW)/cpu_soc_test.bin
@@ -1529,10 +1534,8 @@ srammacro: $(if $(filter 1,$(VECTOR)),$(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS
 	  tail -1 srammacro.log | sed "s/$$/ [$$b, $$w ways]/"; \
 	done; done; done; \
 	for m in $(SRAM_MACROS); do \
-	  if [ $(VECTOR) = 1 ]; then \
-	    ./vec_tb_$$m > srammacro.log 2>&1 || { cat srammacro.log; exit 1; }; \
-	    tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
-	  fi; \
+	  ./vec_tb_$$m > srammacro.log 2>&1 || { cat srammacro.log; exit 1; }; \
+	  tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
 	  CORE_TB=./core_tb_$$m COV_PREFIX=nocov bash $(abspath $(ROOT))/sim/run_directed.sh $$m $(CORE_RAND_ARGS) \
 	    > srammacro_core_$$m.log 2>&1 || { tail -40 srammacro_core_$$m.log; exit 1; }; \
 	  echo "CORE TB PASS: $$(grep -c 'CORE TB PASS' srammacro_core_$$m.log) directed runs, 0 FAIL [SRAM macro $$m]"; \
@@ -1541,6 +1544,7 @@ srammacro: $(if $(filter 1,$(VECTOR)),$(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS
 	    --exit-string "SOC CPU PASS" > srammacro.log 2>&1 || { tail -20 srammacro.log; exit 1; }; \
 	  tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
 	done
+endif
 
 ## ---- FPU_DS_BITS=1 core build: FP directed suites ---------------------
 $(BUILD)/core_tb_ds1: $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
