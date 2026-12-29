@@ -45,8 +45,9 @@ test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, F2 build without 
 	$(MAKE) -C tools/core-model check
 	@echo "ALL TESTS PASS"
 
-# SoC parameter overrides of the ASIC flows (SLOP_SOC_PARAMS_*).
+# Defines and SoC parameter overrides of the ASIC flows (SLOP_SOC_DEFINES, SLOP_SOC_PARAMS_*).
 include rtl/slop_soc_files.mk
+CHIP := $(addprefix +define+,$(SLOP_SOC_DEFINES))
 # Behavioural models of the ORFS SRAM macros (VRF + L1 arrays).
 SRAM_MODELS_FAKERAM45 := $(addprefix flow/designs/nangate45/slop_soc/sram/,\
   fakeram45_256x64_1r1w.v fakeram45_512x64.v fakeram45_64x44.v)
@@ -63,9 +64,9 @@ lint: ## Verilator lint on all synthesizable RTL
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_muldiv_mc -GCOMB=1 rtl/core/slop_muldiv.sv rtl/core/slop_muldiv_mc.sv
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) $(CORE_RTL) $(CACHE_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE $(CORE_RTL) $(CACHE_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_FAKERAM45 $(addprefix -G,$(SLOP_SOC_PARAMS_NANGATE45)) $(SRAM_MODELS_FAKERAM45) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_SKY130 $(addprefix -G,$(SLOP_SOC_PARAMS_SKY130)) $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_SKY130 $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CHIP) +define+SLOP_SRAM_FAKERAM45 $(addprefix -G,$(SLOP_SOC_PARAMS_NANGATE45)) $(SRAM_MODELS_FAKERAM45) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CHIP) +define+SLOP_SRAM_SKY130 $(addprefix -G,$(SLOP_SOC_PARAMS_SKY130)) $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CHIP) +define+SLOP_SRAM_SKY130 $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
