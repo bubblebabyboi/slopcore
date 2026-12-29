@@ -442,10 +442,12 @@ module slop_decoder import slop_pkg::*; (
               vec_ls = 1'b1;  // unit-stride (+ segments by nf)
               vclass = VLS_UNIT;
             end else if (instr_i[24:20] == 5'd8) begin
-              vec_ls = (instr_i[31:29] == 3'd0) ||
-                       (instr_i[31:29] == 3'd1) ||
-                       (instr_i[31:29] == 3'd3) ||
-                       (instr_i[31:29] == 3'd7);
+              // Loads have all four widths, stores only that of bytes.
+              vec_ls = ((instr_i[31:29] == 3'd0) ||
+                        (instr_i[31:29] == 3'd1) ||
+                        (instr_i[31:29] == 3'd3) ||
+                        (instr_i[31:29] == 3'd7)) &&
+                       (!is_store_v || (funct3 == 3'b000));
               vclass = VLS_WHOLE;
             end else if (!is_store_v && (instr_i[24:20] == 5'd16)) begin
               vec_ls = 1'b1;  // fault-only-first (+ segments)
@@ -739,13 +741,13 @@ module slop_decoder import slop_pkg::*; (
                   ok = vf && (instr_i[24:20] == 5'd0);
                 end
               end
-              6'd16: begin  // vfmv.s.f / vfmv.f.s
+              6'd16: begin  // vfmv.s.f / vfmv.f.s (unmasked)
                 if (vf) begin
                   vop = VOP_MVSX;
-                  ok = instr_i[24:20] == 5'd0;
+                  ok = instr_i[25] && (instr_i[24:20] == 5'd0);
                 end else begin
                   vop = VOP_FMVFS;
-                  ok = instr_i[19:15] == 5'd0;
+                  ok = instr_i[25] && (instr_i[19:15] == 5'd0);
                 end
               end
               6'd14: begin vop = VOP_SLIDE1UP; ok = vf; end
@@ -756,15 +758,15 @@ module slop_decoder import slop_pkg::*; (
             // OPIVV / OPIVX / OPIVI
             unique case (instr_i[31:26])
               6'd0: vop = VOP_ADD;
-              6'd2: vop = VOP_SUB;
+              6'd2: begin vop = VOP_SUB; ok = funct3 != 3'b011; end  // no vsub.vi
               6'd3: begin
                 vop = VOP_RSUB;
                 ok = funct3 != 3'b000;  // no vrsub.vv
               end
-              6'd4: vop = VOP_MINU;
-              6'd5: vop = VOP_MIN;
-              6'd6: vop = VOP_MAXU;
-              6'd7: vop = VOP_MAX;
+              6'd4: begin vop = VOP_MINU; ok = funct3 != 3'b011; end  // no vminu.vi
+              6'd5: begin vop = VOP_MIN; ok = funct3 != 3'b011; end  // no vmin.vi
+              6'd6: begin vop = VOP_MAXU; ok = funct3 != 3'b011; end  // no vmaxu.vi
+              6'd7: begin vop = VOP_MAX; ok = funct3 != 3'b011; end  // no vmax.vi
               6'd9: vop = VOP_AND;
               6'd10: vop = VOP_OR;
               6'd11: vop = VOP_XOR;
@@ -781,10 +783,13 @@ module slop_decoder import slop_pkg::*; (
               end
               6'd17: vop = VOP_MADC;
               6'd18: begin
-                vop = VOP_SBC;
-                ok = !instr_i[25];
+                vop = VOP_SBC;          // no vsbc.vim
+                ok = !instr_i[25] && (funct3 != 3'b011);
               end
-              6'd19: vop = VOP_MSBC;
+              6'd19: begin
+                vop = VOP_MSBC;
+                ok = funct3 != 3'b011;  // no vmsbc.vi(m)
+              end
               6'd23: begin
                 if (!instr_i[25]) vop = VOP_MERGE;
                 else begin
@@ -794,7 +799,10 @@ module slop_decoder import slop_pkg::*; (
               end
               6'd24: vop = VOP_CMPEQ;
               6'd25: vop = VOP_CMPNE;
-              6'd26: vop = VOP_CMPLTU;
+              6'd26: begin
+                vop = VOP_CMPLTU;
+                ok = funct3 != 3'b011;  // as vmslt.vi
+              end
               6'd27: begin
                 vop = VOP_CMPLT;
                 ok = funct3 != 3'b011;  // vmslt.vi is a pseudo-op
@@ -822,11 +830,12 @@ module slop_decoder import slop_pkg::*; (
               6'd37: vop = VOP_SLL;
               6'd39: begin
                 if (funct3 == 3'b011) begin
-                  vop = VOP_MVR;        // vmv<nr>r.v
-                  ok = (instr_i[19:15] == 5'd0) ||
-                       (instr_i[19:15] == 5'd1) ||
-                       (instr_i[19:15] == 5'd3) ||
-                       (instr_i[19:15] == 5'd7);
+                  vop = VOP_MVR;        // vmv<nr>r.v (unmasked)
+                  ok = instr_i[25] &&
+                       ((instr_i[19:15] == 5'd0) ||
+                        (instr_i[19:15] == 5'd1) ||
+                        (instr_i[19:15] == 5'd3) ||
+                        (instr_i[19:15] == 5'd7));
                 end else begin
                   vop = VOP_SMUL;
                 end
@@ -874,10 +883,11 @@ module slop_decoder import slop_pkg::*; (
               end
               6'd16: begin
                 if (funct3 == 3'b110) begin
-                  vop = VOP_MVSX;       // vmv.s.x
-                  ok = instr_i[24:20] == 5'd0;
+                  vop = VOP_MVSX;       // vmv.s.x (unmasked)
+                  ok = instr_i[25] && (instr_i[24:20] == 5'd0);
                 end else if (instr_i[19:15] == 5'd0) begin
-                  vop = VOP_MVXS;       // vmv.x.s
+                  vop = VOP_MVXS;       // vmv.x.s (unmasked)
+                  ok = instr_i[25];
                 end else if (instr_i[19:15] == 5'd16) begin
                   vop = VOP_CPOP;
                 end else if (instr_i[19:15] == 5'd17) begin
