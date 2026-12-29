@@ -459,6 +459,11 @@ in their names what they hold:
 | `core_tb_ooo`, `core_tb_ooo_fpga`, `soc_rtl_tb_ooo_fpga`, `fpga_top_tb_ooo_fpga`, `fpga_top_tb_f2_ooo_fpga` | out-of-order, all but the first with the structures of the F2 build |
 | `fpga_ocl_tb_image` | out-of-order: the [files and defines](FPGA_F2.md#checking-the-build-without-vivado) that Vivado gets for the F2 image |
 
+Each of them can be built with or without the [vector unit](CORE.md#with-or-without-the-vector-unit):
+`make -C sim VECTOR=1 ...` puts it into `build/sim-v1`, `VECTOR=0` into `build/sim-v0`. With
+neither it goes to `build/sim`, and one line in `rtl/core/slop_pkg.sv` decides. Examples and
+benchmarks that need vectors are left out without the unit.
+
 SDK examples, crypto library, second-level cache, Linux and benchmarks run on the first row.
 Whether the time of the crypto library depends on secrets is a question to each core, so
 `soc_rtl_tb_fpga` answers it for the one in the public F2 image. That core with the structures of
