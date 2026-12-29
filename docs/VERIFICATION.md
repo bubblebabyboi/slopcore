@@ -507,6 +507,11 @@ make -C sim ooo-open          # one of its four parts; the others: ooo-alone, oo
   `vstart`, `frm`) changes right before them, in both directions.
 - **Segment loads and stores** (#387): `vseg_legal_directed`, each number of fields with
   each LMUL. More than 8 registers trap, and so do registers past v31.
+- **Reserved vector encodings** (#318): `vreserved_directed`, 35 of them that differ in one or
+  two fields from an instruction, such as `vsub` with an immediate or `vmv1r.v` with a mask,
+  with groups of one and of eight registers. Each must trap with itself in `mtval` and change
+  nothing, and the instructions next to them must not trap. `make -C sim decoder` goes through
+  all of OP-V and all FP and vector loads and stores.
 - **Masked stores that trap inside a word** (#149): `vls_mask_fault_directed`. The elements of
   a 64-bit word move together, and here the first ones are inactive. The PMP denies half of the
   word, or its page is not mapped: `tval` and `vstart` must be those of the first active
@@ -573,7 +578,8 @@ and traps: the reference core, the same with a single lane and its FPGA version.
 the reference core in the same way. A mistake that all of them share shows only
 against Spike, with one exception:
 [`reserved.cpp`](../tools/random-programs/reserved.cpp) lists what exists in
-each opcode, from the ISA manual, and no build may retire anything else.
+each opcode, from the ISA manual, and no build may retire anything else. Of the vector
+encodings, those next to an instruction, such as `vsub` with an immediate, are drawn by name.
 If a program fails, the first difference is printed and its files stay in
 `build/random-programs`. The rules for Spike are those of
 [Comparison rules](#comparison-rules) above, and the programs stay clear of

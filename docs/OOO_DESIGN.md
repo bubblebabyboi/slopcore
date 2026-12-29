@@ -649,7 +649,7 @@ rename and the front end.
 | Memory queue, order of the store data, load pipe, small TLB | 2,434 + 184 | 1,490 | 7 |
 | Store queue, with its search | 696 + 184 | 336 | 6 |
 | Reorder buffer | 1,400 + 96 | 213 | 6 |
-| Decode, with three groups that wait. About 1,200 of it are the two decoders | 2,699 | 1,720 | 8 |
+| Decode, with three groups that wait. About 1,200 of it are the two decoders | 2,646 | 1,720 | 7 |
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 803 | 7 |
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,911 | 1,573 | 9 |
 | Head, with its queue | 4,458 | 2,338 | 7 |
