@@ -12,14 +12,15 @@
 //              ring: if it lost one, another one would be there twice)
 //   Devices    memory that is not cached is read and written only by the instruction that runs
 //              at the head, or by the page walker, when nothing older can fail any more. It is
-//              not removed after that, and a scalar one does it once. Fetch, and a walk for
-//              fetch, go there only for the next instruction of the program, when nothing is
-//              in the window, and fetch calls no walk certain before that. Lines never
-//              come from there
+//              not removed after that, and a scalar one does it once, but an AMO reads and
+//              writes. Fetch, and a walk for fetch, go there only for the next instruction of
+//              the program, when nothing is in the window, and fetch calls no walk certain
+//              before that. Lines never come from there
 //   Stores     the cache gets each store of the window once, after it has retired, in program
 //              order, with its address, bytes and data. What the head writes is not removed.
 //              Older stores are written before an access to a device, before a page walk for a
-//              store, which may set a D bit, and before a load behind a FENCE that orders both
+//              store or for the head, which may set a D bit, and before a load behind a FENCE
+//              that orders both
 `ifndef SYNTHESIS
 `default_nettype none
 /* verilator lint_off UNUSEDSIGNAL */
@@ -309,13 +310,14 @@ module slop_ooo_checks
     else if (head_req_i && (head_pa_i[63:3] == bus_addr_i[63:3])) begin
       automatic logic [ROB_W-1:0] at = head_runs_i.rob[ROB_W-1:0];
       automatic logic [6:0] opcode = item[at].insn[6:0];
+      automatic logic       amo = (opcode == 7'b0101111) && !(item[at].insn[31:27] inside {5'b00010, 5'b00011});  // LR, SC
       if (!head_runs_i.valid || !is_certain(at))
         $error("slop_ooo_checks: %h reaches the device %h, but something older can still fail", item[at].pc, bus_addr_i);
       if (waits_for_store(at, 1'b0))
         $error("slop_ooo_checks: %h reaches the device %h before an older store is written", item[at].pc, bus_addr_i);
       acted[at] = 1'b1;
       if (!((opcode inside {7'b0000111, 7'b0100111}) && !(item[at].insn[14:12] inside {3'd1, 3'd2, 3'd3, 3'd4}))) begin
-        if (touched[at] >= ((opcode == 7'b0101111) ? 2'd2 : 2'd1))
+        if (touched[at] >= (amo ? 2'd2 : 2'd1))
           $error("slop_ooo_checks: %h reaches the device %h once more", item[at].pc, bus_addr_i);
         touched[at]++;
       end
@@ -336,8 +338,8 @@ module slop_ooo_checks
       $error("slop_ooo_checks: a page walk for %h, and nobody who is certain has asked for it", walk_va_i);
     if (data_must_i && !is_certain(at))
       $error("slop_ooo_checks: the load or store at %h may walk, but something older can still fail", item[at].pc);
-    if (data_must_i && (item[at].unit == U_STORE) && waits_for_store(at, 1'b0))
-      $error("slop_ooo_checks: the store at %h may set a D bit before an older store is written", item[at].pc);
+    if (data_must_i && (head_asks_i || (item[at].unit == U_STORE)) && waits_for_store(at, 1'b0))
+      $error("slop_ooo_checks: %h may set a D bit before an older store is written", item[at].pc);
     must_q = data_must_i;
     must_page = data_va_i[63:12];
     if (fetch_must_i && !is_next(fetch_va_i, 12, 63))
@@ -430,7 +432,8 @@ bind slop_ooo_core slop_ooo_checks #(
     .put_i(store_put), .put_ready_i(store_put_ready),
     .head_runs_i(head_runs), .head_req_i(head_req), .head_op_i(head_op), .head_rsp_i(head_rsp),
     .head_pa_i(head_pa), .walk_req_i(walk_req), .walk_addr_i(walk_addr),
-    .walk_for_data_i(u_mmu.req_is_data_q), .walk_va_i(u_mmu.req_va_q), .data_must_i(data_must), .data_va_i(data_va),
+    .walk_for_data_i(u_mmu.req_is_data_q), .walk_va_i(u_mmu.req_va_q), .data_must_i(data_must && u_mmu.d_walk_i),
+    .data_va_i(data_va),
     .head_asks_i(head_asks), .page_rob_i(u_mem.ask_q.rob),
     .fetch_must_i(nothing_older && page_first), .fetch_va_i(fetch_va),
     .ireq_valid_i(ireq_valid_o), .ireq_ready_i(ireq_ready_i), .ireq_addr_i(ireq_addr_o),

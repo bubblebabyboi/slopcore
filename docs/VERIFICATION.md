@@ -691,10 +691,12 @@ queue have theirs already, the rest comes with each ticket.
 | Something retires at least every 100,000 cycles, not counting those in which memory has not answered. WFI does not sleep | `slop_cpu.sv` (#188, #370) | no |
 
 `tb/sv/slop_ooo_checks.sv` looks at the whole core once more, from outside. It
-is bound to `slop_ooo_core`, so it runs in every simulation that has this core,
-and it is no part of the hardware. It keeps books of its own from the wires
-between the blocks and asks no block for its opinion, except the reorder buffer
-for who can still fail:
+is bound to `slop_ooo_core` and is no part of the hardware. It runs in every
+simulation of this core that takes its files from `CPU_RTL` in `sim/Makefile`. Two
+do not: the F2 image as Vivado gets it (`make -C sim fpga-image`, built with
+`SYNTHESIS`), and the simulation of the image in XSIM. It keeps books of its own
+from the wires between the blocks and asks no block for its opinion, except the
+reorder buffer for who can still fail:
 
 - **Order**: each instruction that retires is the next one of the program. After
   a branch that is where it really went, after a flush where that leads. A trap
@@ -704,13 +706,13 @@ for who can still fail:
   Nothing retires before its register is written.
 - **Devices**: memory that is not cached is read and written only for the head
   or the page walker, when nothing older can fail. What did it is not removed
-  after that, and a scalar access does it once. Fetch, and a page walk for
-  fetch, go there only for the next instruction of the program. That is also
-  when fetch may call its walk certain. The device sees the older stores of the
-  program first.
+  after that, and a scalar access does it once, but an AMO reads and writes. Fetch,
+  and a page walk for fetch, go there only for the next instruction of the program.
+  That is also when fetch may call its walk certain. The device sees the older stores
+  of the program first.
 - **Page walks for data**: only an instruction that nothing older can remove asks
-  for one, also if the tables are cached. A store, which may set a D bit, asks
-  only when the older stores are written.
+  for one, also if the tables are cached. A store or an atomic, which may set a D
+  bit, asks only when the older stores are written.
 - **Stores**: the cache gets each store of the window once, after it has
   retired, in program order, with the address, bytes and data that the program
   gave it. A load behind a FENCE that names devices and orders

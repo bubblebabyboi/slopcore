@@ -5,7 +5,8 @@
 //  5: vector stores; 6: stores and AMOs in uncached memory;
 //  7: an access that the PMP refuses: it traps, and what happens to D is compared with
 //     the in-order core; 8: an AMO, a store and an SC in a page that is only for reading;
-//  9: the A bit behind an LR or a vector load, and a FENCE.
+//  9: the A bit behind an LR or a vector load, and a FENCE;
+//  10: an atomic behind a store to the PTE that its page walk writes.
 // M-mode with MPRV, so only loads and stores are translated. The table is mapped, too.
 // Meant for the "same" list (sim/ooo_tests.txt). t0 = test number; exit store 0 = pass.
     .option norvc
@@ -22,6 +23,7 @@
 .equ FIXED, 0x40002000          // W = 0
 .equ UNCACHED, 0x40003000
 .equ TABLE, 0x40004000
+.equ BUSY, 0x40005000           // each line of it is read once
 
 // One access to page \page of the table. s1 is its PTE without D, D has to be \want
 // behind it; 2: only the trace says. \before runs after the PTE is written.
@@ -72,6 +74,36 @@
     .endr
 .endm
 
+// A new PTE without D is stored right before an atomic that needs D. The store waits
+// behind a load from memory and long divisions. If the walk does not wait for it, the
+// walk writes the old PTE with D, and then the store writes the new one without.
+.macro CASE_PTE op:vararg
+    .set _gap, 0
+    .rept 6
+    ld s1, 0(s0)
+    andi s1, s1, ~0x80
+    sd s1, 0(s0)
+    sfence.vma
+    ld a0, 0(s0)
+    ld a1, 0(s8)
+    xori s7, s1, 0x100          // the new one differs in RSW, too
+    div s9, s10, a4
+    div s9, s9, a4
+    div s9, s9, a4
+    sd s7, 0(s0)
+    .rept _gap
+    addi a2, a2, 1
+    .endr
+    \op
+    fence rw, rw
+    ld a1, 0(s0)
+    ori a3, s7, 0x80
+    bne a1, a3, fail
+    addi s8, s8, 256
+    .set _gap, _gap + 1
+    .endr
+.endm
+
 _start:
     la t1, handler
     csrw mtvec, t1
@@ -97,6 +129,7 @@ _start:
     li t1, NC_BASE >> 2 | 0x47
     sd t1, 24(t3)
     PTE 4, table0, 0xC7
+    PTE 5, busy, 0xC7
     la t3, table1
     PTE 0, table0, 1
     la t3, table2
@@ -169,6 +202,12 @@ _start:
     CASE_A "\f", vle32ff.v v1, (s2)
 #endif
     .endr
+    li t0, 10
+    li s8, BUSY
+    li s10, -1
+    srli s10, s10, 1
+    CASE_PTE amoadd.d a5, a4, (s2)
+    CASE_PTE amoswap.w x0, a4, (s2)
     li t0, 0
 fail:
     li t1, 1 << 17
@@ -189,6 +228,7 @@ handler:
     .data
     .align 12
 plain:  .space 4096
+busy:   .space 4096
 denied: .space 4096
 table0: .space 4096
 table1: .space 4096
