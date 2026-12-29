@@ -828,8 +828,8 @@ its address picked one.
 
 A counter counts from 0 to 3, up if the branch is taken and down if not. 0 guesses not
 taken and 3 taken. In the middle, where all of them start, it does not know yet. Then
-one of 64 counters guesses that the address of the branch picks (`pc[6:1]`). These also
-guess if branches follow so closely that the lookup is not done.
+one of 64 counters guesses that the address of the branch picks (`pc[6:1]`). The reference
+core also uses these counters if branches follow so closely that the lookup is still running.
 
 A counter learns if the tables have no entry for its branch. By then up to 16 other
 branches may have changed the row, so it is read once more, from a second copy of the
@@ -874,6 +874,11 @@ core, where they turn out wrong one after the other.)
 - **Numbers.** Fetch gives each branch and `jalr` a number from 0 to 15,
   at most one per cycle, because rename also takes only one. In the core model that
   costs nothing. While all 16 are in use, fetch waits.
+- **A branch can wait one cycle after a redirect.** Replaying the old path uses the
+  table read port. If fetch finds a branch in that cycle, two blocks need a lookup in
+  the next cycle. The older one uses its saved start address while the predictor saves
+  the newer address. A second branch that arrives then waits one cycle for the result.
+  Both the first fetch stage and the decoder use this rule. Other instructions can go on.
 - **An indirect jump waits for its table.** The guess is there in the third cycle
   of a block. A jump that comes sooner waits these one or two cycles, for a wrong
   guess costs many more.
@@ -906,7 +911,7 @@ core, where they turn out wrong one after the other.)
 
 | By Yosys, `make -C sim ooo-levels` | Levels | LUTs, with those used as RAM | Registers | Block RAMs of 18 Kb |
 |---|---:|---:|---:|---:|
-| `slop_bpred` | 5 | 579 | 257 | 40 |
+| `slop_bpred` | 6 | 608 | 257 | 40 |
 | `slop_jpred` | 6 | 565 | 250 | 6 |
 
 So the predictors stay within the 8 levels of the design. The front end gives them 16 more

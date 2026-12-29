@@ -53,7 +53,7 @@ are named. (m): measured with the core model or Yosys, (e): an
 | Quicksort | 0.82 | 0.64 | 0.73 |
 | Floating-point kernels | 0.55 | 0.73 | 0.74 |
 
-That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.498
+That is about 6.1 CoreMark/MHz (e). **Measured in the RTL: 1.499
 instructions per cycle, 5.71 CoreMark/MHz.** Quicksort is slower per cycle than on the
 reference core, because a wrong guess costs 9 cycles instead of 3. **The larger part must
 come from the clock.** Each part alone has at most 8 LUT levels between two registers (m),
@@ -230,7 +230,7 @@ by a "wrong guess" of the last mark before them, whose outcome was right.
 older is in the core (`ireq_first_o`, #131). A step that is made again keeps its bytes. Only
 two steps in one word, with a branch between them, read it twice, which is allowed.
 
-In the RTL 20 iterations of CoreMark take **3,502,471** cycles, that is 5.71 CoreMark/MHz.
+In the RTL 20 iterations of CoreMark take **3,501,077** cycles, that is 5.71 CoreMark/MHz.
 Measured in #336, before the early wakeup, with `slop_fetch` in this core and with this front
 end:
 
@@ -668,7 +668,7 @@ and rename.
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
 | Head, with its queue | 5,445 | 2,441 | 7 |
 | D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 5,737 + 1,472 | 3,935 with those around it | 8 |
-| Front end with its predictors and tables, and 62 block RAMs of 18 Kb | 5,751 + 1,424 | 2,457 | 8 |
+| Front end with its predictors and tables, and 62 block RAMs of 18 Kb | 5,545 + 1,424 | 2,457 | 8 |
 | For comparison `slop_fetch` with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 
 Vector unit, FPU, CSRs and MMU are not in the table; the reference core has the same.

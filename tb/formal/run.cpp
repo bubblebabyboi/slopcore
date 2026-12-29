@@ -153,6 +153,7 @@ const vector<Proof> kProofs = {
      false,
      {{"a wrong guess goes back to the branch behind it", "keep = trap_i ? mem_q : wrong.no",
        "keep = trap_i ? mem_q : wrong.no + num_t'(1)"},
+      {"a branch during replay displaces the older block's address", "moved_q && !busy_o", "moved_q"},
       {"behind a JALR the history gets a direction", "found = !trap_i && wrong.branch", "found = !trap_i"},
       {"behind a JALR one number is left out", "more(wrong.no, wrong.branch)", "more(wrong.no, 1'b1)"},
       {"a branch trains with the wrong guess", "old_taken = oldest.taken ^ commit_wrong_i", "old_taken = oldest.taken"},

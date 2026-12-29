@@ -193,6 +193,11 @@ New assumptions there: a branch runs and commits at the earliest two cycles afte
 has handed it over, it turns out wrong at most once and not in the cycle in which
 it commits, and no branch commits together with a trap.
 
+If fetch hands over a branch while the predictor replays a lookup, two blocks can be
+waiting in the next cycle. The proof checks that the older lookup uses the previous
+cycle's address. The testbench keeps sending branches even when the predictor is busy
+to exercise this case. In the core, fetch waits one cycle for the guess.
+
 ## Comparing with Spike
 
 Spike, RISC-V International's simulator, says what each instruction must do. A

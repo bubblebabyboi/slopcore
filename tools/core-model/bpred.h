@@ -55,6 +55,7 @@ struct Bpred {
   // The code between two branches: block n ends with branch n. What was
   // looked up when it started is for the branch after its own.
   struct Block {
+    uint64_t start = 0;           // out of order: saved even when a replay delays the lookup
     uint32_t index[kTables] = {};  // read for branch n + 2
     uint32_t place = 0;            // and the row of counters
     Counts counts;                 // the row for branch n + 1, by block n - 1
@@ -79,6 +80,7 @@ struct Bpred {
   uint64_t start = 0;              // address fetch went on at after the last branch
   bool moved;                      // a branch or a redirect in the last cycle
   bool replay = false;             // a redirect in the last cycle
+  bool any_order;
   struct { bool valid = false, taken = false, wrong = false; } in_mem, train;
   // A row that has been read to learn. It is written one cycle later.
   struct Learning { bool valid = false; uint32_t place = 0; Counts counts; } learn;
@@ -87,7 +89,7 @@ struct Bpred {
   // counters, as before #328.
   explicit Bpred(size_t entries = 8192, bool any_order = false, size_t counters = 64, bool early = true,
                  const BpredTables& tables = kFourTables)
-      : shape(tables), fast(counters, 1), block(any_order ? 0 : 1), moved(any_order) {
+      : shape(tables), fast(counters, 1), block(any_order ? 0 : 1), moved(any_order), any_order(any_order) {
     for (int i = 0; i < shape.count; i++) table[i].resize(entries);
     if (early) counts.resize(entries);
   }
@@ -213,7 +215,12 @@ struct Bpred {
   // The part of a clock edge that does not depend on what comes back from EX.
   // pc: the next instruction IF hands to ID.
   void LookUpAndTrain(uint64_t pc) {
-    if (moved) start = pc;
+    // Out of order, there is at most one branch per cycle. Keep the start
+    // by block number, so a new block cannot displace one that still waits.
+    if (moved) {
+      if (any_order) At(next).start = pc;
+      else start = pc;
+    }
     const bool training = train.valid && !replay;
     const int64_t trained = mem - 1;
     const bool after = path[size_t(next - trained)];
@@ -224,6 +231,7 @@ struct Bpred {
       for (int i = 0; i < shape.count; i++) row[i] = table[i][At(block - 1).index[i]];
       if (!counts.empty()) counts_row = counts[At(block - 1).place];
     } else if (block <= next) {
+      if (any_order) start = At(block).start;
       LookUp();
     }
     // A replay comes first; the next branch may then take the place of this one.
