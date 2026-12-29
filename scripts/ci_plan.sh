@@ -16,10 +16,10 @@ cd "$(dirname "$0")/.."
 ci='\.github/workflows/(core-regression|directed)\.yml|\.github/actions/|scripts/ci_'
 
 # Read by none of these jobs: documents, the other workflows and what only they test
-# (formal proofs, ACT, Linux, TestFloat, chip layouts, lint, `make test`).
+# (formal proofs, ACT, Linux, TestFloat, lint, `make test`).
 elsewhere='docs/|[^:]*\.md$|LICENSE$|\.gitignore$|Makefile$'
 elsewhere+='|\.github/workflows/(clean-install|compliance|debian-qemu|formal|full-regression|random-programs|regression)\.yml'
-elsewhere+='|tb/formal/|flow/|regs/|scripts/|sw/(act4-core|linux|qemu|testfloat)/|tools/(act-generator|act-tests|linux-check)/'
+elsewhere+='|tb/formal/|regs/|scripts/|sw/(act4-core|linux|qemu|testfloat)/|tools/(act-generator|act-tests|linux-check)/'
 # Firmware, host programs and benchmarks. They have the groups examples, crypto, l2, image.
 elsewhere+='|fpga/|sw/(bench|examples|fpga-tests|sdk|soc-tests)/|tools/benchmarks/'
 
@@ -38,7 +38,8 @@ l2='rtl/(fpga|soc)/|rtl/core/slop_(pkg|.cache|cache_pkg|bus_arb|cpu)|rtl/ooo/slo
 reference='rtl/core/slop_(pkg|core|fetch|dcache|alu|bext|regfile|fpregfile)\.sv|tools/random-programs/'
 examples="$core|"'sw/(sdk|examples|soc-tests|bench)/|rtl/soc/|tools/benchmarks/|sim/perf\.mk|rtl/core/slop_perf|tb/cpp/soc_|scripts/qemu_slop_boot\.sh|sim/Makefile:.*(example|EXAMPLE|soc_rtl|crypto-header)'
 crypto='sw/sdk/|sw/core-tests/gen_random|sw/examples/aes/|rtl/core/slop_(aes|bext|clmul|crypto)|rtl/ooo/slop_ooo_slow|rtl/fpga/slop_fpga_top|scripts/qemu_slop_boot\.sh|sim/Makefile:.*(crypto|CRYPTO|aes)'
-image="$core|$l2|fpga/"
+# fpga/scripts/rtl_files.tcl reads the SoC file list when it builds the F2 image.
+image="$core|$l2|fpga/|rtl/slop_soc_files\.mk$"
 
 if [ "${1-}" = --check ]; then
   not=not_$2

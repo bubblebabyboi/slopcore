@@ -5,7 +5,7 @@
 // Time base: rtc_ns_i is a free-running nanosecond count kept by the
 // platform outside the SoC reset domain (the FPGA top keeps it from
 // the CL reset on, and the host sets it to wall-clock time before
-// releasing the SoC; simulation and ASIC builds may tie it to 0). The
+// releasing the SoC). Simulation may tie it to 0. The
 // RTC reads now = rtc_ns_i + offset_q; guest writes to TIME_LOW /
 // TIME_HIGH move offset_q (QEMU semantics: the written half replaces
 // that half of the current time), so they last until the next SoC

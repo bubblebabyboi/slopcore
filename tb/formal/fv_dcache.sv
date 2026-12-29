@@ -19,7 +19,8 @@
 //   - cache_en_i does not change (a strap)
 `default_nettype none
 module fv_dcache import slop_cache_pkg::*; #(
-    parameter int unsigned LANE = 0
+    parameter int unsigned LANE = 0,
+    parameter bit READ_FIRST = 1'b1
 ) (
     input wire        clk_i,
     input wire        rst_ni,
@@ -55,7 +56,8 @@ module fv_dcache import slop_cache_pkg::*; #(
   logic [63:0] bus_addr, bus_wdata, bus_rdata;
   logic [7:0]  bus_len, bus_be, bus_rsp_addr;
   slop_dcache #(
-      .SETS(2), .WAYS(2), .LINE_BYTES(16), .C0_BASE(64'h80), .C0_SIZE(64'h80)
+      .SETS(2), .WAYS(2), .LINE_BYTES(16), .C0_BASE(64'h80), .C0_SIZE(64'h80),
+      .READ_FIRST(READ_FIRST)
   ) dut (
       .clk_i, .rst_ni, .cache_en_i(cache_en),
       .req_valid_i, .req_ready_o(req_ready), .req_addr_i({56'd0, req_addr_i}), .req_op_i,
@@ -178,10 +180,10 @@ module fv_dcache import slop_cache_pkg::*; #(
     assign cell_read[w] = dut.data_rdata[w][LANE*8+:8];
     for (genvar i = 0; i < 2; i++) begin : g_set
       assign dirty[w][i] = dut.dirty_q[i][w] && dut.valid_q[w][i];
-      assign tags[w][i] = dut.g_way[w].u_tag.g_behav.mem_q[i];
+      assign tags[w][i] = dut.g_way[w].u_tag.mem_q[i];
     end
     for (genvar i = 0; i < 4; i++) begin : g_beat
-      assign cells[w][i] = dut.g_way[w].u_data.g_behav.mem_q[i][LANE*8+:8];
+      assign cells[w][i] = dut.g_way[w].u_data.mem_q[i][LANE*8+:8];
     end
   end
 
@@ -214,7 +216,7 @@ module fv_dcache import slop_cache_pkg::*; #(
   for (genvar w = 0; w < 2; w++) assign going[w] = in_wb && (victim == 1'(w)) && (line_set == set);
   always_comb begin
     on_its_way = dut.linebuf_q[beat][LANE*8+:8];
-    if (SRAM_SWAP) begin
+    if (READ_FIRST) begin
       if (leaving && ((state == S_FILL_REQ) || (cnt <= 2'(beat)))) on_its_way = cell_now[victim];
       else if ((leaving && (cnt == 2'(beat) + 2'd1)) || ((state == S_REPLAY) && beat))
         on_its_way = cell_read[victim];    // it was replaced just now
@@ -302,7 +304,7 @@ module fv_dcache import slop_cache_pkg::*; #(
     end
     if (in_wb)
       h_going: assert (valid[victim][line_set] && !dirty[victim][line_set] && (dut.vtag_q == tags[victim][line_set]) &&
-                       copied && (cleans || (dut.vdirty_q && !SRAM_SWAP)));
+                       copied && (cleans || (dut.vdirty_q && !READ_FIRST)));
     if (state == S_FILL) begin
       h_empty: assert (!valid[victim][addr_q[4]]);
       if ((addr_q[7:4] == watch_word[4:1]) && (cnt > 2'(beat)))

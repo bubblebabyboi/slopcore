@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# #53 ASIC invariance, cell counts (docs/FPGA_TIMING_53.md): one Yosys
-# flow on REF (default origin/main) and on this tree, SLOP_FPGA_TIMING
-# undefined, for the ASIC configurations:
+# Compare the reference core with vectors on REF (default origin/main)
+# and on this tree. Both use generic RAMs and leave SLOP_FPGA_TIMING off
+# to check that FPGA timing changes leave the reference logic intact (#53).
 #   core-default, core-oreg     slop_core (default, SLOP_SRAM_OREG)
 #   soc-default, soc-oreg       slop_soc_top (default, SLOP_SRAM_OREG)
-#   soc-fakeram45, soc-sky130   slop_soc_top as the nangate45 and sky130
-#                               flows build it, SRAM macro models as
-#                               black boxes
 # Per side: sv2v -DSYNTHESIS of the rtl/slop_soc_files.mk list; Yosys
 # read_verilog, hierarchy, proc, flatten, opt_clean -purge, memory_collect;
 # scripts/netlist_canon.cpp; then synth -flatten (generic cells; -run :fine
@@ -28,24 +25,22 @@ REF=${REF:-origin/main}
 var=full
 if [ "${1:-}" = -v ]; then var=$2; shift 2; fi
 cfgs=("$@")
-[ ${#cfgs[@]} -gt 0 ] || cfgs=(core-default core-oreg soc-default soc-oreg soc-fakeram45 soc-sky130)
+[ ${#cfgs[@]} -gt 0 ] || cfgs=(core-default core-oreg soc-default soc-oreg)
 O=${OUT:-build/fpga_timing_stat}
 rm -rf "$O/ref"; mkdir -p "$O/ref"
 make -s build/tools/netlist_canon
-git archive "$REF" rtl flow/designs | tar x -C "$O/ref"
+git archive "$REF" rtl | tar x -C "$O/ref"
 rc=0
 
 side_run() { # side(ref|head) root cfg top
-  local root=$2 cfg=$3 top=$4 o=$O/$1-$3 srcs core libs="" l s
+  local root=$2 top=$4 o=$O/$1-$3 srcs s
   srcs=$(sed -n '/^SLOP_SOC_RTL/,/^$/p' "$root/rtl/slop_soc_files.mk" |
          grep -oE '[a-z_0-9]+/[a-z_0-9]+\.sv' | sed "s|^|$root/rtl/|")
-  core=$(sed -n 's/^SLOP_SOC_DEFINES = //p' "$root/rtl/slop_soc_files.mk" | sed 's/[^ ][^ ]*/-D&/g')
   # shellcheck disable=SC2086
-  "$SV2V" -DSYNTHESIS $core ${defs[@]+"${defs[@]}"} -I"$root/rtl/core" $srcs > "$o.v"
+  "$SV2V" -DSYNTHESIS -DSLOP_INORDER -DSLOP_VECTOR=1 ${defs[@]+"${defs[@]}"} -I"$root/rtl/core" $srcs > "$o.v"
   # Yosys rejects the unpacked arrays sv2v lists in sensitivity lists.
   perl -pi -e 's/always \@\((?!posedge|negedge)[^)]*\)/always \@*/' "$o.v"
-  for l in ${macros[@]+"${macros[@]}"}; do libs="$libs $root/flow/designs/$l"; done
-  yosys -q -l "$o.elab.log" -p "${libs:+read_verilog -sv -lib$libs; }read_verilog $o.v; hierarchy -check -top $top $chparam; proc; flatten; opt_clean -purge; memory_collect; write_json $o.raw.json" \
+  yosys -q -l "$o.elab.log" -p "read_verilog $o.v; hierarchy -check -top $top; proc; flatten; opt_clean -purge; memory_collect; write_json $o.raw.json" \
     > /dev/null 2>&1 || { echo "yosys failed, see $o.elab.log" >&2; return 1; }
   build/tools/netlist_canon "$o.raw.json" "$o.canon.json" --labels "$o.labels.tsv" 2> "$o.canon.log"
   [ "$var" != none ] || return 0
@@ -59,21 +54,11 @@ side_run() { # side(ref|head) root cfg top
 ncells() { awk '/Number of cells/ {print $NF; exit} $2 == "cells" {print $1; exit}' "$1"; }
 
 for cfg in "${cfgs[@]}"; do
-  top=slop_soc_top; defs=(); macros=(); chparam=""
+  top=slop_soc_top; defs=()
   case $cfg in core-*) top=slop_core ;; esac
   case $cfg in
-    *-default) ;;
-    *-oreg) defs=(-DSLOP_SRAM_OREG) ;;
-    soc-fakeram45)
-      defs=(-DSLOP_SRAM_FAKERAM45)
-      macros=(nangate45/slop_soc/sram/fakeram45_256x64_1r1w.v nangate45/slop_soc/sram/fakeram45_512x64.v
-              nangate45/slop_soc/sram/fakeram45_64x44.v) ;;
-    soc-sky130)
-      defs=(-DSLOP_SRAM_SKY130)
-      macros=(sky130hd/slop_soc/sram/sky130_sram_1rw1r_64x256_8.v sky130hd/slop_soc/sram/sky130_sram_1rw1r_128x256_8.v
-              sky130hd/slop_soc/sram/sky130_sram_1rw1r_44x64_8.v)
-      chparam=$(sed -n 's/^SLOP_SOC_PARAMS_SKY130 = //p' rtl/slop_soc_files.mk |
-                sed -E 's/([A-Z_]+)=([^ ]+)/-chparam \1 \2/g') ;;
+    core-default|soc-default) ;;
+    core-oreg|soc-oreg) defs=(-DSLOP_SRAM_OREG) ;;
     *) echo "unknown config $cfg" >&2; exit 2 ;;
   esac
   t0=$(date +%s)

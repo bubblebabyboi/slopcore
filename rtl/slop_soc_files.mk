@@ -1,12 +1,5 @@
-# SoC RTL source list for the ORFS flows (paths relative to rtl/),
-# shared by flow/designs/{nangate45,sky130hd}/slop_soc/config.mk.
-# It lives under rtl/ because openroad_docker.sh mounts this tree at
-# designs/src/slop_soc. Order matters for slang: packages first.
-# The chips have the reference core, and the vector unit whatever the default in
-# slop_pkg.sv is, so their flows take these defines with the files.
-# The FPGA scripts take only the files, and add those of the out-of-order core
-# (fpga/scripts/rtl_files.tcl). They have their own switch for the vector unit.
-SLOP_SOC_DEFINES = SLOP_INORDER SLOP_VECTOR=1
+# Shared SoC files relative to rtl/. Packages precede their users.
+# fpga/scripts/rtl_files.tcl appends the out-of-order core sources.
 SLOP_SOC_RTL = \
   core/slop_pkg.sv \
   core/slop_cache_pkg.sv \
@@ -52,15 +45,3 @@ SLOP_SOC_RTL = \
   soc/slop_rtc_goldfish.sv \
   soc/slop_soc_fabric.sv \
   soc/slop_soc_top.sv
-
-# sky130hd SoC configuration (W7, owner default, reversible): 4 KiB
-# direct-mapped L1 I$ and D$ (64 sets x 64 B lines, one way each),
-# set as slop_soc_top / slop_cpu parameter overrides by the
-# sky130hd ORFS config and by the sky130 SRAM-macro simulation
-# builds (sim/Makefile srammacro, make lint). The macros are for ways
-# of 64 sets (512x64 data, 64x44 tag), so IC_SETS must stay at 64 here; the
-# default is 128. 2 data + 2 tag + 3 VRF = 7 macros.
-SLOP_SOC_PARAMS_SKY130 = IC_SETS=64 IC_WAYS=1 DC_WAYS=1
-# nangate45 SoC configuration: the 8 KiB I$ and 16 KiB D$ that its layout
-# was made with (15 macros, also for ways of 64 sets).
-SLOP_SOC_PARAMS_NANGATE45 = IC_SETS=64 IC_WAYS=2 DC_WAYS=4

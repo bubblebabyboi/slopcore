@@ -77,7 +77,10 @@ module slop_dcache import slop_cache_pkg::*; #(
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
-    parameter logic [63:0] C1_SIZE = 64'h0
+    parameter logic [63:0] C1_SIZE = 64'h0,
+    // In READ_FIRST mode each refill write returns the old word on
+    // the next cycle. With registered outputs read the victim first.
+    parameter bit READ_FIRST = !SRAM_OREG
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -137,6 +140,9 @@ module slop_dcache import slop_cache_pkg::*; #(
   end
   if (WAYS < 1 || WAYS > 16) begin : g_bad_ways
     $error("dcache: WAYS must be in [1, 16]");
+  end
+  if (READ_FIRST && SRAM_OREG) begin : g_bad_latency
+    $error("dcache: READ_FIRST needs one-cycle array reads");
   end
 
   typedef enum logic [3:0] {
@@ -262,7 +268,7 @@ module slop_dcache import slop_cache_pkg::*; #(
         .rdata_o (tag_rdata[w])
     );
     slop_sram_sp #(.WIDTH(64), .DEPTH(SETS * BEATS), .LANES(8),
-                   .READ_FIRST(SRAM_SWAP)) u_data (
+                   .READ_FIRST(READ_FIRST)) u_data (
         .clk_i   (clk_i),
         .en_i    (data_en[w]),
         .we_i    (data_we[w]),
@@ -320,13 +326,13 @@ module slop_dcache import slop_cache_pkg::*; #(
   // How a dirty victim gets into the buffer. A refill cannot be held back
   // once it is asked for, so none of its beats may overwrite a word that
   // has not been read yet.
-  //   SRAM_SWAP: ask at once. The write of each beat reads the word it
-  //              replaces, which lands in linebuf a cycle later.
-  //   else:      read the whole line first (S_WB_RD), then ask.
+  //   READ_FIRST: ask at once. The write of each beat reads the word it
+  //               replaces, which lands in linebuf a cycle later.
+  //   else:       read the whole line first (S_WB_RD), then ask.
   logic   vdirty;
   state_e miss_next;
   assign vdirty = lk_valid[victim] && lk_dirty[victim];
-  assign miss_next = (vdirty && !SRAM_SWAP) ? S_WB_RD : S_FILL_REQ;
+  assign miss_next = (vdirty && !READ_FIRST) ? S_WB_RD : S_FILL_REQ;
 
   // Nothing is on its way to memory (the rule in the header).
   logic buf_empty, beat_last;
@@ -367,8 +373,7 @@ module slop_dcache import slop_cache_pkg::*; #(
           data_addr = {f_idx(req_addr_i), f_beat(req_addr_i)};
           // FPGA_TIMING (#53): read the arrays without waiting for the
           // request and its PMA check (a read has no side effect;
-          // S_LOOKUP uses the read taken on the accept edge). Not for
-          // ASIC SRAM macros (read power).
+          // S_LOOKUP uses the read taken on the accept edge).
           if (FPGA_TIMING ||
               (req_valid_i && req_cacheable && (req_op_i != DOP_CLEAN))) begin
             tag_en = '1;
@@ -525,7 +530,7 @@ module slop_dcache import slop_cache_pkg::*; #(
       // first may already go out on the bus). Before word 0 is there, this
       // writes to the places of the last words, which come later.
       if (((state_q == S_WB_RD) && buf_empty) ||
-          (SRAM_SWAP && ((state_q == S_FILL) || (state_q == S_REPLAY))))
+          (READ_FIRST && ((state_q == S_FILL) || (state_q == S_REPLAY))))
         linebuf_q[BW'(cnt_q - (BW + 1)'(LAT))] <= data_rdata[victim_q];
       unique case (state_q)
         S_IDLE: begin

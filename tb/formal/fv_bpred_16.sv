@@ -23,7 +23,7 @@
 `default_nettype none
 module fv_bpred_16 #(
     parameter int unsigned IW = 13,
-    parameter int unsigned TABLES = 4,       // 2: as in the chip builds
+    parameter int unsigned TABLES = 4,       // 2 for the smaller predictor
     parameter bit          SHORT = 1'b0,     // shorter histories, for less state
     parameter int unsigned BRANCHES = 16,
     localparam int unsigned BW = $clog2(BRANCHES)

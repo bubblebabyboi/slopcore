@@ -132,9 +132,9 @@ module fv_icache import slop_cache_pkg::*; #(
   logic [1:0][54-O:0] tags;
   logic [1:0][63:0] words;
   for (genvar w = 0; w < 2; w++) begin : g_way
-    assign tags[w] = dut.g_way[w].u_tag.g_behav.mem_q[pa[O]];
-    assign words[w] = dut.g_way[w].u_data.g_behav.mem_q[watch[O:3]];
-    wire [54-O:0] stored = dut.g_way[w].u_tag.g_behav.mem_q[watch[O]];
+    assign tags[w] = dut.g_way[w].u_tag.mem_q[pa[O]];
+    assign words[w] = dut.g_way[w].u_data.mem_q[watch[O:3]];
+    wire [54-O:0] stored = dut.g_way[w].u_tag.mem_q[watch[O]];
     wire holds = dut.row_q[watch[O]] && dut.valid_ram[watch[O]][w] && stored == watched[55:O+1];
     always_comb if (started && rst_ni) begin
       if (holds) h_value: assert (fresh_q && words[w] == word_q);
@@ -147,17 +147,17 @@ module fv_icache import slop_cache_pkg::*; #(
     end
     if (SRAM_OREG) begin : g_oreg
       always_comb if (started && rst_ni && state == S_RD && row[w]) begin
-        h_tag_pipe: assert (dut.g_way[w].u_tag.g_behav.g_oreg.rv_q &&
-                            dut.g_way[w].u_tag.g_behav.rd_q == tags[w]);
+        h_tag_pipe: assert (dut.g_way[w].u_tag.g_oreg.rv_q &&
+                            dut.g_way[w].u_tag.rd_q == tags[w]);
         if (fetch_q[9:3] == watch)
-          h_data_pipe: assert (dut.g_way[w].u_data.g_behav.g_oreg.rv_q &&
-                               dut.g_way[w].u_data.g_behav.rd_q == words[w]);
+          h_data_pipe: assert (dut.g_way[w].u_data.g_oreg.rv_q &&
+                               dut.g_way[w].u_data.rd_q == words[w]);
       end
     end
   end
   for (genvar i = 0; i < 2; i++) begin : g_set
     always_comb if (started && rst_ni && dut.row_q[i] && &dut.valid_ram[i])
-      h_unique: assert (dut.g_way[0].u_tag.g_behav.mem_q[i] != dut.g_way[1].u_tag.g_behav.mem_q[i]);
+      h_unique: assert (dut.g_way[0].u_tag.mem_q[i] != dut.g_way[1].u_tag.mem_q[i]);
   end
 
   // Show that a fence can interrupt a fill and a second read can supply

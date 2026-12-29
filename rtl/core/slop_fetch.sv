@@ -57,8 +57,7 @@ module slop_fetch import slop_pkg::*, slop_cache_pkg::*; #(
   // boot_q (async-set, cleared by the first PC update after
   // reset) selects boot_pc_i until then. With boot_pc_i stable
   // until that update (a strap), pc_q reads exactly as an async
-  // load of boot_pc_i would, but maps to plain set/reset flops
-  // (ASIC libraries have no async-load D flop).
+  // load of boot_pc_i would, using plain set/reset flops.
   logic [63:0] pc_r;
   logic        boot_q;
   assign pc_q = boot_q ? boot_pc_i : pc_r;

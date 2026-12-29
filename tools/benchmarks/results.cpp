@@ -124,7 +124,7 @@ Results Load(const string& path) {
 }
 
 int ConfigOrder(const string& config) {
-  const vector<string> order = {"default", "inorder", "sky130", "oreg", "fpga"};
+  const vector<string> order = {"default", "inorder", "oreg", "fpga"};
   return int(std::find(order.begin(), order.end(), config) - order.begin());
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Synthesis-view equivalence of two revisions (issue #56): preprocesses
-# every RTL file (rtl/core, soc, fpga) of each revision with
+# every RTL file (rtl/core, ooo, soc, fpga) of each revision with
 # each synthesis flow's defines and compares the outputs byte for byte.
 # Identical preprocessed RTL means identical netlists: a change that is
 # confined to `ifndef SYNTHESIS blocks (simulation-only checks, the
@@ -27,15 +27,19 @@ done
 verilator --version
 
 rc=0
-# ORFS nangate45 / sky130hd, Yosys/sv2v unit flows, the FPGA build (#53)
-# and the SRAM_OREG simulation family; then no defines (simulation).
-for defs in "SYNTHESIS" "SYNTHESIS SLOP_VECTOR=1" "SYNTHESIS SLOP_VECTOR=0" "SYNTHESIS SLOP_INORDER" "SYNTHESIS SLOP_INORDER SLOP_VECTOR=1 SLOP_SRAM_FAKERAM45" \
-            "SYNTHESIS SLOP_INORDER SLOP_VECTOR=1 SLOP_SRAM_SKY130" "SYNTHESIS SLOP_INORDER SLOP_SRAM_OREG" \
-            "SYNTHESIS SLOP_INORDER SLOP_VRF_OREG" "SYNTHESIS SLOP_INORDER SLOP_VRF_OREG SLOP_FPGA_TIMING" ""; do
+# Compare generic and FPGA builds for both cores, with and without vectors.
+# Also check the default settings and the reference core's RAM output registers.
+views=("SYNTHESIS SLOP_INORDER SLOP_SRAM_OREG" "SYNTHESIS SLOP_INORDER SLOP_VRF_OREG")
+for core in "SYNTHESIS" "SYNTHESIS SLOP_INORDER"; do
+  for form in "$core" "$core SLOP_FPGA_TIMING SLOP_VRF_OREG"; do
+    views+=("$form" "$form SLOP_VECTOR=0" "$form SLOP_VECTOR=1")
+  done
+done
+for defs in "${views[@]}" ""; do
   D=(); for d in $defs; do D+=("+define+$d"); done
   for side in A B; do
-    (cd "$tmp/$side/rtl" && ls */*.sv > files.txt &&
-     verilator -E -P ${D[@]+"${D[@]}"} -Icore $(cat files.txt)) > "$tmp/$side.pp" 2> "$tmp/$side.err" ||
+    (cd "$tmp/$side/rtl" &&
+     verilator -E -P ${D[@]+"${D[@]}"} -Icore */*.sv) > "$tmp/$side.pp" 2> "$tmp/$side.err" ||
       { echo "preprocessing $side failed:" >&2; head "$tmp/$side.err" >&2; exit 2; }
   done
   ha=$(hash < "$tmp/A.pp"); hb=$(hash < "$tmp/B.pp")

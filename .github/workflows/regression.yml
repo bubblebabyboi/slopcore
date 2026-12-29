@@ -87,10 +87,8 @@ jobs:
       - name: Check the AES S-box constants and the kernels' expected results
         run: make constants-check
 
-      - name: Build the C++ tools, check the generated memory models
-        run: |
-          make host-tools-check sram-models
-          git diff --exit-code flow
+      - name: Build the C++ tools
+        run: make host-tools-check
 
       - name: Run Verilator lint
         run: make lint

@@ -35,8 +35,7 @@
 // (cycle 0 = the cycle req_i is first seen in IDLE.)
 // Multiplier: 65x65 signed (operands sign- or zero-extended per
 // op) split into four 33x33 signed partial products registered in
-// MUL1 (each maps onto a 2x2 DSP48 tile on FPGA, or a Booth array
-// on ASIC) and summed in MUL2.
+// MUL1 (each maps onto a 2x2 DSP48 tile on FPGA) and summed in MUL2.
 // Divider: radix-4 restoring digit recurrence on magnitudes, two
 // quotient bits per ITER cycle from three parallel compares
 // against d, 2d, 3d. PREP normalizes with the leading-zero counts
