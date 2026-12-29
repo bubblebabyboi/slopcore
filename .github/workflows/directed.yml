@@ -1,6 +1,6 @@
 name: Directed core tests
 
-# The directed test programs, one job per suite. Called by
+# The directed test programs, one job per suite and form of the core. Called by
 # core-regression.yml and full-regression.yml.
 
 "on":
@@ -8,6 +8,10 @@ name: Directed core tests
     inputs:
       suites:
         description: "'all', or for pull requests 'quick' or 'quick with FPGA version'"
+        required: true
+        type: string
+      vector:
+        description: "Without the vector unit, with it, or both: '[0]', '[1]' or '[0, 1]'"
         required: true
         type: string
 
@@ -24,7 +28,7 @@ env:
 
 jobs:
   directed:
-    name: Directed core tests (${{ matrix.suite }})
+    name: Directed core tests (${{ matrix.suite }}, VECTOR=${{ matrix.vector }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -35,6 +39,9 @@ jobs:
         # timing and with caches off, and with random values in every register at
         # the start.
         suite: ${{ fromJSON(inputs.suites == 'all' && '["core-par-rand", "core-par-nocache", "core-par-fpga", "core-par-fpga-nocache", "core-xinit"]' || inputs.suites == 'quick' && '["core-quick"]' || '["core-quick", "core-quick-fpga"]') }}
+        vector: ${{ fromJSON(inputs.vector) }}
+    env:
+      VECTOR: ${{ matrix.vector }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
@@ -53,8 +60,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-core-${{ matrix.suite }}-${{ github.sha }}
-          restore-keys: ccache-core-
+          key: ccache-core-${{ matrix.suite }}-v${{ matrix.vector }}-${{ github.sha }}
+          restore-keys: |
+            ccache-core-${{ matrix.suite }}-v${{ matrix.vector }}-
+            ccache-core-
 
       - name: Run directed core tests
         shell: bash
@@ -71,7 +80,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: directed-${{ matrix.suite }}-${{ github.sha }}
+          name: directed-${{ matrix.suite }}-v${{ matrix.vector }}-${{ github.sha }}
           path: build-ci-core.log
           if-no-files-found: warn
           retention-days: 30
