@@ -168,6 +168,7 @@ xsim_defines "+define+SLOP_INORDER +define+SLOP_VECTOR=0" --reference-core --no-
 
 # The scripts that only measure the clock. They run in the repository.
 cd "$root"
+tclsh fpga/test/timing_test.tcl "$out/one-failing-path"
 clock() {  # name, script, its arguments
   mkdir -p "$out/$1"
   STANDIN_OUT=$out/$1 STANDIN_ROOT=$root \
