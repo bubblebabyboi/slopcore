@@ -232,9 +232,12 @@ run block_timer block_timer_directed.bin
 run hpm hpm_directed.bin
 # The ASIC builds have no second level of the TLB (TLB2_SETS).
 case $TAG in fakeram45|sky130|vendor) ;; *) run tlb2 tlb2_directed.bin ;; esac
-# Branch history across traps, interrupts and restarts of fetch. The small
-# tables of the ASIC builds (slop_cache_pkg, BPRED_IW) cannot learn it.
-case $TAG in fakeram45|sky130|vendor) ;; *) run bpred bpred_directed.bin 3000000 ;; esac
+# Branch history across traps, interrupts and restarts of fetch, and histories of up to
+# 130 branches. The small tables of the ASIC builds (slop_cache_pkg, BPRED_IW) cannot learn it.
+case $TAG in fakeram45|sky130|vendor) ;; *)
+  run bpred bpred_directed.bin 3000000
+  run bpred_long bpred_long_directed.bin 5000000 ;;
+esac
 # An interrupt at every place in a run of branches: with the caches on, five
 # are on their way when its trap is taken.
 for o in $(seq 200 240); do

@@ -36,6 +36,7 @@ same pair_directed.bin
 same rvc_directed.bin
 # They count wrong guesses, and interrupt themselves through a device.
 own  bpred_directed.bin 5000000
+own  bpred_long_directed.bin 5000000
 own  jpred_directed.bin 5000000
 own  return_stack_directed.bin 3000000
 own  jump_level_directed.bin

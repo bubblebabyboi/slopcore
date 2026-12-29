@@ -960,7 +960,8 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
     else if (undo) went_q <= bad_target_q ? really_to[18:1] : sure_went_q;
     else if (late_go) went_q <= late_to[18:1];
     else went_q <= f1_guess.taken ? to[18:1] : behind[18:1];
-  slop_bpred #(.IW(BPRED_IW), .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES), .PLACES(32)) u_bpred (
+  slop_bpred #(.IW(BPRED_IW), .TABLES(BPRED_TABLES), .TW(BPRED_TAG), .HISTORY(BPRED_HISTORY),
+               .ANY_ORDER(1'b1), .BRANCHES(NUM_BRANCHES), .PLACES(32)) u_bpred (
       .clk_i, .rst_ni, .pc_i(went_q[15:1]), .pc2_i({really_pc_q[6:1], pc_q[6:1]}), .br_i(1'b0),
       /* verilator lint_off PINCONNECTEMPTY */
       .taken_o(),

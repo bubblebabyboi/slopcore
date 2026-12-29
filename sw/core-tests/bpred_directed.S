@@ -7,9 +7,9 @@
 // happens, then two more branches follow (C on the bit of A; D on A
 // exclusive-or B). One counter per branch gets about half of them wrong.
 // With the right history the predictor knows them all after some rounds,
-// so in the later rounds few wrong guesses are left: 260 with empty tables.
-// With random ones (core-xinit) branches can keep taking an entry from each
-// other: 0 to 683 in 128 runs. (Every simulation also checks the history
+// so in the later rounds few wrong guesses are left: 3 with empty tables, and 245 on the
+// reference core. With random tables (core-xinit) branches can keep taking an entry from
+// each other, so the limit is far higher. (Every simulation also checks the history
 // itself, in every cycle: slop_bpred.sv.)
 //   1: the branches went where the bits say (a sum without branches agrees)
 //   2: every trap came, and interrupts too

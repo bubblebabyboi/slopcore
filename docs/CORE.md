@@ -726,13 +726,13 @@ if (a && b) ...    // the first two directions say it all
 A counter per address only learns how often each branch is taken. The
 predictor learns which branch follows which directions.
 
-**Tables.** Two tables of 8,192 entries in block RAM (#171). The last 11 directions
-pick the entry in table 0, the last 64 the one in table 1, always mixed with
-the address. An entry has 8 tag bits (is it for this branch and this
-history?), a 3-bit counter for the direction, the direction of the branch
-before (`after`) and a bit that says whether its last guess was right
-(`useful`). The table with the longer history wins. If no entry knows the
-branch, a [counter](#counters-for-large-programs) guesses. Tagged tables
+**Tables.** Four tables of 8,192 entries in block RAM (#171). The last 6 directions
+pick the entry in table 0, the last 17 the one in table 1, the last 47 and the last 130
+those in tables 2 and 3, always mixed with the address. An entry has 10 tag bits (is it
+for this branch and this history?), a 3-bit counter for the direction, the direction of
+the branch before (`after`) and a bit that says whether its last guess was right
+(`useful`). The table with the longest history that knows the branch wins. If no entry
+knows it, a [counter](#counters-for-large-programs) guesses. Tagged tables
 with several history lengths are the idea of TAGE (Seznec and Michaud, "A case for
 (partially) tagged geometric history length branch prediction", 2006).
 
@@ -751,16 +751,17 @@ block address generation", 2003). Say branches A, B and C follow each other:
 So the next address waits for a small LUT RAM and two LUTs, not for a table.
 
 **Learning.** When a branch commits, nothing can throw it away any more.
-Then the entry that knew it moves its counter. If the guess was wrong, a
+Then the entry that knew it moves its counter. If the guess was wrong, the next
 table with a longer history gets a new entry, in place of one that was not
-useful.
+useful. If all of theirs were useful, they are no longer protected the next time.
 
 **History after a wrong guess.** Branches are numbered, and everything
 that was looked up is stored by number. A wrong guess, a trap, xRET, FENCE.I
 or any other restart of fetch takes the numbers back to the instructions that
 stay. In the next cycle the history comes back from a small RAM that holds it by
-number, and the block RAM reads again what the wrong path had pushed out. The 64
-directions are kept folded into 13 and 8 bits, one step per branch (`fi`, `ft`).
+number, and the block RAM reads again what the wrong path had pushed out. The 47 and
+the 130 directions are kept folded into 13 bits each, and the last 32 into 10 for the
+tags, one step per branch (`fi`, `ft`).
 
 A wrong history would show in no result, only in more wrong guesses. So
 every simulation compares it with the directions themselves in every cycle.
@@ -782,12 +783,20 @@ guess those a little better. The model
 ([`tools/core-model/bpred.h`](../tools/core-model/bpred.h)) is the same
 predictor in C++. `make -C sim bpred` compares it with the RTL in every cycle.
 
-**Size.** The ASIC builds have no memory macro for the tables and get 32
-entries and 32 rows of counters, made of flip-flops (`BPRED_IW` in `slop_cache_pkg.sv`).
+**Why 130 directions.** CoreMark does the same work in every iteration, and a history that
+reaches far enough tells the predictor where in it the program is. With at most 110
+directions CoreMark keeps 1.80 wrong guesses per 1,000 instructions in the model, with 130 it
+has 1.16. Real programs hardly notice the difference; they gain from more entries.
 
-Tests: `bpred_tb.cpp`, `bpred_directed.S` (branches with traps, interrupts,
-FENCE.I and faults between them; it counts the wrong guesses) and
-`bpred_irq_directed.S` (an interrupt at every place in a run of branches).
+**Size.** The ASIC builds have no memory macro for the tables and get two of 32
+entries, with 11 and 64 directions, and 32 rows of counters, made of flip-flops
+(`BPRED_IW` and `BPRED_TABLES` in `slop_cache_pkg.sv`).
+
+Tests: `bpred_tb.cpp` (with the sizes of the core and of the chips), `bpred_directed.S`
+(branches with traps, interrupts, FENCE.I and faults between them; it counts the wrong
+guesses), `bpred_long_directed.S` (loops of 10, 40 and 100 rounds, of which each needs a table
+with a longer history to guess its last round) and `bpred_irq_directed.S` (an interrupt at
+every place in a run of branches).
 
 ### Counters for large programs
 

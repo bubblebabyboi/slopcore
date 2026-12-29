@@ -15,7 +15,8 @@
 // Built with -DANY_ORDER it does the same for the out-of-order core: there
 // ooo_window.h stands behind IF. Wrong guesses come to light in any order, also
 // inside a path that is wrong itself, together with a commit or a trap, and
-// with up to 16 branches and JALR on their way.
+// with up to 16 branches and JALR on their way. With -DCHIP the predictor has the
+// two tables of 32 entries that the chip builds get.
 
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +33,14 @@
 constexpr bool kAnyOrder = true;
 #else
 constexpr bool kAnyOrder = false;
+#endif
+
+#ifdef CHIP
+constexpr size_t kEntries = 32;
+constexpr BpredTables kShape = kTwoTables;
+#else
+constexpr size_t kEntries = 8192;
+constexpr BpredTables kShape = kFourTables;
 #endif
 
 enum Kind { kPlain, kBranch, kJump, kRestart, kTrap };
@@ -70,7 +79,7 @@ static uint64_t hash(uint64_t x) {
 struct Bench {
   Vslop_bpred* dut;
   VerilatedContext* ctx;
-  Bpred ref{8192, kAnyOrder};         // 2**IW
+  Bpred ref{kEntries, kAnyOrder, 64, true, kShape};
   Rates rates;
   uint64_t code = 0;                  // which made-up code
   uint64_t size = 0;                  // of the code in bytes

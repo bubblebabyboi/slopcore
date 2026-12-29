@@ -169,7 +169,7 @@ int CheckPredictors() {
   };
   expect("counters, loop of 7", WrongLate({"counters:64", 0, 4}, LoopOfSeven), 100);
   for (const char* name : {"gshare:4096", "tage:256", "tage:4096", "tagebig:1024", "ahead:2048",
-                           "ahead:2048+early", "ahead:8192+early"})
+                           "ahead:2048+early", "ahead:8192+early", "ahead4:8192+early"})
     expect(name, WrongLate({name, 0, 4}, LoopOfSeven), 0);
   expect("last target, 3 targets", WrongLate({"counters:64", 1, 4}, JumpToOneOfThree), 700);
   for (int indirect : {2, 3})
@@ -182,9 +182,9 @@ int CheckPredictors() {
 // What may still happen: with other instructions in flight the predictor
 // learns in another order, the caches replace other lines, and "oldest ready
 // first" does not always start the most urgent instruction. The limits are
-// just above the largest losses there are: 0.03% over all programs and 0.94%
-// for a single short one.
-constexpr double kAllTolerance = 0.0005, kOneTolerance = 0.01;
+// just above the largest losses there are: 0.03% over all programs and 1.04%
+// for a single short one (Dhrystone, 43,173 cycles).
+constexpr double kAllTolerance = 0.0005, kOneTolerance = 0.011;
 // With `turn` a place is taken longer than its instruction needs it, and more
 // instructions act on what the predictor knew before.
 constexpr double kAllWithTurn = 0.002, kOneWithTurn = 0.015;
@@ -201,7 +201,7 @@ const std::vector<std::string> kInOrderSteps = {
     "dcache=4,16,64",
     "returns=1,4,16",
     "indirect=0,1,2,3",
-    "pred=counters:64,ahead:8192+early,tage:1024,perfect",
+    "pred=counters:64,ahead4:8192+early,tage:1024,perfect",
     "victim=2,1,0",
 };
 
