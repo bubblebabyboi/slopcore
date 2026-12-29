@@ -85,10 +85,11 @@ implementation of the whole `slop_soc_top` for `xcvu47p-fsvh2892-2-e`
   The FPGA build should define it. Next limit: the MEM-stage translate /
   PMP / trap-cause path (68 levels) into `exmem_result_q`.
 
-**The image is built with an earlier core,** `slop_core`, and all results on this page are of
-that one. The out-of-order core, the default in simulation (#370), does not reach the clock
-yet (#149, #194). `SLOP_SOC_DEFINES` in `rtl/slop_soc_files.mk` says so, in one place for
-all scripts that build, time or simulate the image.
+**All results on this page are of an earlier core,** `slop_core`, the
+[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests: the public
+image has it, and Vivado has not built another one yet. The scripts under `fpga/` now build,
+time and simulate the out-of-order core, and the reference core with one option
+([below](#building-the-dcp)). Whether the out-of-order core reaches 100 MHz is open (#149, #194).
 
 ## F1 status (2026-10-21, #52): FPGA SoC top + AXI4 DDR bridge
 
@@ -246,7 +247,7 @@ settable at run time (`slop_host --recipe-b N` →
 |---|---:|---|
 | **B1** (default) | **62.5 MHz** | **interim label for the first AFI** — F0 closed ~68 MHz OOC; the CL build closes 16 ns with +0.147 ns |
 | B4 | 75 MHz | after partial #53 progress |
-| **B5** | **100 MHz** | #53: closes 10 ns with `--fpga-timing` (core +0.133 ns); the public AFI ([below](#flash-slopcore-on-your-own-f2)) |
+| **B5** | **100 MHz** | #53: the reference core closes 10 ns (core +0.133 ns); the public AFI ([below](#flash-slopcore-on-your-own-f2)) |
 
 Groups A/C/HBM are instantiated (the SDK's clkgen calls program and
 poll every MMCM) but unused, left at the HDK defaults A1/C0/H2. The
@@ -285,17 +286,67 @@ converter. Unmapped reads return `0xBAAD_DEC0`; registers alias every
 ```
 # on the F2 Developer AMI (Vivado 2025.2), aws-fpga v2.3.5 at
 # $AWS_FPGA_REPO_DIR (default ~/src/project_data/aws-fpga)
-fpga/scripts/build_cl_slop.sh --recipe-b B1 [--tag NAME]
+fpga/scripts/build_cl_slop.sh --recipe-b B1 [--reference-core] [--tag NAME]
 ```
 
-starts Vivado with the HDK's `build_all.tcl` for the Small Shell, not
+The image has the out-of-order core, or with `--reference-core` the core of the public image.
+Both get the structures that the FPGA needs for its clock (`SLOP_FPGA_TIMING`,
+`SLOP_VRF_OREG`). No image has the [second-level cache](#second-level-cache) yet.
+
+The script starts Vivado with the HDK's `build_all.tcl` for the Small Shell, not
 encrypted, with the clock recipes A1, B1, C0 and H0 (`--recipe-hbm` for
 another one), as the HDK's own `aws_build_dcp_from_cl.py` would. The HDK
 scripts are linked into `fpga/cl_slop/build/scripts/`; `synth_cl_slop.tcl`
-there reads the SoC RTL straight from `rtl/`. Then it packs
-`fpga/cl_slop/build/checkpoints/<tag>.Developer_CL.tar` (routed DCP +
+there reads the SoC RTL straight from `rtl/` (`fpga/scripts/rtl_files.tcl` has the
+list). Then it packs `fpga/cl_slop/build/checkpoints/<tag>.Developer_CL.tar` (routed DCP +
 manifest: the `create-fpga-image` input for #55). Reports are in
 `fpga/cl_slop/build/reports/`.
+
+#### What a build takes
+
+Vivado runs on the FPGA Developer AMI, on an instance without an FPGA. All recorded runs are of
+the reference core:
+
+| Run | Machine | Time | Source |
+|---|---|---:|---|
+| Image, B1, 2026-10-21 | r7iz.8xlarge (32 vCPUs) | 1 h 07 to 1 h 09 min | below |
+| Image, B1, 2026-10-22 | r7iz.8xlarge | 1 h 03 min | [`f2-platform-73`](evidence/f2-platform-73-2026-10-22/SUMMARY.md) |
+| Image, B5, two builds, 2026-10-22 | not recorded | 48 and 51 min | [`f2-100mhz-cl`](evidence/f2-100mhz-cl-2026-10-22/README.md) |
+| Image, B5, the public one, 2026-12-26 | not recorded | 52 min 30 s | [`f2-100mhz-release`](evidence/f2-100mhz-release-2026-12-26/README.md) |
+| AWS makes the AFI from it (`create-fpga-image`) | none of ours | 26 and 23 min | created and available times in the two files above |
+| Clock run, whole SoC alone (`fpga/f0/f0_ooc.tcl`) | r7iz.8xlarge | 27 min | [F0](#f0-result-2026-10-21-51) |
+| Clock run, the hard circuits alone (`fpga/scripts/ooo_clock.tcl`) | | never run | |
+
+The out-of-order core is larger ([sizes](OOO_DESIGN.md#size-and-longest-paths)), so a build can
+take longer; how much is not known. Everything on the core clock, with its files and defines from
+the build script, has 70,326 LUTs and 6,200 more as RAM in Yosys, about a sixth of one of the
+three dies of the VU47P. The longest path, 18 LUT levels, is in the memory engine, which the
+public image has as well. Amazon's
+[price list](https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ec2-ondemand-without-sec-sel/US%20East%20(N.%20Virginia)/Linux/index.json)
+of 2026-12-28 has $2.976 per hour for an r7iz.8xlarge and $1.98 for an f2.6xlarge (On-Demand,
+Linux, us-east-1), without disks and data transfer.
+
+The shortest run that answers for the whole core is this one. It needs no F2 and makes no image:
+
+```
+vivado -mode batch -source fpga/f0/f0_ooc.tcl -tclargs build/f0 10.0
+```
+
+It prints the worst slack at 100 MHz. On 2026-10-21 the reference core came to about 68 MHz
+this way and to about 63 MHz in the image.
+
+#### Checking the build without Vivado
+
+`bash fpga/test/build_test.sh` (20 seconds, part of `make test`) runs the build script, the HDK
+steps and the clock scripts with `fpga/test/vivado`, which stands in for Vivado. It checks the
+arguments, that every file exists, the defines, which core comes out, the cells that the
+constraints name, the archive, and that the XSIM list has the same files. With an aws-fpga
+checkout as its argument it runs the Tcl files of the real HDK. Then Verilator reads the files
+as synthesis gets them. `make -C sim fpga-image` compiles the same list with the same defines
+and boots two test programs on it. Then the tests of the F2 memory map run on the same core
+and structures.
+
+#### The first image
 
 Result (2026-10-21, recipe B1, r7iz.8xlarge F2 Developer AMI 1.19.2,
 Vivado 2025.2; reports in
@@ -349,10 +400,10 @@ Utilization of the CL partition (`WRAPPER/CL`, post-route):
 
 ```
 # firmware from the dev machine: make -C sim build/soc-tests/*.bin
-fpga/scripts/sim_cl_slop.sh <fw_dir> test_slop_regs test_slop_hash ...
+fpga/scripts/sim_cl_slop.sh [--reference-core] <fw_dir> test_slop_regs test_slop_hash ...
 ```
 
-uses the HDK testbench (Shell BFM on OCL/PCIS/SDA/stat bus) with the
+simulates the CL with the core and the settings of the image. It uses the HDK testbench (Shell BFM on OCL/PCIS/SDA/stat bus) with the
 HDK fast AXI memory model behind `sh_ddr` (`AXI_MEMORY_MODEL=1`:
 DDR4 calibration and DRAM timing are not simulated; the
 PCIS/SoC → SmartConnect → `sh_ddr` AXI path is). Tests in
@@ -365,7 +416,7 @@ read-back), set the boot PC, release, drain the virtual UART over OCL
 itself** against the simulated CL (DPI shim
 `fpga/host/cosim/slop_host_cosim.c` maps the SDK calls onto the BFM).
 
-Results (2026-10-21, Vivado 2025.2 XSIM, aws-fpga v2.3.5 testbench,
+Results (2026-10-21, reference core, Vivado 2025.2 XSIM, aws-fpga v2.3.5 testbench,
 fast AXI memory model; evidence log
 `fpga-cl-54-2026-10-21.log`):
 

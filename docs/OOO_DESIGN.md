@@ -715,8 +715,8 @@ It has its own list of tests in CI, and that list only grows.
 | 14 | Second miss; third lane | #178, #195 | parameters, bus | everything | 9, 13, #160 | |
 
 - **Now:** steps 1 to 11 are built, and of step 13 the first part: the core is the default
-  in simulation (#370), and Linux boots on it. The F2 image has an earlier core until
-  this one reaches its clock (step 12).
+  in simulation (#370), Linux boots on it, and the F2 scripts build it. The public F2 image
+  has an earlier core until this one reaches its clock (step 12).
 - Up to eight people can work in step 1. Steps 3 to 8 share the core file and go one
   after another. Nobody else needs the files of the second-level cache (#160).
 - With every instruction alone the core does 0.13x the work per cycle (m, short
