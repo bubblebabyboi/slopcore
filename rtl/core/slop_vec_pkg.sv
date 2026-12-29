@@ -59,6 +59,9 @@ package slop_vec_pkg;
     logic     sat;
     int_bit_t bit_is;    // the bit for a mask,
     logic     bit_not;   // or its opposite
+    logic     mul_vd;    // multiplies vs1 and vd, else vs2 and vs1.
+    logic     mul_sx;    // The first one
+    logic     mul_sy;    // and the second one have a sign
   } int_ctl_t;
 
   function automatic int_ctl_t int_ctl(input logic [6:0] op);
@@ -118,6 +121,9 @@ package slop_vec_pkg;
     endcase
     c.bit_not = op inside {VOP_CMPNE, VOP_CMPLEU, VOP_CMPLE};
     c.carry = op inside {VOP_ADC, VOP_SBC, VOP_MADC, VOP_MSBC};
+    c.mul_vd = op inside {VOP_MADD, VOP_NMSUB};
+    c.mul_sx = op inside {VOP_MULH, VOP_SMUL, VOP_WMUL, VOP_WMACC, VOP_MULHSU, VOP_WMULSU, VOP_WMACCUS};
+    c.mul_sy = op inside {VOP_MULH, VOP_SMUL, VOP_WMUL, VOP_WMACC, VOP_WMACCSU};
     return c;
   endfunction
 
