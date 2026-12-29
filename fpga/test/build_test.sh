@@ -3,10 +3,14 @@
 # and with a stand-in for Vivado (fpga/test/vivado), so it costs nothing. For
 # both cores, and with and without the vector unit: does Vivado get the right
 # arguments, files and defines, does Verilator take exactly these, is the
-# vector unit in the design or not, and does the archive for AWS come out?
+# vector unit in the design or not, and does the archive for AWS come out? The same
+# for the defines of the simulation in XSIM.
 #   fpga/test/build_test.sh [aws-fpga checkout]
-# Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts.
-# Leaves build/fpga-image/<name>/cl_slop.f: what Vivado gets, for Verilator.
+# Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts. With
+# one Verilator reads cl_slop.sv, too. It has to know MODMISSING for that: 5.044 does,
+# 5.020 of Ubuntu 24.04 does not.
+# Leaves build/fpga-image/<name>/cl_slop.f: what Vivado gets, for Verilator, and
+# parameters.f: what cl_slop.sv gives to slop_fpga_ocl.
 set -euo pipefail
 command -v tclsh > /dev/null || { echo "build_test: tclsh is missing, the stand-in for Vivado needs it (Ubuntu: apt-get install tcl)" >&2; exit 1; }
 unset MAKEFLAGS MFLAGS MAKELEVEL  # ooo_clock.tcl calls make, and not as a part of the caller's
@@ -16,6 +20,7 @@ out=$root/build/fpga-image
 rm -rf "$out"
 mkdir -p "$out/copy" "$out/aws-fpga"
 cp -R "$root/rtl" "$root/fpga" "$out/copy/"
+mkdir "$out/copy/sw" && cp -R "$root/sw/fpga-tests" "$out/copy/sw/"
 copy=$(cd "$out/copy" && pwd -P)
 rm -rf "$copy"/fpga/cl_slop/build/{checkpoints,reports,src_post_encryption} "$copy"/fpga/cl_slop/build/scripts/build_*.tcl
 
@@ -65,9 +70,21 @@ export AWS_FPGA_REPO_DIR=$out/aws-fpga PATH=$root/fpga/test:$PATH
 
 words() { tr ' ' '\n' | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' '; }
 defines() { sed -n 's/^+define+//p' "$1" | words; }
+core_in() { verilator -E -f "$1" | sed -nE 's/^ *(slop_(ooo_)?core) #\(.*/\1/p'; }
 files() { sed -n 's|.*/\(rtl/.*\.sv\)$|\1|p' "$1" | LC_ALL=C sort; }
 image="SLOP_CORE_CLK_KHZ=100000 SLOP_FPGA_TIMING SLOP_HBM_RECIPE=0 SLOP_VRF_OREG SYNTHESIS XSDB_SLV_DIS"
 tag=2026_01_31-120000
+
+# slop_fpga_ocl alone gets the parameters that it has in cl_slop.sv. The clock comes from $image.
+cl=$root/fpga/cl_slop/design/cl_slop.sv
+same "parameters in cl_slop.sv; parameters.f needs the same" \
+  "$(sed -nE 's!^ *((parameter EN_HBM|localparam .* RAM_SIZE|\.(RAM_SIZE|HBM_PRESENT|CORE_CLK_KHZ)) [^/]*[^/ ]).*!\1!p' "$cl" | tr -s " ")" \
+  "parameter EN_HBM = 1
+localparam logic [63:0] RAM_SIZE = EN_HBM ? 64'h0000_0014_0000_0000
+.RAM_SIZE (RAM_SIZE),
+.CORE_CLK_KHZ (32'(\`SLOP_CORE_CLK_KHZ)),
+.HBM_PRESENT (EN_HBM != 0),"
+echo "-GRAM_SIZE=64'h1400000000 -GHBM_PRESENT=1'b1 -GCORE_CLK_KHZ=32'd100000" > "$out/parameters.f"
 
 # The modules that only the vector unit has, those of them that are in the design.
 # Verilator lists the design after it has left out what no parameter asks for.
@@ -102,18 +119,24 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   rm -r "$checkpoints"
   sed "s|$copy/|$root/|" "$list" > "$list.new" && mv "$list.new" "$list"
   # The right core inside, and no complaint with the parameters of cl_slop.sv.
-  same "the core in slop_cpu" "$(verilator -E -f "$list" | sed -nE 's/^ *(slop_(ooo_)?core) #\(.*/\1/p')" "$module"
+  same "the core in slop_cpu" "$(core_in "$list")" "$module"
   [ "$module" = slop_core ] ||
     same "modules of the vector unit, $core" "$(vector_modules slop_fpga_ocl "$list" "$dir/design.log")" \
       "$([ "$vector" = 0 ] || words <<< "$unit")"
   verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --top-module slop_fpga_ocl \
-    "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" "-GCORE_CLK_KHZ=32'd100000" -f "$list" > "$dir/lint.log"
+    -f "$out/parameters.f" -f "$list" > "$dir/lint.log"
   # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
-  [ -z "$hdk" ] || verilator --lint-only -Wno-MODMISSING -Wno-DECLFILENAME --top-module cl_slop \
+  [ -z "$cl_lint" ] || verilator --lint-only -Wno-MODMISSING -Wno-DECLFILENAME --top-module cl_slop \
     "-I$root/fpga/cl_slop/design" "-I$hdk/hdk/common/shell_stable/design/interfaces" \
     "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/cl_slop{_hbm,}.sv >> "$dir/lint.log"
   echo "build_test: F2 image, $core: vector=$vector, $(files "$list" | wc -l | tr -d ' ') files, $(defines "$list")"
 }
+cl_lint=$hdk
+echo "module empty; endmodule" > "$out/empty.sv"
+if [ -n "$hdk" ] && ! verilator --lint-only -Wno-MODMISSING "$out/empty.sv" > /dev/null 2>&1; then
+  cl_lint=
+  echo "build_test: cl_slop.sv is NOT checked, $(verilator --version | cut -d" " -f1,2) does not know MODMISSING"
+fi
 build out-of-order slop_ooo_core "" "$default"
 build vector slop_ooo_core SLOP_VECTOR=1 1 --vector
 build no-vector slop_ooo_core SLOP_VECTOR=0 0 --no-vector
@@ -127,6 +150,21 @@ xsim=$root/fpga/cl_slop/verif/scripts/top.xsim.f
 diff <(files "$xsim") <(files "$out/out-of-order/cl_slop.f") || fail "top.xsim.f has other files than the image"
 same "settings in top.xsim.f" "$(sed -n 's/^-define \(SLOP_[A-Z_]*\)$/\1/p' "$xsim" | words)" \
   "SLOP_FPGA_TIMING SLOP_HBM_BFM SLOP_VRF_OREG "
+# Its options choose the core. A makefile that prints the defines stands in for the HDK's.
+standin=$out/xsim-hdk
+mkdir -p "$standin/verif/tb/scripts"
+echo "export HDK_COMMON_DIR=$standin" > "$standin/hdk_setup.sh"
+echo "include Makefile.tests" > "$standin/verif/tb/scripts/Makefile.header.inc"
+echo "all: ; @echo '\$(DEFAULT_DEFINES)'" > "$standin/verif/tb/scripts/Makefile.common.inc"
+xsim_defines() {  # expected defines, options
+  local expected=$1; shift
+  AWS_FPGA_REPO_DIR=$standin "$copy/fpga/scripts/sim_cl_slop.sh" "$@" "$copy/sw/fpga-tests" test_slop_regs > /dev/null
+  same "defines of sim_cl_slop.sh $*" "$(words < "$copy/fpga/cl_slop/verif/test_slop_regs.make.log")" "$(words <<< "$expected")"
+}
+xsim_defines ""
+xsim_defines "+define+SLOP_INORDER" --reference-core
+xsim_defines "+define+SLOP_VECTOR=1" --vector
+xsim_defines "+define+SLOP_INORDER +define+SLOP_VECTOR=0" --reference-core --no-vector
 
 # The scripts that only measure the clock. They run in the repository.
 cd "$root"
@@ -147,6 +185,9 @@ for vector in 0 1; do
   same "modules of the vector unit in the SoC alone" "$(vector_modules slop_soc_top "$list" "$out/soc/design.log")" \
     "$([ $vector = 0 ] || words <<< "$unit")"
 done
+F0_STRATEGY=closure clock soc fpga/f0/f0_ooc.tcl 5.0 SLOP_INORDER    # with the region of this core
+same "defines of f0_ooc.tcl" "$(defines "$out/soc/slop_soc_top.f")" "SLOP_FPGA_TIMING SLOP_INORDER SLOP_VRF_OREG SYNTHESIS "
+same "the core in slop_cpu" "$(core_in "$out/soc/slop_soc_top.f")" slop_core
 clock circuits fpga/scripts/ooo_clock.tcl
 if grep failed "$out/circuits/table.txt"; then fail "ooo_clock.tcl cannot build a circuit"; fi
 echo "build_test: the SoC alone, and $(($(wc -l < "$out/circuits/table.txt") - 1)) circuits alone"

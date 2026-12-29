@@ -1283,18 +1283,19 @@ fpgaocl: fpgaocl-quick $(FPGA_FW)
 
 # The F2 image itself (docs/FPGA_F2.md): the core-clock half of the CL from the files
 # and defines that the build script gives to Vivado, SYNTHESIS among them, with the
-# parameters of cl_slop.sv. With VECTOR=1 or 0 it is the image of --vector or
-# --no-vector. It boots the firmware and the smoke test. Then the tests of
-# the F2 memory map and devices, on the same core and structures.
+# parameters of cl_slop.sv (build_test.sh compares them). With VECTOR=1 or 0 it is the
+# image of --vector or --no-vector. It boots the firmware and the smoke test. Then the
+# tests of the F2 memory map and devices, on the same core and structures.
 .PHONY: fpga-image
 all: fpga-image
 $(BUILD)/fpga_ocl_tb_image: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) \
-    $(wildcard $(ROOT)/fpga/test/* $(ROOT)/fpga/scripts/* $(ROOT)/fpga/cl_slop/build/scripts/*.tcl) | $(BUILD) $(OBJ)
+    $(wildcard $(ROOT)/fpga/test/* $(ROOT)/fpga/scripts/* $(ROOT)/fpga/cl_slop/build/scripts/*.tcl \
+      $(ROOT)/fpga/cl_slop/design/*.sv) | $(BUILD) $(OBJ)
 	bash $(ROOT)/fpga/test/build_test.sh
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/fpgaocl_image --top-module slop_fpga_ocl -Wno-UNUSEDSIGNAL \
-	  "-GRAM_SIZE=64'h1400000000" "-GHBM_PRESENT=1'b1" "-GCORE_CLK_KHZ=32'd100000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) -CFLAGS -DSLOP_F2_IMAGE \
-	  -o $(abspath $@) -f $(ROOT)/build/fpga-image/$(IMAGE)/cl_slop.f $(abspath $(ROOT)/tb/cpp/fpga_ocl_tb.cpp)
+	  -o $(abspath $@) -f $(ROOT)/build/fpga-image/parameters.f \
+	  -f $(ROOT)/build/fpga-image/$(IMAGE)/cl_slop.f $(abspath $(ROOT)/tb/cpp/fpga_ocl_tb.cpp)
 IMAGE := $(if $(VDIR),$(if $(filter 1,$(VECTOR)),vector,no-vector),out-of-order)
 fpga-image: $(BUILD)/fpga_ocl_tb_image $(FPGA_FW) \
     $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.bin ram_range_test.bin)
