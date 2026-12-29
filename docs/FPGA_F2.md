@@ -84,6 +84,9 @@ implementation of the whole `slop_soc_top` for `xcvu47p-fsvh2892-2-e`
 - #53 step 1 done (2026-10-21): `SLOP_VRF_OREG` → WNS −4.226 ns (≈70.3 MHz).
   The FPGA build should define it. Next limit: the MEM-stage translate /
   PMP / trap-cause path (68 levels) into `exmem_result_q`.
+- #53 done (2026-10-24): with `SLOP_FPGA_TIMING` as well and timing-driven synthesis
+  (`F0_STRATEGY=iter`) → WNS **+0.782 ns** (≈108.5 MHz), no failing endpoint, hold +0.019 ns
+  ([evidence](evidence/README.md#100-mhz-integration-relative-path-root-cause-pmp-port-proof-gates-2026-10-24-branch-53-100mhz-afi)).
 
 **All results on this page are of an earlier core,** `slop_core`, the
 [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests: the public
@@ -314,7 +317,7 @@ the reference core:
 | Image, B5, two builds, 2026-10-22 | not recorded | 48 and 51 min | [`f2-100mhz-cl`](evidence/f2-100mhz-cl-2026-10-22/README.md) |
 | Image, B5, the public one, 2026-12-26 | not recorded | 52 min 30 s | [`f2-100mhz-release`](evidence/f2-100mhz-release-2026-12-26/README.md) |
 | AWS makes the AFI from it (`create-fpga-image`) | none of ours | 26 and 23 min | created and available times in the two files above |
-| Clock run, whole SoC alone (`fpga/f0/f0_ooc.tcl`) | r7iz.8xlarge | 27 min | [F0](#f0-result-2026-10-21-51) |
+| Clock run, whole SoC alone (`fpga/f0/f0_ooc.tcl`), older flow, 2026-10-21 and 2026-10-22 | r7iz.8xlarge | 27 and 33 min | [F0](#f0-result-2026-10-21-51), [`fpga-timing-53-baseline`](evidence/fpga-timing-53-baseline-2026-10-22.md) |
 | Clock run, the hard circuits alone (`fpga/scripts/ooo_clock.tcl`) | | never run | |
 
 The out-of-order core is larger ([sizes](OOO_DESIGN.md#size-and-longest-paths)), so a build can
@@ -332,8 +335,15 @@ The shortest run that answers for the whole core is this one. It needs no F2 and
 vivado -mode batch -source fpga/f0/f0_ooc.tcl -tclargs build/f0 10.0
 ```
 
-It prints the worst slack at 100 MHz. On 2026-10-21 the reference core came to about 68 MHz
-this way and to about 63 MHz in the image.
+It prints the worst slack at 100 MHz. The numbers to compare it with are those of the reference
+core with the same flow and settings: [+0.782 ns](#f0-result-2026-10-21-51), which is 108.5 MHz,
+and +0.133 ns in the [100 MHz image](evidence/f2-100mhz-release-2026-12-26/README.md). Both are
+from before the hypervisor extension was removed from that core.
+
+No time is recorded for this flow. The two clock runs in the table are of the older one
+(`F0_STRATEGY=base`), which defines the clock only after synthesis. The first had none of the
+FPGA settings and came to about 68 MHz, the second had only `SLOP_VRF_OREG` and came to about
+70 MHz.
 
 #### Checking the build without Vivado
 
