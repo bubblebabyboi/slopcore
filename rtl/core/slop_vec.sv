@@ -775,21 +775,10 @@ module slop_vec
   // ---- Multiplier operand selection (prep step) ----
   logic [63:0] mul_x, mul_y;
   logic        mul_sx, mul_sy;
-  always_comb begin
-    mul_x = a;
-    mul_y = b;
-    mul_sx = 1'b0;
-    mul_sy = 1'b0;
-    unique case (op_q)
-      VOP_MADD, VOP_NMSUB: begin mul_x = b; mul_y = old_el; end
-      VOP_MULH, VOP_SMUL, VOP_WMUL, VOP_WMACC: begin
-        mul_sx = 1'b1; mul_sy = 1'b1;
-      end
-      VOP_MULHSU, VOP_WMULSU, VOP_WMACCUS: mul_sx = 1'b1;
-      VOP_WMACCSU: mul_sy = 1'b1;
-      default: ;
-    endcase
-  end
+  assign mul_x = c_q.mul_vd ? b : a;
+  assign mul_y = c_q.mul_vd ? old_el : b;
+  assign mul_sx = c_q.mul_sx;
+  assign mul_sy = c_q.mul_sy;
   // The operands go to the shared multiplier extended to 64 bits, so
   // up to SEW=32 the product is exact however the top half is signed.
   // Its signed/unsigned code has the signed operand first.
