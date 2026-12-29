@@ -317,8 +317,8 @@ module fv_dcache import slop_cache_pkg::*; #(
     h_count: assert ((cnt == '0) || (sending && (cnt < 2'(BEATS)) && (state != S_REPLAY)) ||
                      ((state == S_FILL) && (cnt < 2'(BEATS))) ||
                      (empty && (state == S_WB_RD) && (cnt <= 2'(BEATS))));
-    if (bus.burst_q) h_burst: assert ((bus.left_q == '0) &&
-                                      (bus.addr_q == {dut.buf_line_q[3:0], 1'b0, 3'd0}));
+    if (bus.burst_q) h_burst: assert ((bus.beats_q == '0) &&
+                                      (bus.next_q == {dut.buf_line_q[3:0], 1'b1, 3'd0}));
     if (state == S_FILL)
       h_fill: assert (bus.read_q && (bus.left_q == 8'd1 - 8'(cnt)) &&
                       (bus.addr_q == {addr_q[7:4], cnt[0], 3'd0}));

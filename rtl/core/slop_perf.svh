@@ -266,7 +266,9 @@
   logic perf_retire, perf_flush_upd, perf_bus_first;
   assign perf_retire = u_core.retire0;
   assign perf_flush_upd = u_core.flush && perf_upd;
-  assign perf_bus_first = !u_arb.busy_q && bus_req_valid_o && bus_req_ready_i;
+  // Not the other beats of a written line
+  assign perf_bus_first = bus_req_valid_o && bus_req_ready_i &&
+      !((bus_req_len_o != 8'd0) && ((bus_req_addr_o % 64'(LINE_BYTES)) != 64'd0));
   always_comb begin
     perf_inc = '0;
     perf_inc[int'(perf_stk)] = 1'b1;
@@ -322,9 +324,9 @@
     perf_inc[PE_BUS_DWB] = perf_bus_first && !bus_req_inst_o && bus_req_write_o &&
                            (bus_req_len_o != 8'd0);
     perf_inc[PE_BUS_DUNC] = perf_bus_first && !bus_req_inst_o && (bus_req_len_o == 8'd0);
-    perf_inc[PE_BUS_BUSY_CYC] = u_arb.busy_q || bus_req_valid_o;
+    perf_inc[PE_BUS_BUSY_CYC] = u_arb.open_q[0] || bus_req_valid_o;
     perf_inc[PE_BUS_REQ_WAIT] = bus_req_valid_o && !bus_req_ready_i;
-    perf_inc[PE_BUS_RSP_WAIT] = u_arb.busy_q && !bus_req_valid_o && !bus_rsp_valid_i;
+    perf_inc[PE_BUS_RSP_WAIT] = u_arb.open_q[0] && !bus_req_valid_o && !bus_rsp_valid_i;
   end
 
   // The second lane retires plain ALU instructions only.

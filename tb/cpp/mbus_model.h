@@ -9,14 +9,16 @@
 //                     beats of a read burst (0..gap_max each)
 //   ready_pct         probability (0..100) that req_ready is high
 //                     in a given cycle (backpressure)
+//   open_max          line reads that may wait for their answer (1..4)
 // The model owns no storage: reads and writes go through the
 // Read/Write callbacks, so harnesses keep their own memory maps
 // and device side effects. A read's data is fetched when the
-// request is accepted (one transaction at a time on this bus,
-// so this is indistinguishable from fetching it later).
+// request is accepted. If a word of a line is written while the
+// line is on its way, the read gives the new one half of the time.
 #ifndef SLOP_MBUS_MODEL_H_
 #define SLOP_MBUS_MODEL_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -35,9 +37,10 @@ struct MbusConfig {
   int gap_max = 0;
   int ready_pct = 100;
   uint64_t seed = 1;
+  int open_max = 4;
 
   // Parses "--mem-lat A:B", "--mem-gap N", "--mem-ready P",
-  // "--mem-seed S". Returns the number of argv slots consumed
+  // "--mem-seed S", "--mem-open N". Returns the number of argv slots consumed
   // (0 if argv[i] is not a bus option).
   int Parse(int argc, char** argv, int i) {
     auto need = [&]() { return i + 1 < argc; };
@@ -64,6 +67,10 @@ struct MbusConfig {
       seed = std::strtoull(argv[i + 1], nullptr, 0);
       return 2;
     }
+    if (std::strcmp(argv[i], "--mem-open") == 0 && need()) {
+      open_max = std::min(4, std::max(1, std::atoi(argv[i + 1])));
+      return 2;
+    }
     return 0;
   }
   std::string Describe() const {
@@ -71,7 +78,7 @@ struct MbusConfig {
     std::snprintf(b, sizeof(b), "lat %d:%d gap %d ready %d%% seed %llu",
                   lat_min, lat_max, gap_max, ready_pct,
                   static_cast<unsigned long long>(seed));
-    return b;
+    return open_max == 4 ? b : b + (" open " + std::to_string(open_max));
   }
 };
 
@@ -92,7 +99,7 @@ class MbusModel {
   };
   Drive Outputs() {
     Drive d{};
-    d.req_ready = Roll(cfg_.ready_pct);
+    d.req_ready = Roll(cfg_.ready_pct) && int(q_.size()) < cfg_.open_max;
     if (!q_.empty() && q_.front().ready_at <= now_) {
       const Txn& t = q_.front();
       d.rsp_valid = true;
@@ -112,14 +119,14 @@ class MbusModel {
   };
   // Request-channel protocol check, every cycle: a beat offered
   // with valid && !ready must be offered again next cycle with
-  // the identical payload (AXI-style stability). A violation is
-  // fatal (exit 4) so no harness can miss it.
+  // the identical payload (AXI-style stability), but for the write data
+  // of a read. A violation is fatal (exit 4) so no harness can miss it.
   void CheckStable(const Req& r) {
     if (offer_pending_) {
       const Req& p = offer_;
       if (!r.valid || r.addr != p.addr || r.write != p.write ||
           r.len != p.len || r.be != p.be || r.last != p.last ||
-          r.inst != p.inst || r.wdata != p.wdata) {
+          r.inst != p.inst || (r.write && r.wdata != p.wdata)) {
         std::fprintf(stderr,
             "MBUS PROTOCOL ERROR at bus cycle %llu: offered beat changed "
             "before acceptance (valid %d->%d addr 0x%llx->0x%llx inst %d->%d "
@@ -136,8 +143,25 @@ class MbusModel {
     offer_pending_ = r.valid && !r.fire;
     offer_ = r;
   }
+  // What may be offered beside what is open: nothing beside a single beat, no
+  // single beat beside a line, and only its own beats inside of a written line.
+  void CheckOrder(const Req& r) {
+    const char* wrong = !r.valid ? nullptr
+        : !q_.empty() && !q_.front().line ? "a request before the answer to a single beat"
+        : !q_.empty() && r.len == 0 ? "a single beat before the answers to all lines"
+        : r.write && r.last != (r.len == 0 || beats_ == r.len) ? "req_last on the wrong beat of a write"
+        : beats_ != 0 && (!r.write || r.addr != next_) ? "another request inside of a written line"
+        : nullptr;
+    if (wrong != nullptr) {
+      std::fprintf(stderr, "MBUS PROTOCOL ERROR at bus cycle %llu: %s (addr 0x%llx write %d len %u, %zu open)\n",
+                   static_cast<unsigned long long>(now_), wrong, static_cast<unsigned long long>(r.addr),
+                   r.write, r.len, q_.size());
+      std::exit(4);
+    }
+  }
   void Edge(const Req& r) {
     CheckStable(r);
+    CheckOrder(r);
     if (last_.rsp_valid) {
       Txn& t = q_.front();
       if (++t.idx == t.data.size()) {
@@ -151,8 +175,14 @@ class MbusModel {
         // Burst beats carry their own addresses.
         wr_(r.addr, r.be, r.wdata);
         writes_++;
+        for (Txn& t : q_) {
+          const uint64_t word = (r.addr - t.addr) / 8;
+          if (r.addr >= t.addr && word < t.data.size() && r.be == 0xFF && Roll(50)) t.data[word] = r.wdata;
+        }
+        beats_ = r.last ? 0 : beats_ + 1;
+        next_ = r.addr + 8;
         // A single beat gets its answer, a line gets none.
-        if (r.len == 0) Push(std::vector<uint64_t>(1, 0));
+        if (r.len == 0) Push(r, std::vector<uint64_t>(1, 0));
       } else {
         std::vector<uint64_t> data(size_t(r.len) + 1);
         for (size_t i = 0; i < data.size(); ++i) {
@@ -160,7 +190,7 @@ class MbusModel {
         }
         reads_ += r.len != 0 ? 0 : 1;
         bursts_ += r.len != 0 ? 1 : 0;
-        Push(std::move(data));
+        Push(r, std::move(data));
       }
     }
     now_++;
@@ -173,12 +203,16 @@ class MbusModel {
 
  private:
   struct Txn {
+    uint64_t addr = 0;
+    bool line = false;
     std::vector<uint64_t> data;
     size_t idx = 0;
     uint64_t ready_at = 0;
   };
-  void Push(std::vector<uint64_t> data) {
+  void Push(const Req& r, std::vector<uint64_t> data) {
     Txn t;
+    t.addr = r.addr;
+    t.line = r.len != 0;
     t.data = std::move(data);
     // The first beat comes no earlier than the next cycle.
     t.ready_at = now_ + uint64_t(Rand(cfg_.lat_min, cfg_.lat_max));
@@ -201,6 +235,8 @@ class MbusModel {
   Drive last_{};
   bool offer_pending_ = false;
   Req offer_{};
+  unsigned beats_ = 0;   // of the line that is being written, so far
+  uint64_t next_ = 0;    // address of the next one
   uint64_t now_ = 0, reads_ = 0, bursts_ = 0, writes_ = 0;
 };
 

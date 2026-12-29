@@ -402,7 +402,7 @@ in both:
 | Address translation | `tlb2_hit` (the 32 entries missed, the second level had the page) | `walk` (page walks), `walk_read` (page-table entries they read) |
 | I$ (fetch port) | `ic_access` (requests accepted), `ic_miss`, `ic_unc` (uncached) | `ic_miss_cyc` (cycles with a miss outstanding) |
 | D$ | `dc_load`, `dc_store`, `dc_miss` | `dc_clean`, `dc_unc`, `dc_miss_cyc`, `dc_unc_cyc` |
-| Memory bus (`slop_cpu` master port) | `bus_ifill`, `bus_iunc`, `bus_dfill`, `bus_dwb` (write-back bursts), `bus_dunc` (single beats); `bus_busy_cyc` (transaction in flight or offered), `bus_req_wait` (valid && !ready), `bus_rsp_wait` (in flight, no request beat, no response beat) | |
+| Memory bus (`slop_cpu` master port) | `bus_ifill`, `bus_iunc`, `bus_dfill`, `bus_dwb` (write-back bursts), `bus_dunc` (single beats); `bus_busy_cyc` (an answer is owed, or a request offered), `bus_req_wait` (valid && !ready), `bus_rsp_wait` (an answer is owed, no request beat, no response beat) | |
 
 Two items of the #56 counter list have no counter of their own:
 

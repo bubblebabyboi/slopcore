@@ -640,8 +640,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     // Where the bus is
     h_owes:  assert ((bus.owes_q == ((line == FILL) || (side == ANSWER))) &&
                      (bus.burst_q == ((old == SEND) && (line != FILL) && (dut.count_q != '0))));
-    if (bus.burst_q) h_burst: assert ((bus.left_q == '0) &&
-                                      (bus.addr_q == {dut.old_tag_q[3:0], dut.old_set_q, 1'b0, 3'd0}));
+    if (bus.burst_q) h_burst: assert ((bus.beats_q == '0) &&
+                                      (bus.next_q == {dut.old_tag_q[3:0], dut.old_set_q, 1'b1, 3'd0}));
     if (line == FILL) h_beats: assert (bus.read_q && (bus.left_q == 8'd1 - 8'(dut.count_q)) &&
                                        (bus.addr_q == {dut.tag_q[3:0], dut.set_q, dut.count_q, 3'd0}));
     if (side == ANSWER) h_device: assert ((bus.left_q == '0) && (bus.addr_q == now.addr) &&

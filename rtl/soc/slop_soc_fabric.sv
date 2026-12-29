@@ -12,8 +12,8 @@
 // end of ACC and returned one cycle later (RSP) as a single
 // response beat; stores get a single ack beat. Instruction
 // fetches (req_inst) read without asserting dev_re_o (boot ROM).
-// The bus carries one transaction at a time, so the response
-// mux needs no arbitration.
+// A single beat is alone on the bus: no answer of memory is to
+// come meanwhile, so the response mux needs no arbitration.
 `default_nettype none
 module slop_soc_fabric #(
     parameter logic [63:0] RAM_BASE = 64'h0000_0000_8000_0000

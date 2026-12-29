@@ -1,18 +1,24 @@
 // Two-master arbiter for the Slopcore memory bus (protocol in
 // slop_cpu.sv). Master 1 (D$) has priority over master 0
-// (I$) when both request in the same idle cycle. The bus is
-// locked to the granted master from its first request beat
-// until the response beat flagged last, or the last beat of a
-// written line, which gets no answer. So transactions are
-// never interleaved (one transaction in flight on the bus).
+// (I$) when both request in the same cycle. Up to OPEN requests
+// may wait for their answer, line reads of both masters. The
+// answers come in the order of the requests, so a queue of
+// owners (owner_q) says whose the next one is. A written line gets
+// no answer and may go beside open reads. A single beat is alone:
+// it is offered only when no answer is owed, and nothing is
+// offered until its own is complete. So accesses to devices stay in
+// order, and only one of memory and devices answers.
 // A request beat offered to the slave but not yet accepted
 // (valid && !ready) keeps its master selected (hold_q), so the
 // offered payload stays stable until the handshake (AXI rule)
-// even if the other master raises its valid meanwhile.
-// req_wdata_o is zero on I$ beats, so it too is stable on
-// every offered beat (checked by a_req_stable).
+// even if the other master raises its valid meanwhile. The
+// same holds between the beats of a written line, also if the
+// master pauses there. req_wdata_o is that of the D$ also on reads,
+// where it means nothing.
 `default_nettype none
-module slop_bus_arb (
+module slop_bus_arb #(
+    parameter int unsigned OPEN = 4
+) (
     input  wire        clk_i,
     input  wire        rst_ni,
     // Master 0: instruction cache (reads only)
@@ -45,47 +51,49 @@ module slop_bus_arb (
     input  wire        rsp_valid_i,
     input  wire        rsp_last_i
 );
-  logic busy_q, owner_q, sel, hold_q, hold_sel_q;
-  logic over;      // the beat that is offered is the last of a written line
-  assign sel = busy_q ? owner_q : hold_q ? hold_sel_q : m1_req_valid_i;
-  assign over = req_write_o && req_last_o && (req_len_o != 8'd0);
+  logic [OPEN-1:0] open_q, owner_q;   // requests without their answer, oldest in bit 0; 1: of the D$
+  logic            alone_q;           // that one is a single beat
+  logic            hold_q, hold_sel_q;
+  logic            sel, line, taken, done;
+  logic [OPEN-1:0] left, owners;      // without the one whose last beat is here
+  assign sel = hold_q ? hold_sel_q : m1_req_valid_i;
+  assign line = req_len_o != 8'd0;
+  assign done = rsp_valid_i && rsp_last_i;
+  assign left = done ? open_q >> 1 : open_q;
+  assign owners = done ? owner_q >> 1 : owner_q;
+  assign taken = req_valid_o && req_ready_i && !(req_write_o && line);  // it gets an answer
 
   always_comb begin
-    req_valid_o = sel ? m1_req_valid_i : m0_req_valid_i;
+    req_valid_o = (sel ? m1_req_valid_i : m0_req_valid_i) && !alone_q && (line || !open_q[0]);
     req_addr_o  = sel ? m1_req_addr_i : m0_req_addr_i;
     req_write_o = sel && m1_req_write_i;
     req_len_o   = sel ? m1_req_len_i : m0_req_len_i;
-    // Zero on I$ beats so wdata is stable on every offered beat.
-    req_wdata_o = sel ? m1_req_wdata_i : 64'h0;
+    req_wdata_o = m1_req_wdata_i;
     req_be_o    = sel ? m1_req_be_i : m0_req_be_i;
-    req_last_o  = sel ? m1_req_last_i : 1'b1;
+    req_last_o  = !sel || m1_req_last_i;
     req_inst_o  = !sel;
-    m0_req_ready_o = !sel && req_ready_i;
-    m1_req_ready_o = sel && req_ready_i;
-    m0_rsp_valid_o = busy_q && !owner_q && rsp_valid_i;
-    m1_rsp_valid_o = busy_q && owner_q && rsp_valid_i;
+    m0_req_ready_o = !sel && req_valid_o && req_ready_i;
+    m1_req_ready_o = sel && req_valid_o && req_ready_i;
+    m0_rsp_valid_o = rsp_valid_i && !owner_q[0];
+    m1_rsp_valid_o = rsp_valid_i && owner_q[0];
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
+      open_q <= '0;
+      owner_q <= '0;
+      alone_q <= 1'b0;
       hold_q <= 1'b0;
       hold_sel_q <= 1'b0;
     end else begin
-      // An offered, unaccepted first beat pins the selection.
-      hold_q <= !busy_q && req_valid_o && !req_ready_i;
+      // A new one goes behind those that are left.
+      for (int k = 0; k < int'(OPEN); k++) begin
+        open_q[k] <= left[k] || (taken && ((k == 0) || left[(k + int'(OPEN) - 1) % int'(OPEN)]));
+        owner_q[k] <= left[k] ? owners[k] : sel;
+      end
+      alone_q <= (taken && !line) || (alone_q && !done);
+      if (req_valid_o) hold_q <= !(req_ready_i && req_last_o);
       hold_sel_q <= sel;
-    end
-  end
-
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      busy_q <= 1'b0;
-      owner_q <= 1'b0;
-    end else if (req_valid_o && req_ready_i) begin
-      busy_q <= !over;
-      owner_q <= sel;
-    end else if (busy_q && rsp_valid_i && rsp_last_i) begin
-      busy_q <= 1'b0;
     end
   end
 
@@ -103,14 +111,17 @@ module slop_bus_arb (
     else chk_live_q <= 1'b1;
   end
   a_rsp: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      rsp_valid_i |-> busy_q)
+      rsp_valid_i |-> open_q[0])
     else $error("bus_arb: response with no transaction");
+  a_room: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      taken |-> !left[OPEN-1])
+    else $error("bus_arb: more reads open than there are places");
   // Request-channel stability: an offered beat that is not
   // accepted is offered again, unchanged, in the next cycle.
   a_req_stable: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       (req_valid_o && !req_ready_i) |=>
       (req_valid_o && $stable(req_addr_o) && $stable(req_write_o) &&
-       $stable(req_len_o) && $stable(req_wdata_o) &&
+       $stable(req_len_o) && (!req_write_o || $stable(req_wdata_o)) &&
        $stable(req_be_o) && $stable(req_last_o) && $stable(req_inst_o)))
     else $error("bus_arb: request changed while valid && !ready");
 `endif

@@ -12,12 +12,12 @@
 // bridge and slave in the middle of everything. The mix changes every
 // 200 transactions, and most of them go to a few lines, of which some
 // differ only in the address bits that the bridge does not compare.
-// Line reads come while others are open, everything else only when no
-// answer is owed.
+// Line reads and written lines come while line reads are open, single beats
+// only when no answer is owed.
 // Checks, in every cycle against a model of what is open:
 //   - every read beat equals the reference memory, which has a write
 //     as soon as the bridge has taken it; the slave has it only with
-//     the B;
+//     the B. A word that is written after the read was taken may come old or new;
 //   - beat counts and rsp_last (len+1 read beats, one ack of a single
 //     write, none of a line);
 //   - answers in the order of the requests, none without a request or
@@ -88,6 +88,7 @@ struct Request {
   bool line() const { return kind == RDL || kind == WRL; }
   bool write() const { return kind == WR1 || kind == WRL; }
   int answered = 0;        // beats of a read
+  std::vector<uint64_t> words[8];   // what each of them may be: more than one if it is written meanwhile
 };
 // What err_* must show.
 struct Errors {
@@ -154,7 +155,7 @@ int main(int argc, char** argv) {
   dut->clk_i = 0;
   reset();
 
-  // The master: reads of lines overlap, all else is alone.
+  // The master: lines come beside reads of lines, a single beat is alone.
   Request req;
   bool chosen = false;     // req is the next request, or the write in progress until its last beat or ack
   bool offering = false;   // a beat is on the request channel
@@ -170,7 +171,7 @@ int main(int argc, char** argv) {
   // What is open.
   std::deque<Request> open;             // writes that are taken, without their B
   std::deque<Request> coming;           // reads of the window without their RLAST
-  Request last;                         // the last request that was taken
+  Request last, last_read;              // the last request and the last read that were taken
   int words = 0;                        // of the last R beat, still to be handed on
   size_t read_waits = 0;                // the read waits for so many of them, from the oldest on
   bool ar_due = false;                  // the AR of the read has not left
@@ -182,7 +183,7 @@ int main(int argc, char** argv) {
   // Situations.
   uint64_t s_waits = 0, s_waits_single = 0, s_b_now = 0, s_near = 0, s_full = 0, s_held = 0,
            s_errors = 0, s_beside = 0, s_reset = 0, s_reads_full = 0, s_reads_held = 0, s_no_gap = 0,
-           s_outside_between = 0, s_reads_reset = 0;
+           s_outside_between = 0, s_reads_reset = 0, s_write_beside = 0, s_old = 0, s_new = 0;
   char msg[200];
 
   auto word = [&](const std::vector<uint8_t>& m, uint64_t a) {
@@ -241,7 +242,7 @@ int main(int argc, char** argv) {
     }
     // Offer the next request beat (writes may bubble between beats).
     const bool all_sent = sent == (req.write() ? req.beats : 1);
-    const bool alone = req.kind != RDL || (!owed.empty() && !owed.back().line());
+    const bool alone = !req.line() || (!owed.empty() && !owed.back().line());
     if (chosen && !all_sent && !offering && (owed.empty() || !alone) &&
         (sent == 0 || rnd(4) >= uint64_t(bubbles))) {
       offering = true;
@@ -318,12 +319,13 @@ int main(int argc, char** argv) {
     }
     if (m.arvalid != (ar_due && read_waits == 0))
       Fail(cyc, m.arvalid ? "ARVALID before the B of a write to the same place, or without a read" : "ARVALID missing");
-    if (m.arvalid && (m.araddr != kAxiBase + (last.offset & ~uint64_t(last.line() ? 63 : 7)) ||
-                      ((m.arprot >> 2) & 1) != last.inst || m.arid != 0 ||
-                      m.arlen != (last.line() ? 64 / kDw - 1 : 0) || (1 << m.arsize) != (last.line() ? kDw : 8)))
+    if (m.arvalid && (m.araddr != kAxiBase + (last_read.offset & ~uint64_t(last_read.line() ? 63 : 7)) ||
+                      ((m.arprot >> 2) & 1) != last_read.inst || m.arid != 0 ||
+                      m.arlen != (last_read.line() ? 64 / kDw - 1 : 0) ||
+                      (1 << m.arsize) != (last_read.line() ? kDw : 8)))
       Fail(cyc, "AR");
     if (m.awvalid && s.awready) {
-      // The AW of a line may leave after its ack, when the next request is there.
+      // The AW of a line may leave after its last beat, when the next request is there.
       const Request& w = writing ? req : open.empty() ? req : open.back();
       if (!w.write() || w.outside || m.awid != 0 ||
           m.awaddr != kAxiBase + (w.offset & ~uint64_t(w.line() ? 63 : 7)) ||
@@ -340,8 +342,10 @@ int main(int argc, char** argv) {
     } else if (beat) {
       const Request& q = owed.front();
       const uint64_t a = q.offset + 8 * uint64_t(q.answered);
-      const uint64_t want = q.outside ? 0 : word(ref, a);
-      if (dut->rsp_rdata_o != want) {
+      const std::vector<uint64_t>& may = q.words[q.answered];
+      const uint64_t want = q.outside ? 0 : may.back();
+      if (may.size() > 1 && may.front() != want) (dut->rsp_rdata_o == want ? s_new : s_old)++;
+      if (dut->rsp_rdata_o != want && std::count(may.begin(), may.end(), dut->rsp_rdata_o) == 0) {
         std::snprintf(msg, sizeof msg, "read beat %d at +0x%llx: got 0x%016llx want 0x%016llx", q.answered, U(a),
                       U(dut->rsp_rdata_o), U(want));
         Fail(cyc, msg);
@@ -412,6 +416,9 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 8; ++k)
           if ((be >> k) & 1) ref[(a & ~uint64_t(7)) + k] = uint8_t(wdata >> (8 * k));
         written.insert(a & ~uint64_t(63));
+        for (Request& q : owed)
+          if (!q.outside && a - q.offset < 64) q.words[(a - q.offset) / 8].push_back(word(ref, a));
+        s_write_beside += sent == 0 && !owed.empty();
       }
       offering = false;
       sent++;
@@ -440,6 +447,9 @@ int main(int argc, char** argv) {
         coming.push_back(req);
       }
       if (!req.write()) {
+        last_read = req;
+        for (int k = 0; k < req.beats && !req.outside; ++k)
+          req.words[k].assign(1, word(ref, req.offset + 8 * uint64_t(k)));
         s_outside_between += req.outside && !owed.empty();
         owed.push_back(req);
         chosen = false;
@@ -481,12 +491,14 @@ int main(int argc, char** argv) {
               "while a read is taken %llu or open %llu, 4 writes open %llu cycles, quiesced with writes open %llu "
               "cycles, two errors in a cycle %llu, reset with writes open %llu\n"
               "  4 reads open %llu cycles, quiesced with reads open %llu cycles, two reads without a gap %llu, a read "
-              "outside of the window behind others %llu, reset with reads open %llu\n",
+              "outside of the window behind others %llu, reset with reads open %llu\n"
+              "  a line is written while reads are open %llu, a word written meanwhile comes old %llu or new %llu\n",
               U(s_waits), U(s_near), U(s_waits_single), U(s_b_now), U(s_beside), U(s_full), U(s_held), U(s_errors),
-              U(s_reset), U(s_reads_full), U(s_reads_held), U(s_no_gap), U(s_outside_between), U(s_reads_reset));
+              U(s_reset), U(s_reads_full), U(s_reads_held), U(s_no_gap), U(s_outside_between), U(s_reads_reset),
+              U(s_write_beside), U(s_old), U(s_new));
   if (txns >= 20000 && cfg.wlat_max >= 40 &&
       (!s_waits || !s_near || !s_waits_single || !s_b_now || !s_beside || !s_full || !s_held || !s_errors || !s_reset ||
-       !s_reads_full || !s_reads_held || !s_no_gap || !s_outside_between || !s_reads_reset)) {
+       !s_reads_full || !s_reads_held || !s_no_gap || !s_outside_between || !s_reads_reset || !s_write_beside || !s_old || !s_new)) {
     std::fprintf(stderr, "AXI BRIDGE TB FAIL: one of these never came\n");
     return 1;
   }

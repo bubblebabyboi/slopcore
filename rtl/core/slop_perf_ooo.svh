@@ -87,8 +87,10 @@
       end
       if (perf_on) begin
         automatic perf_ev_e stk = PE_STK_FETCH;
-        automatic logic first = !u_arb.busy_q && bus_req_valid_o && bus_req_ready_i;
         automatic logic line = bus_req_len_o != 8'd0;
+        // Not the other beats of a written line
+        automatic logic first = bus_req_valid_o && bus_req_ready_i &&
+                                !(line && ((bus_req_addr_o % 64'(LINE_BYTES)) != 64'd0));
         if (u_core.commit[0].valid)     stk = PE_STK_RETIRE;
         else if (u_core.trap)           stk = PE_STK_TRAP;
         else if (u_core.holds.load)     stk = PE_STK_LOAD;
@@ -129,9 +131,9 @@
         perf(PE_BUS_DFILL, first && !bus_req_inst_o && !bus_req_write_o && line);
         perf(PE_BUS_DWB, first && !bus_req_inst_o && bus_req_write_o && line);
         perf(PE_BUS_DUNC, first && !bus_req_inst_o && !line);
-        perf(PE_BUS_BUSY_CYC, u_arb.busy_q || bus_req_valid_o);
+        perf(PE_BUS_BUSY_CYC, u_arb.open_q[0] || bus_req_valid_o);
         perf(PE_BUS_REQ_WAIT, bus_req_valid_o && !bus_req_ready_i);
-        perf(PE_BUS_RSP_WAIT, u_arb.busy_q && !bus_req_valid_o && !bus_rsp_valid_i);
+        perf(PE_BUS_RSP_WAIT, u_arb.open_q[0] && !bus_req_valid_o && !bus_rsp_valid_i);
       end
       for (int l = 0; l < 2; l++)
         if (u_core.uop[l].d.valid)

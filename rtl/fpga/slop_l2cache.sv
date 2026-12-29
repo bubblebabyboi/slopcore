@@ -2,7 +2,7 @@
 // rtl/core/slop_cpu.sv), between the SoC's RAM port and the AXI bridge
 // (#160, docs/CORE.md "Second-level cache"). Both L1 caches sit in front
 // of it. Write-back, write-allocate, physically tagged, 64-byte lines,
-// one request at a time.
+// one request at a time: s_req_ready_o is low while one is served.
 //
 // s_* is the bus from the SoC, m_* the one to memory.
 //
@@ -151,8 +151,10 @@ module slop_l2cache #(
   logic             flush_q;     // ... for a flush
   logic [WAYS-1:0]  fl_done_q;   // ways of this set already written back
   logic             empty_q;     // no line is cached
-  logic             off_busy_q;  // switched off: an answer is to come
-  logic             off_hold_q;  // ... a beat was offered and not taken, or more beats of the line are to come
+  // Switched off: requests without their answer; a beat was offered and not
+  // taken, or more beats of a line are to come.
+  logic [2:0]       off_open_q;
+  logic             off_hold_q;
 
   logic [IDX_W-1:0] r_idx;
   logic [TAG_W-1:0] r_tag;
@@ -224,8 +226,9 @@ module slop_l2cache #(
   // ---- Buses ----
   logic off_go;
   // Switched off, a new request only starts if nothing wants to change
-  // that; one already offered to memory stays offered.
-  assign off_go = (state_q == S_OFF) && (off_busy_q || off_hold_q || !(en_i || flush_i));
+  // that, also while answers are to come: else there might always be some.
+  // One already offered to memory stays offered.
+  assign off_go = (state_q == S_OFF) && (off_hold_q || !(en_i || flush_i));
   always_comb begin
     if (state_q == S_OFF) begin
       s_req_ready_o = off_go && m_req_ready_i;
@@ -352,7 +355,7 @@ module slop_l2cache #(
       flush_q <= 1'b0;
       fl_done_q <= '0;
       empty_q <= 1'b1;
-      off_busy_q <= 1'b0;
+      off_open_q <= 3'd0;
       off_hold_q <= 1'b0;
       hits_o <= 64'd0;
       misses_o <= 64'd0;
@@ -373,9 +376,9 @@ module slop_l2cache #(
         end
         S_OFF: begin
           if (m_req_valid_o) off_hold_q <= !(m_req_ready_i && m_req_last_o);
-          if (m_req_valid_o && m_req_ready_i) off_busy_q <= !(m_req_write_o && (m_req_len_o != 8'd0));
-          else if (m_rsp_valid_i && m_rsp_last_i) off_busy_q <= 1'b0;
-          if (!off_go) state_q <= S_CLOSED;
+          off_open_q <= off_open_q + 3'(m_req_valid_o && m_req_ready_i && !(m_req_write_o && (m_req_len_o != 8'd0)))
+                                   - 3'(m_rsp_valid_i && m_rsp_last_i);
+          if (!off_go && (off_open_q == 3'd0)) state_q <= S_CLOSED;
         end
         S_IDLE: begin
           cnt_q <= 3'd0;
@@ -489,7 +492,7 @@ module slop_l2cache #(
       (state_q == S_CMP) |-> $onehot0(hit_vec))
     else $error("l2cache: a line in two ways");
   a_m_rsp: assert property (@(posedge clk_i) disable iff (!chk_live_q)
-      m_rsp_valid_i |-> ((state_q == S_FILL) || (state_q == S_WBACK) || off_busy_q))
+      m_rsp_valid_i |-> ((state_q == S_FILL) || (state_q == S_WBACK) || (off_open_q != 3'd0)))
     else $error("l2cache: unexpected response from memory");
 `endif
 endmodule
