@@ -7,7 +7,7 @@ This document covers Slopcore's performance (issue
   simulation counters, configurations, benchmarks, validation, metrics
   and reports.
 - **§10.** Running the same benchmarks on AWS F2 hardware.
-- **§11, baseline.** Results for main `eeaa332` in simulation (three
+- **§11, baseline.** Results for main `eeaa332` in simulation (two
   configurations, two memory models) and on F2 hardware.
 - **§12.** Where the cycles go.
 - **§13.** SHA-256 on the scalar core, with Zknh, with RVV and on the
@@ -24,9 +24,9 @@ Every number in §11–14 comes from [`docs/evidence/`](evidence/README.md)
 of each run. Figures come in three kinds:
 
 - **Measured** figures come from those runs.
-- **Model** figures come from a trace-driven model of the front end. It
-  reproduces the RTL cycle counts to within 0.0002–0.005% on CoreMark
-  and Dhrystone.
+- **Model** figures come from a trace-driven model of the front end. For the
+  scalar runs it overestimates RTL cycles by [0.0002% on CoreMark and
+  0.0014% on Dhrystone](evidence/perf-analysis-56-2026-10-22/frontend-model/whatif.md).
 - **Estimate** figures are arithmetic on the measured counters, under
   an assumption stated next to them.
 
