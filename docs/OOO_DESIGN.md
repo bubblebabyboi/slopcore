@@ -660,14 +660,14 @@ rename and the front end.
 |---|---:|---:|---:|
 | Two ALUs, branches, bypass, x and f registers | 4,855 + 1,680 | 880 | 8 |
 | ALU queues, with constants | 3,334 + 184 | 1,114 | 5 |
-| Memory queue, order of the store data, load pipe, small TLB with 128 pages and 32 blocks of 2 MiB | 3,047 + 304 | 2,651 | 8 |
+| Memory queue, order of the store data, load pipe, small TLB with 128 pages and 32 blocks of 2 MiB | 3,062 + 304 | 2,651 | 8 |
 | Store queue, with its search | 696 + 184 | 336 | 6 |
 | Reorder buffer | 1,400 + 96 | 213 | 6 |
 | Decode, with three groups that wait. About 1,200 of it are the two decoders | 2,646 | 1,720 | 7 |
 | Rename for x and f, and all places. Registers: 672 of them are the two `uop_t` | 876 + 280 | 803 | 7 |
 | Multiplier, divider, crypto unit with the slow queue. The queue alone is about 1,250 of it (e) | 7,131 | 1,640 | 8 |
-| Head, with its queue | 5,445 | 2,441 | 7 |
-| D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 5,737 + 1,472 | 3,935 with those around it | 8 |
+| Head, with its queue | 5,419 | 2,442 | 7 |
+| D$, 32 KiB in 16 block RAMs. `slop_dcache`: 2,799 + 368, 9 levels, as many block RAMs | 5,995 + 1,472 | 3,937 with those around it | 7 |
 | Front end with its predictors and tables, and 28 block RAMs of 18 Kb | 4,038 + 1,208 | 1,934 | 9 |
 | For comparison `slop_fetch` with its predictors, and 10 of these block RAMs | 3,464 + 168 | 723 | 17 |
 

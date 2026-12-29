@@ -45,11 +45,11 @@ LUT levels / LUTs, from `make -C sim ooo-levels`:
 | before #189: x registers and ALUs only | 64 / 80 / 96 registers | 8 / 7,090 | 8 / 17,672 | **9** / 26,203 | 8 / 24,847 |
 | Reorder buffer | 32 places | 6 / 1,496 | | | |
 | Slow units, the queue with its units | queue of 3 | 8 / 7,131 | | | |
-| Memory queue and load pipe | 8 places, 128 pages, 32 blocks of 2 MiB | 8 / 3,351 | | | |
+| Memory queue and load pipe | 8 places, 128 pages, 32 blocks of 2 MiB | 8 / 3,366 | | | |
 | Decode | two groups of two decoded instructions wait | 7 / 2,646 | | | |
-| Head | 4 places | 7 / 5,445 | | | |
+| Head | 4 places | 7 / 5,419 | | | |
 | Front end, with its predictors | 256 and 4,096 steps, 32 places in the queue | **9** / 5,246 | | | |
-| Data cache | 32 KiB, 8 ways | 8 / 7,209 | | | |
+| Data cache | 32 KiB, 8 ways | 7 / 7,467 | | | |
 
 Until the script behind the command changed, the same files gave one level less for
 Rename, Decode and the front end.
@@ -542,17 +542,18 @@ mapped in pages of 2 MiB:
 
 | Cycles for one | Reference core | This one before | Now |
 |---|---:|---:|---:|
-| Load whose result the next one needs, 16 pages of 4 KiB | 4.3 | 4.5 | 4.7 |
+| Load whose result the next one needs, 16 pages of 4 KiB | 4.3 | 4.6 | 4.7 |
 | 128 pages of 4 KiB | 8.1 | 10.8 | 4.6 |
 | 128 pages in 2 MiB | 4.0 | 10.1 | 4.1 |
 | 1,024 pages of 4 KiB, lines not in the D$ | 19.1 | 18.7 | 18.7 |
 | 1,024 pages in 2 MiB, the same | 15.0 | 16.0 | 13.0 |
-| 3,000 pages of 4 KiB, with page walks | 25.1 | 30.3 | 30.5 |
-| Loads that do not wait for each other, 128 pages of 4 KiB | 7.1 | 4.9 | 2.8 |
+| 3,000 pages of 4 KiB, with page walks | 25.1 | 30.2 | 30.3 |
+| Loads that do not wait for each other, 128 pages of 4 KiB | 7.1 | 5.2 | 2.8 |
 | 1,024 pages in 2 MiB, lines not in the D$ | 14.0 | 12.3 | 12.8 |
+| 3,000 pages of 4 KiB, with page walks | 23.8 | 23.8 | 27.9 |
 | Compare and swap, alone / between others | 7.2 / 6.9 | 23.1 / 14.3 | 17.1 / 8.5 |
-| LR and SC | 6.1 / 5.9 | 21.1 / 13.7 | 16.1 / 9.2 |
-| `amoadd` | 2.2 / 1.9 | 5.1 / 4.6 | 5.1 / 2.5 |
+| LR and SC | 6.1 / 5.9 | 21.1 / 13.8 | 16.1 / 9.3 |
+| `amoadd` | 2.2 / 1.9 | 5.1 / 4.1 | 5.1 / 2.0 |
 
 Linux boots to user space in 73.1 million cycles instead of 74.2, and a loop that copies 256 KiB without page
 tables is 12% faster. CoreMark does not change.
@@ -567,6 +568,9 @@ Where the cycles go that are left:
 - **Loads that do not wait for each other** and miss in the D$ cost 12.8 cycles, before and now, if their pages
   are known (`read_64K_miss_stride64`). Now that is so for 1,024 pages in 2 MiB, too. Before, the
   questions for pages held some of them back, and that was a little faster.
+- **The same with page walks**, 3,000 pages of 4 KiB: loads and walks fall into one rhythm or another. With memory
+  after 1 cycle it is a slower one than before, after 3 cycles a faster one (24.5 instead of 26.2), and
+  after 2, 8 and 20 cycles the same.
 - **LR, SC and compare and swap** run at the head. The branch between LR and SC needs the
   result of the LR, and the SC may not start before the branch is known to be right: four to
   five cycles on the way from the branch through the reorder buffer to the head.
