@@ -162,6 +162,7 @@ static void wrong_path(uint64_t end) {
 }
 
 static uint8_t vin[32], vout[32];
+static uint64_t has_vector;   /* misa.V: the core has the vector unit */
 
 static void inside(uint64_t end) {
   const uint64_t edge[] = {BASE, end - 1};
@@ -199,12 +200,14 @@ static void inside(uint64_t end) {
   for (int i = 0; i < 32; i++) vin[i] = (uint8_t)(0xC1 + 3 * i);
   evict(a);
   check("load through the last entry", a, walk(end - 4096, va), *(uint64_t *)vin);
+  check_trap("trap in the last page", end, NONE, 0);
 
+  if (!has_vector) return;
   vcopy(end - 32, (uint64_t)vin, 32);
   evict(a);
   vcopy((uint64_t)vout, end - 32, 32);
   for (int i = 0; i < 32; i++) check("vector byte", end - 32 + (uint64_t)i, vout[i], vin[i]);
-  check_trap("trap in the last page", end, NONE, 0);
+  check_trap("trap of a vector access", end, NONE, 0);
 }
 
 static void outside(uint64_t end) {
@@ -246,6 +249,7 @@ static void outside(uint64_t end) {
   check("trap of a page walk", end, trap.cause, 13);
   trap.cause = NONE;
 
+  if (!has_vector) return;
   vcopy(end - 16, (uint64_t)vin, 32);   /* half of it outside */
   evict(end - 1);
   evict(end);
@@ -258,14 +262,16 @@ static void outside(uint64_t end) {
 int main(void) {
   const uint64_t end = *MAILBOX ? *MAILBOX & ~1ull : BASE + (128ull << 20);
   trap.cause = NONE;
-  /* Vector unit on; the PMP allows everything in S-mode. */
+  __asm__("csrr %0, misa" : "=r"(has_vector));
+  has_vector = has_vector >> 21 & 1;
+  /* Vector unit on, if there is one; the PMP allows everything in S-mode. */
   __asm__ volatile("csrw mtvec, %0\n csrs mstatus, %1\n"
                    "csrw mhpmevent3, %2\n csrw mhpmevent4, %3\n"
                    "csrw pmpaddr0, %4\n csrw pmpcfg0, %5"
-                   : : "r"(on_trap), "r"(1ull << 9), "r"(17ull), "r"(20ull), "r"(-1ll), "r"(0x1Full));
+                   : : "r"(on_trap), "r"(has_vector << 9), "r"(17ull), "r"(20ull), "r"(-1ll), "r"(0x1Full));
   puts_("RAM RANGE: end ");
   puthex(end);
-  puts_("\r\n");
+  puts_(has_vector ? ", with vector accesses\r\n" : ", no vector unit\r\n");
   inside(end);
   wrong_path(end);
   if ((*MAILBOX & 1) == 0) outside(end);
