@@ -128,7 +128,7 @@ TESTS    := rv64i_directed rv64m_directed md_directed md_irq_directed md_kill_di
             irq_mie_io_sweep_directed fs_dirty_load_directed fp_flags_directed spec_fetch_io_directed \
             store_buffer_directed shift_directed
 TESTS    += write_back_buffer_directed
-TESTS    += bpred_irq_directed
+TESTS    += bpred_irq_directed bpred_long_directed
 TESTS    += load_chain_directed store_starved_directed
 TESTS    += write_lines_directed
 TESTS    += fetch_queue_directed judge_directed verdict_directed
@@ -138,7 +138,6 @@ TESTS    += spec_walk_io_directed walk_uncached_directed
 TESTS    += jump_level_directed
 TESTS    += big_pages_directed wait_cycles_directed
 TESTS    += icache_index_directed icache_size_directed
-TESTS    += bpred_long_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -444,7 +443,9 @@ $(BUILD)/bpred_chip_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
 bpred: $(BUILD)/bpred_tb
 	cd $(BUILD) && COV_FILE=cov_bpred.dat ./bpred_tb
 .PHONY: bpred_16 bpred_chip
-all: bpred_16 bpred_chip
+all: bpred_16
+# The unit job and cache warm-up both select bpred_16. Include the chip variant there too.
+bpred_16: bpred_chip
 bpred_16 bpred_chip: %: $(BUILD)/%_tb
 	cd $(BUILD) && COV_FILE=nocov_$@.dat ./$@_tb
 
