@@ -10,7 +10,8 @@ bash -n "$out/plan"
 diff -u <(printf 'run %s\n' 'iter 0' 'iter 1' 'closure 0' 'closure 1') <(grep '^run ' "$out/plan")
 
 fixture() { # effort, vector, failing endpoints
-  local dir=$out/$1-v$2 slack=-0.250 mhz=250.0
+  local dir=$out/$1-v$2 slack=-0.250 mhz=250.0 mmu=u_mmu
+  if [[ $1 == closure ]]; then mmu=g_mmu.u_mmu; fi
   mkdir -p "$dir"
   if [[ $3 == 0 ]]; then slack=0.250 mhz=285.7; fi
   echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$dir/commit"
@@ -31,10 +32,14 @@ EOF
 | Tool Version : Vivado v.2025.2
 | Design State : Routed
 | Instance | Module | Total LUTs | Logic LUTs | LUTRAMs | SRLs | FFs | RAMB36 | RAMB18 |
-| u_cpu | slop_cpu | 800 | 800 | 0 | 0 | 200 | 21 | 1 |
-| u_core | slop_ooo_core | 400 | 400 | 0 | 0 | 100 | 10 | 1 |
+|   u_cpu | slop_cpu | 800 | 800 | 0 | 0 | 200 | 21 | 1 |
+|     u_core | slop_ooo_core | 400 | 400 | 0 | 0 | 100 | 10 | 1 |
+|       (u_core) | slop_ooo_core | 5 | 5 | 0 | 0 | 5 | 0 | 0 |
+|       $mmu | slop_mmu | 40 | 40 | 0 | 0 | 20 | 6 | 0 |
+|         ($mmu) | slop_mmu | 30 | 30 | 0 | 0 | 15 | 0 | 0 |
+|         g_tlb2.u_tlb2 | slop_tlb2 | 10 | 10 | 0 | 0 | 5 | 6 | 0 |
 EOF
-  if [[ $2 == 1 ]]; then echo '| g_vec.u_vec | slop_ooo_vec |' >> "$dir/impl_util_hier.rpt"; fi
+  if [[ $2 == 1 ]]; then echo '|       g_vec.u_vec | slop_ooo_vec |' >> "$dir/impl_util_hier.rpt"; fi
   {
     printf 'slack\tlevels\tdatapath\tlogic\tnet\tstart_pin\tend_pin\tstart_group\tend_group\tthrough\tnets\n'
     if [[ $3 != 0 ]]; then printf -- '-0.250\t7\t4\t1\t3\ta/C\tb/D\ta\tb\tu_cpu/u_core/u_fpu/a\t\n'; fi
@@ -58,6 +63,27 @@ grep -Fxq '| closure | 0 | 400 | 100 | 10 | 1 | 0.250 | 285.7 | 0 |' "$out/table
 grep -Fxq '| iter | 1 | u_fpu | -0.250 | 7 | 75.0% | a/C | b/D |' "$out/table"
 
 dir=$out/closure-v1
+cp "$dir/vivado.log" "$out/default.log"
+sed 's/SLOP_VECTOR=1/SLOP_MMU=1 SLOP_VECTOR=1/' "$out/default.log" > "$dir/vivado.log"
+bash "$check" "$out" > "$out/explicit"
+diff -u "$out/table" "$out/explicit"
+sed 's/SLOP_VECTOR=1/SLOP_VECTOR=1 SLOP_MMU=0/' "$out/default.log" > "$dir/vivado.log"
+reject "MMU disabled"
+sed 's/SLOP_VECTOR=1/SLOP_VECTOR=1 SLOP_MMU=1/' "$out/default.log" > "$dir/vivado.log"
+bash "$check" "$out" > "$out/explicit"
+cp "$dir/impl_util_hier.rpt" "$out/full.rpt"
+reject_hierarchy() {
+  sed "$2" "$out/full.rpt" > "$dir/impl_util_hier.rpt"
+  reject "$1"
+  grep -Eq 'MMU|TLB2' "$out/error"
+}
+reject_hierarchy "MMU local cells only" '/ g_mmu[.]u_mmu /d'
+reject_hierarchy "MMU without registers" '/ g_mmu[.]u_mmu /s/20 |/0 |/'
+reject_hierarchy "missing TLB2" '/slop_tlb2/d'
+reject_hierarchy "TLB2 beside the MMU" 's/  g_tlb2/g_tlb2/'
+reject_hierarchy "TLB2 local cells only" 's/g_tlb2[.]u_tlb2/(g_tlb2.u_tlb2)/'
+reject_hierarchy "TLB2 without RAM" '/slop_tlb2/s/6 | 0 |$/0 | 0 |/'
+fixture closure 1 1
 echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$dir/commit"
 reject "different source"
 fixture closure 1 1

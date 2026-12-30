@@ -32,5 +32,9 @@ Passing paths and other paths to the same endpoint need separate inspection.
 
 Before closing #430, inspect the routed checkpoints for the slowest paths
 of units missing from the table and for any vector-only registers left in
-the vector-off design. The hierarchy check only tests for `slop_ooo_vec`.
+the vector-off design. The vector check looks for `slop_ooo_vec`. For both
+vector settings the checker requires an MMU with registers under `u_core`
+and a second-level TLB with block RAM under that MMU. Keep Sv39 enabled
+for clock tuning (#149). The default and an explicit `SLOP_MMU=1` are
+accepted. A physical-only result cannot qualify.
 Report the comparison in #430 and #424 and the vector-off paths in #150.
