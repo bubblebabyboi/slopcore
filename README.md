@@ -24,7 +24,7 @@ As of 2026-12-30.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark on AWS F2** | **6.269 per MHz** and **1,567.20 CoreMark/s** at 250 MHz. GCC 16.2.0 `-O3` with FROST profiles, 25,000 iterations on one scalar core. | [Hardware log](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md) · [Release kit](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz) · [SHA-256](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz.sha256) |
+| **CoreMark on AWS F2** | **6.269 per MHz** and **1,567.20 CoreMark/s** at 250 MHz. GCC 16.2.0 `-O3` with profile-guided optimization (PGO), 25,000 iterations on one scalar core. | [Hardware log](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md) · [Release kit and SHA-256](sw/bench/coremark/README.md#250-mhz-f2-release) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Directed out-of-order core tests** | 979 of 979 passed with vectors off and 1,026 of 1,026 with vectors on in each configuration (`ooo-open`, `ooo-alone`, `ooo-fpga`). | [CI run](https://github.com/bubblebabyboi/slopcore/actions/runs/52815486865) |

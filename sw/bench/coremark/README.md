@@ -9,7 +9,7 @@ here.
 
 ## 250 MHz F2 release
 
-[Download the GCC 16.2.0 `-O3` and FROST profile kit](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz)
+[Download the GCC 16.2.0 `-O3` kit with profile-guided optimization](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz)
 and [its SHA-256 checksum](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz.sha256).
 See [the board instructions](RELEASE.md) to run validation and performance.
 To build only these two binaries, prepare the sources and profiles as in
