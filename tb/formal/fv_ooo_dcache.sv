@@ -319,6 +319,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       a_load: assert (tell.data[8*at+:8] == m2_q.sees);
     if (m2_q.valid && page.other && bytes_of(m2_q)[LANE])
       a_other: assert (tell.data[8*at+:8] == page_data_i[LANE*8+:8]);
+    // The separate reply path must agree with the actual access.
+    if (!busy) a_quick_reply: assert (head_rsp == (dut.quick && dut.answer_now));
     if (head_rsp) begin
       a_head: assert (head_req);
       if ((head_q.op == DOP_LOAD) && (head_q.addr[8:3] == watch))

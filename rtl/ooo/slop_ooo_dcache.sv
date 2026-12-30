@@ -628,8 +628,13 @@ module slop_ooo_dcache
     w_data_q  <= (side_q == LOOK) ? side_wdata_q : ahead_q ? head_data_i : put_i.data;
   end
   // A load that needs the DATA cycle cannot contribute to this reply.
-  assign head_rsp_o = ((side_q inside {DATA, DONE}) && !walker_q) ||
-                      (head_req_i && quick_slot && (|head_match) && answer_now);
+  // The reservation check is late. Stores can hit any way. A load
+  // can answer at once only on the way that was read ahead.
+  (* keep = "true" *) wire [WAYS-1:0] reply_ways = {WAYS{quick_slot && (head_op_i == DOP_STORE)}} |
+      (w_way_q & {WAYS{quick_slot && (head_op_i == DOP_LOAD) && guess2_q}});
+  (* keep = "true" *) wire now_ready = |(reply_ways & head_match);
+  (* keep = "true" *) wire later_reply = (side_q inside {DATA, DONE}) && !walker_q;
+  assign head_rsp_o = later_reply || (head_req_i && now_ready);
   // A walk that the PMP forbids is answered at once, but not in a cycle in which the
   // head asks: with FPGA_TIMING every answer to the walker takes the data translation
   // away for a cycle, and the head would give up a request that is already taken.
