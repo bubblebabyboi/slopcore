@@ -1,0 +1,4 @@
+clock.txt 250000152.1 Hz over 120.0 s (+0.608 ppm from nominal; error below 74.125 ppm)
+reboot.clock 250000134.4 Hz over 258.9 s (+0.537 ppm from nominal; error below 41.714 ppm)
+reload.clock 250000158.6 Hz over 52.9 s (+0.634 ppm from nominal; error below 147.407 ppm)
+library.clock 250000142.6 Hz over 91.9 s (+0.571 ppm from nominal; error below 160.962 ppm)

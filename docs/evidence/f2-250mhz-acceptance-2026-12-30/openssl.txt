@@ -1,0 +1,29 @@
+OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)
+CPUINFO: OPENSSL_riscvcap=RV64GC_ZBA_ZBB_ZBC_ZBS_ZBKB_ZBKC_ZBKX_ZKND_ZKNE_ZKNH
+AUTO OPENSSL_riscvcap=RV64GC_ZBA_ZBB_ZBC_ZBS_ZBKB_ZBKC_ZBKX_ZKND_ZKNE_ZKNH
+BASE OPENSSL_riscvcap=RV64GC env:rv64gc
+Doing AES-128-GCM ops for 3s on 16 size blocks: 405348 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 64 size blocks: 338114 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 256 size blocks: 205481 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 1024 size blocks: 79949 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 8192 size blocks: 12461 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 16384 size blocks: 6374 AES-128-GCM ops in 3.00s
+CPUINFO: OPENSSL_riscvcap=RV64GC_ZBA_ZBB_ZBC_ZBS_ZBKB_ZBKC_ZBKX_ZKND_ZKNE_ZKNH
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-GCM       2161.86k     7213.10k    17534.38k    27289.26k    34026.84k    34810.54k
+Doing AES-128-GCM ops for 3s on 16 size blocks: 182881 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 64 size blocks: 109702 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 256 size blocks: 42359 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 1024 size blocks: 12245 AES-128-GCM ops in 3.00s
+Doing AES-128-GCM ops for 3s on 8192 size blocks: 1608 AES-128-GCM ops in 3.01s
+Doing AES-128-GCM ops for 3s on 16384 size blocks: 801 AES-128-GCM ops in 3.00s
+CPUINFO: OPENSSL_riscvcap=RV64GC env:rv64gc
+type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+AES-128-GCM        975.37k     2340.31k     3614.63k     4179.63k     4376.32k     4374.53k
+16 bytes, auto 2161860.00 B/s, baseline 975370.00 B/s, auto/base 2.216x
+64 bytes, auto 7213100.00 B/s, baseline 2340310.00 B/s, auto/base 3.082x
+256 bytes, auto 17534380.00 B/s, baseline 3614630.00 B/s, auto/base 4.851x
+1024 bytes, auto 27289260.00 B/s, baseline 4179630.00 B/s, auto/base 6.529x
+8192 bytes, auto 34026840.00 B/s, baseline 4376320.00 B/s, auto/base 7.775x
+16384 bytes, auto 34810540.00 B/s, baseline 4374530.00 B/s, auto/base 7.958x
+OPENSSL_MEASUREMENT_COMPLETE

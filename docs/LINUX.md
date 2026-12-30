@@ -175,6 +175,9 @@ it when you are done.
 On the [physical F2](evidence/f2-250mhz-release-2026-12-30/README.md#debian-13-on-real-hardware),
 the login prompt appeared 67.6 s after launching the host, about 47 s
 after CPU release. All 23 scalar checks passed through power-off.
+A [second hardware run](evidence/f2-250mhz-acceptance-2026-12-30/README.md)
+passed 24/24 checks including guest reboot. After power-off, the host saved
+the disk and loaded it again. Debian found the file written before reboot.
 Use a fresh disk to get the scalar-aware examples.
 
 > **Earlier 100 MHz vector image (2026-12-26).** On the public AFI

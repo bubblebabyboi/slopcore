@@ -1,0 +1,37 @@
+Summary (F2):
+      92.6 s  boot marker: SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login prompt next (kernel uptime 18.53 s)
+      95.2 s  login prompt
+      97.4 s  logged in as slop
+      97.5 s  clock after login: guest 1798637621.447 host 1798637621.457 offset -0.010 s
+      97.7 s  PASS: kernel 6.12 + Debian 13
+      97.8 s  PASS: cpu isa has no vectors
+      98.2 s  PASS: systemd running, no failed units
+      98.4 s  PASS: root on /dev/pmem0 (ext4, rw)
+      98.6 s  PASS: nodes 0-1 online
+      98.6 s  PASS: numactl --hardware: 2 nodes, node 1 = 16 GiB
+     100.9 s  PASS: gcc hello.c && ./a.out
+     101.1 s  PASS: gcc 14 / binutils / glibc versions
+     171.8 s  PASS: make examples
+     176.0 s  PASS: malloc test
+     198.9 s  PASS: numa_hbm (libnuma onnode 0 and 1)
+     206.0 s  PASS: default malloc lands in node 0
+     213.8 s  PASS: numactl --membind=1 lands in node 1
+     222.2 s  PASS: numactl --interleave=0,1 splits
+     222.4 s  PASS: RVV program says that there is no unit
+     223.6 s  PASS: sudo
+     224.7 s  PASS: python3
+     229.7 s  PASS: GNU tools present
+     239.0 s  PASS: systemd-analyze
+     249.4 s  PASS: sleep 10 = 10.08 s of host wall time
+     249.4 s  clock end: guest 1798637773.341 host 1798637773.353 offset -0.011 s
+     249.4 s  PASS: guest clock 151.9 s vs host 151.9 s (drift -0.001 %)
+     249.6 s  PASS: write file on pmem disk
+     249.6 s  reboot requested
+     298.1 s  boot marker: SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login prompt next (kernel uptime 18.18 s)
+     300.7 s  login prompt
+     303.0 s  logged in as root
+     303.1 s  PASS: file survived reboot
+     303.4 s  poweroff requested
+     322.6 s  PASS: poweroff
+24/24 checks passed
+F2 SLOP DEBIAN CHECK PASS
