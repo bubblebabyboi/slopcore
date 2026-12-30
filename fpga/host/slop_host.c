@@ -66,6 +66,7 @@
 #include <fpga_clkgen.h>
 #include <fpga_mgmt.h>
 #include <fpga_pci.h>
+#include "clock_measure.h"
 
 // OCL registers (byte offsets in AppPF BAR0).
 enum {
@@ -590,14 +591,24 @@ static void fdt_check_timebase(const char *path, uint8_t *fdt, size_t len) {
   }
 }
 // ---- Core clock measurement (#119) ----------------------------------------
-// One point: the cycle counter read between two reads of the host's clock,
-// the closest of several tries. `half` is what is left of uncertainty.
-struct clk_point { uint64_t cyc; int64_t ns, half; };
+#ifndef SV_TEST
+static int64_t host_maxerror_us(void) {
+#ifdef __linux__
+  struct timex tx = {.modes = 0};
+  if (adjtimex(&tx) == TIME_OK && !(tx.status & STA_UNSYNC)) return tx.maxerror;
+#endif
+  return -1;
+}
+#endif
+
+// Use the tightest pair of host timestamps around an FPGA counter read.
+// Keep the larger host error on either side of this group of samples.
 static struct clk_point clk_point(void) {
   struct clk_point best = {.half = INT64_MAX / 2};  // (doubled below)
 #ifdef SV_TEST
-  best = (struct clk_point){.cyc = cycles(), .ns = (int64_t)(now_s() * 1e9)};
+  best = (struct clk_point){.cyc = cycles(), .ns = (int64_t)(now_s() * 1e9), .maxerror_us = -1};
 #else
+  const int64_t before = host_maxerror_us();
   for (int i = 0; i < 200; i++) {
     const int64_t a = wall_ns();
     const uint32_t lo = rd(R_CYCLE_LO);  // captures the high half too
@@ -606,37 +617,23 @@ static struct clk_point clk_point(void) {
     if (b >= a && b - a < 2 * best.half)
       best = (struct clk_point){.cyc = c, .ns = a + (b - a) / 2, .half = (b - a + 1) / 2 + 1};
   }
+  const int64_t after = host_maxerror_us();
+  best.maxerror_us = before < 0 || after < 0 ? -1 : before > after ? before : after;
 #endif
   return best;
 }
-static double clk_hz(struct clk_point p, struct clk_point q) {
-  return q.ns > p.ns ? (double)(q.cyc - p.cyc) * 1e9 / (double)(q.ns - p.ns) : 0.0;
-}
-// Bound of the frequency error in parts per million: reading the two
-// clocks, and the host clock's own error as its time service states it.
-// Negative: the host clock is not synchronized, so there is no bound.
-static double clk_ppm(struct clk_point p, struct clk_point q) {
-  const double span = (double)(q.ns - p.ns);
-  double err = (double)(p.half + q.half);
-#ifdef __linux__
-  struct timex tx = {.modes = 0};
-  if (adjtimex(&tx) < 0 || (tx.status & STA_UNSYNC)) return -1.0;
-  err += 2.0 * 1000.0 * (double)tx.maxerror;
-#else
-  return -1.0;
-#endif
-  return span > 0 ? err / span * 1e6 : -1.0;
-}
-static void clk_report(const char *what, struct clk_point p, struct clk_point q) {
-  const double hz = clk_hz(p, q), ppm = clk_ppm(p, q);
+static double clk_report(const char *what, struct clk_measurement m) {
+  const double hz = m.ns ? (double)m.cycles * 1e9 / m.ns : 0.0;
   char bound[64];
-  if (ppm < 0) snprintf(bound, sizeof bound, "error unknown: host clock not synchronized");
-  else snprintf(bound, sizeof bound, "error below %.3f ppm", ppm);
+  if (!m.error_ppb) snprintf(bound, sizeof bound, "error unknown");
+  else snprintf(bound, sizeof bound, "error below %" PRIu64 ".%03" PRIu64 " ppm",
+                m.error_ppb / 1000, m.error_ppb % 1000);
   info("%s: %.1f Hz over %.1f s (%+.3f ppm from nominal; %s)", what, hz,
-       (double)(q.ns - p.ns) * 1e-9, core_khz ? (hz / nominal_hz(core_khz) - 1.0) * 1e6 : 0.0, bound);
+       m.ns * 1e-9, core_khz ? (hz / nominal_hz(core_khz) - 1.0) * 1e6 : 0.0, bound);
+  return hz;
 }
 // Measure the core clock for `seconds` and use the result as core_hz.
-static void calibrate(double seconds) {
+static struct clk_measurement calibrate(double seconds) {
   const struct clk_point p = clk_point();
   struct clk_point q = p;
   while ((double)(q.ns - p.ns) < seconds * 1e9) {
@@ -644,13 +641,15 @@ static void calibrate(double seconds) {
     q.ns = wall_ns();
   }
   q = clk_point();
-  clk_report("calibrated core clock", p, q);
-  const double hz = clk_hz(p, q), nominal = nominal_hz(core_khz);
+  const struct clk_measurement m = clk_measure(p, q);
+  if (!m.hz) die(3, "invalid core clock calibration");
+  const double hz = clk_report("calibrated core clock", m), nominal = nominal_hz(core_khz);
   if (core_khz && (hz < nominal * 0.999 || hz > nominal * 1.001))
     die(3, "the measured core clock %.0f Hz is not the expected %.0f Hz", hz, nominal);
-  core_hz = (uint32_t)(hz + 0.5);
-  if (!core_khz) core_khz = (core_hz + 500) / 1000;
+  core_hz = m.hz;
+  if (!core_khz) core_khz = ((uint64_t)core_hz + 500) / 1000;
   info("for bare-metal programs: -DSLOP_CORE_HZ=%u, or slop_time_set_hz(%u)", core_hz, core_hz);
+  return m;
 }
 struct save { uint64_t addr; uint64_t size; const char *path; };
 
@@ -921,7 +920,9 @@ static void usage(const char *p) {
 "                     slop-f2-250-v.dtb, slop-f2-254-v.dtb and slop-f2-322-v.dtb\n"
 "  --calibrate S      first measure the real core clock against this host's\n"
 "                     clock for S seconds and give Linux that value as its\n"
-"                     timebase-frequency (600 s: well below 1 ppm)\n"
+"                     timebase-frequency. With --info, also print the measured\n"
+"                     core_clk_cycles, core_clk_interval_ns and the uncertainty\n"
+"                     core_clk_error_ppb (parts per billion or unknown)\n"
 "  --keep-timebase    load the --dtb timebase-frequency unchanged\n"
 "  --bin F            baremetal image at 0x80000000 (boot ROM jumps there)\n"
 "  --load 0xADDR=F    image at SoC address ADDR (repeatable; DDR4 0x80000000..\n"
@@ -1159,7 +1160,8 @@ int main(int argc, char **argv) {
     info("core clock %.6f MHz (fixed MMCM, OCL CLK_KHZ=%u)", core_hz / 1e6, khz);
   else
     info("core clock %.3f MHz (the AFI's build recipe, OCL CLK_KHZ)", core_khz / 1000.0);
-  if (calibrate_s > 0) calibrate(calibrate_s);
+  struct clk_measurement calibration = {0};
+  if (calibrate_s > 0) calibration = calibrate(calibrate_s);
   if (core_khz && (linux_mode || info_only))
     info("Linux timebase-frequency must be %u Hz%s%s", core_hz,
          dtb_name ? ": boot with " : "", dtb_name ? dtb_name : "");
@@ -1168,6 +1170,7 @@ int main(int argc, char **argv) {
            "ram_mb=%" PRIu64 "\nhbm=%d\nl2_kib=%u\nvector_bits=%u\n", slot, loaded.ids.afi_id, loaded.sh_version,
            version, core_khz, khz, ram_size >> 20, has_hbm ? 1 : 0, l2_kib, vector_bits);
     printf("core_clk_hz=%u\n", core_hz);
+    if (calibration.hz) clk_write_info(stdout, calibration);
     if (has_hbm && (caps >> 4) & 0xF) printf("hbm_recipe=H%u\n", ((caps >> 4) & 0xF) - 1);
     if (dtb_name) printf("dtb=%s\n", dtb_name);
     fflush(stdout);
@@ -1485,7 +1488,7 @@ run_again:
   if (reboots) fprintf(stderr, "[slop_host] reboots: %d\n", reboots);
   fprintf(stderr, "[slop_host] measured core clock: %.3f MHz (cycle counter / wall time; "
           "expected %.*f MHz)\n", mhz, fixed_mmcm(core_khz) ? 6 : 3, nominal_hz(core_khz) / 1e6);
-  clk_report("core clock during the run", p0, clk_point());
+  clk_report("core clock during the run", clk_measure(p0, clk_point()));
   fprintf(stderr, "[slop_host] traps: %u, last cause 0x%08x%08x pc 0x%08x%08x, STATUS 0x%08x\n",
           rd(R_TRAP_COUNT), rd(R_TRAP_CAUSE_HI), rd(R_TRAP_CAUSE_LO), rd(R_TRAP_PC_HI),
           rd(R_TRAP_PC_LO), rd(R_STATUS));
