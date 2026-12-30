@@ -125,7 +125,7 @@ module slop_ooo_dcache_top
     bus_req_last_o  <= bus_last;
   end
   slop_ooo_dcache #(.SETS(SETS), .WAYS(WAYS), .PART(PART)) u_dcache (
-      .clk_i, .rst_ni, .cache_en_i, .ask_i(ask_q), .page_i(page_q), .tell_o(tell), .put_i(put_q),
+      .clk_i, .rst_ni, .cache_en_i, .ask_i(ask_q), .keys_i('0), .page_i(page_q), .tell_o(tell), .put_i(put_q),
       .next_i(next_q), .put_ready_o(put_ready), .head_req_i(head_req_q), .head_early_i(head_early_q), .head_addr_i(head_addr_q),
       .head_op_i(head_op_q), .head_bytes_i(head_bytes_q), .head_data_i(head_data_q),
       .head_rsp_o(head_rsp), .head_pre_i(head_pre_q), .head_pre_addr_i(head_pre_addr_q),

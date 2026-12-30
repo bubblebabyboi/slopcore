@@ -152,6 +152,7 @@ scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
                                      # ABC, Bitwuzla; 0.7 GB download
 make -C sim formal                   # all unit proofs
 make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
+make -C sim formal-pick              # OOO load pipe and D$ data selection
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
@@ -166,6 +167,15 @@ configurations with unrestricted bus and interrupt inputs. Registers outside
 the logic read by the assertions can take arbitrary values. The solver also
 finds a transition between states satisfying the invariants that ends in a
 permitted TLB fill.
+
+The local `formal-pick` target connects the load pipe to the data cache with
+`EARLY_PICK` enabled. It uses Yosys SAT to check the low page bits and every
+word selection, including store and refill forwarding, against the original
+M2 comparisons. An arbitrary M1 state and one clock edge suffice because the
+registers in question are written every cycle. The checks include the full
+64-set, eight-way cache with and without the MMU, smaller caches where some or
+all key bits are in the page offset, and the fallback for wider keys. Each
+of seven deliberate errors must produce a counterexample.
 
 Before running the unit proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
 memory inference with the same pinned Yosys. Run it from the repository root after
