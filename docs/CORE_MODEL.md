@@ -233,6 +233,9 @@ together bring 4.6% on average and 6.4% on CoreMark.
 
 ## Real programs
 
+For the physical processor, use the [F2 workload runner](../tools/core-model/f2/README.md).
+It times whole commands in Debian and checks hardware performance counters.
+
 The programs above are small, and most of them fit into the caches. For the
 caches, the TLB and the predictors (#173) the model replays real programs and the
 kernel under them. Slopcore Debian boots, compiles a C file with gcc, runs a
