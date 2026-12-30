@@ -24,6 +24,8 @@ int main() {
                  {"base", c},
                  {"full", false},
                  {"state", "success"},
+                 {"lanes", {"rtl", "vector"}},
+                 {"builds", {{"rtl", "slopcore-ci-rtl:test"}, {"vector", "slopcore-ci-vector:test"}}},
                  {"updated", 1798659400000LL},
                  {"description", "Checks passed"}};
   json history = json::array(), posted = nullptr;

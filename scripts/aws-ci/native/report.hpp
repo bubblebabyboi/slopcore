@@ -1,5 +1,6 @@
 #pragma once
 #include "native.hpp"
+#include "receipts.hpp"
 #include <algorithm>
 
 // Only this function's role can read the GitHub status credential. Its
@@ -71,6 +72,7 @@ inline json verdict(const json& row, const std::string& key, const json& pr) {
       if (v.at(kv.key()) != kv.value()) return invalid;
     if (!v.contains("state")) return waiting;
     const auto state = v.at("state").get<std::string>();
+    if (state == "success" && !valid_plan(v, true)) return invalid;
     const auto text = v.at("description").get<std::string>();
     if ((state != "pending" && state != "success" && state != "failure" && state != "error") ||
         !v.at("updated").is_number_integer() || v.at("updated").get<long long>() <= 0 || text.empty() ||

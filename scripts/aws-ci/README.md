@@ -45,6 +45,8 @@ unaccepted submissions and verifies each build's project, resolved commit,
 inputs and completion before passing the merge. Terminal results are reused
 for that PR, merge and label selection. Push a fix to start another run.
 A change to the base or head produces a new test merge and a fresh plan.
+After adding the full label, wait for a fresh status marked `(full)` before
+merging. The previous short status can remain visible until the next poll.
 
 A separate native reporter reads the verdict every two minutes, verifies the
 current parents, PR and label, and posts the required commit status on the
@@ -212,11 +214,12 @@ Change `native/dispatch.hpp` when the ACT shards change.
 
 ```sh
 pkg=$(mktemp -d)
-mkdir -p "$pkg/scripts/aws-ci" "$pkg/sw/act4-core" "$pkg/include"
+mkdir -p "$pkg/scripts/aws-ci" "$pkg/sw/act4-core" "$pkg/include" "$pkg/.github/workflows"
+cp .github/workflows/formal.yml "$pkg/.github/workflows/"
 cp -R scripts/aws-ci/native "$pkg/scripts/aws-ci/"
 cp sw/act4-core/{suites,waivers}.txt "$pkg/sw/act4-core/"
 cp -RL "${JSON_INCLUDE:-/usr/include}/nlohmann" "$pkg/include/"
-(cd "$pkg" && zip -qrX source.zip scripts sw include)
+(cd "$pkg" && zip -qrX source.zip scripts sw include .github)
 aws s3 cp "$pkg/source.zip" "s3://$bucket/private/native/input/reviewed.zip"
 build=$(aws codebuild start-build --project-name slopcore-ci-native --query build.id --output text)
 ```

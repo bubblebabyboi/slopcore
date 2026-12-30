@@ -4,6 +4,7 @@
 // cannot choose tests or decide whether they passed.
 #include "native.hpp"
 #include "pr_plan.hpp"
+#include "receipts.hpp"
 
 #include <functional>
 #include <set>
@@ -61,6 +62,11 @@ inline bool inputs_match(const json& b, const json& job) {
   expected.push_back({{"name", "CI_SUITE"}, {"value", job.at("projectName").get<string>().substr(12)}});
   const auto& env = b.at("environment");
   if (!env.contains("environmentVariables") || !env.at("environmentVariables").is_array()) return false;
+  if (job.at("projectName") == "slopcore-ci-act" &&
+      std::none_of(expected.begin(), expected.end(), [](const json& x) { return x.at("name") == "CI_SHARD"; })) {
+    for (const auto& v : env.at("environmentVariables"))
+      if (v.at("name") == "CI_SHARD" && v.at("value") != "" && v.at("value") != "smoke") return false;
+  }
   for (const auto& need : expected) {
     int count = 0;
     for (const auto& var : env.at("environmentVariables")) {
@@ -78,9 +84,7 @@ inline json evaluate(const json& record, const json& results) {
   const auto lanes = record.at("lanes").get<Names>();
   const auto& builds = record.at("builds");
   const string merge = record.at("merge");
-  const std::set<string> required(lanes.begin(), lanes.end());
-  if (!required.count("rtl") || !required.count("vector") || required.size() != lanes.size())
-    return error("Incomplete AWS plan");
+  if (!valid_plan(record, false)) return error("Incomplete AWS plan");
 
   std::set<string> seen;
   size_t passed = 0;
@@ -184,6 +188,12 @@ struct Controller {
     for (const auto& [key, val] : input.items())
       if (record.at(key) != val) throw runtime_error("Mismatched record");
     const string state = record.value("state", "");
+    if (!valid_plan(record, state == "success")) {
+      record["state"] = "error";
+      record["description"] = "Incomplete saved AWS plan or receipts";
+      save(record);
+      return record;
+    }
     if (state == "success" || state == "failure") return record;
     const auto lanes = record.at("lanes").get<Names>();
     auto& builds = record.at("builds");

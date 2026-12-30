@@ -1,6 +1,7 @@
 // Offline request, plan, receipt and retry tests.
 #include "pr.hpp"
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 
 using ci::json;
@@ -54,6 +55,24 @@ void paths() {
          "scripts/setup.sh", "fpga/test/mmcm/run.sh"}, {"clean"});
   needs({".github/workflows/formal.yml", "scripts/install_formal.sh", "fpga/test/ram.ys",
          "tb/formal/new.sv", "rtl/ooo/new.sv", "rtl/core/slop_cache_pkg.sv", "rtl/fpga/slop_l2cache.sv"}, {"formal"});
+  // The proof runner checks its inputs against this list. Exercise the
+  // same list against the actual PR planner, including directory globs.
+  std::ifstream manifest(".github/workflows/formal.yml");
+  std::string line;
+  while (std::getline(manifest, line) && line != "# paths:") {}
+  size_t patterns = 0;
+  while (std::getline(manifest, line) && !line.empty()) {
+    CHECK(line.rfind("#   - \"", 0) == 0 && line.back() == '"');
+    auto file = line.substr(7, line.size() - 8);
+    const auto wildcard = file.find('*');
+    if (wildcard != string::npos) {
+      CHECK(file.substr(wildcard) == "**");
+      file.replace(wildcard, 2, "future.sv");
+    }
+    needs({file}, {"formal"});
+    ++patterns;
+  }
+  CHECK(patterns >= 29);
   needs({".github/workflows/debian-qemu.yml", "sw/linux/new.dts", "tools/linux-check/main.cpp",
          "scripts/build_dtbs.sh", "scripts/build_debian_rootfs.sh", "scripts/qemu_slop_boot.sh",
          "sw/sdk/include/slop_time.h", "sw/sdk/include/slop_crypto.h", "sw/sdk/include/slop_crypto_ext.h",
@@ -183,6 +202,16 @@ void receipts() {
     changed[0].update(patch);
     CHECK(evaluate(record, changed).at("state") == "error");
   }
+  auto partial = record;
+  partial["lanes"] = {"rtl", "vector"};
+  partial["builds"] = json::object();
+  CHECK(evaluate(partial, rows).at("state") == "error");
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (record["lanes"][i] != "act" && record["lanes"][i] != "act-v1") continue;
+    auto changed = rows;
+    changed[i]["environment"]["environmentVariables"].push_back({{"name", "CI_SHARD"}, {"value", "scalar"}});
+    CHECK(evaluate(record, changed).at("state") == "error");
+  }
   auto duplicate = rows;
   auto& vars = duplicate[0]["environment"]["environmentVariables"];
   vars.push_back(json(vars.front()));
@@ -227,6 +256,10 @@ void retries() {
   auto stored = json::parse(ledger.at("Item").at("result").at("S").get<string>());
   CHECK(starts == stored.at("lanes").size() + 1 && rows.size() == stored.at("lanes").size());
   CHECK(stored.at("updated") == 1234 && stored.at("head") == head && stored.at("base") == base);
+  auto missing = stored;
+  missing["builds"].erase("rtl");
+  ledger["Item"]["result"]["S"] = missing.dump();
+  CHECK(ctrl.run().at(0).at(1) == "error");
   stored["head"] = merge;
   ledger["Item"]["result"]["S"] = stored.dump();
   CHECK(ctrl.run().at(0).at(1) == "unconfirmed");
