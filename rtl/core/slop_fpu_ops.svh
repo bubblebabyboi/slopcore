@@ -515,15 +515,15 @@
     return r;
   endfunction
 
-  // Float -> integer, stage 1: align the significand to a
-  // 64.64 fixed point (bit 64 = 2^0) and apply the rounding
+  // Float -> integer, stage 1: align the significand to the
+  // integer and guard bit (bit 1 = 2^0) and apply the rounding
   // increment. aux: 0=W 1=WU 2=L 3=LU. The largest magnitude the
   // integer may have and the result beyond it are chosen here, too.
   function automatic fp_f2i_t f2i_s1(input unpacked_t u, input logic [2:0] rm,
                                      input logic [1:0] aux);
     fp_f2i_t r;
-    logic [127:0] w;
-    logic [63:0]  ip;
+    logic [64:0]  w;
+    logic [63:0]  lost, ip;
     logic [6:0]   sh;
     logic g, st, up;
     logic [3:0] lim, sat;
@@ -547,14 +547,18 @@
     r.nan = u.is_nan;
     r.big = 1'b0;
     ip = 64'd0; g = 1'b0; st = 1'b0;
-    sh = 7'(16'sd63 - u.exp);   // 0..64 when -1 <= exp <= 63
-    w = {u.sig, 75'd0} >> sh;
-    if (u.exp >= 16'sd64) begin
+    // Only exponents -1 through 63 use the shift. For 0..63 the
+    // distance is 63-exp. At -1 it is 64, leaving just the guard.
+    sh = {u.exp[15], ~u.exp[5:0]};
+    w = {u.sig, 12'd0} >> sh;
+    // Form sticky in parallel. Bit i of sig falls below the guard
+    // exactly when i+12 < sh. The hidden bit can never fall below it.
+    lost = ~(64'hFFFF_FFFF_FFFF_FFFF << sh);
+    if (!u.exp[15] && (|u.exp[14:6])) begin
       r.big = 1'b1;             // also Inf and NaN
-    end else if (u.exp >= -16'sd1) begin
-      ip = w[127:64];
-      g = w[63];
-      st = (w[62:0] != 63'd0);
+    end else if (!u.exp[15] || (&u.exp)) begin
+      {ip, g} = w;
+      st = |(u.sig[51:0] & lost[63:12]);
     end else begin
       st = !u.is_zero;          // 0 < |x| < 0.5
     end
