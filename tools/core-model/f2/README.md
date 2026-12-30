@@ -51,7 +51,10 @@ digests across the three passes. Keep the first pass, including cold starts.
 writes one `SLOP_COUNT` record to stderr. It opens a pinned perf group
 for CPU cycles, retired instructions, branches, wrong direction and jump
 predictions, instruction and data cache misses, and instruction and data
-translation misses. See [the event definitions](../../../docs/CSRS.md).
+translation waits. See [the event definitions](../../../docs/CSRS.md#mhpmevent).
+The `itlb_misses` and `dtlb_misses` fields use events 21 and 22. A wait
+may be resolved in a translation cache. Neither value is a page-walk count.
+Event 4 includes jumps whose target was unavailable in time.
 It rejects unscheduled or multiplexed groups. An unavailable PMU still
 allows the command to run once and returns failure with diagnostics.
 A failed command never contributes a successful result.
