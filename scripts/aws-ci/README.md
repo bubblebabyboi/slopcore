@@ -1,10 +1,10 @@
 # Slopcore on AWS CodeBuild
 
 AWS builds the exact Git commit on a fresh Ubuntu 24.04 x86-64 machine.
-Eleven projects have separate signed push webhooks on the public repository.
-The filters accept branch pushes by the repository owner. Tags, fork pushes
-and pull request events do not start builds. A push to a PR branch in the
-repository tests the branch commit. A merge to main tests the merged commit.
+The native C++ controllers run on Amazon Linux. GitHub hosts the repository
+and enforces the **AWS CodeBuild / PR** check. AWS starts and evaluates
+the tests without a GitHub Actions runner or a developer's computer.
+Eleven signed push webhooks separately check owner pushes to `main`.
 
 [![RTL regression](https://d2d52grn2tqbsv.cloudfront.net/rtl.svg)](https://d2d52grn2tqbsv.cloudfront.net/#rtl) [![In-house core regression](https://d2d52grn2tqbsv.cloudfront.net/core.svg)](https://d2d52grn2tqbsv.cloudfront.net/#core) [![RISC-V ISA tests](https://d2d52grn2tqbsv.cloudfront.net/isa.svg)](https://d2d52grn2tqbsv.cloudfront.net/#isa) [![Architecture tests and waivers](https://d2d52grn2tqbsv.cloudfront.net/act.svg)](https://d2d52grn2tqbsv.cloudfront.net/#act) [![Debian on the AWS F2 release](https://d2d52grn2tqbsv.cloudfront.net/f2.svg)](https://d2d52grn2tqbsv.cloudfront.net/#f2) [![Project licence](https://d2d52grn2tqbsv.cloudfront.net/license.svg)](https://d2d52grn2tqbsv.cloudfront.net/#license)
 
@@ -29,6 +29,32 @@ repository tests the branch commit. A merge to main tests the merged commit.
 | slopcore-ci-evidence | Check the F2 release records, the project licence and its notice |
 
 ## Triggers
+
+Every three minutes the PR controller looks for ready PRs by the owner
+with both branches in this repository. It checks the proposed merge SHA
+and both paths of every rename in the full PR diff. The
+[planner](native/pr_plan.hpp) selects at least RTL and vector. CPU changes
+also select the applicable unit, scalar, reference, SDK, crypto, SoC and
+proof jobs. A `full-regression` label selects all 33 regression jobs plus
+any applicable clean, formal and Debian checks. A draft enters the queue
+when marked ready. Forks and other authors need maintainer review and a
+trusted branch. Missing or incomplete input cannot pass.
+
+The controller stores the plan and CodeBuild IDs in DynamoDB. It retries
+unaccepted submissions and verifies each build's project, resolved commit,
+inputs and completion before passing the merge. Terminal results are reused
+for that PR, merge and label selection. Push a fix to start another run.
+A change to the base or head produces a new test merge and a fresh plan.
+
+A separate native reporter reads the verdict every two minutes, verifies the
+current parents, PR and label, and posts the required commit status on the
+proposed merge. To inspect the result from the CLI for a given PR number,
+
+```sh
+repo=bubblebabyboi/slopcore
+sha=$(gh api "repos/$repo/pulls/$PR" --jq .merge_commit_sha)
+gh api "repos/$repo/commits/$sha/statuses" --jq '[.[] | select(.context=="AWS CodeBuild / PR")][0] | {state,description}'
+```
 
 RTL and vector run on every accepted push. Scalar, unit, reference, SDK
 and crypto run with vectors off for the source, test and build paths in
@@ -74,15 +100,35 @@ also maintains its own simulator cache. The AWS workers start fresh.
 DynamoDB records the first main commit selected each
 night and the accepted build IDs for two days. Retries use that commit.
 The poller has one concurrent invocation and retries unaccepted requests
-within the hour. No public callback endpoint or GitHub token is needed.
+within the hour. Discovery uses the public API. Only the reporter reads
+the GitHub credential in Secrets Manager. The PR controller, publisher,
+dispatcher and workers have no such permission. AWS test results are in
+CodeBuild and CloudWatch Logs. FPGA checks use testbenches. The workers
+cannot flash an FPGA, create an AFI or publish a release.
 
-These projects run independently of the GitHub Actions runner queue.
-GitHub hosts the sources, dispatch records, push events and tool downloads.
-The original required checks and workflows remain active. A PR label
-alone does not trigger AWS. AWS results are in
-CodeBuild and CloudWatch Logs. GitHub commit statuses for AWS, when present,
-are snapshots. The workers have no GitHub write token. The FPGA checks run
-testbenches. They cannot flash an FPGA, create an AFI or publish a release.
+## Submit a test from Linux
+
+Build the C++17 client with a C++ compiler, GNU Make, nlohmann/json and a
+TLS build of libcurl with AWS SigV4 support. Run from the repository root.
+The binary uses HTTPS and needs neither the AWS CLI nor GitHub credentials.
+
+```sh
+make -f scripts/aws-ci/native/Makefile client
+bin=build/aws/native/slopcore-ci
+sha=$(git rev-parse HEAD)
+"$bin" plan "$sha" rtl
+id=$("$bin" submit "$sha" rtl)
+"$bin" status "$sha" "$id"
+```
+
+`plan` works offline. For live requests use short-lived AWS credentials
+in `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`.
+Limit the identity to `codebuild:StartBuild` and `codebuild:BatchGetBuilds`
+for the selected Slopcore project and its builds in us-east-1. Never bake
+credentials into a root filesystem or bitstream. Status exits 0 for verified
+success, 3 while running, 1 for a failed build and 2 on error.
+An RV64 Linux target needs networking, DNS, a correct UTC clock and a CA
+bundle. The 250 MHz Debian image still needs networking for live submissions.
 
 ## Live badges
 
@@ -135,7 +181,7 @@ in the stack template, so a push cannot replace the deployed build commands.
 export AWS_DEFAULT_REGION=us-east-1
 bash scripts/aws-ci/test.sh
 bash scripts/aws-ci/act_test.sh
-node --test scripts/aws-ci/*.test.js
+make -f scripts/aws-ci/native/Makefile check client
 mkdir -p build/aws
 bash scripts/aws-ci/stack.sh > build/aws/template.json
 aws cloudformation validate-template --template-body file://build/aws/template.json
@@ -148,37 +194,82 @@ aws cloudformation deploy --stack-name slopcore-ci-extra --capabilities CAPABILI
 for project in rtl vector scalar unit reference sdk crypto soc debian formal clean; do
     bash scripts/aws-ci/hook.sh "$project"
 done
-bash scripts/aws-ci/triggers.sh > build/aws/triggers.json
-# On updates, keep the original activation time.
-aws cloudformation deploy --stack-name slopcore-ci-triggers --capabilities CAPABILITY_IAM \
-  --template-file build/aws/triggers.json --no-fail-on-empty-changeset
-```
-
-For the first deployment of the trigger stack, append
-`--parameter-overrides "Since=$(date -u +%FT%TZ)"` to its deploy command.
-Keep the worker stack up to date before expanding the trigger list. When
-the ACT shard list changes, update `dispatch.js` and run the offline tests
-against `sw/act4-core/suites.txt`.
-
-After deploying the workers and triggers, provision or update the results
-site. The script packages just the publisher and its local modules. It
-needs the AWS CLI, Node.js, zip and shasum. For a new installation obtain
-the public domain from the site stack output before linking the badges.
-
-```sh
 aws cloudformation deploy --stack-name slopcore-ci-site \
   --template-file scripts/aws-ci/site.yml --no-fail-on-empty-changeset
-bash scripts/aws-ci/publish.sh
+bucket=$(aws cloudformation describe-stack-resource --stack-name slopcore-ci-site \
+  --logical-resource-id Reports --query StackResourceDetail.PhysicalResourceId --output text)
+aws cloudformation deploy --stack-name slopcore-ci-native --capabilities CAPABILITY_IAM \
+  --template-file scripts/aws-ci/native.yml --parameter-overrides "Bucket=$bucket"
 ```
+
+### Compile and deploy the controllers
+
+Package reviewed sources from the repository root. Set `JSON_INCLUDE` to
+the parent of the installed `nlohmann` include directory. The isolated
+Amazon Linux compiler runs the C++ tests and produces four small executables.
+It can only read the compiler inputs and write to its own output prefix.
+Change `native/dispatch.hpp` when the ACT shards change.
+
+```sh
+pkg=$(mktemp -d)
+mkdir -p "$pkg/scripts/aws-ci" "$pkg/sw/act4-core" "$pkg/include"
+cp -R scripts/aws-ci/native "$pkg/scripts/aws-ci/"
+cp sw/act4-core/{suites,waivers}.txt "$pkg/sw/act4-core/"
+cp -RL "${JSON_INCLUDE:-/usr/include}/nlohmann" "$pkg/include/"
+(cd "$pkg" && zip -qrX source.zip scripts sw include)
+aws s3 cp "$pkg/source.zip" "s3://$bucket/private/native/input/reviewed.zip"
+build=$(aws codebuild start-build --project-name slopcore-ci-native --query build.id --output text)
+```
+
+After CodeBuild finishes, check the artifacts before deployment. Use
+Bash with `set -euo pipefail` so a failed check stops the update.
+
+```sh
+src=$(aws codebuild batch-get-builds --ids "$build" --query 'builds[0]' --output json |
+  jq -er 'select(.buildStatus=="SUCCEEDED")|.artifacts.location')
+[[ "$src" == "arn:aws:s3:::$bucket/private/native/out/"* ]] || exit 1
+aws s3 cp "s3://${src#arn:aws:s3:::}" "$pkg/tools.zip"
+(cd "$pkg" && unzip -q tools.zip && shasum -a 256 -c SHA256SUMS)
+bash scripts/aws-ci/triggers.sh > build/aws/triggers.json
+bash scripts/aws-ci/report.sh > build/aws/reporter.json
+for tool in dispatch pr publish report; do
+    [[ $(unzip -Z1 "$pkg/$tool.zip") == bootstrap ]] || exit 1
+    digest=$(shasum -a 256 "$pkg/$tool.zip" | cut -d' ' -f1)
+    aws s3 cp "$pkg/$tool.zip" "s3://$bucket/private/$digest.zip"
+    stack=$tool
+    file=scripts/aws-ci/$tool.yml
+    params=("Bucket=$bucket" "Digest=$digest")
+    case $tool in
+      dispatch) stack=triggers; file=build/aws/triggers.json
+                if [[ -n ${FIRST_ACTIVATION:-} ]]; then params+=("Since=$FIRST_ACTIVATION"); fi ;;
+      report) stack=reporter; file=build/aws/reporter.json ;;
+      publish) ledger=$(aws cloudformation describe-stack-resource --stack-name slopcore-ci-triggers \
+                  --logical-resource-id Ledger --query StackResourceDetail.PhysicalResourceId --output text)
+               params+=("Ledger=$ledger") ;;
+    esac
+    aws cloudformation deploy --stack-name "slopcore-ci-$stack" --template-file "$file" \
+      --capabilities CAPABILITY_IAM --parameter-overrides "${params[@]}" --no-fail-on-empty-changeset
+done
+```
+
+For the first installation set `FIRST_ACTIVATION=$(date -u +%FT%TZ)`.
+Leave it unset on updates so the dispatcher keeps its original activation
+time. Configure the reporter's secret separately in Secrets Manager with
+a repository credential that can read PRs and commits and write commit
+statuses. Keep it out of templates, build inputs and logs. Verify the
+status on a test merge before requiring `AWS CodeBuild / PR` on main.
+Use the new CloudFront distribution's domain for the README badges.
 
 The hook installer passes the project-specific webhook secret directly to
 GitHub. Never log that payload. If registration fails midway, inspect both
 sides. Only remove an unattached AWS webhook before retrying the installer.
 To pause automatic builds, disable the webhooks in repository settings
-and the EventBridge rule in the `slopcore-ci-triggers` stack.
+and the EventBridge rules in `slopcore-ci-pr` and `slopcore-ci-triggers`.
 To retire the installation, remove those hooks in GitHub, delete the manual
 webhook on each project with `aws codebuild delete-webhook`, then delete
-the trigger stack followed by `slopcore-ci-extra` and `slopcore-ci`.
+the reporter, PR, compiler and publisher stacks before the trigger and worker
+stacks. The status credential is retained. Retire it in Secrets Manager
+when it is no longer in use.
 Preserve any needed logs first. Remove the publisher stack before removing
 the trigger ledger. To retire the site, archive any needed records and
 empty the dedicated results bucket before deleting the site stack.

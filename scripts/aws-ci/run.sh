@@ -151,7 +151,8 @@ main() {
   unset VECTOR COMPILER PART ONLY LIST MMU SEEDS CORE_TB REFERENCE VERILATOR_ROOT
   export COV=0 BJOBS=4 VJOBS=1 DEBIAN_FRONTEND=noninteractive
   case "$lane:$#" in
-    rtl:1) packages+=(yosys jq libssl-dev zlib1g-dev) ;;
+    rtl:1) packages+=(yosys jq libssl-dev zlib1g-dev)
+           if [[ -d scripts/aws-ci/native ]]; then packages+=(libcurl4-openssl-dev nlohmann-json3-dev); fi ;;
     vector:1) export VECTOR=1; shard=vector-all ;;
     scalar:1|scalar:2) [[ ${2-0} == 0 || ${2-0} == 1 ]] || fail "VECTOR must be 0 or 1"
                        export VECTOR=${2-0}; shard=scalar ;;
@@ -195,6 +196,11 @@ main() {
     files=$(git ls-files '*.py')
     [[ -z $files ]] || fail "tracked Python files (#247): $files"
     git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+    if [[ -d scripts/aws-ci/native ]]; then
+      bash scripts/aws-ci/test.sh
+      bash scripts/aws-ci/act_test.sh
+      make -f scripts/aws-ci/native/Makefile -j3 CXXFLAGS="-O0 -g0" check client
+    fi
     bash scripts/ci_test_clean_caches.sh
     make test 2>&1 | tee build-ci-test.log
     grep -Fxq 'ALL TESTS PASS' build-ci-test.log

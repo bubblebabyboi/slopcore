@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Attach one native push webhook. Keep both the key and the URL off disk.
+# Attach one native main push webhook. Keep both the key and the URL off disk.
 set -euo pipefail
 set +x
 repo=bubblebabyboi/slopcore
@@ -11,7 +11,7 @@ region=us-east-1
 owner=$(gh api "repos/$repo" --jq '.owner.id')
 [[ $owner == 29047827 && $(gh api user --jq '.id') == "$owner" ]] || exit 1
 filters=$(jq -cn --arg owner "$owner" '[[{type:"EVENT",pattern:"PUSH"},
-  {type:"HEAD_REF",pattern:"^refs/heads/.+$"},
+  {type:"HEAD_REF",pattern:"^refs/heads/main$"},
   {type:"ACTOR_ACCOUNT_ID",pattern:("^"+$owner+"$")}]]')
 paths=
 if [[ $1 == clean ]]; then

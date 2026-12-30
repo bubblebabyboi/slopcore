@@ -58,8 +58,8 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: slopcore-ci-publish
-      Runtime: nodejs22.x
-      Handler: publish.handler
+      Runtime: provided.al2023
+      Handler: bootstrap
       Code:
         S3Bucket: !Ref Bucket
         S3Key: !Sub "private/${Digest}.zip"

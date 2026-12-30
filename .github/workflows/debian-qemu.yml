@@ -6,19 +6,6 @@ name: Debian in QEMU
 # once with them. About 4 minutes. Nothing of our RTL runs here.
 
 "on":
-  pull_request:
-    paths:
-      - "sw/linux/**"
-      - "tools/linux-check/**"
-      - "scripts/build_dtbs.sh"
-      - "scripts/build_debian_rootfs.sh"
-      - "scripts/qemu_slop_boot.sh"
-      - "sw/sdk/include/slop_time.h"
-      - "sw/sdk/include/slop_crypto*.h"
-      - "sw/sdk/lib/slop_crypto_lib.c"
-      - "sw/examples/crypto_instr/**"
-      - "sw/examples/aes/**"
-      - ".github/workflows/debian-qemu.yml"
   workflow_dispatch:
 
 permissions:
