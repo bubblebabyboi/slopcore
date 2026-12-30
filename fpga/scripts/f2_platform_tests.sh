@@ -43,17 +43,37 @@ H=$(cd "$(dirname "${BASH_SOURCE[0]}")/../host" && pwd)/slop_host
 [[ -x $H ]] || die "build slop_host first"
 R=$OUT/results.txt
 : > "$R"
+cpu_pass() {
+  grep -Eq '^SOC CPU PASS[[:space:]]*$' "$1" &&
+    grep -Fq '[slop_host] result: PASS (SOC CPU PASS)' "$2" &&
+    ! grep -Eq 'first memory error:|result: (FAIL|TIMEOUT)|finisher: reboot|reboots:' "$2"
+}
 step() {  # step NAME EXPECTED_RC slop_host args...
   local name=$1 want=$2 start=$SECONDS rc=0 verdict=OK
   shift 2
   local host="$OUT/$name.host" uart="$OUT/$name.uart"
   sudo "$H" "$@" > "$uart" 2> "$host" || rc=$?
+  # Uninitialized DDR can already have valid ECC for every line read by
+  # this program. Distinguish that observation from reproducing #62.
+  if [[ $name == ecc62-noscrub && $rc == 0 ]]; then
+    want=0
+    cpu_pass "$uart" "$host" || verdict=MISMATCH
+    if grep -Fq 'scrubbed DDR4' "$host"; then verdict=MISMATCH; fi
+    if [[ $verdict == OK ]]; then
+      echo 'No ECC error observed before scrub (#62 not reproduced)' | tee -a "$R"
+    fi
+  fi
   # A different failure returning 1 must not pass a negative test.
   [[ $rc == "$want" ]] || verdict=MISMATCH
   case $name in
     ecc62-noscrub)
-      grep -Eq 'first memory error: read of SoC PA .*SLVERR' "$host" &&
-        grep -Fq 'result: FAIL (memory error (STATUS.mem_err))' "$host" || verdict=MISMATCH ;;
+      if [[ $rc != 0 ]]; then
+        grep -Eq 'first memory error: read of SoC PA .*SLVERR' "$host" &&
+          grep -Fq 'result: FAIL (memory error (STATUS.mem_err))' "$host" || verdict=MISMATCH
+      fi ;;
+    cpu-scrub)
+      grep -Fq '[slop_host] scrubbed DDR4 (64 GiB)' "$host" &&
+        cpu_pass "$uart" "$host" || verdict=MISMATCH ;;
     platform-oob|ram-range-outside)
       # --ignore-mem-err lets the program finish. The bridge must still
       # record the first byte above RAM and the right kind of error.
@@ -106,8 +126,7 @@ fi
 [[ ${4:-$dtb} == "$dtb" && -s $P/linux/$dtb ]] || die "expected $dtb for this image"
 DTB=$P/linux/$dtb
 (cd "$P" && sha256sum fw/* examples/* linux/*) >> "$OUT/instance-info.txt"
-# 1. #62 root cause: fresh AFI, DDR4 not scrubbed -> the first D$ refill
-#    of a never-written line (the stack) reads an ECC error (SLVERR).
+# 1. Probe for #62 on a fresh AFI before initializing DDR4.
 step ecc62-noscrub 1 --scrub never --bin "$FW/cpu_soc_test.bin" --timeout 10
 # 2. The fix: scrub DDR4 once (memory engine), then no memory error.
 step cpu-scrub 0 --bin "$FW/cpu_soc_test.bin" --timeout 20
@@ -151,7 +170,7 @@ echo "console                rc=$rc (want 4: detached)" | tee -a "$R"
 [[ $rc == 4 ]] || die "console did not detach"
 grep -Fq 'FPGA SMOKE PASS' "$OUT/console.uart" || die "console smoke marker missing"
 # 8. Bulk load / save of multi-GB images, DDR4 and HBM.
-bulk=$(mktemp -d)
+bulk=$(mktemp -d "${TMPDIR:-/tmp}/bulk.XXXXXXXX")
 trap 'rm -rf "$bulk"' EXIT
 dd if=/dev/urandom of="$bulk/source" bs=1M count=4096 status=none
 [[ $(wc -c < "$bulk/source") -eq 4294967296 ]] || die "short bulk input"
