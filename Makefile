@@ -41,6 +41,8 @@ test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, F2 build without 
 	$(MAKE) -C sim bext crypto_pipe bpred jpred
 	$(MAKE) -C fpga/host test
 	bash fpga/test/build_test.sh
+	bash fpga/test/platform_test.sh
+	bash fpga/test/playground_test.sh
 	$(MAKE) -C tools/linux-check test
 	$(MAKE) -C tools/core-model check
 	@echo "ALL TESTS PASS"

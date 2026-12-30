@@ -4,20 +4,28 @@
 #   slop-run program.bin           [-- slop_host options]
 #   slop-run some/dir              (a folder with .c files)
 # --vector: compile with V. The program then needs an AFI with the vector unit.
+# SLOP_AGFI selects another image. Only an unset variable selects the public one.
 set -euo pipefail
-AGFI=agfi-001832f8948ac0d11
+AGFI=${SLOP_AGFI-agfi-001832f8948ac0d11}
+[[ $AGFI =~ ^agfi-[0-9a-f]{17}$ ]] || { echo "Invalid SLOP_AGFI" >&2; exit 2; }
 SLOP=$HOME/slopcore
-srcs=(); extra=(); vector=0
+srcs=(); vector=0
 while [ $# -gt 0 ]; do
-  if [ "$1" = -- ]; then shift; extra=("$@"); break; fi
+  if [ "$1" = -- ]; then shift; break; fi
   if [ "$1" = --vector ]; then vector=1; else srcs+=("$1"); fi
   shift
 done
 [ ${#srcs[@]} -gt 0 ] || { echo "usage: slop-run [--vector] file.c|dir|file.bin [-- slop_host options]"; exit 2; }
 # Load the Slopcore AFI if this slot does not already have it.
-if ! sudo fpga-describe-local-image -S 0 -H 2>/dev/null | grep -q "$AGFI.*loaded"; then
+loaded() {
+  awk -v id="$AGFI" '$1=="AFI" && $2=="0" && $3==id && $4=="loaded" {ok=1} END {exit !ok}' <<< "$1"
+}
+slot=$(sudo fpga-describe-local-image -S 0 -H)
+if ! loaded "$slot"; then
   echo "[slop-run] loading $AGFI ..."
   sudo fpga-load-local-image -S 0 -I "$AGFI" -H > /dev/null
+  slot=$(sudo fpga-describe-local-image -S 0 -H)
+  loaded "$slot" || { echo "Slot 0 did not load $AGFI" >&2; exit 1; }
 fi
 if [ ${#srcs[@]} -eq 1 ] && [[ "${srcs[0]}" == *.bin ]]; then
   bin="${srcs[0]}"
@@ -33,4 +41,4 @@ else
   bin="$work/build/$name.bin"
   echo "[slop-run] built $bin ($(stat -c %s "$bin") bytes)"
 fi
-exec sudo "$SLOP/fpga/host/slop_host" --bin "$bin" --timeout 60 "${extra[@]}"
+exec sudo "$SLOP/fpga/host/slop_host" --bin "$bin" --timeout 60 "$@"
