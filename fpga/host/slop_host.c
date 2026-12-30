@@ -117,9 +117,15 @@ static inline bool is_slop_id(uint32_t id) { return id == SLOP_ID || id == SLOP_
 static const uint32_t RECIPE_B_KHZ[6] = {125000, 62500, 225000, 62500, 75000, 100000};
 // A fixed MMCM is independent of group B. OCL CLK_KHZ carries its nearest
 // kHz. Linux and the calibration reference need the exact nominal rate.
+#define MMCM_254_KHZ 254605u
 #define MMCM_322_KHZ 322266u
+static bool fixed_mmcm(uint32_t khz) {
+  return khz == MMCM_254_KHZ || khz == MMCM_322_KHZ;
+}
 static uint32_t nominal_hz(uint32_t khz) {
-  return khz == MMCM_322_KHZ ? 322265625u : khz * 1000u;
+  if (khz == MMCM_254_KHZ) return 254605263u;  // 250 MHz * 387 / 380, nearest Hz
+  if (khz == MMCM_322_KHZ) return 322265625u;
+  return khz * 1000u;
 }
 
 #ifdef SV_TEST
@@ -519,6 +525,7 @@ static bool fdt_timebase_prop(const char *const *names, int depth, const char *p
 static const char *dtb_for_khz(uint32_t khz) {
   if (khz == 62500) return vector_bits ? "slop-f2-v.dtb" : "slop-f2.dtb";
   if (khz == 100000) return vector_bits ? "slop-f2-100-v.dtb" : "slop-f2-100.dtb";
+  if (khz == MMCM_254_KHZ) return vector_bits ? "slop-f2-254-v.dtb" : "slop-f2-254.dtb";
   if (khz == 300000) return vector_bits ? "slop-f2-300-v.dtb" : "slop-f2-300.dtb";
   if (khz == MMCM_322_KHZ) return vector_bits ? "slop-f2-322-v.dtb" : "slop-f2-322.dtb";
   return NULL;
@@ -898,17 +905,18 @@ static void usage(const char *p) {
 "  --recipe-b N       program AWS_CLK_GEN group B recipe N (0..5; 1 = 62.5 MHz,\n"
 "                     5 = 100 MHz) instead of keeping the AFI's build recipe\n"
 "                     (CLK_KHZ). The RTC increment follows. Unavailable on\n"
-"                     the fixed 322.265625 MHz clock\n"
+"                     the fixed 254.605263 and 322.265625 MHz clocks\n"
 "  --linux            OpenSBI fw_jump (--fw) at 0x80000000, Linux --image at\n"
 "                     0x80200000, --dtb at --dtb-addr (0x83000000) [--initrd F\n"
 "                     at --initrd-addr (0x84000000)]; a /chosen/rng-seed in the\n"
 "                     DTB is filled with fresh random bytes, and a\n"
 "                     /cpus/timebase-frequency other than the core clock is\n"
 "                     replaced by it. Use slop-f2.dtb at 62.5 MHz,\n"
-"                     slop-f2-100.dtb at 100 MHz, slop-f2-300.dtb at 300 MHz\n"
-"                     or slop-f2-322.dtb at 322.265625 MHz.\n"
+"                     slop-f2-100.dtb at 100 MHz, slop-f2-254.dtb at\n"
+"                     254.605263 MHz, slop-f2-300.dtb at 300 MHz or\n"
+"                     slop-f2-322.dtb at 322.265625 MHz.\n"
 "                     Only AFIs with vectors accept the -v trees, such as\n"
-"                     slop-f2-100-v.dtb, slop-f2-300-v.dtb and slop-f2-322-v.dtb\n"
+"                     slop-f2-254-v.dtb and slop-f2-322-v.dtb\n"
 "  --calibrate S      first measure the real core clock against this host's\n"
 "                     clock for S seconds and give Linux that value as its\n"
 "                     timebase-frequency (600 s: well below 1 ppm)\n"
@@ -1100,8 +1108,8 @@ int main(int argc, char **argv) {
   attach_ocl(slot);
   const uint32_t khz = rd(R_CLK_KHZ);
   if (recipe_b >= 0) {
-    if (khz == MMCM_322_KHZ)
-      die(3, "--recipe-b cannot change the fixed 322.265625 MHz core clock");
+    if (fixed_mmcm(khz))
+      die(3, "--recipe-b cannot change the fixed %.6f MHz core clock", nominal_hz(khz) / 1e6);
     // Groups A/C: HDK defaults A1, C0. HBM: the build's recipe from OCL
     // CAPS[7:4] (recipe + 1) when the CL reports it, else H2 (v3 CL).
     const uint32_t hbm = (rd(R_VERSION) >> 16) >= 4 ? (rd(R_CAPS) >> 4) & 0xF : 0;
@@ -1145,7 +1153,7 @@ int main(int argc, char **argv) {
   if (recipe_b >= 0)
     info("core clock %.3f MHz (--recipe-b B%d; the AFI's build recipe is %.3f MHz)",
          core_khz / 1000.0, recipe_b, khz / 1000.0);
-  else if (khz == MMCM_322_KHZ)
+  else if (fixed_mmcm(khz))
     info("core clock %.6f MHz (fixed MMCM, OCL CLK_KHZ=%u)", core_hz / 1e6, khz);
   else
     info("core clock %.3f MHz (the AFI's build recipe, OCL CLK_KHZ)", core_khz / 1000.0);
@@ -1474,7 +1482,7 @@ run_again:
           why, t1 - t0, c1 - c0, reboots ? "" : "");
   if (reboots) fprintf(stderr, "[slop_host] reboots: %d\n", reboots);
   fprintf(stderr, "[slop_host] measured core clock: %.3f MHz (cycle counter / wall time; "
-          "expected %.*f MHz)\n", mhz, core_khz == MMCM_322_KHZ ? 6 : 3, nominal_hz(core_khz) / 1e6);
+          "expected %.*f MHz)\n", mhz, fixed_mmcm(core_khz) ? 6 : 3, nominal_hz(core_khz) / 1e6);
   clk_report("core clock during the run", p0, clk_point());
   fprintf(stderr, "[slop_host] traps: %u, last cause 0x%08x%08x pc 0x%08x%08x, STATUS 0x%08x\n",
           rd(R_TRAP_COUNT), rd(R_TRAP_CAUSE_HI), rd(R_TRAP_CAUSE_LO), rd(R_TRAP_PC_HI),
