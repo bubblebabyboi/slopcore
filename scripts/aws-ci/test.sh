@@ -36,6 +36,12 @@ for vector in 0 1; do
     }
   }' >"$tmp/pass"
   check_scalar "$vector" "$tmp/pass"
+  sed -n '/\[open/ {s/\[open/[alone/g;s/--mem-lat 1:6 --mem-gap 2 --mem-ready 70/+slop_slower=ff/g;p;}' "$tmp/pass" >"$tmp/alone"
+  check_alone "$vector" "$tmp/pass" "$tmp/alone"
+  for edit in '2d' '3p' '5s/ff/ef/' '1s/test1/test2/' '4s/seed 4/seed 3/' '/core .alone,/d'; do
+    sed "$edit" "$tmp/alone" >"$tmp/bad"
+    if check_alone "$vector" "$tmp/pass" "$tmp/bad"; then fail "alone accepted $edit"; fi
+  done
   for edit in '1d' '2d' '3s/30/27/' '5d' '5p' '5s/seed 2/seed 1/' '5s/test2/test1/' \
       's/+seed+1/+seed+2/' '/core .fpga,/d' 's/runs pass/runs fail/'; do
     sed "$edit" "$tmp/pass" >"$tmp/bad"
@@ -49,4 +55,47 @@ for edit in '2d' '2s/PASS/FAIL/' '2s/simple/add/'; do
   sed "$edit" "$tmp/smoke" >"$tmp/bad"
   if check_smoke "$list" "$tmp/bad"; then fail "smoke accepted $edit"; fi
 done
+
+# The parallel runner labels each pass with the program name. The same
+# binary can run repeatedly with different arguments, in arbitrary order.
+# shellcheck source=scripts/aws-ci/directed.sh
+source "$(dirname "$0")/directed.sh"
+# shellcheck source=scripts/aws-ci/soc.sh
+source "$(dirname "$0")/soc.sh"
+cd "$tmp"
+VECTOR=1
+dir=build/sim-v1/par_rand
+mkdir -p "$dir" build/examples-v1
+for seed in 1 2; do
+  cmd="irq.bin 100 --mem-lat 1:6 --mem-gap 2 --mem-ready 70 --mem-seed $seed"
+  echo "[rand] core_tb $cmd" >>"$dir/list.log"
+  echo "test.dat $cmd" >>"$dir/jobs"
+  echo "PASS irq.bin" >>"$dir/results"
+  echo "CORE TB PASS irq.bin (99 cycles)" >"$dir/$seed.log"
+done
+echo "directed suite [rand, VECTOR=1]: 2 of 2 runs pass" >out
+check_directed rand out
+for file in jobs results 2.log; do
+  mv "$dir/$file" saved
+  head -1 saved >"$dir/$file"
+  if [[ $file == 2.log ]]; then echo 'CORE TB PASS other.bin (1 cycles)' >"$dir/$file"; fi
+  if check_directed rand out; then fail "accepted incomplete $file"; fi
+  mv saved "$dir/$file"
+done
+awk 'BEGIN {
+  for (i=0; i<10; i++) print "FPGA TOP TB PASS run " i
+  print "L2: 15 hits, 7 misses, 0 write-backs"
+  print "FPGATOP-F2 EXAMPLE PASS hbm_touch (at 3 cycles, 1 s)"
+  print "make FPGA_AXI_ARGS=\"--axi-gap 2 --no-l2\""
+  print "FPGATOP-F2 EXAMPLE PASS hbm_touch (at 3 cycles, 1 s)"
+}' >soc
+hbm=build/examples-v1/hbm_touch.fpgatop-f2.log
+echo "FPGA TOP TB PASS run 0" >"$hbm"
+soc_results fpgatop-l2-1024 soc
+for edit in '1d' '11d' '12d' '13d' '14d'; do
+  sed "$edit" soc >bad
+  if soc_results fpgatop-l2-1024 bad; then fail "accepted SoC $edit"; fi
+done
+echo "L2: 2 hits, 4 misses, 0 write-backs" >>"$hbm"
+if soc_results fpgatop-l2-1024 soc; then fail "L2 still active"; fi
 echo "CodeBuild worker log checks passed"

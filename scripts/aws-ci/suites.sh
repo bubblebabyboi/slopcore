@@ -47,7 +47,7 @@ reference() {
     grep -Fxq "Bare core tests passed on $tb (VECTOR=$VECTOR)" bare.log
   done
   make -C sim -j4 random-programs JOBS=4 2>&1 | tee random.log
-  grep -Eq '^random programs: [1-9][0-9]* on 3 builds, 0 failed$' random.log
+  grep -Fxq 'random programs: 60 on 3 builds, 0 failed' random.log
   scripts/ci_plan.sh --check code
 }
 

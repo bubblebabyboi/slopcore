@@ -3,9 +3,13 @@
 const repo = 'bubblebabyboi/slopcore';
 const repoId = 1416198669;
 const owner = 29047827;
-const dual = ['scalar', 'unit', 'reference', 'sdk', 'crypto'];
+const dual = ['scalar', 'unit', 'reference', 'sdk', 'crypto', 'soc', 'directed', 'act'];
 const core = ['vector', ...dual, ...dual.map(lane => lane + '-v1')];
-const all = ['rtl', ...core];
+const boots = ['fpga', 'ooo-fpga', 'default', 'inorder']
+  .flatMap(cpu => ['linux-' + cpu, 'linux-' + cpu + '-v1']);
+const shards = ['act-scalar', 'act-scalar-v1', 'act-vector-int-a-v1', 'act-vector-int-b-v1',
+  'act-vector-fp-v1', 'act-vector-mem-a-v1', 'act-vector-mem-b-v1'];
+const all = ['rtl', ...core, ...boots, ...shards];
 const workflows = new Map([
   [382655838, ['regression', ['rtl']]],
   [385010449, ['core-regression', core]],
@@ -59,6 +63,61 @@ async function submit(job, client) {
   console.log(JSON.stringify({key, sha, id}));
 }
 
+// Save one commit for the entire night before starting any build. A retry
+// after a partial submission must not pick up a later push to main.
+async function nightly(day, client, request) {
+  const prefix = 'night-' + day + '-';
+  const key = prefix + 'source';
+  const saved = await client.source(key);
+  const sha = saved ?? (await request('/commits/main')).sha;
+  if (!isSha(sha)) throw Error('Invalid nightly source');
+  if (saved == null) await client.pin(key, sha);
+  return all.map(lane => ({key: prefix + lane, lane, sha}));
+}
+
+async function poll(now, since, client, request) {
+  let eligible = 0, failed = 0;
+  // One failing endpoint must not block the other source of builds.
+  async function dispatch(source, discover) {
+    let pending;
+    try { pending = await discover(); }
+    catch (e) { console.error(source, e.name); failed++; return; }
+    eligible += pending.length;
+    for (const job of pending) {
+      try { await submit(job, client); }
+      catch (e) { console.error(job.key, e.name); failed++; }
+    }
+  }
+  const day = night(now, since);
+  await Promise.all([
+    day && dispatch('nightly', () => nightly(day, client, request)),
+    dispatch('manual', async () => {
+      const result = await request('/actions/runs?event=workflow_dispatch&actor=bubblebabyboi&per_page=100');
+      return jobs(result.workflow_runs, now, since);
+    }),
+  ]);
+  if (failed) throw Error('Trigger failures: ' + failed);
+  return {eligible};
+}
+
+function buildRequest(key, lane, sha) {
+  if (!isSha(sha) || !all.includes(lane)) throw Error('Invalid build request');
+  let name = lane.replace(/-v1$/, '');
+  const env = [{name: 'CI_VECTOR', value: lane.endsWith('-v1') ? '1' : '0', type: 'PLAINTEXT'}];
+  if (name === 'scalar') env.push({name: 'CI_COMPLETE', value: '1', type: 'PLAINTEXT'});
+  if (name.startsWith('linux-')) {
+    env.push({name: 'CI_CORE', value: name.slice(6), type: 'PLAINTEXT'});
+    name = 'linux';
+  }
+  if (name.startsWith('act-')) {
+    env.push({name: 'CI_SHARD', value: name.slice(4), type: 'PLAINTEXT'});
+    name = 'act';
+  }
+  return {projectName: 'slopcore-ci-' + name, sourceVersion: sha, idempotencyToken: key,
+    environmentVariablesOverride: env};
+}
+exports.buildRequest = buildRequest;
+
 exports.handler = async () => {
   const {CodeBuildClient, StartBuildCommand} = require('@aws-sdk/client-codebuild');
   const {DynamoDBClient, GetItemCommand, PutItemCommand} = require('@aws-sdk/client-dynamodb');
@@ -67,49 +126,34 @@ exports.handler = async () => {
   const TableName = process.env.LEDGER;
   const now = Date.now(), since = Date.parse(process.env.SINCE);
   if (!TableName || !Number.isFinite(since)) throw Error('Missing trigger configuration');
+  const expires = {N: String(Math.floor(now / 1000) + 172800)};
+  async function item(key) {
+    return (await db.send(new GetItemCommand({
+      TableName, Key: {id: {S: key}}, ConsistentRead: true,
+    }))).Item;
+  }
   const client = {
-    async done(key) {
-      return (await db.send(new GetItemCommand({
-        TableName, Key: {id: {S: key}}, ConsistentRead: true,
-      }))).Item;
+    done: item,
+    async source(key) { return (await item(key))?.sha?.S; },
+    async pin(key, sha) {
+      await db.send(new PutItemCommand({
+        TableName, ConditionExpression: 'attribute_not_exists(id)',
+        Item: {id: {S: key}, sha: {S: sha}, expires},
+      }));
     },
     async start(key, lane, sha) {
-      const result = await cb.send(new StartBuildCommand({
-        projectName: 'slopcore-ci-' + lane.replace(/-v1$/, ''), sourceVersion: sha, idempotencyToken: key,
-        ...(lane.endsWith('-v1') ? {environmentVariablesOverride: [
-          {name: 'CI_VECTOR', value: '1', type: 'PLAINTEXT'},
-        ]} : {}),
-      }));
+      const result = await cb.send(new StartBuildCommand(buildRequest(key, lane, sha)));
       return result.build?.id;
     },
     async record(key, id) {
       await db.send(new PutItemCommand({TableName, Item: {
-        id: {S: key}, build: {S: id}, expires: {N: String(Math.floor(now / 1000) + 172800)},
+        id: {S: key}, build: {S: id}, expires,
       }}));
     },
   };
-  const pending = [];
-  const day = night(now, since);
-  if (day) {
-    for (const lane of all) {
-      const key = 'night-' + day + '-' + lane;
-      if (!(await client.done(key))) pending.push({key, lane});
-    }
-    if (pending.length) {
-      const {sha} = await api('/commits/main');
-      for (const job of pending) job.sha = sha;
-    }
-  }
-  const result = await api('/actions/runs?event=workflow_dispatch&actor=bubblebabyboi&per_page=100');
-  pending.push(...jobs(result.workflow_runs, now, since));
-  let failed = 0;
-  for (const job of pending) {
-    try { await submit(job, client); }
-    catch (e) { console.error(job.key, e.name); failed++; }
-  }
-  if (failed) throw Error('Unsubmitted builds: ' + failed);
-  return {eligible: pending.length};
+  return poll(now, since, client, api);
 };
 exports.jobs = jobs;
 exports.night = night;
 exports.submit = submit;
+exports.poll = poll;

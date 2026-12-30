@@ -2,21 +2,31 @@
 # Render only. The output is a CloudFormation template, with no credentials.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-jq -n --rawfile worker "$here/run.sh" --rawfile suites "$here/suites.sh" '
+# Keep the CloudFormation request below 51,200 bytes and pin the worker
+# scripts at deployment time. The build never executes a worker from a PR.
+pack() { gzip -9nc <"$here/$1.sh" | base64 | tr -d '\n'; }
+jq -cn --arg worker "$(pack run)" --arg suites "$(pack suites)" \
+  --arg soc "$(pack soc)" --arg directed "$(pack directed)" --arg act "$(pack act)" \
+  --arg linux "$(pack linux)" '
 def sub($text): {"Fn::Sub": $text};
 def arn($path): sub("arn:${AWS::Partition}:"+$path);
+def install($name;$script):
+  if ($script|length) == 0 then error("missing worker "+$name)
+  else "echo "+$script+" | base64 -d | gzip -d > /tmp/slopcore-"+$name+".sh\n" end;
 def spec:
   {version:0.2,env:{shell:"bash"},phases:{build:{commands:[
     ("set -euo pipefail\n" +
      "test \"$(git rev-parse HEAD)\" = \"$CODEBUILD_RESOLVED_SOURCE_VERSION\"\n" +
      "echo \"Testing $CODEBUILD_RESOLVED_SOURCE_VERSION\"\n" +
-     "cat >/tmp/slopcore-ci.sh <<\u0027SLOP_WORKER\u0027\n" +
-     $worker + "\nSLOP_WORKER\n" +
-     "cat >/tmp/slopcore-suites.sh <<\u0027SLOP_SUITES\u0027\n" +
-     $suites + "\nSLOP_SUITES\n" +
+     install("ci";$worker) + install("suites";$suites) +
+     install("soc";$soc) + install("directed";$directed) + install("act";$act) +
+     install("linux";$linux) +
      "case \"$CI_SUITE\" in\n" +
      " rtl|vector) bash /tmp/slopcore-ci.sh \"$CI_SUITE\" ;;\n" +
      " scalar) bash /tmp/slopcore-ci.sh scalar \"$CI_VECTOR\" ;;\n" +
+     " soc|directed) bash \"/tmp/slopcore-$CI_SUITE.sh\" \"$CI_VECTOR\" ;;\n" +
+     " act) bash /tmp/slopcore-act.sh \"$CI_VECTOR\" \"${CI_SHARD:-smoke}\" ;;\n" +
+     " linux) bash /tmp/slopcore-linux.sh \"$CI_VECTOR\" \"$CI_CORE\" ;;\n" +
      " *) bash /tmp/slopcore-suites.sh \"$CI_SUITE\" \"$CI_VECTOR\" ;;\n" +
      "esac")
   ]}}} | tojson;
@@ -60,7 +70,8 @@ def project($id;$lane;$minutes):
                      ComputeType:"BUILD_GENERAL1_MEDIUM",PrivilegedMode:false,
                      EnvironmentVariables:[{Name:"CI_SUITE",Value:$lane},{Name:"CI_VECTOR",Value:"0"}]},
         LogsConfig:{CloudWatchLogs:{Status:"ENABLED",GroupName:{Ref:($id+"Logs")}}},
-        ConcurrentBuildLimit:4,TimeoutInMinutes:$minutes,QueuedTimeoutInMinutes:30
+        ConcurrentBuildLimit:(if $lane == "linux" then 8 elif $lane == "act" then 9 else 4 end),
+        TimeoutInMinutes:$minutes,QueuedTimeoutInMinutes:30
       }
     }
   };
@@ -68,7 +79,9 @@ def project($id;$lane;$minutes):
  Description:"Slopcore on-demand CI. Only CloudWatch Logs permissions for build workers.",
  Mappings:{Embedded:{Scripts:{Build:spec}}},
  Resources:(project("Vector";"vector";30) + project("Rtl";"rtl";30) +
-            project("Scalar";"scalar";55) + project("Unit";"unit";45) +
+            project("Scalar";"scalar";90) + project("Unit";"unit";45) +
             project("Reference";"reference";75) + project("Sdk";"sdk";45) +
-            project("Crypto";"crypto";60))}
+            project("Crypto";"crypto";60) + project("Soc";"soc";90) +
+            project("Directed";"directed";150) + project("Act";"act";150) +
+            project("Linux";"linux";110))}
 '

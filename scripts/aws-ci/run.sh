@@ -66,6 +66,20 @@ check_smoke() {
   ' "$1" "$2"
 }
 
+# On full runs, retire instructions one at a time too. Compare the program
+# and seed of every invocation against the already checked open list.
+check_alone() {
+  awk -v vector="$1" '
+    NR == FNR { if (/^PASS \[open\] /) program[++total] = $3; next }
+    /^PASS \[alone\] / {
+      if ($3 != program[++n] || !index($0, " +slop_slower=ff --mem-seed " n ": ")) bad = 1
+    }
+    /^FAIL / { bad = 1 }
+    $0 == "directed tests of the out-of-order core [alone, VECTOR=" vector "]: " total " of " total " runs pass" { summaries++ }
+    END { exit bad || !total || n != total || summaries != 1 }
+  ' "$2" "$3"
+}
+
 # CodeBuild mounts its source directory without access times. The plan audit
 # needs a clean checkout on a filesystem that records the first read.
 code_checkout() {
@@ -102,6 +116,10 @@ scalar_tests() {
   make -C sim -j4 --output-sync=target ooo-open ooo-random SEEDS=1-10 JOBS=4 2>&1 | tee "$logs/build-ci-ooo.log"
   make -C sim -j4 ooo-fpga JOBS=4 2>&1 | tee -a "$logs/build-ci-ooo.log"
   check_scalar "$VECTOR" "$logs/build-ci-ooo.log" || fail "incomplete open, FPGA or random suite"
+  if [[ ${CI_COMPLETE:-0} == 1 ]]; then
+    make -C sim -j4 ooo-alone JOBS=4 2>&1 | tee "$logs/alone.log"
+    check_alone "$VECTOR" "$logs/build-ci-ooo.log" "$logs/alone.log" || fail "incomplete ooo-alone"
+  fi
   # Reuse the in-order reference simulator and the same 123 pinned ELFs.
   SIM_BUILD=build/sim-v$VECTOR RISCV_TESTS_LIST=sim/riscv_tests_smoke.txt \
     bash sim/run_riscv_tests.sh "$logs/build-ci-riscv-tests.csv" 2>&1 | tee "$logs/build-ci-riscv-tests.log"
@@ -189,6 +207,7 @@ main() {
   elif [[ $lane == scalar ]]; then
     scalar_tests
   else
+    if [[ $shard == vector-all ]]; then code_checkout; fi
     make -C sim -j4 "${targets[@]}" JOBS=4 2>&1 | tee build-ci-ooo.log
     grep -E '^(directed tests of|riscv-tests|random programs|VEC TB PASS|Bare core tests passed)' build-ci-ooo.log
     if [[ $shard == vector1 || $shard == vector-all ]]; then
@@ -196,7 +215,8 @@ main() {
     fi
     if [[ $shard == vector-all ]]; then
       grep -q '^VEC TB PASS' build-ci-ooo.log
-      grep -Eq '^random programs: [1-9][0-9]* on 5 builds, 0 failed$' build-ci-ooo.log
+      grep -Fxq 'random programs: 12 on 5 builds, 0 failed' build-ci-ooo.log
+      scripts/ci_plan.sh --check code
     fi
   fi
   echo "slop-ci: PASS $*"

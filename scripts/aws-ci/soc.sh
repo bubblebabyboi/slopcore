@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 # core-regression.yml, l2-cache matrix for one VECTOR setting.
 set -euo pipefail
-if [[ -z ${CODEBUILD_BUILD_ID:-} || $EUID != 0 ]]; then
-  echo "slop-ci: use a disposable CodeBuild worker" >&2
-  exit 1
-fi
-# shellcheck source=scripts/aws-ci/run.sh disable=SC1091
-source /tmp/slopcore-ci.sh
 
 # Count results in this target's own log. The F2 quick suite has ten boots.
 # The 16 KiB tests include two smoke reruns, four range and two AES reset runs.
@@ -18,17 +12,33 @@ soc_results() {
     /^SLOP HOST TB PASS \(1024 KiB / { large++ }
     /^FPGATOP EXAMPLE PASS / { examples++; if ($4 == "vector_dot") dot++ }
     /^FPGATOP-F2 EXAMPLE PASS hbm_touch / { hbm++ }
+    /^L2: [0-9]+ hits, [0-9]+ misses,/ && ($2 + $4 > 0) { active++ }
+    /FPGA_AXI_ARGS=.* --no-l2/ { disabled++ }
     END {
       if (target == "fpga-image") exit top < 10 || ocl != 2
+      if (target ~ /^fpgatop-l2-/ && !active) exit 1
       if (target == "fpgatop-l2-16")
         exit top < 11 || ocl != 1 || small != 1 || examples < 8 + vector || dot+0 != vector
-      if (target == "fpgatop-l2-1024") exit top < 10 || hbm != 2
+      if (target == "fpgatop-l2-1024") exit top < 10 || hbm != 2 || !disabled
       if (target == "fpgatop-l2-f2") exit top < 10 || hbm != 1
       if (target == "slop-host-l2") exit large != 2
       exit 1
     }
-  ' "$2"
+  ' "$2" || return 1
+  if [[ $1 == fpgatop-l2-1024 ]]; then
+    # The second HBM run overwrites the first one's log with L2 disabled.
+    awk '/^FPGA TOP TB PASS run / { pass++ } /^L2: / { active++ }
+         END { exit !pass || active }' "build/examples-v$VECTOR/hbm_touch.fpgatop-f2.log"
+  fi
 }
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+if [[ -z ${CODEBUILD_BUILD_ID:-} || $EUID != 0 ]]; then
+  echo "slop-ci: use a disposable CodeBuild worker" >&2
+  exit 1
+fi
+# shellcheck source=scripts/aws-ci/run.sh disable=SC1091
+source /tmp/slopcore-ci.sh
 
 [[ $# == 1 && ($1 == 0 || $1 == 1) ]] || fail "expected VECTOR (0 or 1)"
 [[ -f sim/Makefile && -f rtl/core/slop_pkg.sv && $(git rev-parse --show-toplevel) == "$PWD" ]] ||

@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {jobs, night, submit} = require('./dispatch.js');
+const {jobs, night, submit, poll, buildRequest} = require('./dispatch.js');
 
 const now = Date.parse('2026-12-30T01:47:00Z');
 const hour = 3600000;
@@ -15,12 +15,20 @@ const run = {
 };
 const rtl = {key: 'manual-101-rtl', lane: 'rtl', sha};
 const vector = {key: 'manual-101-vector', lane: 'vector', sha};
-const matrix = ['scalar', 'unit', 'reference', 'sdk', 'crypto',
-  'scalar-v1', 'unit-v1', 'reference-v1', 'sdk-v1', 'crypto-v1']
+// Mirror the full-regression.yml Plan job directly from the checked-in suites.
+const shardNames = require('node:fs').readFileSync(__dirname + '/../../sw/act4-core/suites.txt', 'utf8')
+  .split('\n').filter(line => line.trim() && !line.startsWith('#')).map(line => line.split(/\s+/)[0])
+  .flatMap(name => name.startsWith('vector-') ? ['act-' + name + '-v1']
+    : ['act-' + name, 'act-' + name + '-v1']);
+const fullOnly = ['linux-fpga', 'linux-fpga-v1', 'linux-ooo-fpga', 'linux-ooo-fpga-v1',
+  'linux-default', 'linux-default-v1', 'linux-inorder', 'linux-inorder-v1', ...shardNames]
+  .map(lane => ({key: 'manual-101-' + lane, lane, sha}));
+const matrix = ['scalar', 'unit', 'reference', 'sdk', 'crypto', 'soc', 'directed', 'act',
+  'scalar-v1', 'unit-v1', 'reference-v1', 'sdk-v1', 'crypto-v1', 'soc-v1', 'directed-v1', 'act-v1']
   .map(lane => ({key: 'manual-101-' + lane, lane, sha}));
 
 test('each approved button requests exactly its projects at the dispatched commit', () => {
-  assert.deepEqual(jobs([run], now, now), [rtl, vector, ...matrix]);
+  assert.deepEqual(jobs([run], now, now), [rtl, vector, ...matrix, ...fullOnly]);
   const one = (workflow_id, file) => jobs([{
     ...run, workflow_id, path: '.github/workflows/' + file + '.yml',
   }], now, now);
@@ -40,7 +48,7 @@ test('ignore unauthorized, malformed, cancelled or replayed dispatches', () => {
   ]) assert.deepEqual(jobs([{...run, ...bad}], now, now), [], JSON.stringify(bad));
   assert.deepEqual(jobs([run], now + 1, now + 1), []); // Before installation.
   assert.deepEqual(jobs([run], now - 1, now - hour), []); // Future timestamp.
-  assert.deepEqual(jobs([run], now + hour - 1, now), [rtl, vector, ...matrix]);
+  assert.deepEqual(jobs([run], now + hour - 1, now), [rtl, vector, ...matrix, ...fullOnly]);
   assert.deepEqual(jobs([run], now + hour, now), []);
 });
 
@@ -53,24 +61,15 @@ test('nightly UTC window starts at 01:47 and never backfills before installation
   assert.equal(night(now + 24 * hour, now), '2026-12-31');
 });
 
-test('retry only failed projects and allow a fresh request at the same SHA', async () => {
-  const ledger = new Map();
-  const starts = [];
-  const client = {
-    done: key => ledger.has(key),
-    start(key, lane, commit) {
-      starts.push({key, lane, sha: commit});
-      if (starts.length === 2) throw Error('busy');
-      return 'build-' + starts.length;
-    },
-    record: (key, id) => ledger.set(key, id),
-  };
+test('retry only failed projects and allow a fresh request at the same SHA', async t => {
+  const client = fakeClient(t, 2);
+  const {ledger, starts} = client;
   await submit(rtl, client);
   await assert.rejects(submit(vector, client), /busy/);
   assert.deepEqual([...ledger], [[rtl.key, 'build-1']]);
   for (const job of jobs([run, run, {...run, id: 102}], now, now)) await submit(job, client);
-  assert.deepEqual(starts, [rtl, vector, vector, ...matrix,
-    ...[rtl, vector, ...matrix].map(job => ({...job, key: job.key.replace('101', '102')}))]);
+  assert.deepEqual(starts, [rtl, vector, vector, ...matrix, ...fullOnly,
+    ...[rtl, vector, ...matrix, ...fullOnly].map(job => ({...job, key: job.key.replace('101', '102')}))]);
   assert.equal(ledger.get(vector.key), 'build-3');
 });
 
@@ -79,4 +78,76 @@ test('invalid requests and missing build IDs never enter the ledger', async () =
   await assert.rejects(submit({...rtl, sha: 'main'}, client), /Invalid job/);
   await assert.rejects(submit({...rtl, lane: 'other'}, client), /Invalid job/);
   await assert.rejects(submit(rtl, client), /No build ID/);
+});
+
+function fakeClient(t, failAt) {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const ledger = new Map();
+  const starts = [];
+  return {
+    ledger, starts,
+    source: key => ledger.get(key),
+    pin(key, commit) {
+      assert.ok(!ledger.has(key));
+      ledger.set(key, commit);
+    },
+    done: key => ledger.has(key),
+    start(key, lane, commit) {
+      starts.push({key, lane, sha: commit});
+      if (starts.length === failAt) throw Error('busy');
+      return 'build-' + starts.length;
+    },
+    record: (key, id) => ledger.set(key, id),
+  };
+}
+
+const nightly = [rtl, vector, ...matrix, ...fullOnly].map(job =>
+  ({...job, key: 'night-2026-12-30-' + job.lane}));
+
+test('pin every build and request both vector settings and serialized OOO tests', () => {
+  for (const {key, lane} of nightly) {
+    const r = buildRequest(key, lane, sha);
+    assert.equal(r.idempotencyToken, key);
+    assert.equal(r.sourceVersion, sha);
+    const name = lane.replace(/-v1$/, '');
+    assert.equal(r.projectName, 'slopcore-ci-' + name.replace(/^(linux|act)-.*/, '$1'));
+    const env = Object.fromEntries(r.environmentVariablesOverride.map(e => [e.name, e.value]));
+    assert.equal(env.CI_CORE, name.startsWith('linux-') ? name.slice(6) : undefined);
+    assert.equal(env.CI_SHARD, name.startsWith('act-') ? name.slice(4) : undefined);
+    assert.equal(env.CI_VECTOR, lane.endsWith('-v1') ? '1' : '0');
+    assert.equal(env.CI_COMPLETE, lane.startsWith('scalar') ? '1' : undefined);
+  }
+});
+
+test('retry a rejected nightly build at the original commit after main moves', async t => {
+  const client = fakeClient(t, 2);
+  let reads = 0;
+  const api = path => path === '/commits/main' ?
+    {sha: ++reads === 1 ? sha : 'a'.repeat(40)} : {workflow_runs: []};
+  await assert.rejects(poll(now, now, client, api), /Trigger failures: 1/);
+  assert.deepEqual(client.starts, nightly);
+  await poll(now + 180000, now, client, api);
+  assert.equal(reads, 1);
+  assert.deepEqual(client.starts, [...nightly, nightly[1]]);
+});
+
+test('run the healthy batch even when the other endpoint fails', async t => {
+  const client = fakeClient(t);
+  const down = () => { throw Error('unavailable'); };
+  await assert.rejects(poll(now, now, client,
+    path => path === '/commits/main' ? down() : {workflow_runs: [run]}), /Trigger failures: 1/);
+  assert.deepEqual(client.starts, [rtl, vector, ...matrix, ...fullOnly]);
+  client.starts.length = 0;
+  await assert.rejects(poll(now, now, client,
+    path => path === '/commits/main' ? {sha} : down()), /Trigger failures: 1/);
+  assert.deepEqual(client.starts, nightly);
+});
+
+test('a failed source write prevents unpinned nightly starts', async t => {
+  const client = fakeClient(t);
+  client.pin = () => { throw Error('ledger unavailable'); };
+  await assert.rejects(poll(now, now, client,
+    path => path === '/commits/main' ? {sha} : {workflow_runs: []}), /Trigger failures: 1/);
+  assert.deepEqual(client.starts, []);
 });

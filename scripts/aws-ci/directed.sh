@@ -1,6 +1,48 @@
 #!/usr/bin/env bash
 # Scheduled equivalent of directed.yml suites=all. One worker per VECTOR.
 set -euo pipefail
+
+# run_directed_par.sh records the complete command list before any QUICK
+# filtering. Compare every argument, then check the per-program pass counts
+# and each numbered log. The runner records a binary name for every pass.
+# The uncached suites intentionally leave out jump_level_directed.
+check_directed() {
+  local dir=build/sim-v$VECTOR/par_$1
+  awk -v tag="$1" -v vector="$VECTOR" '
+    FILENAME == ARGV[1] {
+      if ($1 == "[" tag "]" && $2 == "core_tb") {
+        sub(/^[^ ]+ core_tb /, "")
+        planned[++total] = $0
+      }
+      next
+    }
+    FILENAME == ARGV[2] {
+      sub(/^[^ ]+ /, "")    # coverage file
+      if ($0 != planned[++jobs]) bad = 1
+      expected[$1]++
+      path = ARGV[2]
+      sub(/jobs$/, jobs ".log", path)
+      ok = 0
+      while ((getline line < path) > 0)
+        if (index(line, "CORE TB PASS " $1 " ") == 1) ok = 1
+      close(path)
+      if (!ok) bad = 1
+      if (tag ~ /^xinit/ && !index($0, "+verilator+rand+reset+2 +verilator+seed+" substr(tag,6) " ")) bad = 1
+      if ((tag ~ /nocache$/) != (index($0," --no-cache ") > 0)) bad = 1
+      if (tag !~ /nocache$/ && !index($0," --mem-lat 1:6 --mem-gap 2 --mem-ready 70 ")) bad = 1
+      next
+    }
+    FILENAME == ARGV[3] {
+      if (NF != 2 || $1 != "PASS" || --expected[$2] < 0) bad = 1
+      results++
+      next
+    }
+    $0 == "directed suite [" tag ", VECTOR=" vector "]: " total " of " total " runs pass" { summaries++ }
+    END { exit bad || !total || jobs != total || results != total || summaries != 1 }
+  ' "$dir/list.log" "$dir/jobs" "$dir/results" "$2"
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 if [[ -z ${CODEBUILD_BUILD_ID:-} || $EUID != 0 ]]; then
   echo "slop-ci: use a disposable CodeBuild worker" >&2
   exit 1
@@ -26,36 +68,6 @@ guard_python
 work=$(mktemp -d /tmp/slop-directed.XXXXXXXX)
 git worktree add --quiet --detach "$work" "$CODEBUILD_RESOLVED_SOURCE_VERSION"
 cd "$work"
-
-# run_directed_par.sh records the complete command list before any QUICK
-# filtering. Compare every argument, then require one pass per job number.
-# The uncached suites intentionally leave out jump_level_directed.
-check_directed() {
-  local dir=build/sim-v$VECTOR/par_$1
-  awk -v tag="$1" -v vector="$VECTOR" '
-    FILENAME == ARGV[1] {
-      if ($1 == "[" tag "]" && $2 == "core_tb") {
-        sub(/^[^ ]+ core_tb /, "")
-        planned[++total] = $0
-      }
-      next
-    }
-    FILENAME == ARGV[2] {
-      sub(/^[^ ]+ /, "")    # coverage file
-      if ($0 != planned[++jobs]) bad = 1
-      if (tag ~ /^xinit/ && !index($0, "+verilator+rand+reset+2 +verilator+seed+" substr(tag,6) " ")) bad = 1
-      if ((tag ~ /nocache$/) != (index($0," --no-cache ") > 0)) bad = 1
-      next
-    }
-    FILENAME == ARGV[3] {
-      if ($0 !~ /^PASS [1-9][0-9]*$/ || $2 > jobs || passed[$2]++) bad = 1
-      results++
-      next
-    }
-    $0 == "directed suite [" tag ", VECTOR=" vector "]: " total " of " total " runs pass" { summaries++ }
-    END { exit bad || !total || jobs != total || results != total || summaries != 1 }
-  ' "$dir/list.log" "$dir/jobs" "$dir/results" "$2"
-}
 
 # Give each suite four processes. As in the matrix, finish the other suites
 # after a failure. core-xinit runs both reset seeds in the same make target.
