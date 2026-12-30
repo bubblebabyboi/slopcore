@@ -24,7 +24,7 @@ As of 2026-12-30.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark on AWS F2** | **5.766 per MHz** and **1,441.50 CoreMark/s** at 250 MHz. 25,000 iterations on one core, scalar, Sv39 built in. | [Hardware log](docs/evidence/f2-250mhz-release-2026-12-30/README.md) · [Method](sw/bench/coremark/README.md#the-10-second-rule) |
+| **CoreMark on AWS F2** | **6.269 per MHz** and **1,567.20 CoreMark/s** at 250 MHz. GCC 16.2.0 `-O3` with FROST profiles, 25,000 iterations on one scalar core. | [Hardware log](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md) · [Release kit](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz) · [SHA-256](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz.sha256) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Own core tests** | 975 of 975 runs pass, and 1,022 of 1,022 with the vector unit, with the normal and with the F2 settings | [CI](https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml) |
@@ -32,7 +32,7 @@ As of 2026-12-30.
 | **Debian 13 on AWS F2** | Login prompt after about 47 s. All 23 checks passed. A second run verified reboot, disk save and reload. | [Release log](docs/evidence/f2-250mhz-release-2026-12-30/README.md) · [Persistence and OpenSSL](docs/evidence/f2-250mhz-acceptance-2026-12-30/README.md) |
 | **FPGA image for AWS F2** | **250 MHz** measured. Tested 64 GiB DDR4 and 16 GiB HBM with zero errors. 106,578 LUTs including 51,116 in the CPU. | [Hardware log](docs/evidence/f2-250mhz-release-2026-12-30/README.md) |
 
-The standard SDK score above comes from the release run. A separate [FROST-profile build](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md) on the same FPGA image reached **6.269 CoreMark/MHz** and **1,567.20 CoreMark/s**.
+The [release build](sw/bench/coremark/RELEASE.md) scored **8.70% higher** than the SDK default (`-O2`) in paired CoreMark runs on the same FPGA. The compiler flags, target ISA and branch profiles changed together. CoreMark runs bare metal with address translation inactive.
 
 The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-30) runs the two-lane out-of-order core with Sv39, branch prediction, event counters and the block timer. Both translation caches are enabled.
 It has no vector unit. Rebuild programs that use vector instructions for RV64GC or use the [earlier 100 MHz vector image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-2026-12-26).

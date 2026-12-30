@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Offline only. Run from the generated kit with all four F2 transcripts.
+# Offline only. Require all four F2 transcripts unless checking the release pair.
 set -euo pipefail
 export LC_ALL=C
+names=(normal-validation normal-performance frost-validation frost-performance)
+if [[ ${1:-} == --release ]]; then
+    names=(frost-validation frost-performance)
+    shift
+fi
 [[ $# == 2 && $1 =~ ^agfi-[[:xdigit:]]+$ && -d $2 ]] ||
-    { echo "usage: $0 EXPECTED_AGFI LOG_DIRECTORY" >&2; exit 2; }
+    { echo "usage: $0 [--release] EXPECTED_AGFI LOG_DIRECTORY" >&2; exit 2; }
 sha256sum -c SHA256SUMS
 check_run() {
     local name=$1 mode=$2 base=$3
@@ -106,9 +111,9 @@ END {
 }
 
 agfi=$1
-# Do not report scores until both seed sets have passed for both builds.
+# Do not report scores until both seed sets have passed for every requested build.
 results=()
-for name in normal-validation normal-performance frost-validation frost-performance; do
+for name in "${names[@]}"; do
     result=$(check_run "$name" "${name#*-}" "$2/$name")
     results+=("$result")
 done

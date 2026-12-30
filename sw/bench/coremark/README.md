@@ -7,6 +7,24 @@ CoreMark/MHz = iterations / cycles × 10^6 over CoreMark's timed region.
 Measured numbers are in [`docs/evidence/`](../../../docs/evidence/), not
 here.
 
+## 250 MHz F2 release
+
+[Download the GCC 16.2.0 `-O3` and FROST profile kit](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz)
+and [its SHA-256 checksum](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz.sha256).
+See [the board instructions](RELEASE.md) to run validation and performance.
+To build only these two binaries, prepare the sources and profiles as in
+[the comparison](#scalar-f2-comparison-at-250-mhz-194), then run
+
+```sh
+mkdir -p build
+bash sw/bench/coremark/build_f2.sh --release "$FROST/sw/apps/coremark" build/release
+grep '  frost-' docs/evidence/f2-250mhz-coremark-2026-12-30/binaries.sha256 |
+    (cd build/release/kit && sha256sum -c -)
+```
+
+The release checker uses `--release` for the pair. The comparison checker
+still expects all four sets of logs by default.
+
 ## Source
 
 The benchmark files are not in this repository. `fetch_coremark.sh`
@@ -105,13 +123,13 @@ A 10 s region at 62.5 MHz needs several hundred iterations, which takes
 hours of Verilator time per run, too long for the harness. The evidence
 has such runs, at 1000 iterations with both seed sets, made with the
 harness code and a raised cycle limit. In those runs CoreMark validates
-itself and prints its `CoreMark 1.0` line. On F2 hardware, build with
-`BENCH_ITERATIONS=1000` or more to get a run that meets the rule. The
+itself and prints its `CoreMark 1.0` line. On the 250 MHz F2, use
+`BENCH_ITERATIONS=25000 COREMARK_CLOCK_HZ=250000000` for both seed sets. The
 `ITER` override of `make perf` does not raise `bench.json`'s
 `max_cycles` (2e8), which is enough for about 270 iterations in the
 default configuration.
 
-## Build
+## Default SDK build
 
 The flags are the SDK's (`sw/sdk/sdk.mk`): GCC `-O2 -mstrict-align
 -mcmodel=medany -mabi=lp64d -std=gnu11 -ffreestanding -fno-common
@@ -133,7 +151,7 @@ Make variables, besides the usual `sdk.mk` ones (`OUT`, `RISCV_PREFIX`,
 
 ## Variants (`bench.json`)
 
-- **`scalar`** is the CoreMark/MHz headline. It uses the performance
+- **`scalar`** is the SDK baseline for the harness. It uses the performance
   seeds and the SDK ISA without V:
   `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`.
   This is the same ISA string as Dhrystone's headline.
@@ -148,7 +166,7 @@ Make variables, besides the usual `sdk.mk` ones (`OUT`, `RISCV_PREFIX`,
   It is a correctness run, not the score.
 
 To report a result, use EEMBC's scaling format, `CoreMark/MHz 1.0 : N /
-C / P`, with `C` = `GCC16.1.0` plus the flags above and `P` = data on
+C / P`, with `C` = the compiler version and flags printed by the binary and `P` = data on
 the stack in RAM, plus the memory model and the cache configuration of
 the run (`docs/PERFORMANCE.md` §4).
 

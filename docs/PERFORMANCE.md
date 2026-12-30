@@ -199,12 +199,12 @@ What to know when building the rest:
 
 ## CoreMark over time
 
-The [250 MHz F2 release run](evidence/f2-250mhz-release-2026-12-30/README.md#coremark-on-the-fpga)
-measured **5.765988 CoreMark/MHz** and **1,441.498 CoreMark/s** with the
-scalar SDK, GCC 16.2.0 and 25,000 timed iterations. A separate
-[paired compiler comparison](evidence/f2-250mhz-coremark-2026-12-30/README.md)
-on the same FPGA image measured 5.767215 with the SDK and 6.268804
-with the FROST profiles. Use the SDK for comparisons between releases.
+The [250 MHz F2 release kit](../sw/bench/coremark/RELEASE.md) uses GCC
+16.2.0 `-O3` and FROST profiles. It measured **6.268804 CoreMark/MHz** and
+**1,567.202 CoreMark/s** in 25,000 timed iterations. The [paired SDK
+build](evidence/f2-250mhz-coremark-2026-12-30/README.md) measured 5.767215
+per MHz on the same FPGA. The [original SDK run](evidence/f2-250mhz-release-2026-12-30/README.md#coremark-on-the-fpga)
+measured 5.765988 per MHz. Use identical binaries to compare hardware changes.
 
 One row per merged core change: 20 iterations in simulation, `soc`
 memory, same binary throughout. The cycles come
@@ -718,7 +718,7 @@ moved.
 | Benchmark | What | Metric | Variants |
 |---|---|---|---|
 | [`dhrystone`](../sw/bench/dhrystone/README.md) | Dhrystone 2.1, netlib C source. Ground rules: separate compilation and `-fno-inline`; `-O2`, otherwise the SDK flags. | DMIPS/MHz | `scalar`: `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`, the headline. `vector`: the SDK's `-march` of `VECTOR=1`, where GCC turns the 56-byte struct assignment into a `vle8`/`vse8` loop. |
-| [`coremark`](../sw/bench/coremark/README.md) | EEMBC CoreMark 1.0, unmodified upstream source at a pinned commit, fetched and sha256/md5-checked into the git-ignored `third_party/coremark` (network on first build). Timed region = CoreMark's `iterate()`; `portable_fini` checks every CRC against references. `-O2`. | CoreMark/MHz | `scalar` (the headline, same `-march` as Dhrystone's), `vector` (with V), `validation` (seeds `0x3415`, EEMBC run rule 2). |
+| [`coremark`](../sw/bench/coremark/README.md) | EEMBC CoreMark 1.0, unmodified upstream source at a pinned commit, fetched and sha256/md5-checked into the git-ignored `third_party/coremark` (network on first build). Timed region = CoreMark's `iterate()`; `portable_fini` checks every CRC against references. `-O2`. | CoreMark/MHz | `scalar` (SDK baseline, same `-march` as Dhrystone's), `vector` (with V), `validation` (seeds `0x3415`, EEMBC run rule 2). |
 | [`kernels`](../sw/bench/kernels/README.md) | 13 vector/FP kernels (int/fp add, axpy, dot, memcpy/memset, 32×32 gemm, FIR, int8/int16 MAC), each as portable C and as RVV intrinsics, checked bit for bit against a scalar reference and a host known answer. Regions `10k` (C), `10k+1` (RVV), `10k+2` (RVV e8). | work/cycle, RVV speedup over C (plus `benchmarks kernels`) | `scalar`: C without V, `-O2`. `autovec`: the same C with V at `-O3` (GCC auto-vectorization). Both need the vector unit for the RVV regions. |
 | [`micro_pipe`, `micro_units`, `micro_dmem`, `micro_imem`, `micro_vec`](../sw/bench/micro_common/README.md) | Calibration microbenchmarks: one mechanism per region, assembly kernels running exactly `iterations` operations, results checked in C. Pipeline/branches/load-use/CSR; M unit and FPU latency and throughput; D$ working-set and stream sweeps; I$ footprint sweep; vector ops versus VL. | cycles per operation, net of the `empty` window region (plus `benchmarks micro`) | `default`: C for the scalar `-march`; `micro_vec`'s assembly enables V itself and needs the vector unit |
 | [`programs`](../sw/bench/programs/README.md) | Five small programs that behave differently from CoreMark: quicksort, tree search, bytecode interpreter, compression, hash table. Results checked. | cycles per pass | `scalar`: data fits in the L1 caches. `large`: 10 to 20 times more. |

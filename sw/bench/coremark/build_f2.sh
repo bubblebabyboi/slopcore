@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Offline scalar F2 comparison. Keep the profile data and ELF audit outside kit/.
+# Offline scalar F2 build. Keep the profile data and ELF audit outside kit/.
 set -euo pipefail
 export LC_ALL=C
+recipes=(normal frost)
+if [[ ${1:-} == --release ]]; then
+    recipes=(frost)
+    shift
+fi
+[[ $# == 2 ]] || { echo "usage: $0 [--release] FROST_PROFILE_DIR NEW_OUTPUT_DIR" >&2; exit 2; }
 app=$(cd "$(dirname "$0")" && pwd -P)
 sdk=$(cd "$app/../../sdk" && pwd -P)
 src=$(cd "${COREMARK_DIR:-$app/../../../third_party/coremark}" && pwd -P)
-profiles=$(cd "${1:?usage: build_f2.sh FROST_PROFILE_DIR NEW_OUTPUT_DIR}" && pwd -P)
+profiles=$(cd "${1:?need the profile directory}" && pwd -P)
 out=${2:?need a new output directory}
 prefix=${RISCV_PREFIX:-riscv64-elf-}
 make=${MAKE:-make}
@@ -30,7 +36,7 @@ arch=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpaus
 tune="-O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables
 --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling
 -fbranch-probabilities -fprofile-correction -Wno-missing-profile -Werror=coverage-mismatch -mtune=generic-ooo"
-for recipe in normal frost; do
+for recipe in "${recipes[@]}"; do
     for mode in validation performance; do
         name=$recipe-$mode
         mkdir "$name"
@@ -66,4 +72,9 @@ for recipe in normal frost; do
     cmp "kit/$recipe-performance.flags" "kit/$recipe-validation.flags"
 done
 cp "$app/check_f2.sh" "$src/LICENSE.md" kit/
-(cd kit && sha256sum -- *.bin *.flags check_f2.sh LICENSE.md >SHA256SUMS)
+if [[ ${#recipes[@]} == 1 ]]; then
+    cp "$app/RELEASE.md" kit/README.md
+    cp "$app/../../../LICENSE" kit/LICENSE-SLOPCORE
+fi
+# kit/ is a fresh directory. Include every file in the manifest.
+(cd kit && sha256sum -- * >SHA256SUMS)
