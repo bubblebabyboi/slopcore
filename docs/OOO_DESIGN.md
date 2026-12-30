@@ -507,7 +507,7 @@ stores. In M2 it gets one of three answers, always after the same time:
 
 | RVWMO asks | Why it holds |
 |---|---|
-| store after anything older | stores are written after commit |
+| store after anything older | A store in the store queue waits for commit. On replay, rename can send a scalar store to the head. It waits for certainty, older stores to drain and older loads to finish. The head may then issue the write before reporting completion to the ROB. |
 | two loads of one address in order | nobody else writes between them |
 | load after an AMO or SC to the same address | the load tries again until the head is done |
 | `.aq` and `.rl` | nobody else can see in which order cacheable memory is read and written: there is one hart, and no DMA that the caches see. So a load of other bytes may read before an older atomic, and an atomic may write before an older store of other bytes. Younger stores are written after it, and devices are served by the head, in order, when all older stores are written |
@@ -531,8 +531,29 @@ an f register, and at most one is a branch or JALR, for the predictors learn one
 | Interrupt | rename puts a stop instruction as a marker before the next one. When it is the oldest, the head asks again. If the interrupt is still there: trap. If not, the marker leaves like a redo, and the next instruction comes in without one |
 | `fflags`, FS and VS Dirty | set at the head when the FPU is done, or at commit for a write to an f register. Never taken back |
 | `frm`, `vl`, `vtype`; FS, VS | the head reads the first three, in order, and finds what is illegal with them. Decode reads FS and VS: a write to `mstatus` or `sstatus` that changes them ends with a flush. One that changes other bits does not: a kernel switches SIE off and on around many of its locks. While FS or VS is Initial or Clean, an older instruction can still make it Dirty: then an access to `mstatus` or `sstatus` waits until it is the oldest one |
-| `trap_halt_i` | holds commit, head and rename instead of taking the trap |
+| `trap_halt_i` | Holds the fault at the head in TRAP. Older instructions can retire. Once the fault is oldest, the debug output indicates the held trap and retirement cannot pass it. A data fault can still leave room for younger instructions to enter and execute. The held indication does not update the trap CSRs. |
 | Retire trace | printed at commit, in the format of the reference core. So Spike and that core can both be compared with it |
+
+**Interrupt cancellation and store faults (#192).** An interrupt marker
+discards the interrupted instruction's controls. If the interrupt is no
+longer pending when the head executes the marker, the head reports a
+failure for that ROB slot and asks for the original PC again. There is
+no deferred trap for that marker.
+
+For a scalar store at the head, a failed translation with no valid
+physical address, a PMP refusal or an address above the physical range
+prevents a request by that store. The head saves the original virtual
+address and PC. The cause is 15 for a store page fault and 7 for a
+store access fault. Once allowed to leave TRAP, the head reports the
+failure once. It keeps the pending effect and redirect in FAIL until
+the flush, when the trap takes effect.
+
+The [head checks](../tb/formal/fv_ooo_head_effects.sv) in
+`make -C sim formal-interfaces` exercise both vector configurations and
+include reset traces for cancellation and all three kinds of refusal.
+They check the head's own request, report and deferred outputs. The ROB
+must still supply the right flush. Older store queue writes and page
+table updates can occur independently.
 
 ## Floating point and vector
 
