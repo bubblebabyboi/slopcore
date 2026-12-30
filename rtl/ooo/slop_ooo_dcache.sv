@@ -467,14 +467,18 @@ module slop_ooo_dcache
   // ago where it goes, so it may be known that the write is for another one.
   assign side_idle = (side_q == FREE) && !(missed_q && (line_q != IDLE));
   assign side_free = side_idle && !w_q;
-  assign head_wants = side_idle && !(w_q && !apart_q) && head_asks && !tries;
+  // An SC's request waits for the reservation check. Decide whether the port
+  // and the load RAMs are free in parallel with that check.
+  wire head_slot = side_idle && !(w_q && !apart_q) && !walk_lock_i && !tries;
+  assign head_wants = head_req_i && head_slot;
   assign side_wants = head_wants || (side_free && walk_goes);
   assign load_reads = ask_i.valid && (waits_q != '1);
   assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
   // Tags and RAMs are read for the walker as soon as it might go: the PMP and the request of the
   // head are late. If it does not go, nothing was read ahead for the head or the next store.
   assign walk_reads = side_free && walk_req_i && (walk_lock_i || !put_i.valid);
-  assign head_goes = head_wants && ((head_op_i != DOP_LOAD) || !load_reads);
+  (* keep = "true" *) wire head_can_go = head_slot && ((head_op_i != DOP_LOAD) || !load_reads);
+  assign head_goes = head_req_i && head_can_go;
 
   // The tags that are compared in the next cycle, or that of the line that goes.
   assign head_set = (near || cleans_q) ? set_q : head_at[WORD_W+:SET_W];
@@ -482,8 +486,11 @@ module slop_ooo_dcache
                   : head_pre_i ? pre_at[WORD_W+:SET_W]
                   : head_then_i ? guess_at[WORD_W+:SET_W]
                   : (put_i.valid && (!put_may || tags_old)) ? put_i.addr[3+WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
+  // Keep the late request at the last gate of the enable for all ways.
+  (* keep = "true" *) wire advance_tags = !put_looks || put_ready_o || head_pre_i || head_then_i;
+  (* max_fanout = 48 *) wire read_tags = advance_tags || (head_req_i && head_can_go);
   always_ff @(posedge clk_i)
-    if (!put_looks || put_ready_o || head_goes || head_pre_i || head_then_i)
+    if (read_tags)
       look_tags_q <= (near || cleans_q || head_goes) ? head_tags : side_tags;
 
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -541,9 +548,11 @@ module slop_ooo_dcache
   // Only lines have tags, so what hits is no device. A load must not have read the RAMs
   // before the last store was in them.
   assign stale = (w_q && (w_at_q == ahead_at_q)) || (wrote_q && (wrote_at_q == ahead_at_q));
-  assign quick = (side_q == FREE) && head_asks && tries && !tags_move && (|head_match) &&
-                 (head_addr_i[3+:AT_W] == ahead_at_q) &&
-                 ((head_op_i == DOP_STORE) || at_once || ((head_op_i == DOP_LOAD) && read_q && !stale));
+  wire quick_slot = (side_q == FREE) && !walk_lock_i && tries && !tags_move &&
+                    (head_addr_i[3+:AT_W] == ahead_at_q);
+  wire answer_now = (head_op_i == DOP_STORE) || at_once;
+  assign quick = head_req_i && quick_slot && (|head_match) &&
+                 (answer_now || ((head_op_i == DOP_LOAD) && read_q && !stale));
   // The way that was found one cycle ago has to be the right one now. No line has gone in
   // since the word was read, and no store.
   assign at_once = (head_op_i == DOP_LOAD) && guess2_q && ((head_match & w_way_q) != '0);
@@ -609,8 +618,9 @@ module slop_ooo_dcache
     w_bytes_q <= (side_q == LOOK) ? side_bytes_q : ahead_q ? head_bytes_i : put_i.bytes;
     w_data_q  <= (side_q == LOOK) ? side_wdata_q : ahead_q ? head_data_i : put_i.data;
   end
+  // A load that needs the DATA cycle cannot contribute to this reply.
   assign head_rsp_o = ((side_q inside {DATA, DONE}) && !walker_q) ||
-                      (quick && ((head_op_i == DOP_STORE) || at_once));
+                      (head_req_i && quick_slot && (|head_match) && answer_now);
   // A walk that the PMP forbids is answered at once, but not in a cycle in which the
   // head asks: with FPGA_TIMING every answer to the walker takes the data translation
   // away for a cycle, and the head would give up a request that is already taken.

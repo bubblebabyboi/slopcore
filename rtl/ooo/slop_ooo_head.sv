@@ -572,7 +572,8 @@ module slop_ooo_head
   assign early_o = !settled_q;
   assign uses_port = accesses && pa_ok_i && !refused && !(c.sc && !sc_ok) && (settled_q || !device_q);
   // An answer, or an SC that fails: it writes nothing.
-  assign done = (state_q == MEM) && (port_done || (c.sc && !sc_ok && pa_ok_i && !refused));
+  wire sc_fails = c.sc && !sc_ok && pa_ok_i && !refused;
+  assign done = (state_q == MEM) && (port_done || sc_fails);
   slop_amo u_amo (
       .clk_i, .rst_ni,
       .ctrl_i     (c),
@@ -680,6 +681,10 @@ module slop_ooo_head
                 ((state_q == IDLE) && to_exec && first.c.sc && first.writes) ||
                 ((state_q == OPND) && c.sc && run_q.writes);
   assign reads_it = (state_q == MEM) && run_q.atomic && (c.sc ? done : rsp_i && !writing);
+  // A final reply (!c.amo || writing, as in slop_amo), or an atomic's
+  // first read. Decide which replies count before the D-cache answers.
+  wire take_reply = !c.amo || writing || (run_q.atomic && !c.sc);
+  wire save_mem_result = (state_q == MEM) && (sc_fails || (take_reply && rsp_i));
   assign given = given_q || (reads_it && (|bet_at_q[2:1]));
   assign book_bet_o = bets;
   assign result_ok_o = result_ok_q;
@@ -895,7 +900,7 @@ module slop_ooo_head
       next_o.pc <= (c.mret || c.sret) ? ret_pc_i : run_q.pc + (run_q.half ? 64'd2 : 64'd4);
       if (run_q.stop && (run_q.what == STOP_IRQ)) next_o <= '{to_head: 1'b1, pc: run_q.pc};
     end
-    if ((state_q == MEM) && (done || reads_it)) result_q <= loaded;
+    if (save_mem_result) result_q <= loaded;
     if ((state_q == VEC) && vec_done_i && run_q.writes) result_q <= vec_scalar_i;
     if (traps || (vec_access_o && vec_fault_i)) begin
       cause_q  <= {60'd0, pa_fault_i && pa_fault_page_i, 1'b1, c.mem_write, 1'b1};  // 5, 7, 13, 15
@@ -954,6 +959,8 @@ module slop_ooo_head
         $error("slop_ooo_head: an access before the older stores");
       if (accesses && done && !c.sc && !(req_o && rsp_i))
         $error("slop_ooo_head: an instruction is done without its access");
+      if (save_mem_result != (done || reads_it))
+        $error("slop_ooo_head: the result does not follow the memory response");
       if (writing && !req_o)
         $error("slop_ooo_head: an AMO gives up its access between the two halves");
       if ((writing || (rsp_i && c.amo)) && put_i.valid && put_ready_i)
