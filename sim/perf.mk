@@ -47,7 +47,7 @@ ITER     ?=
 VARIANTS ?=
 MAX_CYCLES ?=
 CLOCK_MHZ ?=
-PERF_OUT ?= $(abspath $(ROOT)/build/perf/run)
+PERF_OUT ?= $(abspath $(ROOT)/build/perf/run$(MDIR))
 PERF_SOC_ARGS ?= --mem-lat 1:1 --mem-gap 0 --mem-ready 100
 PERF_AXI_ARGS ?= --axi-lat 24:24 --axi-gap 0 --axi-ready 100 --uart-pop 100
 

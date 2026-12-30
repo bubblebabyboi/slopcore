@@ -122,6 +122,12 @@ Upstream compliance and the Linux boot are longer runs:
 [`sw/act4-core/README.md`](sw/act4-core/README.md) (ACT), and
 [`sw/linux/README.md`](sw/linux/README.md) (Linux 6.12 on `soc_rtl_tb`).
 
+Both cores include the Sv39 MMU by default. Keep it enabled for Linux.
+For firmware that uses physical addresses only, run
+`make -C sim MMU=0 VECTOR=0 nommu` or pass `--no-mmu` when building an F2 image.
+The [physical-address build](docs/CORE.md#physical-address-build) keeps memory
+protection and removes both translation caches and the page-table walker.
+
 ### 2. On a real FPGA (AWS EC2 F2)
 
 The whole SoC is published as a public Amazon FPGA Image. On an

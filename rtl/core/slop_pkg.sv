@@ -17,6 +17,14 @@ package slop_pkg;
 `endif
   localparam bit HAS_V = VECTOR != 0;
 
+  // Address translation is present unless a physical-address build is requested.
+`ifdef SLOP_MMU
+  localparam int unsigned MMU = `SLOP_MMU;
+`else
+  localparam int unsigned MMU = 1;
+`endif
+  localparam bit HAS_MMU = MMU != 0;
+
   // ALU operations. Word (W-variant) behavior is selected separately.
   typedef enum logic [3:0] {
     ALU_ADD,

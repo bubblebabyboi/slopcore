@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Run Slopcore CL tests in the aws-fpga HDK XSIM environment (issue #54).
 #
-#   fpga/scripts/sim_cl_slop.sh [--reference-core] [--vector|--no-vector]
+#   fpga/scripts/sim_cl_slop.sh [--reference-core] [--vector|--no-vector] [--mmu|--no-mmu]
 #                               <fw_dir> <test> [<test> ...]
 #
 # The CL has the out-of-order core with the FPGA settings, as in the image, or
-# the reference core with the same settings. --vector and --no-vector as for
-# build_cl_slop.sh.
+# the reference core with the same settings. The vector and MMU switches
+# work as in build_cl_slop.sh.
 # <fw_dir> holds the firmware images the tests load through PCIS:
 #   cpu_soc_test.bin fpga_smoke_test.bin f2_platform_test.bin
 #                              (make -C sim on the dev machine:
@@ -18,12 +18,19 @@
 #        test_slop_platform test_slop_host_cosim
 # Logs: fpga/cl_slop/verif/sim/xsim/<test>_sv_fast/<test>.log
 set -euo pipefail
-REFERENCE_CORE= VECTOR=
+REFERENCE_CORE=
+VECTOR=
+MMU=
 while :; do
   case "${1:-}" in
     --reference-core) REFERENCE_CORE=1; shift ;;
     --vector) VECTOR=1; shift ;;
     --no-vector) VECTOR=0; shift ;;
+    --mmu|--no-mmu)
+      [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
+      if [ "$1" = --mmu ]; then MMU=1; else MMU=0; fi
+      shift ;;
+    --*) echo "unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
 done
@@ -46,7 +53,7 @@ set -euo pipefail
 cd "$CL_DIR/verif/scripts"
 for t in "${TESTS[@]}"; do
   s=$(date +%s)
-  make "$t" AXI_MEMORY_MODEL=1 REFERENCE_CORE=$REFERENCE_CORE VECTOR=$VECTOR > "$CL_DIR/verif/$t.make.log" 2>&1 || true
+  make "$t" AXI_MEMORY_MODEL=1 REFERENCE_CORE=$REFERENCE_CORE VECTOR=$VECTOR MMU=$MMU > "$CL_DIR/verif/$t.make.log" 2>&1 || true
   log="$CL_DIR/verif/sim/xsim/${t}_sv_fast/$t.log"
   res=$(grep -h "TEST PASSED\|TEST FAILED" "$log" 2>/dev/null | tail -1 || true)
   echo "$t: ${res:-NO RESULT (see $CL_DIR/verif/$t.make.log)} wall=$(( $(date +%s) - s ))s"

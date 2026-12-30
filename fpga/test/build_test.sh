@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs the scripts that build and time the F2 image, on a copy of rtl/ and fpga/
 # and with a stand-in for Vivado (fpga/test/vivado), so it costs nothing. For
-# both cores, and with and without the vector unit: does Vivado get the right
+# both cores, with and without the vector unit and MMU: does Vivado get the right
 # arguments, files and defines, does Verilator take exactly these, is the
-# vector unit in the design or not, and does the archive for AWS come out? The same
+# right hardware in the design, and does the archive for AWS come out? The same
 # for the defines of the simulation in XSIM.
 #   fpga/test/build_test.sh [aws-fpga checkout]
 # Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts. With
@@ -86,18 +86,23 @@ localparam logic [63:0] RAM_SIZE = EN_HBM ? 64'h0000_0014_0000_0000
 .HBM_PRESENT (EN_HBM != 0),"
 echo "-GRAM_SIZE=64'h1400000000 -GHBM_PRESENT=1'b1 -GCORE_CLK_KHZ=32'd100000" > "$out/parameters.f"
 
-# The modules that only the vector unit has, those of them that are in the design.
-# Verilator lists the design after it has left out what no parameter asks for.
-# The reference core always has them, but without SLOP_VECTOR it never uses them.
-unit="slop_ooo_vec slop_vec slop_vls slop_vregfile"
+# Check the elaborated design. Source files alone cannot tell which units are present.
 json=--json-only; verilator --help | grep -q -e --json-only || json=--xml-only
-vector_modules() {  # top module, file with the list for Verilator, its log
-  local dir=$3.design module
+check_modules() {  # top, Verilator file list, log, core, vector, mmu
+  local dir=$3.design module want got
   verilator $json --Mdir "$dir" -Wno-fatal -Wno-lint -Wno-DECLFILENAME --top-module "$1" -f "$2" > "$3" 2>&1 ||
     { tail -20 "$3" >&2; fail "Verilator cannot read $2"; }
-  for module in $unit; do
-    ! grep -qrE "origName[^a-z]*$module\"" "$dir" || echo "$module"
-  done | words
+  for module in "$4" slop_mmu slop_tlb2 slop_ooo_vec slop_vec slop_vls slop_vregfile; do
+    case "$module" in
+      "$4") want=1 ;;
+      slop_mmu|slop_tlb2) want=$6 ;;
+      *) # The reference core always has the vector modules but can leave them idle.
+        [ "$4" = slop_core ] && continue
+        want=$5 ;;
+    esac
+    if grep -qrE "origName[^a-z]*$module\"" "$dir"; then got=1; else got=0; fi
+    same "$module in $2" "$got" "$want"
+  done
   rm -r "$dir"
 }
 default=$(sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' "$root/rtl/core/slop_pkg.sv")
@@ -114,15 +119,16 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   same "defines, $core" "$(defines "$list")" "$(words <<< "$image $define")"
   tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q '^clock_recipe_b=B5$' ||
     fail "the archive has no manifest with the clock recipe"
+  local mmu=1
+  [[ " $define " != *" SLOP_MMU=0 "* ]] || mmu=0
+  grep -qx "mmu=$mmu" "$checkpoints/$tag.slop_source.txt" || fail "expected mmu=$mmu in the build record"
   grep -q " vector=$vector defines=SLOP_FPGA_TIMING,SLOP_VRF_OREG${define:+,${define// /,}} " "$checkpoints/$tag.slop_source.txt" ||
-    fail "the record of the build has other defines, or not vector=$vector"
+    fail "expected vector=$vector and matching defines in the build record"
   rm -r "$checkpoints"
   sed "s|$copy/|$root/|" "$list" > "$list.new" && mv "$list.new" "$list"
   # The right core inside, and no complaint with the parameters of cl_slop.sv.
   same "the core in slop_cpu" "$(core_in "$list")" "$module"
-  [ "$module" = slop_core ] ||
-    same "modules of the vector unit, $core" "$(vector_modules slop_fpga_ocl "$list" "$dir/design.log")" \
-      "$([ "$vector" = 0 ] || words <<< "$unit")"
+  check_modules slop_fpga_ocl "$list" "$dir/design.log" "$module" "$vector" "$mmu"
   verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --top-module slop_fpga_ocl \
     -f "$out/parameters.f" -f "$list" > "$dir/lint.log"
   # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
@@ -144,6 +150,29 @@ build reference slop_core SLOP_INORDER "$default" --reference-core
 if "$copy/fpga/scripts/build_cl_slop.sh" --define SLOP_VECTOR=0 > /dev/null 2>&1; then
   fail "--define SLOP_VECTOR must be refused: the record would say something else"
 fi
+build mmu slop_ooo_core SLOP_MMU=1 "$default" --mmu
+build bare slop_ooo_core "SLOP_VECTOR=1 SLOP_MMU=0" 1 --no-mmu --vector
+build reference-bare slop_core "SLOP_INORDER SLOP_MMU=0" "$default" --reference-core --no-mmu
+diff "$out/out-of-order/cl_slop.f" <(grep -v '^+define+SLOP_MMU=1$' "$out/mmu/cl_slop.f") ||
+  fail "the default F2 image differs from --mmu"
+reject_mmu() {  # script, expected diagnostic, options
+  local script=$1 expected=$2 status=0
+  shift 2
+  "$copy/fpga/scripts/$script.sh" "$@" > "$out/bad-mmu.log" 2>&1 || status=$?
+  if [ "$status" != 2 ] || ! grep -qF -- "$expected" "$out/bad-mmu.log"; then
+    cat "$out/bad-mmu.log" >&2
+    fail "$script must reject $* with '$expected'"
+  fi
+}
+for script in build_cl_slop sim_cl_slop; do
+  reject_mmu "$script" "only once" --mmu --no-mmu
+  reject_mmu "$script" "only once" --no-mmu --mmu
+  reject_mmu "$script" "unknown option" --mmu=2
+done
+for def in SLOP_MMU SLOP_MMU=1 SLOP_MMU=0 SLOP_MMU=2; do
+  reject_mmu build_cl_slop "use --mmu or --no-mmu" --define "$def"
+done
+reject_mmu build_cl_slop "at synthesis" --no-mmu --flow ImplCL
 
 # The simulation of the CL in XSIM has the same files and settings.
 xsim=$root/fpga/cl_slop/verif/scripts/top.xsim.f
@@ -165,6 +194,9 @@ xsim_defines ""
 xsim_defines "+define+SLOP_INORDER" --reference-core
 xsim_defines "+define+SLOP_VECTOR=1" --vector
 xsim_defines "+define+SLOP_INORDER +define+SLOP_VECTOR=0" --reference-core --no-vector
+xsim_defines "+define+SLOP_MMU=1" --mmu
+xsim_defines "+define+SLOP_MMU=0 +define+SLOP_VECTOR=1" --no-mmu --vector
+xsim_defines "+define+SLOP_INORDER +define+SLOP_MMU=0" --reference-core --no-mmu
 
 # The scripts that only measure the clock. They run in the repository.
 cd "$root"
@@ -194,8 +226,17 @@ slop_fpu STREAM=$vector"
   clock soc fpga/f0/f0_ooc.tcl 5.0 SLOP_VECTOR=$vector
   list=$out/soc/slop_soc_top.f
   same "defines of f0_ooc.tcl" "$(defines "$list")" "SLOP_FPGA_TIMING SLOP_VECTOR=$vector SLOP_VRF_OREG SYNTHESIS "
-  same "modules of the vector unit in the SoC alone" "$(vector_modules slop_soc_top "$list" "$out/soc/design.log")" \
-    "$([ $vector = 0 ] || words <<< "$unit")"
+  check_modules slop_soc_top "$list" "$out/soc/design.log" slop_ooo_core "$vector" 1
+done
+clock bare-soc fpga/f0/f0_ooc.tcl 5.0 SLOP_MMU=0
+check_modules slop_soc_top "$out/bare-soc/slop_soc_top.f" "$out/bare-soc/design.log" slop_ooo_core "$default" 0
+for def in SLOP_MMU SLOP_MMU=2 "SLOP_MMU=0 SLOP_MMU=1"; do
+  read -ra args <<< "$def"
+  if STANDIN_OUT=$out STANDIN_ROOT=$root vivado -mode batch -source fpga/f0/f0_ooc.tcl \
+      -tclargs "$out/bad-mmu" 5.0 "${args[@]}" > "$out/bad-mmu.log" 2>&1; then
+    fail "F0 accepted $def"
+  fi
+  grep -qF "at most one of SLOP_MMU=0 and SLOP_MMU=1" "$out/bad-mmu.log" || fail "unexpected F0 error"
 done
 F0_STRATEGY=closure clock soc fpga/f0/f0_ooc.tcl 5.0 SLOP_INORDER    # with the region of this core
 same "defines of f0_ooc.tcl" "$(defines "$out/soc/slop_soc_top.f")" "SLOP_FPGA_TIMING SLOP_INORDER SLOP_VRF_OREG SYNTHESIS "

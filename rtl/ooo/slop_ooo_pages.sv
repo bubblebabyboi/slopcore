@@ -10,7 +10,8 @@
 //   empty_i   translation or PMP may be others from now on. Never with access_i
 `default_nettype none
 module slop_ooo_pages #(
-    parameter int unsigned PAGES = 16   // for loads, and as many for stores
+    parameter int unsigned PAGES = 16,  // for loads, and as many for stores
+    parameter bit HAS_MMU = 1'b1
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -64,7 +65,8 @@ module slop_ooo_pages #(
   assign hit = &same_q;
   assign ask = ask_q && !hit;
   assign ok_o = known_q || hit;
-  assign pa_o = {8'd0, pa_q};
+  // In Bare the table still caches PMP decisions, but needs no physical page.
+  assign pa_o = HAS_MMU ? {8'd0, pa_q} : va_q;
   assign allow_o = allow_q;
   assign fault_o = fault_q;
   assign fault_page_o = fault_page_q;

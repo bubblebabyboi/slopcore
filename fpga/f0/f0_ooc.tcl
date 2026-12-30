@@ -5,6 +5,7 @@
 # The SoC has the out-of-order core with the FPGA settings, as in the F2 image.
 # Extra DEFINEs are passed to synthesis; SLOP_INORDER takes the reference core,
 # SLOP_VECTOR=0 leaves the vector unit out, SLOP_VECTOR=1 puts it in.
+# SLOP_MMU=0 removes address translation. The default is SLOP_MMU=1.
 # F0_STRATEGY (environment, #53) picks the flow:
 #   iter (default) - timing-driven synthesis (clock read before
 #                    synth_design, PerformanceOptimized), default
@@ -20,6 +21,10 @@
 set out    [lindex $argv 0]
 set period [expr {[llength $argv] > 1 ? [lindex $argv 1] : 10.0}]
 set defines [concat SYNTHESIS SLOP_FPGA_TIMING SLOP_VRF_OREG [lrange $argv 2 end]]
+set mmu [lsearch -all -inline -regexp $defines {^SLOP_MMU(=|$)}]
+if {[llength $mmu] && $mmu ni {SLOP_MMU=0 SLOP_MMU=1}} {
+  error "give at most one of SLOP_MMU=0 and SLOP_MMU=1"
+}
 # Part of the F2 Small Shell, aws-fpga HDK v2.3.5 (shell 0x10212415).
 set part   xcvu47p-fsvh2892-2-e
 set strategy [expr {[info exists ::env(F0_STRATEGY)] ? $::env(F0_STRATEGY) : "iter"}]

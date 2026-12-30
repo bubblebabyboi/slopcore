@@ -4,7 +4,7 @@
 #
 #   fpga/scripts/build_cl_slop.sh [--recipe-b B1] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
 #                                  [--flow BuildAll|SynthCL|ImplCL]
-#                                  [--vector|--no-vector] [--reference-core]
+#                                  [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core]
 #                                  [--define NAME[=VALUE]]...
 #
 # Needs AWS_FPGA_REPO_DIR (an aws-fpga checkout at tag v2.3.5) or
@@ -16,6 +16,7 @@
 # core of the tests (docs/VERIFICATION.md). Both have the structures that an
 # FPGA needs for its clock (SLOP_FPGA_TIMING, SLOP_VRF_OREG). --fpga-timing,
 # which older commands have, asks for the same and changes nothing.
+# The MMU is on by default. --no-mmu builds for bare physical addresses.
 # --vector puts the vector unit into the image, --no-vector leaves it out. With
 # neither, the line in rtl/core/slop_pkg.sv decides.
 # --define adds any other Verilog define.
@@ -28,8 +29,8 @@
 # with the SoC floorplan, see docs/FPGA_F2.md).
 #
 # Output: fpga/cl_slop/build/checkpoints/<TAG>.Developer_CL.tar
-# (+ <TAG>.slop_source.txt: the Slopcore and aws-fpga commits built, vector=1
-# or 0, and the defines;
+# (+ <TAG>.slop_source.txt: the Slopcore and aws-fpga commits built, MMU
+# and vector choices and the defines;
 # a `git archive` export can carry the commit in a .git-rev file)
 # (DCP + manifest for create-fpga-image, issue #55) and reports in
 # fpga/cl_slop/build/reports/.
@@ -39,6 +40,7 @@ RECIPE_HBM=H0
 TAG=""
 FLOW=BuildAll
 VECTOR=
+MMU=
 DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,12 +49,17 @@ while [ $# -gt 0 ]; do
     --tag) TAG="$2"; shift 2 ;;
     --flow) FLOW="$2"; shift 2 ;;
     --fpga-timing) shift ;;
+    --mmu|--no-mmu)
+      [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
+      if [ "$1" = --mmu ]; then MMU=1; else MMU=0; fi
+      shift ;;
     --vector) VECTOR=1; shift ;;
     --no-vector) VECTOR=0; shift ;;
     --reference-core) DEFINES+=(SLOP_INORDER); shift ;;
     --define)
-      [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] ||
+      [[ "${2:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] ||
         { echo "--define takes NAME or NAME=VALUE" >&2; exit 2; }
+      [[ "${2%%=*}" != SLOP_MMU ]] || { echo "use --mmu or --no-mmu" >&2; exit 2; }
       [[ "$2" != SLOP_VECTOR* ]] || { echo "use --vector or --no-vector" >&2; exit 2; }
       DEFINES+=("$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -67,6 +74,15 @@ if [ -n "$VECTOR" ]; then
 else
   VECTOR=$(sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' "$REPO/rtl/core/slop_pkg.sv")
   [ -n "$VECTOR" ] || { echo "rtl/core/slop_pkg.sv does not say if there is a vector unit" >&2; exit 1; }
+fi
+if [ "$FLOW" = ImplCL ]; then
+  [ -z "$MMU" ] || { echo "select --mmu or --no-mmu at synthesis" >&2; exit 2; }
+  MMU=from-checkpoint
+elif [ -n "$MMU" ]; then
+  DEFINES+=("SLOP_MMU=$MMU")
+else
+  MMU=$(sed -n 's/^ *localparam int unsigned MMU = \([01]\);.*/\1/p' "$REPO/rtl/core/slop_pkg.sv")
+  [ -n "$MMU" ] || { echo "rtl/core/slop_pkg.sv does not say if there is an MMU" >&2; exit 1; }
 fi
 AWS_FPGA_REPO_DIR="${AWS_FPGA_REPO_DIR:-$HOME/src/project_data/aws-fpga}"
 export CL_DIR="$REPO/fpga/cl_slop"
@@ -96,7 +112,8 @@ REV=$(cat "$REPO/.git-rev" 2>/dev/null || git -C "$REPO" rev-parse HEAD 2>/dev/n
 mkdir -p "$CL_DIR/build/checkpoints"
 echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
   > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
-echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,}"
+echo "mmu=$MMU" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
+echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM mmu=$MMU vector=$VECTOR defines=${SLOP_CL_DEFINES// /,}"
 
 # The rest is what the HDK's aws_build_dcp_from_cl.py does (v2.3.5), without
 # Python (#257). build_all.tcl reads these variables and the arguments behind

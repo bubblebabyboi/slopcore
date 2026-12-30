@@ -19,9 +19,20 @@ VECTOR ?= $(shell sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p
 ifeq ($(filter 0 1,$(VECTOR)),)
 $(error VECTOR must be 0 or 1, not "$(VECTOR)")
 endif
-BUILD  := $(ROOT)/build/sim$(VDIR)
+# MMU=0 builds a physical-address core. Never reuse an Sv39 simulator or
+# its test binaries for a bare build, including when VECTOR is implicit.
+MMU ?= 1
+ifeq ($(MMU),0)
+MMU_DEF := +define+SLOP_MMU=0
+MDIR := -nommu
+.DEFAULT_GOAL := nommu
+else ifneq ($(MMU),1)
+$(error MMU must be 0 or 1, not "$(MMU)")
+endif
+BUILD  := $(ROOT)/build/sim$(VDIR)$(MDIR)
 OBJ    := $(BUILD)/obj
 export SIM_BUILD := $(abspath $(BUILD))
+export SIM_MMU := $(MMU)
 
 VERILATOR ?= verilator
 # For recipes. The "+" gives the C++ build that Verilator starts a share of the jobs of
@@ -61,13 +72,13 @@ COVFLAGS_0 := --coverage-user -O3
 OPTFLAGS  := -MAKEFLAGS OPT_FAST=-O2 -MAKEFLAGS OPT_GLOBAL=-O2
 VECTOR_DEF := $(if $(VDIR),+define+SLOP_VECTOR=$(VECTOR))
 # ooo_levels passes preprocessor defines to sv2v, which uses -D.
-LEVEL_VECTOR := $(patsubst +define+%,-D%,$(VECTOR_DEF))
+LEVEL_VECTOR := $(patsubst +define+%,-D%,$(VECTOR_DEF) $(MMU_DEF))
 VFLAGS     = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME \
-             $(COVFLAGS_$(COV)) --assert $(VECTOR_DEF) -I$(RTL) \
+             $(COVFLAGS_$(COV)) --assert $(VECTOR_DEF) $(MMU_DEF) -I$(RTL) \
              -CFLAGS -std=c++17 $(OPTFLAGS) --Mdir
 # The platform harness writes no coverage; build it without the
 # (expensive) coverage instrumentation for long OS boots.
-VFLAGS_FAST = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME --assert -O3 $(VECTOR_DEF) -I$(RTL) \
+VFLAGS_FAST = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME --assert -O3 $(VECTOR_DEF) $(MMU_DEF) -I$(RTL) \
                -CFLAGS -std=c++17 $(OPTFLAGS) --Mdir
 # `included by slop_fpu_pkg.sv and slop_fpu.sv (dependency only)
 FPU_INC   := $(RTL)/slop_fpu_ops.svh
@@ -288,6 +299,15 @@ $(BUILD)/csr_tb_fpga: $(ROOT)/tb/cpp/csr_tb.cpp $(RTL)/slop_pmp.sv $(RTL)/slop_c
 $(BUILD)/csr_tb_novec: $(ROOT)/tb/cpp/csr_tb.cpp $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv | $(BUILD) $(OBJ)
 	$(VERILATOR) $(call VECTOR_FLAGS,0) $(OBJ)/$(@F) --top-module slop_csr "-GHAS_V=1'b0" \
 	  -o $(abspath $@) $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(abspath $<)
+
+# With the MMU omitted, satp, SUM and ADUE must read back as zero.
+$(BUILD)/csr_tb_nommu: $(ROOT)/tb/cpp/csr_tb.cpp $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/$(@F) --top-module slop_csr "-GHAS_MMU=1'b0" \
+	  -CFLAGS -DSLOP_MMU=0 -o $(abspath $@) $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv $(abspath $<)
+.PHONY: csr-nommu
+csr: csr-nommu
+csr-nommu: $(BUILD)/csr_tb_nommu
+	cd $(BUILD) && COV_FILE=nocov_csr_nommu.dat ./csr_tb_nommu
 
 # The RTL against the CSR description (regs/slop_csrs.rdl via csr_desc.h).
 CSRDESC_SRC := $(ROOT)/tb/cpp/csr_desc_tb.cpp $(ROOT)/tb/cpp/csr_desc.h $(RTL)/slop_pmp.sv $(RTL)/slop_csr.sv
@@ -701,6 +721,27 @@ $(eval $(call OOO_RULE,chain,chain))
 .PHONY: ooo_chain
 ooo: ooo_chain
 
+# The default directed suites include programs that require virtual memory.
+# Test the physical-address option on both cores and both timing configurations.
+.PHONY: nommu
+ifeq ($(MMU),0)
+BARE_TESTS := no_mmu_directed pa56_trap_directed pmp_partial_directed \
+              rv64i_directed rv64m_directed amo_directed $(if $(filter 1,$(VECTOR)),pmp_whole64_directed)
+BARE_TBS := core_tb_ooo core_tb_ooo_fpga core_tb core_tb_fpga
+nommu: $(addprefix $(BUILD)/,$(BARE_TBS) $(addsuffix .bin,$(BARE_TESTS)))
+	set -e; cd $(BUILD); \
+	for tb in $(BARE_TBS); do \
+	  for test in $(BARE_TESTS); do \
+	    ./$$tb $$test.bin $(CORE_RAND_ARGS) --mem-seed 178; \
+	    ./$$tb $$test.bin --no-cache; \
+	  done; \
+	  echo "Bare core tests passed on $$tb (VECTOR=$(VECTOR))"; \
+	done
+else
+nommu:
+	$(MAKE) MMU=0 nommu
+endif
+
 # The whole out-of-order core (#188). core_tb_ooo_fpga and soc_rtl_tb_ooo_fpga have
 # the structures of the FPGA build.
 OOO_DEF = $(if $(filter %_ooo_fpga,$@),$(SRAM_DEF_fpga))
@@ -721,6 +762,18 @@ ooo-lint_core:
 	done
 .PHONY: ooo-lint_core
 ooo-lint: ooo-lint_core
+# Remove both translation units from the source list. The normal build must
+# fail without them, otherwise this lint could be passing through -I search.
+.PHONY: lint-nommu
+ooo-lint: lint-nommu
+lint-nommu:
+	@set -e; lint="$(VERILATOR_CMD) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
+	  files="+define+SYNTHESIS $(filter-out $(MMU_RTL),$(CPU_RTL))"; \
+	  for core in '' '$(INORDER)'; do \
+	    $$lint +define+SLOP_MMU=0 $$core $$files; \
+	    $$lint +define+SLOP_MMU=0 +define+SLOP_VECTOR=1 $$core $(SRAM_DEF_fpga) $$files; \
+	    $$lint $$core $$files 2>&1 | grep "Cannot find file containing module: 'slop_mmu'"; \
+	  done
 # With SLOP_VECTOR=0 nothing of the vector unit may be left. This lint does not get its files,
 # so a module that the core still has is missing. (-I would find it, hence --relative-includes.)
 # With SLOP_VECTOR=1 the same lint has to miss the unit, or it proves nothing.

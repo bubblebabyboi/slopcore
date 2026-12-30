@@ -252,6 +252,47 @@ What the units and caches do:
   Vector accesses to I/O addresses go out as single
   uncached beats per element, like scalar ones.
 
+### Physical-address build
+
+Both cores default to `MMU=1` (Sv39). For bare-metal firmware, `MMU=0` removes
+the shared 32-entry translation lookaside buffer (TLB), its 2,048-entry
+[second level](#second-level-tlb) and the page-table walker at elaboration.
+Instruction fetches and data accesses use physical addresses directly.
+Physical memory protection (PMP), cached PMP decisions, address range checks
+and the instruction and data caches remain. Linux and the virtual memory
+tests require the default build. With `MMU=0`, the upstream `riscv-tests`
+runner reports `rv64si-p-dirty` and `rv64si-p-icache-alias` as skipped.
+Both install Sv39 page tables and run in the default suite.
+
+In this configuration `satp` reads as zero and ignores writes. `SUM` and
+`menvcfg.ADUE` stay zero. The privilege checks on `satp` and `SFENCE.VMA`,
+including TVM, still apply. The TLB miss and second-level hit events
+(21, 22 and 25) stay inactive.
+
+```sh
+make -C sim MMU=0 VECTOR=0 nommu   # both cores, standard and FPGA timing
+make -C sim MMU=0 VECTOR=1 nommu   # also exercise vector memory protection
+make -C sim MMU=0 socrtl          # run the physical-address SoC
+```
+
+The simulator adds `-nommu` to the build directory for `MMU=0`. With a custom
+RTL file list, set `SLOP_MMU=0` as a Verilog define. On [F2](FPGA_F2.md),
+select `--no-mmu` at synthesis. Omit the switch or use `--mmu` for Sv39.
+
+To compare CoreMark with the same firmware, run
+
+```sh
+for m in 1 0; do
+  make -C sim MMU=$m VECTOR=0 perf BENCHES=coremark VARIANTS=scalar \
+    CONFIG=default MEM=soc REPEAT=2
+done
+```
+
+The short scalar SoC run uses physical addresses even with the MMU present.
+Both builds took 3,501,077 timed cycles for 20 iterations (5.71 CoreMark/MHz)
+in each repeat, with final CRC `0x4983`. This simulation measures work per
+clock. Maximum frequency needs a routed FPGA timing report.
+
 ### PMP tables of the F2 build
 
 Linux needs few permissions but much memory. Its firmware sets seven PMP entries, and most
