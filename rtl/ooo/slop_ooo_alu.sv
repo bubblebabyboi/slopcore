@@ -3,8 +3,8 @@
 // shifter, the longest part, meets the other results only in its last
 // step.
 //
-//   shift    1  rotate by one more to the left, choose the word, amount or its inverse
-//          2-4  rotate right by 16s, 4s, 1s
+//   shift    1  choose the word and start the rotation amount
+//          2-4  rotate right by 1s, 4s, 16s
 //            5  replace the bits that came round; sign of a W result
 //            6  take in the other results and that sign
 `default_nettype none
@@ -30,15 +30,18 @@ module slop_ooo_alu import slop_ooo_pkg::*; (
   end
 
   // ---- Shift: a rotate right by n ----
-  // Left by b is right by 64 - b, which is ~b and one more.
+  // Left by b is right by -b modulo 64. Negation flips each bit above
+  // the lowest set bit. Use the low bits first while the high bits settle.
   logic [63:0] s, keep;
   logic [5:0]  n;
   logic        fill;
+  assign n[0] = b_i[0];
+  for (genvar i = 1; i < 6; i++) begin : g_amount
+    assign n[i] = b_i[i] ^ (c_i.left && (|b_i[i-1:0]));
+  end
   always_comb begin
     s = {c_i.word ? a_i[31:0] : (a_i[63:32] & {32{!c_i.uw}}), a_i[31:0]};
-    if (c_i.left) s = {s[0], s[63:1]};
-    n = b_i[5:0] ^ {6{c_i.left}};
-    for (int k = 4; k >= 0; k -= 2)
+    for (int k = 0; k <= 4; k += 2)
       unique case (n[k+:2])
         2'd0: s = s;
         2'd1: s = (s >> (1 << k)) | (s << (64 - (1 << k)));

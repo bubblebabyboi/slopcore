@@ -39,7 +39,7 @@ FPGA, and how to use it. To boot it on your own F2, go to
 |---|---|---|
 | Firmware | OpenSBI generic `fw_jump` at `0x8000_0000` | v1.9 (`cbf9f673`) |
 | Kernel | Linux 6.12 LTS, `sw/linux/kernel/slop_defconfig`, `Image` at `0x8020_0000` | 6.12.114 |
-| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-f2-300.dtb` (300 MHz intermediate) / `slop-f2-322.dtb` (322.265625 MHz target) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`; each also as `slop-...-v.dtb` for a core with the vector unit | this repo |
+| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-f2-254.dtb` (254.6 MHz target) / `slop-f2-300.dtb` (300 MHz intermediate) / `slop-f2-322.dtb` (322.265625 MHz target) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`; each also as `slop-...-v.dtb` for a core with the vector unit | this repo |
 | Root file system | Debian 13 trixie riscv64, ext4, 8 GiB file system on the 16 GiB pmem disk | snapshot.debian.org `20261020T000000Z` (Debian 13.7) |
 
 **Hardware view from Linux** (F2 build): one RV64 hart
@@ -101,7 +101,7 @@ sudo bash scripts/build_debian_rootfs.sh # Debian 13 ext4 image + .zst + manifes
 ```
 
 Outputs: `build/linux/{fw_jump.bin,Image,Image-initramfs,slop-f2.dtb,
-slop-f2-100.dtb,slop-f2-300.dtb,slop-f2-322.dtb,slop-qemu.dtb,slop-sim.dtb}`,
+slop-f2-100.dtb,slop-f2-254.dtb,slop-f2-300.dtb,slop-f2-322.dtb,slop-qemu.dtb,slop-sim.dtb}`,
 the six `slop-...-v.dtb`, and `build/debian/slop-debian-13-riscv64.ext4`
 (+ `.ext4.zst`, `manifest.txt`, `rootfs.sha256`). The kernel takes about a
 minute on 16 cores; the root file system about six minutes (package
@@ -289,6 +289,7 @@ per core clock, so `/cpus/timebase-frequency` is the core clock:
 |---|---|---|
 | 62.5 MHz (AWS_CLK_GEN recipe B1; the public Linux AFIs before 2026-12-26) | `slop-f2.dtb` | `62500000` |
 | 100 MHz (recipe B5, #53; the current public AFI) | `slop-f2-100.dtb` | `100000000` |
+| 254.605263 MHz (target) | `slop-f2-254.dtb` | `254605263` |
 | 300 MHz (intermediate, #162) | `slop-f2-300.dtb` | `300000000` |
 | 322.265625 MHz (target) | `slop-f2-322.dtb` | `322265625` |
 
@@ -724,7 +725,7 @@ shows where the time goes.
 | Path | What |
 |---|---|
 | `sw/linux/kernel/slop.config`, `slop_defconfig` | kernel configuration (fragment and full defconfig) |
-| `sw/linux/dts/slop.dtsi` + `slop-{f2,f2-100,f2-300,f2-322,qemu,sim}.dts` | device trees with one shared source. `build_dtbs.sh` also makes the `-v` files |
+| `sw/linux/dts/slop.dtsi` + `slop-{f2,f2-100,f2-254,f2-300,f2-322,qemu,sim}.dts` | device trees with one shared source. `build_dtbs.sh` also makes the `-v` files |
 | `sw/linux/slop.dts` | historic name, = `slop-sim.dts` (Verilator gate) |
 | `sw/linux/opensbi/*.patch` | applied to OpenSBI v1.9 by `build_opensbi.sh` (D$ write-back before a system reset) |
 | `sw/linux/debian/overlay/` | files the image adds to Debian (fstab, issue, motd, systemd tuning, boot marker, helpers) |

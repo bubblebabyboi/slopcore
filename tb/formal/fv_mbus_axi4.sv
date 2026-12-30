@@ -12,7 +12,7 @@
 // earlier gets any value.
 //
 // The window and the ID are those of the F2, the width is that of a proof
-// (64, 128 or 512 bits).
+// (64, 128, 256 or 512 bits).
 //
 // Assumptions, all on inputs and built in by gating them:
 //   - the memory bus master reads and writes lines beside other lines that it reads, and
@@ -314,7 +314,11 @@ module fv_mbus_axi4 #(
   logic [RATIO-1:0]      w_strobe, g_strobe;
   logic [RATIO-1:0][7:0] w_byte, g_byte, r_byte;
   for (genvar i = 0; i < RATIO; i++) begin : g_word
-    assign {w_strobe[i], g_strobe[i]} = {wstrb[8*i + LANE], dut.gstrb_q[8*i + LANE]};
+    assign w_strobe[i] = wstrb[8*i + LANE];
+    // Only locked lanes belong to the partial beat. WVALID owns the whole bank.
+    assign g_strobe[i] = dut.filled_q[i] && dut.gstrb_q[8*i + LANE];
+    always_comb if (started && rst_ni)
+      h_filled: assert (dut.filled_q[i] == (taking && (3'(i) < (beat_q & 3'(RATIO - 1)))));
     assign w_byte[i] = wdata[64*i + 8*LANE +: 8];
     assign g_byte[i] = dut.gdata_q[64*i + 8*LANE +: 8];
     assign r_byte[i] = dut.rbuf_q[64*i + 8*LANE +: 8];

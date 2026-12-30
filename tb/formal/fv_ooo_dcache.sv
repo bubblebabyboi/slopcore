@@ -104,7 +104,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     logic [7:0] sees;                      // the watched byte, when it was in X
   } load_t;
   load_t x, m1_q, m2_q;
-  logic  put_ready, head_rsp, walk_grant, walk_later;
+  logic  put_ready, head_rsp, walk_grant, walk_allowed, walk_later;
   store_put_t  put_q, put_n;
   cache_ask_t  ask;
   cache_page_t page;
@@ -239,7 +239,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   slop_ooo_dcache #(
       .SETS(2), .WAYS(2), .PART(2), .C0_BASE(64'h100), .C0_SIZE(64'h100)
   ) dut (
-      .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .page_i(page), .tell_o(tell),
+      .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .keys_i('0), .page_i(page), .tell_o(tell),
       .put_i(put_q), .next_i((put_q.valid && !put_ready) ? behind_i : {3'd0, put_n.addr[8:3]}), .put_ready_o(put_ready),
       .head_req_i(head_req), .head_early_i(head_q.on && early_q), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
       .head_bytes_i(head_q.bytes), .head_data_i(head_q.data), .head_rsp_o(head_rsp),
@@ -248,7 +248,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
       .walk_we_i(walk_q.op == DOP_STORE), .walk_data_i(walk_q.data), .walk_guess_i(walk_q.guess),
-      .walk_grant_o(walk_grant), .walk_later_o(walk_later), .walk_rdata_o(walk_rdata),
+      .walk_grant_o(walk_grant), .walk_allowed_o(walk_allowed), .walk_later_o(walk_later), .walk_rdata_o(walk_rdata),
       .side_data_o(side_data), .load_o(load), .store_o(store), .store_addr_o(store_addr),
       .store_bytes_o(store_bytes), .store_data_o(store_data), .miss_o(miss),
       .bus_req_valid_o(bus_valid), .bus_req_ready_i(bus_ready), .bus_req_addr_o(bus_addr),
@@ -319,6 +319,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       a_load: assert (tell.data[8*at+:8] == m2_q.sees);
     if (m2_q.valid && page.other && bytes_of(m2_q)[LANE])
       a_other: assert (tell.data[8*at+:8] == page_data_i[LANE*8+:8]);
+    // The separate reply path must agree with the actual access.
+    if (!busy) a_quick_reply: assert (head_rsp == (dut.quick && dut.answer_now));
     if (head_rsp) begin
       a_head: assert (head_req);
       if ((head_q.op == DOP_LOAD) && (head_q.addr[8:3] == watch))
@@ -327,6 +329,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       else a_head_done: assert (head_q.done || does || ((head_q.op == DOP_LOAD) && cache_en && head_q.addr[8]));
     end
     if (busy && !walks) a_head_stays: assert (head_req || ((dut.side_q == 3'd1) && dut.early_q && !dut.cached_q));  // LOOK
+    a_walk_allowed: assert (walk_allowed == (walk_grant && (!walk_ok_i || walk_q.allow)));
     if (walk_grant && !walk_drop_i) begin
       a_walk: assert (walk_q.on);
       if (walk_q.allow) begin

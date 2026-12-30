@@ -30,6 +30,7 @@ name: Formal proofs
       - "rtl/fpga/slop_l2_ram.sv"
       - "rtl/fpga/slop_l2cache.sv"
       - "rtl/fpga/slop_mbus_axi4.sv"
+      - "rtl/fpga/slop_axi_memeng.sv"
 
   workflow_dispatch:
   schedule:

@@ -150,13 +150,34 @@ formulas for a solver (no SymbiYosys, no Python):
 ```sh
 scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
                                      # ABC, Bitwuzla; 0.7 GB download
-make -C sim formal                   # everything
+make -C sim formal                   # all unit proofs
+make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
+make -C sim formal-pick              # OOO load pipe and D$ data selection
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
 ```
 
-Before running the proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
+The separate `formal-walk` target uses the same pinned Yosys and Bitwuzla to
+prove that every live page walk passed PMP at launch and retains the same
+request, address, operation and permission through the reply. It checks the
+MMU input against the original grant and PMP decision, including immediate
+denials and PMP writes that abort a walk. It runs locally on both F2 core
+configurations with unrestricted bus and interrupt inputs. Registers outside
+the logic read by the assertions can take arbitrary values. The solver also
+finds a transition between states satisfying the invariants that ends in a
+permitted TLB fill.
+
+The local `formal-pick` target connects the load pipe to the data cache with
+`EARLY_PICK` enabled. It uses Yosys SAT to check the low page bits and every
+word selection, including store and refill forwarding, against the original
+M2 comparisons. An arbitrary M1 state and one clock edge suffice because the
+registers in question are written every cycle. The checks include the full
+64-set, eight-way cache with and without the MMU, smaller caches where some or
+all key bits are in the page offset, and the fallback for wider keys. Each
+of seven deliberate errors must produce a counterexample.
+
+Before running the unit proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
 memory inference with the same pinned Yosys. Run it from the repository root after
 `scripts/install_formal.sh`.
 
@@ -176,6 +197,7 @@ register bank and a slice of the L2 tags. A slice of the L2 data array must use 
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | the beats of a written line stay together, also if the cache pauses; every answer goes to the cache that asked, with up to 4 line reads open; a single beat is alone on the bus |
 | `slop_l2cache`, clean read misses | Up to four fills reserve different sets. Demand beats pass to L1 in order. Prefetch beats stay inside L2. The cycle after the last beat, all eight words go to the reserved way and set. No other access uses a reserved set early. A flush waits until the last write to the data array. |
+| `slop_axi_memeng`, the AXI memory test engine | Checks the word pattern, mismatch count and first failing address on 64, 128, 256 and 512-bit buses, including back-to-back reads. |
 | `slop_mbus_axi4`, the bridge to DDR4 | every request becomes the right AXI transaction, once; a read gets nothing older than what the last write before it wrote, although the next request does not wait until DDR4 has a written line; up to 4 line reads are open and answered in the order of the requests; `idle_o` comes exactly when nothing is open on either side; every error is counted, and the first one is reported with its address, also if two come in one cycle |
 | `slop_dcache`, of the reference core | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` in the reference core | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch, and of the counters the one for the directions of the two branches before it |
@@ -185,6 +207,7 @@ register bank and a slice of the L2 tags. A slice of the L2 data array must use 
 | `slop_ooo_iq` | every instruction that goes in leaves once, started or removed by a flush; the ALUs get what has started and nothing else; not before its operands are there; in each queue the oldest ready one first; whoever waits for what the queues name is ready exactly when the register is there. An instruction that starts on a bet leaves only if its operands came, and starts again if not |
 | `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the reference core |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
+| `slop_ooo_pages` | The head requests a translation on a page miss and stops on an answer or a fault, with the page comparison on either side of the register. |
 | `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; such a result comes out once, under its name, but not if the head did not have it in time; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; no load or store while a CSR instruction before it may still change how it is translated; each try gets one answer; who has to wait can start again after 16 cycles at the latest, one that waits for a page also after every event that may help, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove may start a page walk or, with `LINES_EARLY = 0`, ask for a line, and nobody asks for a line of a page that it may not read; a store starts a walk only when all older stores are written and all older loads have their data; such a one gets its question for a page through, and nobody takes its page out of the small TLB before it was there; one whose walk wrote an A or D bit goes to the head, behind a flush |
 | `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write, nor between the two halves of an AMO, also while older stores wait; an answer that the head asked for ahead of time is the newest; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it, and never by a walk that may be for a wrong guess; a line comes only for an access that asks for one, and for a load only with a page that it may read; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a flush; a new register is used by nobody else, so none is ever lost; nobody gets a place that is not free, and nothing goes in behind a wrong branch or a stop instruction that is not over; each of the two lanes goes in as soon as it has all it needs and the one before it goes, too; a load or store goes to the head instead of its queue only if it is done again |

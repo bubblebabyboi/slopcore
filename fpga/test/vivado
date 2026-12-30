@@ -11,8 +11,13 @@
 if {$argv eq "-version"} { puts "vivado v2025.2 (64-bit)"; exit }
 set standin_out $::env(STANDIN_OUT)
 set standin_root [file normalize $::env(STANDIN_ROOT)]     ;# of the files that must exist
-set fh [open $standin_out/arguments w]; puts $fh $argv; close $fh
 set script [lindex $argv [lsearch $argv -source]+1]
+set check_route [expr {[file tail $script] eq "check_fixed_route.tcl"}]
+set timing_fault {}
+if {[info exists ::env(STANDIN_BAD_TIMING)]} { set timing_fault $::env(STANDIN_BAD_TIMING) }
+if {!$check_route} {
+  set fh [open $standin_out/arguments w]; puts $fh $argv; close $fh
+}
 set at [lsearch $argv -tclargs]
 set argv [expr {$at < 0 ? {} : [lrange $argv $at+1 end]}]
 set standin_files {}
@@ -38,6 +43,9 @@ proc read_xdc {args} {
   }
 }
 proc get_cells {args} {
+  if {$::check_route && $args in {{-quiet WRAPPER/CL} {-quiet WRAPPER/CL/SLOP}}} {
+    return [lindex $args 1]
+  }
   if {"-quiet" in $args} { return {} }     ;# no error in Vivado, either
   if {[lindex $args 0] eq "-of_objects"} { return {} }     ;# of paths in a report
   if {![standin_ours [info script]]} { return {} }         ;# the HDK asks for its own cells
@@ -78,36 +86,138 @@ proc synth_design {args} {
 proc create_project {args} { set ::standin_files {} }
 proc write_checkpoint {args} {
   set path [lindex $args end]
+  set routed [string match *.post_route.dcp $path]
+  if {$routed && [info exists ::env(STANDIN_NO_ROUTE)]} { return }
   if {[info exists ::env(STANDIN_VIOLATED)]} {
     set path [string map {.post_route.dcp .post_route.VIOLATED.dcp} $path]
   }
   close [open $path w]
+  if {$routed && [info exists ::env(STANDIN_ROUTE_ERROR)]} { error "error after checkpoint" }
+}
+proc open_checkpoint {dcp} {
+  if {!$::check_route || ![file isfile $dcp]} { error "unexpected checkpoint: $dcp" }
+  set ::standin_files [list $::standin_root/fpga/cl_slop/design/slop_mmcm.sv]
+}
+proc report_route_status {args} {
+  switch -- $args {
+    {-boolean_check ROUTED_FULLY}    { return [expr {$::timing_fault ne "unrouted"}] }
+    {-boolean_check ERRORS_IN_ROUTES} { return [expr {$::timing_fault eq "route_errors"}] }
+    default { error "unexpected route status query: $args" }
+  }
+}
+if {$check_route} { source $standin_root/fpga/test/small_shell.tcl }
+proc routed_report {file} {
+  set fh [open $file w]
+  puts $fh "| Tool Version      : Vivado v.2025.2 (lin64) Build 6299465 test"
+  puts $fh "| Device            : xcvu47p-fsvh2892"
+  puts $fh "| Design State      : Routed"
+  return $fh
+}
+proc check_timing {args} {
+  lassign $args verbose cells cell file path
+  if {$verbose ne "-verbose" || $cells ne "-cells" || $file ne "-file"} {error $args}
+  set key [dict get {WRAPPER/CL cl WRAPPER/CL/SLOP soc} $cell]
+  if {$::timing_fault eq "missing_$key"} {return}
+  set fh [routed_report $path]
+  puts $fh "| Command : check_timing -verbose -cells \[get_cells -quiet $cell\] -file $path"
+  puts -nonewline $fh $::reference($key)
+  if {$::timing_fault eq "extra_$key"} {puts $fh "additional finding"}
+  close $fh
+}
+proc report_bus_skew {args} {
+  if {!$::check_route} {return}
+  if {[lindex $args 0] ne "-file"} {error $args}
+  if {$::timing_fault eq "missing_skew"} {return}
+  set fh [routed_report [lindex $args 1]]
+  for {set id 1} {$id <= 43} {incr id} {puts $fh "$id 1 \[get_cells test\]"}
+  for {set id 1} {$id <= 43} {incr id} {
+    puts $fh "Id: [expr {$id == 43 && $::timing_fault eq "duplicate_skew" ? 42 : $id}]"
+    if {$id == 43 && $::timing_fault eq "skew"} {
+      puts $fh "Slack (VIOLATED) : -0.001ns"
+    } else {
+      puts $fh "Slack (MET) : 0.001ns"
+    }
+  }
+  close $fh
+}
+proc report_timing_summary {args} {
+  if {!$::check_route} { return }
+  lassign $::argv dcp profile report
+  if {$args ne [list -delay_type min_max -check_timing_verbose -file $report] ||
+      "SLOP_MMCM_$profile" ni $::env(SLOP_CL_DEFINES)} {
+    error "unexpected timing check: $::argv, $args"
+  }
+  set row {0.123 0.000 0 100 0.050 0.000 0 100 0.44 0.000 0 240}
+  set result "All user specified timing constraints are met."
+  # A pass message alone must not hide a failing number.
+  switch $::timing_fault {
+    missing   { return }
+    truncated { set row [lrange $row 0 7] }
+    setup     { lset row 0 -0.001 }
+    hold      { lset row 4 -0.001 }
+    pulse     { lset row 8 -0.001 }
+    no_paths  { lset row 7 0 }
+    failing   { lset row 2 1 }
+    unmet     { set result "Timing constraints are not met." }
+  }
+  set fh [routed_report $report]
+  set checks $::reference(full)
+  switch $::timing_fault {
+    missing_clock     { regsub {1\. checking no_clock [^\n]+} $checks {} checks }
+    missing_endpoints { regsub {4\. checking unconstrained_internal_endpoints [^\n]+} $checks {} checks }
+    no_clock          { regsub {no_clock \(35\)} $checks {no_clock (36)} checks }
+    unconstrained     { regsub {endpoints \(11\)} $checks {endpoints (12)} checks }
+    missing_pcie      { regsub {SL/UC_PCIE4_BRIDGE/} $checks {} checks }
+  }
+  puts -nonewline $fh $checks
+  puts $fh "WNS(ns) TNS(ns) TNS Failing Endpoints TNS Total Endpoints WHS(ns) THS(ns) THS Failing Endpoints THS Total Endpoints WPWS(ns) TPWS(ns) TPWS Failing Endpoints TPWS Total Endpoints"
+  puts $fh "------- ------- ----- ----- ------- ------- ----- ----- ------- ------- ----- -----"
+  puts $fh $row
+  puts $fh $result
+  close $fh
 }
 proc get_pins {args} {
   if {$args ne {-hierarchical -filter {NAME =~ *CORE_MMCM*u_bufg*/O}}} { error "unknown pins: $args" }
-  set src [lsearch -inline $::standin_files */slop_mmcm_322.sv]
+  set src [lsearch -inline $::standin_files */slop_mmcm.sv]
   if {![regexp {BUFG +u_bufg\M} [standin_text $src]]} { error "missing core clock buffer" }
   return CORE_MMCM/u_bufg/O
 }
 proc get_clocks {args} {
   if {$args eq "-of_objects CORE_MMCM/u_bufg/O"} {
     if {[info exists ::env(STANDIN_NO_CLOCK)]} { return {} }
+    if {[info exists ::env(STANDIN_TWO_CLOCKS)]} { return {core_clock other_clock} }
     return core_clock
   }
   return {}
 }
-proc get_timing_paths {args} { expr {"-slack_lesser_than" in $args ? {} : "path"} }
+proc get_timing_paths {args} {
+  if {!$::check_route} { return [expr {"-slack_lesser_than" in $args ? {} : "path"}] }
+  foreach delay {max min} {
+    if {$args eq "-from core_clock -to core_clock -delay_type $delay -max_paths 1"} {
+      if {$::timing_fault eq "missing_$delay"} { return {} }
+      return $delay
+    }
+  }
+  error "unexpected core path query: $args"
+}
 proc get_property {name args} {
+  if {$::check_route && $name eq "SLACK" && $args in {max min}} {
+    return [expr {$::timing_fault eq "negative_$args" ? -0.001 : 0.1}]
+  }
   if {$name eq "PERIOD" && $args eq "core_clock"} {
+    if {$::check_route && [info exists ::env(STANDIN_ROUTED_PERIOD)]} { return $::env(STANDIN_ROUTED_PERIOD) }
     if {[info exists ::env(STANDIN_PERIOD)]} { return $::env(STANDIN_PERIOD) }
-    return 3.103
+    if {"SLOP_MMCM_250" in $::env(SLOP_CL_DEFINES)} { return 4.000 }
+    if {"SLOP_MMCM_254" in $::env(SLOP_CL_DEFINES)} { return 3.928 }
+    if {"SLOP_MMCM_322" in $::env(SLOP_CL_DEFINES)} { return 3.103 }
+    error "unexpected local MMCM clock"
   }
   switch $name { SLACK { return 0.1 } LOGIC_LEVELS { return 8 } default { return {} } }
 }
 foreach command {
   add_cells_to_pblock add_files close_design close_project create_clock create_pblock current_project
   get_files get_pblocks get_ports link_design opt_design phys_opt_design place_design read_ip
-  report_design_analysis report_drc report_timing report_timing_summary report_utilization resize_pblock
+  report_design_analysis report_drc report_timing report_utilization resize_pblock
   route_design set_clock_uncertainty set_param set_property update_compile_order write_debug_probes
 } { proc $command {args} {} }
 

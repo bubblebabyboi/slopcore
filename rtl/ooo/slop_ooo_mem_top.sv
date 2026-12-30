@@ -111,12 +111,13 @@ module slop_ooo_mem_top
     came_q       <= came_i;
     data_came_q  <= data_came_i;
   end
+  cache_keys_t unused_keys;
   slop_ooo_mem #(.EARLY(EARLY)) u_mem (
       .clk_i, .rst_ni, .flush_i(flush_q), .forget_i(forget_q), .mode_i(mode_q), .progress_i(progress_q), .uop_i(uop_q), .wait_i(wait_q),
       .places_i(places_q), .won_i(won_q), .pause_i(pause_q), .hold_i(hold_q), .unlock_i(unlock_q), .book_i(book_q),
       .book_bet_i(book_bet_q), .book_ok_i(book_ok_q), .no_bets_i(no_bets_q), .go_o(go), .data_go_o(data_go), .came_i(came_q), .data_came_i(data_came_q),
       .base_i(base_q), .ask_o(ask), .search_o, .found_i(found_q), .book_data_i(book_data_q),
-      .cache_page_o(cache_page), .cache_tell_i(cache_tell_q), .leave_o(leave), .gone_o(gone),
+      .keys_o(unused_keys), .cache_page_o(cache_page), .cache_tell_i(cache_tell_q), .leave_o(leave), .gone_o(gone),
       .m2_ok_o(m2_ok), .wake_o, .write_o, .report_o, .page_ask_o(page_ask),
       .page_ahead_o(page_ahead), .page_end_i(page_end_q), .page_i(page_q), .store_left_i(store_left_q), .left_o);
 endmodule

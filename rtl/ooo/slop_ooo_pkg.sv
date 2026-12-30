@@ -489,6 +489,13 @@ package slop_ooo_pkg;
     logic        ones;            // FLW: bits 63 to 32 become 1
   } cache_ask_t;
 
+  // M1. Low bits of the two possible physical pages, and which wins.
+  typedef struct packed {
+    logic [7:0] direct;           // retry, superpage or untranslated address
+    logic [7:0] tlb;              // ordinary translation
+    logic       use_direct;
+  } cache_keys_t;
+
   typedef struct packed {         // in M2
     logic        ok;              // the page may be read
     logic        fetch;           // if the line is not there, ask memory for it. Said again with every try, also while

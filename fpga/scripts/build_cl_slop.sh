@@ -2,8 +2,8 @@
 # Build the Slopcore AWS F2 CL design checkpoint (issue #54) with the
 # aws-fpga HDK (v2.3.5, Small Shell) on an F2 Developer AMI.
 #
-#   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
-#                                  [--flow BuildAll|SynthCL|ImplCL]
+#   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-250 | --mmcm-254 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
+#                                  [--flow BuildAll|SynthCL|ImplCL] [--timing-placement]
 #                                  [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core]
 #                                  [--define NAME[=VALUE]]...
 #
@@ -20,6 +20,9 @@
 # --vector puts the vector unit into the image, --no-vector leaves it out. With
 # neither, the line in rtl/core/slop_pkg.sv decides.
 # --define adds any other Verilog define.
+# --timing-placement selects ExtraTimingOpt in place of SSI_SpreadLogic_high.
+# --mmcm-250 selects the 250 MHz fixed core clock.
+# --mmcm-254 selects the nominal 254.605263 MHz fixed core clock.
 # --mmcm-322 selects the experimental fixed 322.265625 MHz core clock.
 # Otherwise core clock = AWS_CLK_GEN clk_extra_b1, frequency by group-B recipe:
 #   B1 (default) 62.5 MHz, B4 75 MHz, B5 100 MHz  (B0 125, B2 225, B3 62.5)
@@ -42,16 +45,20 @@ MMCM=0
 RECIPE_HBM=H0
 TAG=""
 FLOW=BuildAll
+PLACE=SSI_SpreadLogic_high
 VECTOR=
 MMU=
 DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
 while [ $# -gt 0 ]; do
   case "$1" in
     --recipe-b) RECIPE_B="$2"; EXPLICIT_B=1; shift 2 ;;
-    --mmcm-322) MMCM=1; shift ;;
+    --mmcm-250|--mmcm-254|--mmcm-322)
+      [ "$MMCM" = 0 ] || { echo "fixed clock options are mutually exclusive" >&2; exit 2; }
+      MMCM=${1#--mmcm-}; shift ;;
     --recipe-hbm) RECIPE_HBM="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --flow) FLOW="$2"; shift 2 ;;
+    --timing-placement) PLACE=ExtraTimingOpt; shift ;;
     --fpga-timing) shift ;;
     --mmu|--no-mmu)
       [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
@@ -66,19 +73,23 @@ while [ $# -gt 0 ]; do
       [[ "${2%%=*}" != SLOP_MMU ]] || { echo "use --mmu or --no-mmu" >&2; exit 2; }
       [[ "$2" != SLOP_VECTOR* ]] || { echo "use --vector or --no-vector" >&2; exit 2; }
       case "${2%%=*}" in
-        SLOP_MMCM_322|SLOP_CORE_CLK_KHZ|SLOP_CORE_CLK_HZ)
-          echo "use --mmcm-322 or --recipe-b to select the core clock" >&2; exit 2 ;;
+        SLOP_MMCM_*|SLOP_LOCAL_MMCM_HZ|SLOP_CORE_CLK_KHZ|SLOP_CORE_CLK_HZ)
+          echo "use --mmcm-250, --mmcm-254, --mmcm-322 or --recipe-b to select the core clock" >&2; exit 2 ;;
       esac
       DEFINES+=("$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
-if [ "$MMCM" = 1 ]; then
-  [ "$EXPLICIT_B" = 0 ] || { echo "--mmcm-322 and --recipe-b are mutually exclusive" >&2; exit 2; }
-  [ "$FLOW" != ImplCL ] || { echo "--mmcm-322 needs fresh synthesis (SynthCL or BuildAll)" >&2; exit 2; }
-  DEFINES+=(SLOP_MMCM_322)
+if [ "$MMCM" != 0 ]; then
+  [ "$EXPLICIT_B" = 0 ] || { echo "--mmcm-$MMCM and --recipe-b are mutually exclusive" >&2; exit 2; }
+  [ "$FLOW" != ImplCL ] || { echo "--mmcm-$MMCM needs fresh synthesis (SynthCL or BuildAll)" >&2; exit 2; }
+  DEFINES+=("SLOP_MMCM_$MMCM")
 fi
 [[ "$FLOW" =~ ^(BuildAll|SynthCL|ImplCL)$ ]] || { echo "unknown flow $FLOW" >&2; exit 2; }
+if [[ $FLOW == SynthCL && $PLACE == ExtraTimingOpt ]]; then
+  echo "--timing-placement requires a flow that runs placement" >&2
+  exit 2
+fi
 [[ "$RECIPE_B" =~ ^B[0-5]$ ]] || { echo "unknown recipe $RECIPE_B" >&2; exit 2; }
 [[ "$RECIPE_HBM" =~ ^H[0-5]$ ]] || { echo "unknown recipe $RECIPE_HBM" >&2; exit 2; }
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -123,26 +134,29 @@ cd "$S"
   { echo "--tag must look like YYYY_MM_DD-HHMMSS (manifest date field)" >&2; exit 2; }
 REV=$(cat "$REPO/.git-rev" 2>/dev/null || git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)
 mkdir -p "$CL_DIR/build/checkpoints"
-if [ "$MMCM" = 1 ]; then
+if [ "$MMCM" != 0 ]; then
   for prior in "$CL_DIR/build/checkpoints/"{cl_slop.,}"$TAG".*; do
-    [ ! -e "$prior" ] || { echo "--mmcm-322 needs a new build tag" >&2; exit 2; }
+    [ ! -e "$prior" ] || { echo "--mmcm-$MMCM needs a new build tag" >&2; exit 2; }
   done
 fi
 echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
   > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 echo "mmu=$MMU" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
+if [[ $FLOW != SynthCL ]]; then
+  echo "place=$PLACE" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
+fi
 echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM mmu=$MMU vector=$VECTOR defines=${SLOP_CL_DEFINES// /,}"
 
 # The rest is what the HDK's aws_build_dcp_from_cl.py does (v2.3.5), without
 # Python (#257). build_all.tcl reads these variables and the arguments behind
-# -tclargs: directives for place, phys_opt and route (the HDK's defaults), then
+# -tclargs: directives for place, phys_opt and route, then
 # the clock recipes of the groups A, B, C and HBM.
 RECIPES=(A1 "$RECIPE_B" C0 "$RECIPE_HBM")
 export CL=cl_slop SHELL_MODE=small_shell BUILD_FLOW="$FLOW" ENCRYPT=0 BUILD_TAG="$TAG"
 SECONDS=0
 status=0
 vivado -mode batch -source build_all.tcl -log "$TAG.vivado.log" \
-  -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore "${RECIPES[@]}" || status=$?
+  -tclargs "$PLACE" AggressiveExplore AggressiveExplore "${RECIPES[@]}" || status=$?
 echo "build_cl_slop: vivado ended with status $status after $((SECONDS / 60)) min"
 
 # Packs the routed design and the manifest that create-fpga-image reads.
@@ -150,12 +164,23 @@ pack() {
   local checkpoints="$CL_DIR/build/checkpoints" tool id0 id1
   local dcp="$checkpoints/cl_slop.$TAG.post_route.VIOLATED.dcp"
   if [ -f "$dcp" ]; then
-    [ "$MMCM" = 0 ] || { echo "refusing to package a timing violation at 322.265625 MHz" >&2; return 1; }
+    [ "$MMCM" = 0 ] || { echo "refusing to package a timing violation for --mmcm-$MMCM" >&2; return 1; }
     echo "WARNING: the design misses its timing, it may not work" >&2
   else
     dcp="$checkpoints/cl_slop.$TAG.post_route.dcp"
   fi
   [ -f "$dcp" ] || { echo "no routed design: $dcp" >&2; return 1; }
+  if [ "$MMCM" != 0 ]; then
+    # Re-open the exact routed Shell checkpoint. A clean file name alone
+    # does not establish the core clock or hold and pulse width margins.
+    local report="$checkpoints/$TAG.fixed_timing.rpt"
+    if ! vivado -mode batch -source check_fixed_route.tcl -log "$TAG.check.log" \
+            -tclargs "$dcp" "$MMCM" "$report" ||
+        ! bash "$REPO/fpga/scripts/check_fixed_reports.sh" "$report"; then
+      echo "refusing to package an unverified route for --mmcm-$MMCM" >&2
+      return 1
+    fi
+  fi
   # "32'hF054_1D0F": the ID of the device, then that of the vendor
   id0=$(sed -n "s/^ *\`define *CL_SH_ID0 *32'h\([0-9A-F]*_[0-9A-F]*\).*/\1/p" "$CL_DIR/design/cl_id_defines.vh")
   id1=$(sed -n "s/^ *\`define *CL_SH_ID1 *32'h\([0-9A-F]*_[0-9A-F]*\).*/\1/p" "$CL_DIR/design/cl_id_defines.vh")
@@ -182,6 +207,6 @@ pack() {
   echo "build_cl_slop: $checkpoints/$TAG.Developer_CL.tar"
 }
 # Legacy builds can still recover a design written before Vivado failed.
-if [ "$MMCM" = 1 ] && [ "$status" -ne 0 ]; then exit "$status"; fi
+if [ "$MMCM" != 0 ] && [ "$status" -ne 0 ]; then exit "$status"; fi
 [ "$FLOW" != BuildAll ] || pack
 exit "$status"

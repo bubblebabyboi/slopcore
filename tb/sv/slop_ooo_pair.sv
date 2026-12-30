@@ -63,7 +63,8 @@ module slop_ooo_pair
     data_came = data_go_o;
     data_came.valid = data_go_o.valid && data_came_i;
   end
-  slop_ooo_mem #(.EARLY(EARLY)) u_mem (.found_i(found_o), .store_left_i(store_left_o), .*);
+  cache_keys_t unused_keys;
+  slop_ooo_mem #(.EARLY(EARLY)) u_mem (.keys_o(unused_keys), .found_i(found_o), .store_left_i(store_left_o), .*);
   slop_ooo_sq u_sq (.search_i(search_o), .leave_i(leave_o), .data_go_i(data_came),
                     .report_o(store_report_o), .left_o(store_left_o), .*);
 endmodule

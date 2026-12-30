@@ -177,7 +177,8 @@ so the AFI can be published and rebuilt from this repository.
 
 ```
 Shell SDA ──────────────────────────────> AWS_CLK_GEN (all 4 MMCM groups)
-                                             └─ clk_extra_b1 = core clock
+                                             └─ clk_extra_b1 = default core clock
+Shell clk_main_a0 ─> local MMCM ─> BUFG ─> core clock for --mmcm-* builds
 Shell OCL (AXI-Lite, clk_main_a0) ─> OCL_CDC (AXI-Lite clock converter)
    ─> SLOP = slop_fpga_ocl (core clock)
         slop_ocl_regs (OCL register map below)
@@ -251,6 +252,88 @@ settable at run time (`slop_host --recipe-b N` →
 All four groups remain available to the SDK. A and C use A1 and C0.
 HBM uses H0 (250 MHz) by default. The host reports the nominal clock
 from OCL `CLK_KHZ` and compares it with the measured rate.
+
+#### 250 MHz build target (#149)
+
+Run `fpga/scripts/build_cl_slop.sh --mmcm-250 --no-vector --mmu` for the
+two-lane scalar core with Sv39. Use `--vector` in place of `--no-vector`
+for the vector build. The build selects `SLOP_MMCM_250`. The local
+`MMCME4_BASE` takes the Shell's 250 MHz clock with an input divider of 1,
+multiplies by 5 for a 1250 MHz VCO and divides by 5 for a 4 ns core period.
+A BUFG distributes this clock. Both AXI clock converters stay in the
+design even though the nominal core and Shell frequencies match.
+
+Add `--timing-placement` to try Vivado's `ExtraTimingOpt` placement
+directive. The default remains `SSI_SpreadLogic_high`. Both runs use
+`AggressiveExplore` for physical optimization and routing and apply the
+same timing checks before packaging. The build records the placement
+directive in `<TAG>.slop_source.txt`. Use a fresh tag for each run.
+
+`slop_host --info` reports `core_clk_khz=250000` and
+`core_clk_hz=250000000`. The RTC advances by 4 ns per cycle.
+Use `slop-f2-250.dtb` for Linux or `slop-f2-250-v.dtb` for a vector
+build. Both set `timebase-frequency` to 250000000 Hz.
+
+#### 254.6 MHz build target (#149)
+
+Run `fpga/scripts/build_cl_slop.sh --mmcm-254 --no-vector --mmu` for the
+two-lane scalar design with Sv39. The F2 Shell supplies 250 MHz. The
+MMCME4 divides by 19, multiplies by 96.75 and divides by 5, giving
+9675/38 MHz (about 254.605263 MHz). The VCO runs at about 1273 MHz.
+See [AMD UG572](https://docs.amd.com/r/en-US/ug572-ultrascale-clocking/MMCM-Attributes)
+and [DS923](https://docs.amd.com/r/en-US/ds923-virtex-ultrascale-plus/MMCM-Switching-Characteristics).
+The host reports `core_clk_khz=254605` and `core_clk_hz=254605263`.
+Linux uses `slop-f2-254.dtb` or `slop-f2-254-v.dtb` for vector builds.
+
+The [earlier 254.6 MHz estimate](evidence/scalar-route-2026-12-30.md)
+covers only a standalone design.
+
+#### Verifying the Small Shell reports
+
+Every fixed profile requires a fresh full Shell route. Each keeps
+group B at B1 and rejects `--recipe-b` at build time and in the host.
+Before packaging, Vivado reopens the routed checkpoint and verifies
+the derived clock. The build requires a complete timing
+summary with no setup, hold or pulse width failures. Inspect
+`<tag>.fixed_timing.rpt` in the checkpoint directory, review clock
+crossings, then test a private AFI and measure the core clock on F2
+before publishing any hardware result.
+
+On Vivado 2025.2 build 6299465, the [released 100 MHz F2
+checkpoint](evidence/f2-100mhz-release-2026-12-26/README.md) has 35
+unclocked PCIe pins and one pulse-width diagnostic outside the customer
+logic. The two PCIe clock roots account for 34 pins and one pin. The
+customer logic contains 11 endpoints on constant clocks inside the AWS
+DDR calibration debug arbiter. The Slopcore SoC itself has none of these
+diagnostics.
+
+The build checks the full routed design, then independently checks
+`WRAPPER/CL` and `WRAPPER/CL/SLOP`. It retains the three reports and
+the bus skew report together. `fpga/scripts/check_fixed_reports.sh`
+compares the complete timing diagnostic sections with SHA-256 digests
+from the released checkpoint. The comparison includes pin names, every
+count, all 12 checks and all detail lines. A difference needs review.
+All 43 bus skew checks and the global setup, hold and pulse width
+checks must pass. Each skew constraint needs its own passing result.
+These checks add no timing exceptions.
+
+To reproduce the reference, verify the release archive against the
+checksum in the linked release record. Open the extracted `2026_12_26-002337.SH_CL_routed.dcp`
+in Vivado 2025.2 and run
+
+```tcl
+set r reference.rpt
+report_timing_summary -delay_type min_max -check_timing_verbose -file $r
+foreach {label name} {cl WRAPPER/CL soc WRAPPER/CL/SLOP} {
+  check_timing -verbose -cells [get_cells -quiet $name] -file $r.$label
+}
+report_bus_skew -file $r.skew
+```
+
+Run `bash fpga/scripts/check_fixed_reports.sh reference.rpt` from the
+repository. The released route reports setup +0.133 ns, hold +0.010 ns
+and pulse width 0.000 ns. Each new build still requires a separate
+check of its actual MMCM period, routing and core paths on the same DCP.
 
 #### Experimental 322.265625 MHz core clock (#149)
 

@@ -1,8 +1,13 @@
-// The F2 Shell supplies 250 MHz. PFD = 250 / 4 = 62.5 MHz,
-// VCO = 62.5 * 20.625 = 1289.0625 MHz, output = VCO / 4.
+// The F2 Shell supplies 250 MHz. The fixed profiles use integer output
+// dividers (UG572, DS923).
+// 250: PFD = 250 MHz, VCO = 250 * 5 MHz, output = 1250/5 MHz.
+// 254: PFD = 250/19 MHz, VCO = 250/19 * 96.75 MHz, output = 9675/38 MHz.
+// 322: PFD = 62.5 MHz, VCO = 62.5 * 20.625 MHz, output = 322.265625 MHz.
 // The direct feedback connection selects internal compensation (UG572).
 `default_nettype none
-module slop_mmcm_322 (
+module slop_mmcm #(
+  parameter int unsigned CORE_HZ = 322265625
+) (
   input  wire clk_main_i,
   input  wire rst_main_ni,
   input  wire sdk_rst_ni,
@@ -12,11 +17,17 @@ module slop_mmcm_322 (
   wire feedback, raw_clk, locked;
   logic [3:0] restart_q;
 
+  localparam bit USE_250 = CORE_HZ == 250000000;
+  localparam bit USE_254 = CORE_HZ == 254605263;
+  if (!USE_250 && !USE_254 && CORE_HZ != 322265625) begin : g_bad_profile
+    $error("Unsupported F2 MMCM clock profile");
+  end
+
   MMCME4_BASE #(
     .CLKIN1_PERIOD    (4.000),
-    .DIVCLK_DIVIDE    (4),
-    .CLKFBOUT_MULT_F  (20.625),
-    .CLKOUT0_DIVIDE_F (4.000)
+    .DIVCLK_DIVIDE    (USE_250 ? 1 : USE_254 ? 19 : 4),
+    .CLKFBOUT_MULT_F  (USE_250 ? 5.000 : USE_254 ? 96.750 : 20.625),
+    .CLKOUT0_DIVIDE_F ((USE_250 || USE_254) ? 5.000 : 4.000)
   ) u_mmcm (
     .CLKIN1   (clk_main_i),
     .RST      (restart_q[3]),

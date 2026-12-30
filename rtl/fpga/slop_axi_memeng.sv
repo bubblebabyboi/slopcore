@@ -105,10 +105,10 @@ module slop_axi_memeng #(
   logic [31:0] mism_q, rerr_q;
   logic [63:0] fail_addr_q, cyc_q;
   logic        fail_seen_q;
-  // R pipeline stage (compare one cycle after the beat).
-  logic                  rv_q;
-  logic [AXI_DATA_W-1:0] rd_q;
-  logic [63:0]           ra_q;
+  // Check bytes as the beat arrives. Count bad words in the next cycle.
+  logic          rv_q;
+  logic [DB-1:0] bad_byte_q;
+  logic [63:LB]  ra_q;
 
   // Expected / written data of the beat at byte address a.
   /* verilator lint_off UNUSEDSIGNAL */
@@ -159,20 +159,26 @@ module slop_axi_memeng #(
     cycles_o = cyc_q;
   end
 
-  // Lane compare of the registered R beat.
+  // The address and seed for this beat are available before the handshake.
+  // Register one mismatch bit per byte instead of the whole data bus, so
+  // the pattern generator and the error counter are in separate stages.
+  wire [AXI_DATA_W-1:0] expected = pat(r_addr_q, seed_q, addrpat_q);
+  logic [DB-1:0] bad_byte;
+  for (genvar i = 0; i < DB; i++) begin : g_compare
+    assign bad_byte[i] = m_axi_rdata[8*i +: 8] != expected[8*i +: 8];
+  end
+
   logic [LANES-1:0] lane_bad;
-  logic [AXI_DATA_W-1:0] rexp;
   logic [$clog2(LANES+1)-1:0] nbad;
   logic [63:0] first_bad;
   always_comb begin
-    rexp = pat(ra_q, seed_q, addrpat_q);
     nbad = '0;
     first_bad = 64'd0;
     for (int k = LANES - 1; k >= 0; k--) begin
-      lane_bad[k] = rd_q[64*k +: 64] != rexp[64*k +: 64];
+      lane_bad[k] = |bad_byte_q[8*k +: 8];
       if (lane_bad[k]) begin
         nbad = nbad + 1'b1;
-        first_bad = {ra_q[63:LB], LB'(0)} | 64'(8 * k);
+        first_bad = {ra_q, LB'(0)} | 64'(8 * k);
       end
     end
   end
@@ -201,8 +207,8 @@ module slop_axi_memeng #(
       fail_seen_q <= 1'b0;
       cyc_q <= 64'd0;
       rv_q <= 1'b0;
-      rd_q <= '0;
-      ra_q <= 64'd0;
+      bad_byte_q <= '0;
+      ra_q <= '0;
     end else begin
       rv_q <= 1'b0;
       if (!busy_q) begin
@@ -249,8 +255,8 @@ module slop_axi_memeng #(
         end
         if (r_fire) begin
           rv_q <= 1'b1;
-          rd_q <= m_axi_rdata;
-          ra_q <= r_addr_q;
+          bad_byte_q <= bad_byte;
+          ra_q <= r_addr_q[63:LB];
           r_addr_q <= r_addr_q + 64'(DB);
           if (m_axi_rresp != 2'b00) begin
             rerr_q <= rerr_q + 32'd1;
