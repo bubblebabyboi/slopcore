@@ -2,7 +2,7 @@
 
 The release uses bare-metal GCC 16.2.0 with `-O3`, the FROST compiler
 settings and five branch profiles. Both binaries run 25,000 iterations
-with stack data in DDR4. The `.flags` files record the full compiler flags.
+with stack data in DDR4. The `.flags` files record the code generation flags.
 The [F2 run records](https://github.com/bubblebabyboi/slopcore/tree/slop-linux-f2-250-2026-12-30/docs/evidence/f2-250mhz-coremark-2026-12-30)
 include both validation and performance CRCs and the binary hashes.
 
@@ -50,5 +50,5 @@ See `LICENSE-SLOPCORE` in the kit.
 
 To reproduce the binaries, use the [tagged comparison build](https://github.com/bubblebabyboi/slopcore/tree/slop-linux-f2-250-2026-12-30/sw/bench/coremark#scalar-f2-comparison-at-250-mhz-194)
 and the five [FROST profiles](https://github.com/twosigma/frost/tree/b19ce5990686354afcd169d1aa1e7ee79a63bce3/sw/apps/coremark).
-Compare the two `frost-*.bin` hashes with [the hardware records](https://github.com/bubblebabyboi/slopcore/tree/slop-linux-f2-250-2026-12-30/docs/evidence/f2-250mhz-coremark-2026-12-30/binaries.sha256).
+Compare the two `frost-*.bin` hashes with [the hardware records](https://github.com/bubblebabyboi/slopcore/blob/slop-linux-f2-250-2026-12-30/docs/evidence/f2-250mhz-coremark-2026-12-30/binaries.sha256).
 The profile files stay on the build machine.
