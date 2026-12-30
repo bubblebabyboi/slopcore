@@ -487,9 +487,9 @@ stores. In M2 it gets one of three answers, always after the same time:
   load for the line that is coming gets *later* until its word has come, and a hint for
   that, which no other load gets. A line of which stores write every word is not fetched, and Linux
   starts 4.6% sooner for that. To be fast it picks the way by 8 bits of the tag, so no two lines of a set
-  may have the same 8: a miss replaces the one that has. A second miss at once needs
-  numbers on the [memory bus](CORE.md#second-level-cache). It brings 0.9%, real programs
-  11%, or 6 to 7% with a second-level cache.
+  may have the same 8: a miss replaces the one that has. The [memory
+  bus](CORE.md#memory-bus-mbus) can carry a second miss at once, but this cache asks for one line at a
+  time. In the model a second one brings 0.9%, real programs 11%, or 6 to 7% with a second-level cache.
 - **The head's port of the D$** has to be as fast as that of the reference core, or vector loops
   lose: with 3 to 4 cycles for each access they took 1.78 times as long. The head says one cycle
   ahead where it goes, and a vector load two, as far as it has no index

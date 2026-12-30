@@ -538,7 +538,7 @@ OOO_exec_2    :=   # as above
 OOO_SIZES := iq_2 rename_2 exec_2
 
 # $(1): size, $(2): circuit. OOO_VFLAGS_<size> instead of VFLAGS, if there is one.
-define OOO_RULE
+define OOO_TEST
 $(BUILD)/ooo_$(1)_tb: $(ROOT)/tb/cpp/ooo_$(2)_tb.cpp $(ROOT)/tb/cpp/ooo_tb.h \
                       $(addprefix $(OOO_RTL)/,$(OOO_FILES_$(2))) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(or $(OOO_VFLAGS_$(1)),$(VFLAGS)) $(OBJ)/ooo_$(1) --top-module $(or $(OOO_TOP_$(2)),slop_ooo_$(2)_top) \
@@ -547,6 +547,9 @@ $(BUILD)/ooo_$(1)_tb: $(ROOT)/tb/cpp/ooo_$(2)_tb.cpp $(ROOT)/tb/cpp/ooo_tb.h \
 	  $(abspath $(ROOT)/tb/cpp/ooo_$(2)_tb.cpp)
 ooo_$(1): $(BUILD)/ooo_$(1)_tb
 	cd $(BUILD) && COV_FILE=nocov_ooo_$(1).dat ./ooo_$(1)_tb
+endef
+define OOO_RULE
+$(call OOO_TEST,$(1),$(2))
 ooo-lint_$(1):
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME --top-module slop_ooo_$(2)_top \
 	  $(addprefix -G,$(OOO_$(1))) $(addprefix $(OOO_RTL)/,$(OOO_FILES_$(2)))
@@ -638,11 +641,18 @@ OOO_FILES_dcache := ../core/slop_cache_pkg.sv slop_ooo_pkg.sv slop_ooo_dcache.sv
 OOO_dcache_2 := SETS=2 WAYS=2 PART=2
 OOO_dcache_4 := SETS=4 WAYS=4 PART=3
 OOO_dcache_8 := SETS=64 WAYS=8 PART=8
-$(foreach s,dcache_2 dcache_4 dcache_8,$(eval $(call OOO_RULE,$(s),dcache)))
-$(addprefix $(BUILD)/ooo_dcache_,2_tb 4_tb 8_tb): $(ROOT)/tb/cpp/mbus_model.h
-.PHONY: ooo_dcache_2 ooo_dcache_4 ooo_dcache_8
-ooo: ooo_dcache_2 ooo_dcache_4 ooo_dcache_8
-ooo-lint: ooo-lint_dcache_2 ooo-lint_dcache_4 ooo-lint_dcache_8
+DCACHE_SIZES := dcache_2 dcache_4 dcache_8
+DCACHE_TESTS := $(DCACHE_SIZES) $(addsuffix _copy,$(DCACHE_SIZES))
+$(foreach s,$(DCACHE_SIZES),$(eval $(call OOO_RULE,$(s),dcache)))
+# The optional predictor gets its own test binaries. Measure clocks on the default circuit.
+$(foreach s,$(DCACHE_SIZES),\
+  $(eval OOO_$(s)_copy := $(OOO_$(s))) \
+  $(eval OOO_VFLAGS_$(s)_copy := +define+SLOP_DCACHE_COPY -CFLAGS -DSLOP_DCACHE_COPY $(VFLAGS)) \
+  $(eval $(call OOO_TEST,$(s)_copy,dcache)))
+$(addprefix $(BUILD)/ooo_,$(addsuffix _tb,$(DCACHE_TESTS))): $(ROOT)/tb/cpp/mbus_model.h
+.PHONY: $(addprefix ooo_,$(DCACHE_TESTS))
+ooo: $(addprefix ooo_,$(DCACHE_TESTS))
+ooo-lint: $(addprefix ooo-lint_,$(DCACHE_SIZES))
 ooo-list: ooo-list_dcache_8
 ooo-levels: ooo-levels_dcache_8
 # The way of a load through the blocks: how long the joined paths are.

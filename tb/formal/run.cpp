@@ -416,7 +416,7 @@ const vector<Proof> kProofs = {
     {"ooo_dcache",
      {"rtl/core/slop_cache_pkg.sv", "rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_dcache.sv"},
      {"fv_mbus.sv"},
-     {"", "-G LANE=5"},
+     {"", "-G LANE=5", "-D SLOP_DCACHE_COPY", "-G LANE=5 -D SLOP_DCACHE_COPY"},
      24,
      true,
      {{"a hit is decided by the bits that pick the way", "!(|(m2_tags_q[k].tag ^ m2_addr.tag))",
