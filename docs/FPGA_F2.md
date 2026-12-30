@@ -483,6 +483,11 @@ FPGA settings and came to about 68 MHz, the second had only `SLOP_VRF_OREG` and 
 
 #### Checking the build without Vivado
 
+`bash fpga/test/build_test.sh --launcher-only` checks the working directory, environment
+and arguments for `BuildAll`, `SynthCL` and `ImplCL` against the HDK 2.3.5 conventions.
+It compares the complete manifest, checkpoint hash, archive contents and optional probes
+using stand-ins for the HDK and Vivado. This subset needs no Verilator or AWS account.
+
 `bash fpga/test/build_test.sh` (20 seconds, part of `make test`) runs the build script, the HDK
 steps and the clock scripts with `fpga/test/vivado`, which stands in for Vivado. It checks the
 arguments, that every file exists, the defines, which core comes out, the cells that the
