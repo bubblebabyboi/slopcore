@@ -26,6 +26,7 @@ name: Formal proofs
       - "rtl/core/slop_sram_sp.sv"
       - "rtl/core/slop_tlb2.sv"
       - "rtl/core/slop_vregfile.sv"
+      - "rtl/core/slop_vec_pkg.sv"
       - "rtl/fpga/slop_fifo.sv"
       - "rtl/fpga/slop_l2_ram.sv"
       - "rtl/fpga/slop_l2cache.sv"
@@ -72,6 +73,9 @@ jobs:
 
       - name: Check UltraRAM and block RAM inference with the pinned Yosys
         run: deps/oss-cad-suite/bin/yosys -Q fpga/test/ram.ys
+
+      - name: Prove the OOO performance event signals
+        run: make -C sim formal-events
 
       - name: Prove
         run: |
