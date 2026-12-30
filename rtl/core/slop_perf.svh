@@ -1,7 +1,7 @@
 // Simulation-only performance event counters (issue #56).
 //
 // Textually included at the end of slop_cpu inside `ifndef SYNTHESIS.
-// Every synthesis flow (ORFS/slang, Yosys, sv2v, Vivado) defines
+// Every synthesis flow (Yosys, sv2v, Vivado) defines
 // SYNTHESIS, so none of them ever reads this file: it cannot change a
 // netlist. It is passive: it only reads core, cache and bus signals
 // through hierarchical references and drives nothing in the design.

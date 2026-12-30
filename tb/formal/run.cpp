@@ -131,7 +131,7 @@ const vector<Proof> kProofs = {
     {"dcache",
      {"rtl/core/slop_cache_pkg.sv", "rtl/core/slop_sram_sp.sv", "rtl/core/slop_dcache.sv"},
      {"fv_mbus.sv"},
-     {"", "-G LANE=7 -D SLOP_FPGA_TIMING", "-G LANE=2 -D SLOP_SRAM_FAKERAM45"},
+     {"", "-G LANE=7 -D SLOP_FPGA_TIMING", "-G LANE=2 -G READ_FIRST=0"},
      24,
      true,
      {{"a load gets bytes that the store in the buffer did not write",
@@ -162,7 +162,7 @@ const vector<Proof> kProofs = {
       {"FENCE.I leaves out a set", "sc_last = (lk_idx == IDX_W'(SETS - 1))", "sc_last = 1'b1"},
       {"FENCE.I writes back only one line of a set", "wrote_back && (victim_q == WAY_W'(w))",
        "wrote_back", true}}},
-    // First with short histories, then as in the chip builds and as in the core. The large
+    // First with short histories, then with two small tables and as in the core. The large
     // tables start with anything: loops for their start values are too long for Yosys.
     {"bpred",
      {"rtl/core/slop_bpred.sv"},

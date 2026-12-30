@@ -5,8 +5,7 @@
 # cov_<test>_<TAG>.dat.
 #
 # Usage: [CORE_TB=./core_tb] [COV_PREFIX=cov] run_directed.sh TAG [core_tb options...]
-# (the SRAM-macro and vendor-model runs use a COV_PREFIX the coverage
-# merge skips)
+# (srammacro uses a COV_PREFIX the coverage merge skips)
 #   e.g. run_directed.sh rand --mem-lat 1:6 --mem-gap 2 --mem-ready 70
 #        run_directed.sh nocache --no-cache
 #        CORE_TB=./core_tb_xinit run_directed.sh xinit1 +verilator+rand+reset+2 +verilator+seed+1
@@ -230,14 +229,10 @@ run target_buffer target_buffer_directed.bin
 run pair pair_directed.bin
 run block_timer block_timer_directed.bin
 run hpm hpm_directed.bin
-# The ASIC builds have no second level of the TLB (TLB2_SETS).
-case $TAG in fakeram45|sky130|vendor) ;; *) run tlb2 tlb2_directed.bin ;; esac
-# Branch history across traps, interrupts and restarts of fetch, and histories of up to
-# 130 branches. The small tables of the ASIC builds (slop_cache_pkg, BPRED_IW) cannot learn it.
-case $TAG in fakeram45|sky130|vendor) ;; *)
-  run bpred bpred_directed.bin 3000000
-  run bpred_long bpred_long_directed.bin 5000000 ;;
-esac
+run tlb2 tlb2_directed.bin
+# Branch history across traps, interrupts and restarts of fetch, up to 130 branches.
+run bpred bpred_directed.bin 3000000
+run bpred_long bpred_long_directed.bin 5000000
 # An interrupt at every place in a run of branches: with the caches on, five
 # are on their way when its trap is taken.
 for o in $(seq 200 240); do
@@ -248,10 +243,9 @@ for o in $(seq 200 240); do
 done
 echo "CORE TB PASS bpred_irq_directed.bin [$TAG] (41/41 IRQ offsets 200..240)"
 seed=$((seed + 1))
-# Calls 8 and 12 deep with traps in between. The ASIC builds have the return
-# stack but no tables for other indirect jumps (JPRED_IW).
+# Calls 8 and 12 deep with traps in between.
 run return_stack return_stack_directed.bin 3000000
-case $TAG in fakeram45|sky130|vendor) ;; *) run jpred jpred_directed.bin 3000000 ;; esac
+run jpred jpred_directed.bin 3000000
 # Machine timer interrupt across a short csrsi/csrci MIE window (every
 # offset).
 for o in $(seq 300 380); do
@@ -303,7 +297,7 @@ run fp_flags fp_flags_directed.bin
 run spec_fetch_io spec_fetch_io_directed.bin
 # User mode does not choose where the wrong path of the kernel runs (#400). Without
 # caches or jump tables no wrong path gets there, and the test would say so.
-case $TAG in fakeram45|sky130|vendor|*nocache) ;; *) run jump_level jump_level_directed.bin ;; esac
+case $TAG in *nocache) ;; *) run jump_level jump_level_directed.bin ;; esac
 # Shifts and rotates in both lanes, every amount (#211).
 run shift shift_directed.bin
 # Masked vector stores that trap inside a word with inactive first elements (#149).
@@ -312,7 +306,6 @@ run vls_mask_fault vls_mask_fault_directed.bin 4000000
 run walk_uncached walk_uncached_directed.bin
 # A core without the vector unit (vector_tests.txt).
 run no_vec no_vec_directed.bin 4000000
-# The instruction cache goes by physical addresses, and it holds 64 KiB. (The ASIC builds
-# have smaller ones.)
+# The instruction cache goes by physical addresses, and it holds 64 KiB.
 run icache_index icache_index_directed.bin
-case $TAG in fakeram45|sky130|vendor) ;; *) run icache_size icache_size_directed.bin ;; esac
+run icache_size icache_size_directed.bin

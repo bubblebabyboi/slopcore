@@ -107,7 +107,7 @@ CACHE_RTL := $(RTL)/slop_cache_pkg.sv $(RTL)/slop_sram_sp.sv \
              $(RTL)/slop_bus_arb.sv
 # slop_cpu with both cores, packages first: the out-of-order one, or with
 # $(INORDER) the in-order one. That is the reference for the traces
-# (sim/ooo_tests.txt) and what the public F2 image and the chips have (rtl/slop_soc_files.mk).
+# (sim/ooo_tests.txt) and what the public F2 image uses.
 # The last file is no part of the core: its checks, in every simulation with these files.
 OOO_RTL  := $(ROOT)/rtl/ooo
 CPU_PKG  := $(PKG) $(RTL)/slop_bext_pkg.sv $(RTL)/slop_cache_pkg.sv $(RTL)/slop_vec_pkg.sv
@@ -353,10 +353,10 @@ $(BUILD)/mmu_tb_fpga: $(ROOT)/tb/cpp/mmu_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
 	  -o $(abspath $(BUILD)/mmu_tb_fpga) $(MMU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/mmu_tb.cpp)
 
-# The ASIC form has no second level.
-$(BUILD)/mmu_tb_asic: $(ROOT)/tb/cpp/mmu_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
-	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu_asic --top-module slop_mmu \
-	  -o $(abspath $(BUILD)/mmu_tb_asic) $(MMU_RTL) \
+# Exercise the page walker with the second level of the TLB disabled.
+$(BUILD)/mmu_tb_no_tlb2: $(ROOT)/tb/cpp/mmu_tb.cpp $(MMU_RTL) | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS) $(OBJ)/mmu_no_tlb2 --top-module slop_mmu -GTLB2_SETS=0 \
+	  -o $(abspath $(BUILD)/mmu_tb_no_tlb2) $(MMU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/mmu_tb.cpp)
 
 # Random page tables, accesses and SFENCE.VMA. mmu_random_tb_<sets of the
@@ -374,9 +374,9 @@ mmu-random: $(MMU_RANDOM:%=mmu-random-%)
 $(MMU_RANDOM:%=mmu-random-%): mmu-random-%: $(BUILD)/mmu_random_tb_%
 	cd $(BUILD) && COV_FILE=nocov_mmu_random_$*.dat ./mmu_random_tb_$*
 
-mmu: $(BUILD)/mmu_tb $(BUILD)/mmu_tb_fpga $(BUILD)/mmu_tb_asic
+mmu: $(BUILD)/mmu_tb $(BUILD)/mmu_tb_fpga $(BUILD)/mmu_tb_no_tlb2
 	cd $(BUILD) && COV_FILE=cov_mmu.dat ./mmu_tb
-	cd $(BUILD) && COV_FILE=nocov_mmu_asic.dat ./mmu_tb_asic
+	cd $(BUILD) && COV_FILE=nocov_mmu_no_tlb2.dat ./mmu_tb_no_tlb2
 	cd $(BUILD) && { COV_FILE=nocov_mmu_fpga.dat ./mmu_tb_fpga > mmu_fpga.log 2>&1 || { cat mmu_fpga.log; exit 1; }; } && \
 	  tail -1 mmu_fpga.log | sed 's/$$/ [FPGA_TIMING]/'
 
@@ -448,8 +448,8 @@ bext: $(BUILD)/bext_tb
 
 ## ---- Direction predictor unit test (#180) ---------------------------------
 # Against the predictor of the core model, cycle by cycle.
-# bpred_16: the same for the out-of-order core (#295). bpred_chip: with the tables of
-# the chip builds (slop_cache_pkg).
+# bpred_16: the same for the out-of-order core (#295). bpred_small: two short-history
+# tables with only 32 entries each, to exercise aliasing and replacement.
 BPRED_DEP := $(ROOT)/tb/cpp/bpred_tb.cpp $(ROOT)/tools/core-model/bpred.h $(ROOT)/tb/cpp/ooo_window.h \
              $(RTL)/slop_bpred.sv
 BPRED_BUILD = $(VERILATOR) $(VFLAGS) $(OBJ)/$(basename $(@F)) \
@@ -459,17 +459,17 @@ $(BUILD)/bpred_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
 	$(BPRED_BUILD)
 $(BUILD)/bpred_16_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
 	$(BPRED_BUILD) "-GANY_ORDER=1'b1" -CFLAGS -DANY_ORDER
-$(BUILD)/bpred_chip_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
+$(BUILD)/bpred_small_tb: $(BPRED_DEP) | $(BUILD) $(OBJ)
 	$(BPRED_BUILD) "-GANY_ORDER=1'b1" -GIW=5 -GTABLES=2 -GTW=8 "-GHISTORY=32'h400b" \
-	  -CFLAGS -DANY_ORDER -CFLAGS -DCHIP
+	  -CFLAGS -DANY_ORDER -CFLAGS -DSMALL_BPRED
 
 bpred: $(BUILD)/bpred_tb
 	cd $(BUILD) && COV_FILE=cov_bpred.dat ./bpred_tb
-.PHONY: bpred_16 bpred_chip
+.PHONY: bpred_16 bpred_small
 all: bpred_16
-# The unit job and cache warm-up both select bpred_16. Include the chip variant there too.
-bpred_16: bpred_chip
-bpred_16 bpred_chip: %: $(BUILD)/%_tb
+# The unit job and cache warm-up both select bpred_16. Include the small tables too.
+bpred_16: bpred_small
+bpred_16 bpred_small: %: $(BUILD)/%_tb
 	cd $(BUILD) && COV_FILE=nocov_$@.dat ./$@_tb
 
 ## ---- Jump predictor unit test (#182) --------------------------------------
@@ -933,8 +933,8 @@ SOC_RTL   := $(CPU_RTL) \
 SOCFW     := $(abspath $(ROOT)/build/soc-tests)
 
 # Long firmware runs: no coverage instrumentation (as soc_tb). With the retire
-# trace (+slop_trace=FILE). soc_rtl_tb_inorder, and the versions of the chips and
-# of the F2 (below), have the in-order core.
+# trace (+slop_trace=FILE). soc_rtl_tb_inorder and the memory variants
+# below (including soc_rtl_tb_fpga) have the in-order core.
 $(BUILD)/soc_rtl_tb $(BUILD)/soc_rtl_tb_ooo_fpga: $(BUILD)/%: \
     $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$* --top-module slop_soc_top +define+SLOP_COMMIT_TRACE \
@@ -1380,7 +1380,7 @@ fpgaocl: fpgaocl-quick $(FPGA_FW)
 # tests of the F2 memory map and devices, on the same core and structures.
 .PHONY: fpga-image fpga-image-boot fpga-image-f2
 all: fpga-image
-$(BUILD)/fpga_ocl_tb_image: $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) \
+$(BUILD)/fpga_ocl_tb_image: $(ROOT)/rtl/slop_soc_files.mk $(ROOT)/tb/cpp/fpga_ocl_tb.cpp $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) \
     $(wildcard $(ROOT)/fpga/test/* $(ROOT)/fpga/scripts/* $(ROOT)/fpga/cl_slop/build/scripts/*.tcl \
       $(ROOT)/fpga/cl_slop/design/*.sv) | $(BUILD) $(OBJ)
 	bash $(ROOT)/fpga/test/build_test.sh
@@ -1549,97 +1549,72 @@ core-xinit: $(BUILD)/core_tb_xinit $(addprefix $(BUILD)/,$(addsuffix .bin,$(TEST
 	    +verilator+rand+reset+2 +verilator+seed+$$s || exit 1; \
 	done
 
-## ---- SRAM-macro builds (ORFS flows) ---------------------------------
-# Under SLOP_SRAM_FAKERAM45 (nangate45) / SLOP_SRAM_SKY130
-# (sky130hd) the VRF banks and the L1 data/tag ways instantiate SRAM
-# macros. Rebuild the vector unit TB, the core TB (slop_cpu with
-# the real cache geometry) and the RTL SoC on each macro family's
-# behavioural models (which, like the real macros, do not hold read
-# data) and rerun the vector TB, every directed core test (random bus
-# latency) and the SoC firmware check, so the wrappers (masks,
-# selects, half select, read capture) are checked bit-exactly.
-# The sky130 builds use the sky130 SoC configuration (registered SRAM
-# outputs, SRAM_OREG, and the cache geometry in
-# SLOP_SOC_PARAMS_SKY130). The "oreg" family is the default
-# behavioural arrays and cache geometry with SLOP_SRAM_OREG: the
-# two-cycle read pipelines with multi-way caches; srammacro also
-# reruns the small-geometry I$/D$ unit tests with that latency. The
-# "vrforeg" family registers only the VRF read outputs (SLOP_VRF_OREG),
-# caches unchanged. The "fpga" family is the FPGA configuration (#53):
-# SLOP_VRF_OREG plus the SLOP_FPGA_TIMING structures.
-include $(ROOT)/rtl/slop_soc_files.mk
-SRAM_DEF_fakeram45 := +define+SLOP_SRAM_FAKERAM45
-SRAM_DEF_sky130    := +define+SLOP_SRAM_SKY130
+## ---- SRAM read latency and FPGA timing configurations ----------------
+# srammacro tests the vector unit, every directed program on the
+# reference core (random bus latency) and SoC firmware on each build.
+# oreg registers L1 and vector register file reads, vrforeg only the
+# vector reads. The F2 build adds SLOP_FPGA_TIMING to vrforeg.
+# Small I$/D$ unit tests also run with oreg and fpga, at each way count.
 SRAM_DEF_oreg      := +define+SLOP_SRAM_OREG
 SRAM_DEF_vrforeg   := +define+SLOP_VRF_OREG
 SRAM_DEF_fpga      := +define+SLOP_VRF_OREG +define+SLOP_FPGA_TIMING
-# Cache geometry overrides (slop_cpu / slop_soc_top parameters).
-SRAM_GEO_sky130    := $(addprefix -G,$(SLOP_SOC_PARAMS_SKY130))
-SRAM_GEO_fakeram45 := $(addprefix -G,$(SLOP_SOC_PARAMS_NANGATE45))
-SRAM_MOD_fakeram45 := $(addprefix $(ROOT)/flow/designs/nangate45/slop_soc/sram/,\
-  fakeram45_256x64_1r1w.v fakeram45_512x64.v fakeram45_64x44.v)
-SRAM_MOD_sky130 := $(addprefix $(ROOT)/flow/designs/sky130hd/slop_soc/sram/,\
-  sky130_sram_1rw1r_64x256_8.v sky130_sram_1rw1r_128x256_8.v sky130_sram_1rw1r_44x64_8.v)
-SRAM_MOD_oreg :=
-SRAM_MOD_vrforeg :=
-SRAM_MOD_fpga :=
-SRAM_MACROS := fakeram45 sky130 oreg vrforeg fpga
-.SECONDEXPANSION:
-$(BUILD)/vec_tb_%: $(ROOT)/tb/cpp/vec_tb.cpp $(PKG) $(RTL)/slop_cache_pkg.sv $(FPU_INC) $(RTL)/slop_vec_pkg.sv \
+SRAM_BUILDS        := oreg vrforeg fpga
+$(addprefix $(BUILD)/vec_tb_,$(SRAM_BUILDS)): $(BUILD)/vec_tb_%: \
+                 $(ROOT)/tb/cpp/vec_tb.cpp $(PKG) $(RTL)/slop_cache_pkg.sv $(FPU_INC) $(RTL)/slop_vec_pkg.sv \
                  $(RTL)/slop_fpu_pkg.sv $(RTL)/slop_fpu.sv \
                  $(RTL)/slop_vregfile.sv $(RTL)/slop_muldiv.sv $(RTL)/slop_mul_pipe.sv $(RTL)/slop_vec.sv \
-                 $(ROOT)/tb/sv/slop_vec_harness.sv $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
+                 $(ROOT)/tb/sv/slop_vec_harness.sv | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/vec_$* --top-module slop_vec_harness \
-	  $(SRAM_DEF_$*) $(SRAM_MOD_$*) -o $(abspath $@) $(PKG) $(RTL)/slop_cache_pkg.sv \
+	  $(SRAM_DEF_$*) -o $(abspath $@) $(PKG) $(RTL)/slop_cache_pkg.sv \
 	  $(RTL)/slop_vec_pkg.sv $(RTL)/slop_fpu_pkg.sv \
 	  $(RTL)/slop_fpu.sv \
 	  $(RTL)/slop_vregfile.sv $(RTL)/slop_muldiv.sv $(RTL)/slop_mul_pipe.sv $(RTL)/slop_vec.sv \
 	  $(ROOT)/tb/sv/slop_vec_harness.sv \
 	  $(abspath $(ROOT)/tb/cpp/vec_tb.cpp)
 
-$(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)): $(BUILD)/core_tb_%: \
-    $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
+$(addprefix $(BUILD)/core_tb_,$(SRAM_BUILDS)): $(BUILD)/core_tb_%: \
+    $(ROOT)/tb/cpp/core_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(CPU_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS) $(OBJ)/core_$* --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE \
-	  $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
+	  $(SRAM_DEF_$*) \
 	  "-GC1_BASE=64'h0" "-GC1_SIZE=64'h10000000" \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(CPU_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 
-$(addprefix $(BUILD)/soc_rtl_tb_,inorder $(SRAM_MACROS)): $(BUILD)/soc_rtl_tb_%: \
-    $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) $$(SRAM_MOD_$$*) | $(BUILD) $(OBJ)
+$(addprefix $(BUILD)/soc_rtl_tb_,inorder $(SRAM_BUILDS)): $(BUILD)/soc_rtl_tb_%: \
+    $(ROOT)/tb/cpp/soc_rtl_tb.cpp $(ROOT)/tb/cpp/mbus_model.h $(SOC_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/socrtl_$* --top-module slop_soc_top "-GRAM_CACHE_SIZE=$(SOC_RAM)" \
-	  $(INORDER) +define+SLOP_COMMIT_TRACE $(SRAM_DEF_$*) $(SRAM_GEO_$*) $(SRAM_MOD_$*) \
+	  $(INORDER) +define+SLOP_COMMIT_TRACE $(SRAM_DEF_$*) \
 	  -CFLAGS -I$(abspath $(ROOT)/tb/cpp) \
 	  -o $(abspath $@) $(SOC_RTL) \
 	  $(abspath $(ROOT)/tb/cpp/soc_rtl_tb.cpp)
 
-# All directed-test binaries (used by vendor_model_check.sh).
+# All directed-test binaries.
 directed-bins: $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS)))
 
-# The chips have the vector unit (SLOP_SOC_DEFINES), so this always runs with it.
+# This suite checks vector register file latency, so it needs the vector unit.
 ifneq ($(VECTOR),1)
 srammacro:
 	$(MAKE) VECTOR=1 srammacro
 else
-srammacro: $(addprefix $(BUILD)/vec_tb_,$(SRAM_MACROS)) $(addprefix $(BUILD)/core_tb_,$(SRAM_MACROS)) \
-           $(addprefix $(BUILD)/soc_rtl_tb_,$(SRAM_MACROS)) \
+srammacro: $(addprefix $(BUILD)/vec_tb_,$(SRAM_BUILDS)) $(addprefix $(BUILD)/core_tb_,$(SRAM_BUILDS)) \
+           $(addprefix $(BUILD)/soc_rtl_tb_,$(SRAM_BUILDS)) \
            $(foreach c,icache dcache,$(foreach w,$(CACHE_TB_WAYS),$(BUILD)/$(c)_tb_oreg_w$(w) $(BUILD)/$(c)_tb_fpga_w$(w))) \
            $(addprefix $(BUILD)/,$(addsuffix .bin,$(TESTS))) $(SOCFW)/cpu_soc_test.bin
 	cd $(BUILD) && for c in dcache icache; do for b in oreg fpga; do for w in $(CACHE_TB_WAYS); do \
 	  COV_FILE=nocov_$${c}_$$b.dat ./$${c}_tb_$${b}_w$$w > srammacro.log 2>&1 || { cat srammacro.log; exit 1; }; \
 	  tail -1 srammacro.log | sed "s/$$/ [$$b, $$w ways]/"; \
 	done; done; done; \
-	for m in $(SRAM_MACROS); do \
+	for m in $(SRAM_BUILDS); do \
 	  ./vec_tb_$$m > srammacro.log 2>&1 || { cat srammacro.log; exit 1; }; \
-	  tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
+	  tail -1 srammacro.log | sed "s/$$/ [SRAM $$m]/"; \
 	  CORE_TB=./core_tb_$$m COV_PREFIX=nocov bash $(abspath $(ROOT))/sim/run_directed.sh $$m $(CORE_RAND_ARGS) \
 	    > srammacro_core_$$m.log 2>&1 || { tail -40 srammacro_core_$$m.log; exit 1; }; \
-	  echo "CORE TB PASS: $$(grep -c 'CORE TB PASS' srammacro_core_$$m.log) directed runs, 0 FAIL [SRAM macro $$m]"; \
+	  echo "CORE TB PASS: $$(grep -c 'CORE TB PASS' srammacro_core_$$m.log) directed runs, 0 FAIL [SRAM $$m]"; \
 	  ./soc_rtl_tb_$$m 400000000 $(CORE_RAND_ARGS) \
 	    --load 0x80000000=$(abspath $(SOCFW))/cpu_soc_test.bin \
 	    --exit-string "SOC CPU PASS" > srammacro.log 2>&1 || { tail -20 srammacro.log; exit 1; }; \
-	  tail -1 srammacro.log | sed "s/$$/ [SRAM macro $$m]/"; \
+	  tail -1 srammacro.log | sed "s/$$/ [SRAM $$m]/"; \
 	done
 endif
 

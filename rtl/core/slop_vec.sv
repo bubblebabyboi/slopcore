@@ -27,8 +27,8 @@
 //       vfrec7/vfrsqrt7 estimate here; every sub-step
 //       result is registered before use. The element
 //       result is written with byte enables.
-// With slop_cache_pkg::VRF_OREG (registered VRF read outputs,
-// always on sky130) VRF reads take two cycles, and a stage R sits
+// With slop_cache_pkg::VRF_OREG (registered VRF read outputs)
+// VRF reads take two cycles, and a stage R sits
 // between S0 and S1 holding the slot whose reads are in flight
 // (S0 -> R -> S1 -> S2 -> S3). The VRF port output registers load
 // only when S1 can take R's slot (ld_*_o), so R and S1 stall
@@ -634,9 +634,8 @@ module slop_vec
                   (s1_v_q && is_gvv && (s1_kind_q == K_ELEM) && (s1_ph_q == 2'd1));
   assign ld_b_o = s1_free;
   assign ld_c_o = s1_free;
-  // VRF read/write row collisions. SRAM macros (e.g. the sky130
-  // OpenRAM 1rw1r) leave a read of the row written in the same cycle
-  // undefined, so the VRF never relies on the array for it:
+  // The VRF handles read/write collisions without relying on what the
+  // array returns for a read and a write to the same row.
   //  * S3 turns element writes into full-word writes whenever it
   //    knows the whole word (write combining, below); a read that
   //    collides with a full-word write is served entirely from the

@@ -6,9 +6,7 @@
 #                                          # toolchain ACT4 needs (Linux x86_64)
 # The toolchain goes into deps/ (git-ignored); load it with
 #   source deps/env.sh
-# Supports Ubuntu/Debian (apt) and macOS (Homebrew). Docker is not
-# installed here; install it from https://docs.docker.com/engine/install/
-# if you want `make openroad`.
+# Supports Ubuntu/Debian (apt) and macOS (Homebrew).
 set -euo pipefail
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 cd "$(dirname "$0")/.."
@@ -28,7 +26,7 @@ want_gcc15=0
 case "${1:-}" in
   --gcc15) want_gcc15=1 ;;
   "") ;;
-  -h|--help) sed -n '2,10p' "$SELF"; exit 0 ;;
+  -h|--help) sed -n '2,9p' "$SELF"; exit 0 ;;
   *) echo "unknown option: $1 (use --gcc15)" >&2; exit 2 ;;
 esac
 

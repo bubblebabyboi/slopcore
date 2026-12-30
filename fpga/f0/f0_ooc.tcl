@@ -16,8 +16,7 @@
 #                    AggressiveExplore phys_opt and route, post-route
 #                    phys_opt, and for the reference core a u_cpu pblock
 #                    (CLOCKREGION_X1Y9:X3Y10).
-# Run from the repo root. SRAMs use the behavioural models (no ASIC macro
-# defines), so Vivado infers BRAM/LUTRAM.
+# Run from the repo root. Vivado infers BRAM/LUTRAM from the RTL.
 set out    [lindex $argv 0]
 set period [expr {[llength $argv] > 1 ? [lindex $argv 1] : 10.0}]
 set defines [concat SYNTHESIS SLOP_FPGA_TIMING SLOP_VRF_OREG [lrange $argv 2 end]]

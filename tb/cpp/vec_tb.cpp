@@ -407,7 +407,7 @@ struct Dut {
   }
   // Backdoor reads on port C, pipelined one word per cycle. The
   // read latency is 1 cycle, or 2 with registered SRAM outputs
-  // (VRF_OREG: SRAM_OREG on sky130 or +define+SLOP_SRAM_OREG, or +define+SLOP_VRF_OREG alone).
+  // (VRF_OREG from SLOP_VRF_OREG or SLOP_SRAM_OREG).
   VRF Dump() {
     VRF f;
     const int lat = d->sram_oreg_o ? 2 : 1;
@@ -419,8 +419,7 @@ struct Dut {
       const int w = k - (lat - 1);
       if (w < 0) continue;
       // Sample the sync-read data where a flop would: before the
-      // next rising edge. The sky130 OpenRAM macro drives its read
-      // data only after the falling edge.
+      // next rising edge.
       d->clk_i = 0; d->eval();
       const uint64_t v = d->tb_rdata_o;
       std::memcpy(&f.b[w >> 3][(w & 7) * 8], &v, 8);

@@ -14,8 +14,8 @@
 //
 // External RAM is a memory-bus slave (valid/ready requests,
 // line bursts, any latency; protocol in rtl/core/
-// slop_cpu.sv), so a simulation model, an ASIC SRAM
-// wrapper, or an FPGA BRAM/DDR (AXI4) bridge can serve it.
+// slop_cpu.sv), so a simulation model or an FPGA BRAM/DDR
+// (AXI4) bridge can serve it.
 // Only the RAM window is cacheable (slop_cpu default PMA);
 // the devices are reached by uncached single-beat accesses
 // through slop_soc_fabric, so their side effects happen
@@ -27,16 +27,13 @@
 // cycles after rst_ni rises). rst_soon_i: see slop_core.
 //
 // L1 geometry: IC_*/DC_* pass through to slop_cpu (defaults are
-// slop_cpu's, 64 KiB for code and 32 KiB for data). The ASIC flows and
-// their simulation builds set smaller ones (SLOP_SOC_PARAMS_* in
-// rtl/slop_soc_files.mk).
+// slop_cpu's, 64 KiB for code and 32 KiB for data).
 //
 // RAM_CACHE_SIZE: size of the cacheable RAM window from 0x8000_0000
 // (slop_cpu C0_SIZE). Set it to the RAM that exists: the core may read
 // a cacheable address that the program never asks for (#276).
-// slop_fpga_top passes its RAM_SIZE (80 GiB on the F2), sim/Makefile
-// the 128 MiB of soc_rtl_tb. The default, 2 GiB, is for the ASIC flows,
-// which have no RAM.
+// The default is 2 GiB. slop_fpga_top passes its RAM_SIZE (80 GiB on
+// the F2) and sim/Makefile passes the 128 MiB of soc_rtl_tb.
 //
 // Platform devices for Linux (issue #67, docs/LINUX_PLATFORM.md):
 // the test finisher reports power-off / reboot / fail writes on

@@ -36,7 +36,7 @@ CACHE_RTL := rtl/ooo/slop_ooo_pkg.sv $(filter-out %_pkg.sv %_top.sv,$(wildcard r
              rtl/core/slop_bus_arb.sv rtl/core/slop_cpu.sv
 INORDER   := +define+SLOP_INORDER
 
-.PHONY: regs regs-check test lint core-test riscv-tests openroad compliance clean
+.PHONY: regs regs-check test lint core-test riscv-tests compliance clean
 test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, F2 build without Vivado, Linux check, core model (needs verilator, cc, tclsh)
 	$(MAKE) -C sim bext crypto_pipe bpred jpred
 	$(MAKE) -C fpga/host test
@@ -44,15 +44,6 @@ test: ## B/Zicond/scalar-crypto unit TBs, slop_host host test, F2 build without 
 	$(MAKE) -C tools/linux-check test
 	$(MAKE) -C tools/core-model check
 	@echo "ALL TESTS PASS"
-
-# Defines and SoC parameter overrides of the ASIC flows (SLOP_SOC_DEFINES, SLOP_SOC_PARAMS_*).
-include rtl/slop_soc_files.mk
-CHIP := $(addprefix +define+,$(SLOP_SOC_DEFINES))
-# Behavioural models of the ORFS SRAM macros (VRF + L1 arrays).
-SRAM_MODELS_FAKERAM45 := $(addprefix flow/designs/nangate45/slop_soc/sram/,\
-  fakeram45_256x64_1r1w.v fakeram45_512x64.v fakeram45_64x44.v)
-SRAM_MODELS_SKY130 := $(addprefix flow/designs/sky130hd/slop_soc/sram/,\
-  sky130_sram_1rw1r_64x256_8.v sky130_sram_1rw1r_128x256_8.v sky130_sram_1rw1r_44x64_8.v)
 
 lint: ## Verilator lint on all synthesizable RTL
 	@# Vivado makes registers of a RAM of structs, or of vectors with two dimensions, and says so only in its log.
@@ -64,9 +55,10 @@ lint: ## Verilator lint on all synthesizable RTL
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module slop_muldiv_mc -GCOMB=1 rtl/core/slop_muldiv.sv rtl/core/slop_muldiv_mc.sv
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) $(CORE_RTL) $(CACHE_RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_cpu $(INORDER) +define+SLOP_COMMIT_TRACE $(CORE_RTL) $(CACHE_RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CHIP) +define+SLOP_SRAM_FAKERAM45 $(addprefix -G,$(SLOP_SOC_PARAMS_NANGATE45)) $(SRAM_MODELS_FAKERAM45) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CHIP) +define+SLOP_SRAM_SKY130 $(addprefix -G,$(SLOP_SOC_PARAMS_SKY130)) $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(CHIP) +define+SLOP_SRAM_SKY130 $(SRAM_MODELS_SKY130) $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	@# Reference core with vectors: asymmetric caches and two sizes with registered RAM outputs.
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_VECTOR=1 -GIC_SETS=64 -GIC_WAYS=2 -GDC_WAYS=4 $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_VECTOR=1 +define+SLOP_SRAM_OREG -GIC_SETS=64 -GIC_WAYS=1 -GDC_WAYS=1 $(CORE_RTL) $(CACHE_RTL) $(RTL)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_VECTOR=1 +define+SLOP_SRAM_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_SRAM_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl/core --top-module slop_soc_top $(INORDER) +define+SLOP_FPGA_TIMING +define+SLOP_VRF_OREG $(CORE_RTL) $(CACHE_RTL) $(RTL)
@@ -94,15 +86,9 @@ lint: ## Verilator lint on all synthesizable RTL
 	@# The circuits of the out-of-order core, in every size, and the whole core (sim/Makefile).
 	$(MAKE) -C sim ooo-lint
 
-# Programs that write files of this repository: the CSR description
-# (docs/CSRS.md) and the SRAM macros of the chip flows (docs/SOC_AREA.md).
+# Generate the CSR files (docs/CSRS.md).
 HOST_CXX ?= c++
-NANGATE45_SRAM := flow/designs/nangate45/slop_soc/sram
-SKY130_SRAM    := flow/designs/sky130hd/slop_soc/sram
 $(BUILD)/gen_regs: regs/gen_regs.cpp
-$(BUILD)/gen_fakeram45_1r1w: $(NANGATE45_SRAM)/gen_fakeram45_1r1w.cpp
-$(BUILD)/gen_openram_models: $(SKY130_SRAM)/gen_openram_models.cpp
-$(BUILD)/gen_regs $(BUILD)/gen_fakeram45_1r1w $(BUILD)/gen_openram_models:
 	@mkdir -p $(BUILD)
 	$(HOST_CXX) -std=c++17 -O1 -Wall -Wextra -Werror -o $@ $<
 
@@ -129,11 +115,6 @@ constants-check: $(BUILD)/gen_aes_tower $(BUILD)/kernels_model $(BUILD)/gen_kat 
 	! $(BUILD)/kernels_model --check 2> /dev/null
 	$(BUILD)/gen_kat chain 1 | grep -F 'sha256[32] = {0x63, 0x0d, 0xcd, 0x29, 0x66, 0xc4, 0x33, 0x66,'
 
-.PHONY: sram-models
-sram-models: $(BUILD)/gen_fakeram45_1r1w $(BUILD)/gen_openram_models ## Write the SRAM macro views and models again
-	$(BUILD)/gen_fakeram45_1r1w $(NANGATE45_SRAM)
-	$(BUILD)/gen_openram_models $(SKY130_SRAM)
-
 # Programs that scripts/*.sh run: scripts/NAME.cpp becomes build/tools/NAME.
 $(BUILD)/tools/%: scripts/%.cpp
 	@mkdir -p $(@D)
@@ -159,9 +140,6 @@ core-test: ## In-house core C++ Verilator TBs + directed asm + coverage (issue #
 
 riscv-tests: ## Stage gate: upstream riscv-tests rv64ui/um on the in-house core (#18)
 	$(MAKE) -C sim riscv-tests
-
-openroad: ## Dockerized OpenROAD-flow-scripts run on the whole SoC
-	./scripts/openroad_docker.sh
 
 compliance: ## ACT4 riscv-arch-test RV64I on Sail (harness validation)
 	./scripts/run_compliance.sh

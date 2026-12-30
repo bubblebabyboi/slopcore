@@ -1,0 +1,42 @@
+# Run from the repository root with the Yosys installed by scripts/install_formal.sh.
+# Check that each memory infers the expected UltraScale+ primitive even
+# when the rest of the core is absent. Small instances keep this quick.
+
+# The out-of-order D-cache uses banks with a separate write port.
+read_slang -D SYNTHESIS -D SLOP_FPGA_TIMING --top slop_ooo_dcache_ram rtl/core/slop_cache_pkg.sv rtl/ooo/slop_ooo_pkg.sv rtl/ooo/slop_ooo_dcache.sv
+synth_xilinx -family xcup -uram -top slop_ooo_dcache_ram -noiopad -noclkbuf
+select -assert-any t:RAMB18E2 t:RAMB36E2
+
+# A reference D-cache way reads the old data while writing the next line.
+design -reset
+read_slang -D SYNTHESIS -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG --top slop_sram_sp -G DEPTH=512 -G READ_FIRST=1 rtl/core/slop_cache_pkg.sv rtl/core/slop_sram_sp.sv
+synth_xilinx -family xcup -uram -top slop_sram_sp -noiopad -noclkbuf
+select -assert-any t:RAMB18E2 t:RAMB36E2
+
+# The instruction cache uses the other read mode and twice as many sets.
+design -reset
+read_slang -D SYNTHESIS -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG --top slop_sram_sp -G DEPTH=1024 -G READ_FIRST=0 rtl/core/slop_cache_pkg.sv rtl/core/slop_sram_sp.sv
+synth_xilinx -family xcup -uram -top slop_sram_sp -noiopad -noclkbuf
+select -assert-any t:RAMB18E2 t:RAMB36E2
+
+# Each replica of the vector register file has one read and one write port.
+design -reset
+read_slang -D SYNTHESIS -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG --top slop_vrf_bank rtl/core/slop_cache_pkg.sv rtl/core/slop_vregfile.sv
+synth_xilinx -family xcup -uram -top slop_vrf_bank -noiopad -noclkbuf
+select -assert-any t:RAMB18E2 t:RAMB36E2
+
+# L2 uses both block RAM and UltraRAM.
+design -reset
+read_verilog -sv rtl/fpga/slop_l2_ram.sv
+design -save source
+
+# A slice of the data array with byte writes, one UltraRAM deep.
+chparam -set WIDTH 64 -set LANES 8 -set DEPTH 4096 slop_l2_ram
+synth_xilinx -family xcup -uram -top slop_l2_ram -noiopad -noclkbuf
+select -assert-any t:URAM288
+
+# The tag array uses independent write enables and block RAM.
+design -load source
+chparam -set STYLE "block" -set WIDTH 64 -set LANES 2 -set DEPTH 1024 slop_l2_ram
+synth_xilinx -family xcup -uram -top slop_l2_ram -noiopad -noclkbuf
+select -assert-any t:RAMB18E2 t:RAMB36E2

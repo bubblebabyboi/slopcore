@@ -1,5 +1,5 @@
 # The RTL of slop_soc_top with both cores, for the scripts that run in Vivado:
-# the list of the chip flows, then the out-of-order core. Packages come first.
+# the reference core and SoC, then the out-of-order core. Packages come first.
 # slop_cpu has the out-of-order core, or with SLOP_INORDER the reference core.
 proc slop_rtl_files {rtl_dir} {
   set fh [open $rtl_dir/slop_soc_files.mk]; set mk [read $fh]; close $fh

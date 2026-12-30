@@ -37,7 +37,7 @@ struct BpredTables {
   int tag_history;       // a tag covers no more directions than this
 };
 constexpr BpredTables kFourTables = {4, {6, 17, 47, 130}, 10, 32};
-constexpr BpredTables kTwoTables = {2, {11, 64}, 8, 32};               // the chip builds
+constexpr BpredTables kTwoTables = {2, {11, 64}, 8, 32};               // the small-table test
 
 struct Bpred {
   static constexpr int kTables = BpredTables::kMost, kRing = 256;

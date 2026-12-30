@@ -1,4 +1,4 @@
-// Canonical form of a flattened Yosys JSON netlist (#53 ASIC invariance).
+// Canonical form of a flattened Yosys JSON netlist (fpga_timing_stat.sh).
 //
 //   netlist_canon IN.json OUT.json [--labels FILE] [--rounds K FILE]
 //   netlist_canon diff A.rounds B.rounds
