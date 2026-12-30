@@ -60,7 +60,12 @@ struct {
   uint64_t cause, epc, tval;
 } trap;
 void on_trap(void);
-__asm__(".text\n.balign 64\n"   /* not in the first line of the RAM */
+/* Leave the first 16 KiB to startup and the preceding F2 payloads.
+ * For example, f2_memtest jumps from BASE+0x5a into the first line.
+ * The old warm-up trap handler crossed that PC. FENCE.I flushes the
+ * I-cache but a surviving prediction can fill BASE before we count.
+ * Keep the handler and the rest of the probe above those addresses. */
+__asm__(".text\n.balign 16384\n"
         "on_trap:\n"
         "  la t0, trap\n"
         "  csrr t1, mcause\n  sd t1, 0(t0)\n"
@@ -182,8 +187,10 @@ static void inside(uint64_t end) {
     const uint16_t old = *p;
     *p = C_RET;
     check("misses of a fetch", code[i], fetch(code[i]), 1);
-    *p = old;
     check_trap("trap of a fetch", code[i], NONE, 0);
+    check("misses of a warm fetch", code[i], call(code[i]), 0);
+    *p = old;
+    check_trap("trap of a warm fetch", code[i], NONE, 0);
   }
 
   const uint64_t a = end - 8;

@@ -34,7 +34,10 @@ module slop_mmu #(
     // lookup port below); fetch page register (g_ireg).
     parameter bit FPGA_TIMING = 1'b0,
     // Sets of 4 pages in the second level, 0: there is none.
-    parameter int unsigned TLB2_SETS = 0
+    parameter int unsigned TLB2_SETS = 0,
+    // The OOO cache can report a granted, allowed reply separately from
+    // an immediate denial. Other users provide the PMP verdict alone.
+    parameter bit PMP_INCLUDES_GRANT = 1'b0
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -441,14 +444,14 @@ module slop_mmu #(
   // looked up in (privilege, satp mode and ASID: the TLB's own match
   // key), so fetch_stall, the I$ request and fetch PMP start from a
   // page compare. A fetch outside it waits a cycle while the full
-  // lookup is registered in ir_q (tagged with its VA and context): an
-  // OK result loads it_q, a fault is delivered from ir_q, and a miss
-  // starts the walk from ir_q. ir_q is not used in the cycle after a
-  // walk end, flush or abort (ichg_q), so a just-filled entry never
-  // starts a second walk; it_q is dropped by SFENCE and traps. A TLB
-  // fill keeps it_q: a cached OK translation stays usable until SFENCE.
+  // lookup is registered in ir_q with its VA and context. On success,
+  // ir_q supplies the page until it_q has saved it. A TLB fill keeps
+  // this page. SFENCE and aborts invalidate it. A walk end, flush or
+  // abort blocks faults and misses from ir_q for one cycle (ichg_q),
+  // so a just-filled entry never starts a second walk.
   if (FPGA_TIMING) begin : g_ireg
     logic         ichg_d, ichg_q, it_valid_q, it_hit, ir_live;
+    logic         install_q, ir_match, it_match;
     logic [21:0]  ctx, it_ctx_q, ir_ctx_q;
     logic [63:12] it_va_q, it_pa_q;
     logic [63:0]  ir_va_q;
@@ -465,6 +468,7 @@ module slop_mmu #(
       if (!rst_ni) begin
         ichg_q <= 1'b0;
         it_valid_q <= 1'b0;
+        install_q <= 1'b0;
         it_va_q <= '0;
         it_pa_q <= '0;
         it_ctx_q <= '0;
@@ -473,23 +477,30 @@ module slop_mmu #(
         ir_ctx_q <= '0;
       end else begin
         ichg_q <= ichg_d;
-        ir_q <= if_res;
+        // Bare fetches bypass this page, so its PA needs no mode select.
+        ir_q <= '{pa: entry_pa(if_lk.e, if_va_i), ok: if_res.ok, fault: if_res.fault, page: if_res.page};
         ir_va_q <= if_va_i;
         ir_ctx_q <= ctx;
-        if (flush_i || abort_i) begin
-          it_valid_q <= 1'b0;
-        end else if (if_trans && if_res.ok) begin
-          it_valid_q <= 1'b1;
-          it_va_q <= if_va_i[63:12];
-          it_pa_q <= if_res.pa[63:12];
-          it_ctx_q <= ctx;
+        // Only flags need the late lookup. The registered install_q
+        // enables the wide page registers on the following edge.
+        install_q <= !flush_i && !abort_i && if_trans && if_res.ok;
+        it_valid_q <= !flush_i && !abort_i && (it_valid_q || (if_trans && if_res.ok));
+        if (install_q) begin
+          it_va_q <= ir_va_q[63:12];
+          it_pa_q <= ir_q.pa[63:12];
+          it_ctx_q <= ir_ctx_q;
         end
       end
     end
-    assign it_hit = it_valid_q && (it_va_q == if_va_i[63:12]) &&
-                    (it_ctx_q == ctx);
-    assign ir_live = !ichg_q && (ir_va_q == if_va_i) && (ir_ctx_q == ctx);
-    assign if_pa_o = if_trans ? {it_pa_q, if_va_i[11:0]} : if_va_i;
+    assign ir_match = (ir_va_q[63:12] == if_va_i[63:12]) && (ir_ctx_q == ctx);
+    assign it_match = (it_va_q == if_va_i[63:12]) && (it_ctx_q == ctx);
+    assign it_hit = it_valid_q && (install_q ? ir_match : it_match);
+    assign ir_live = !ichg_q && ir_match && (ir_va_q[11:0] == if_va_i[11:0]);
+    // Select in one level of data logic on the way to the fetch PMP.
+    assign if_pa_o[63:12] = ({52{!if_trans}} & if_va_i[63:12]) |
+                            ({52{if_trans && install_q}} & ir_q.pa[63:12]) |
+                            ({52{if_trans && !install_q}} & it_pa_q);
+    assign if_pa_o[11:0] = if_va_i[11:0];
     assign if_ok_o = !if_trans || it_hit;
     assign if_fault_o = if_trans && !it_hit && ir_live && ir_q.fault;
     assign if_fault_page_o = ir_q.page;
@@ -510,7 +521,7 @@ module slop_mmu #(
       if ((if_lk.hit != if_ref.hit) || (if_lk.hit && (if_lk != if_ref)))
         $error("slop_mmu: one-hot TLB lookup differs from find_entry");
       if (chk_live_q && if_trans && it_hit && !it_old_q &&
-          (if_res.fault || (if_res.ok && (if_res.pa[63:12] != it_pa_q))))
+          (if_res.fault || (if_res.ok && (if_res.pa[63:12] != if_pa_o[63:12]))))
         $error("slop_mmu: fetch page register differs from the I-port lookup");
     end
 `endif
@@ -670,11 +681,12 @@ module slop_mmu #(
 
   // A page comes in: from the second level, or at the end of a walk (walk_fills). It
   // takes the place of an existing (A/D-stale) entry for this VA, if there is one.
-  logic       walk_fills, fills;
+  logic       walk_allowed, walk_fills, fills;
   logic [63:0] walk_pte;
   tlb_entry_t new_entry;
   assign walk_pte = walk_we_o ? walk_wdata_o : walk_rdata_i;
-  assign walk_fills = walk_grant_i && walk_pmp_allow_i &&
+  assign walk_allowed = (PMP_INCLUDES_GRANT || walk_grant_i) && walk_pmp_allow_i;
+  assign walk_fills = walk_allowed &&
                       ((state_q == W_UPD) || ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
                                               !pte_fault && !pte_needs_upd));
   assign new_entry = looking ? leaf_entry(l2_pte, l2_level) : leaf_entry(walk_pte, level_q);
@@ -724,6 +736,9 @@ module slop_mmu #(
     assign near = near_d;
   end
 `ifndef SYNTHESIS
+  always @(posedge clk_i)
+    if (chk_live_q && PMP_INCLUDES_GRANT && walk_pmp_allow_i && !walk_grant_i)
+      $error("slop_mmu: allowed reply without a walker grant");
   // The registers say what the entries say in the cycle in which the page comes in.
   logic [5:0] exist_f;
   assign exist_f = find_entry(req_va_q, req_asid_q);
@@ -851,13 +866,11 @@ module slop_mmu #(
             pte_addr_q <= pte_addr(satp_i[43:0], d_va_i, 2'd2);
           end else if (walk_later_i) begin
             state_q <= W_IDLE;
-          end else if (walk_grant_i) begin
-            if (!walk_pmp_allow_i || pte_fault) begin
-              // Implicit-access PMP denial, or a page fault.
-              state_q <= W_IDLE;
-              wf_valid_q <= 1'b1;
-              wf_page_q <= walk_pmp_allow_i;
-            end else if (!pte_leaf) begin
+          end else if (walk_allowed && !pte_fault) begin
+            // The granted reply alone can load a PTE or advance to
+            // another level. Keep the immediate PMP denial off both
+            // register enables, as for a TLB fill.
+            if (!pte_leaf) begin
               level_q <= level_q - 2'd1;
               pte_addr_q <= pte_addr(walk_rdata_i[53:10], req_va_q,
                                      level_q - 2'd1);
@@ -867,6 +880,11 @@ module slop_mmu #(
             end else begin
               state_q <= W_IDLE;
             end
+          end else if (walk_grant_i) begin
+            // Implicit-access PMP denial, or a page fault.
+            state_q <= W_IDLE;
+            wf_valid_q <= 1'b1;
+            wf_page_q <= walk_pmp_allow_i;
           end
         end
         W_UPD: begin

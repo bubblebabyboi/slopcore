@@ -1,0 +1,3 @@
+clock.txt 249999709.7 Hz over 120.0 s (-1.161 ppm from nominal; error below 91.290 ppm)
+programs.clock 249999711.5 Hz over 71.5 s (-1.154 ppm from nominal; error below 71.635 ppm)
+long.txt 249999723.9 Hz over 600.0 s (-1.104 ppm from nominal; error below 11.958 ppm)

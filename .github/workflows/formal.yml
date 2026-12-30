@@ -1,61 +1,62 @@
 name: Formal proofs
 
-# Proofs of single units (docs/VERIFICATION.md, "Formal proofs"). A pull request
-# runs those of the units and harnesses that it changes: tb/formal/run.cpp fails if
-# this list leaves out a file that a proof reads. Every night all of them run on
-# main, with the sizes that take many minutes.
-
+# Run every proof, including the large configurations, nightly and on demand.
 "on":
-  pull_request:
-    paths:
-      - ".github/workflows/formal.yml"
-      - "scripts/install_formal.sh"
-      - "fpga/test/ram.ys"
-      - "tb/formal/**"
-      - "rtl/ooo/**"
-      - "rtl/core/slop_alu.sv"
-      - "rtl/core/slop_bext.sv"
-      - "rtl/core/slop_bext_pkg.sv"
-      - "rtl/core/slop_bpred.sv"
-      - "rtl/core/slop_bus_arb.sv"
-      - "rtl/core/slop_cache_pkg.sv"
-      - "rtl/core/slop_dcache.sv"
-      - "rtl/core/slop_icache.sv"
-      - "rtl/core/slop_jpred.sv"
-      - "rtl/core/slop_pkg.sv"
-      - "rtl/core/slop_sram_sp.sv"
-      - "rtl/core/slop_tlb2.sv"
-      - "rtl/core/slop_vregfile.sv"
-      - "rtl/fpga/slop_fifo.sv"
-      - "rtl/fpga/slop_l2_ram.sv"
-      - "rtl/fpga/slop_l2cache.sv"
-      - "rtl/fpga/slop_mbus_axi4.sv"
-
   workflow_dispatch:
   schedule:
     - cron: "47 1 * * *"
+
+# tb/formal/run.cpp checks this manifest against every proof's input files.
+# Keep it within the CodeBuild file filters in scripts/aws-ci/hook.sh.
+# paths:
+#   - ".github/workflows/formal.yml"
+#   - "scripts/install_formal.sh"
+#   - "sim/Makefile"
+#   - "fpga/test/ram.ys"
+#   - "tb/formal/**"
+#   - "rtl/ooo/**"
+#   - "rtl/core/slop_alu.sv"
+#   - "rtl/core/slop_amo.sv"
+#   - "rtl/core/slop_bext.sv"
+#   - "rtl/core/slop_bext_pkg.sv"
+#   - "rtl/core/slop_bpred.sv"
+#   - "rtl/core/slop_bus_arb.sv"
+#   - "rtl/core/slop_cache_pkg.sv"
+#   - "rtl/core/slop_dcache.sv"
+#   - "rtl/core/slop_decoder.sv"
+#   - "rtl/core/slop_icache.sv"
+#   - "rtl/core/slop_jpred.sv"
+#   - "rtl/core/slop_pkg.sv"
+#   - "rtl/core/slop_rvc.sv"
+#   - "rtl/core/slop_sram_sp.sv"
+#   - "rtl/core/slop_tlb2.sv"
+#   - "rtl/core/slop_vec_pkg.sv"
+#   - "rtl/core/slop_vlegal.sv"
+#   - "rtl/core/slop_vregfile.sv"
+#   - "rtl/fpga/slop_fifo.sv"
+#   - "rtl/fpga/slop_l2_ram.sv"
+#   - "rtl/fpga/slop_l2cache.sv"
+#   - "rtl/fpga/slop_mbus_axi4.sv"
+#   - "rtl/fpga/slop_axi_memeng.sv"
 
 permissions:
   contents: read
 
 concurrency:
-  # A push to a pull request replaces its run. On main one group per commit.
-  group: formal-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: formal-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
   formal:
     name: Formal proofs
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('formal-{0}', github.run_id) || 'one-by-one' }}
+      group: one-by-one
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2  # a pull request is tested as a merge into main
 
       - name: Cache the tools
         uses: actions/cache@v4
@@ -72,11 +73,8 @@ jobs:
       - name: Check UltraRAM and block RAM inference with the pinned Yosys
         run: deps/oss-cad-suite/bin/yosys -Q fpga/test/ram.ys
 
+      - name: Prove OOO event, vector, fetch and decode interfaces
+        run: make -C sim formal-interfaces
+
       - name: Prove
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git diff --no-renames --name-only HEAD^1 > changed.txt
-            make -C sim formal JOBS=4 CHANGED="$PWD/changed.txt"
-          else
-            make -C sim formal JOBS=4 LARGE=1
-          fi
+        run: make -C sim formal JOBS=4 LARGE=1

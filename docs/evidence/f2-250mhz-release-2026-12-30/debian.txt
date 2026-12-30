@@ -1,0 +1,62 @@
+[    65.1 s] boot marker: SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login prompt next (kernel uptime 18.48 s)
+[    67.6 s] login prompt
+[    69.8 s] logged in as slop
+[    70.0 s] clock after login: guest 1798636067.430 host 1798636067.291 offset +0.139 s
+[    70.1 s] PASS: kernel 6.12 + Debian 13
+[    70.2 s] PASS: cpu isa has no vectors
+[    70.6 s] PASS: systemd running, no failed units
+[    70.8 s] PASS: root on /dev/pmem0 (ext4, rw)
+[    71.0 s] PASS: nodes 0-1 online
+[    71.1 s] PASS: numactl --hardware: 2 nodes, node 1 = 16 GiB
+[    73.4 s] PASS: gcc hello.c && ./a.out
+[    73.6 s] PASS: gcc 14 / binutils / glibc versions
+[   144.1 s] PASS: make examples
+[   148.3 s] PASS: malloc test
+[   170.7 s] PASS: numa_hbm (libnuma onnode 0 and 1)
+[   177.8 s] PASS: default malloc lands in node 0
+[   185.6 s] PASS: numactl --membind=1 lands in node 1
+[   194.0 s] PASS: numactl --interleave=0,1 splits
+[   194.2 s] PASS: RVV program says that there is no unit
+[   195.4 s] PASS: sudo
+[   196.5 s] PASS: python3
+[   201.5 s] PASS: GNU tools present
+[   210.9 s] PASS: systemd-analyze
+[   221.2 s] PASS: sleep 10 = 10.08 s of host wall time
+[   221.3 s] clock end: guest 1798636218.709 host 1798636218.571 offset +0.138 s
+[   221.3 s] PASS: guest clock 151.3 s vs host 151.3 s (drift -0.001 %)
+[   221.4 s] PASS: write file on pmem disk
+[   221.4 s] poweroff requested
+[   227.0 s] PASS: poweroff
+
+Summary (F2):
+      65.1 s  boot marker: SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login prompt next (kernel uptime 18.48 s)
+      67.6 s  login prompt
+      69.8 s  logged in as slop
+      70.0 s  clock after login: guest 1798636067.430 host 1798636067.291 offset +0.139 s
+      70.1 s  PASS: kernel 6.12 + Debian 13
+      70.2 s  PASS: cpu isa has no vectors
+      70.6 s  PASS: systemd running, no failed units
+      70.8 s  PASS: root on /dev/pmem0 (ext4, rw)
+      71.0 s  PASS: nodes 0-1 online
+      71.1 s  PASS: numactl --hardware: 2 nodes, node 1 = 16 GiB
+      73.4 s  PASS: gcc hello.c && ./a.out
+      73.6 s  PASS: gcc 14 / binutils / glibc versions
+     144.1 s  PASS: make examples
+     148.3 s  PASS: malloc test
+     170.7 s  PASS: numa_hbm (libnuma onnode 0 and 1)
+     177.8 s  PASS: default malloc lands in node 0
+     185.6 s  PASS: numactl --membind=1 lands in node 1
+     194.0 s  PASS: numactl --interleave=0,1 splits
+     194.2 s  PASS: RVV program says that there is no unit
+     195.4 s  PASS: sudo
+     196.5 s  PASS: python3
+     201.5 s  PASS: GNU tools present
+     210.9 s  PASS: systemd-analyze
+     221.2 s  PASS: sleep 10 = 10.08 s of host wall time
+     221.3 s  clock end: guest 1798636218.709 host 1798636218.571 offset +0.138 s
+     221.3 s  PASS: guest clock 151.3 s vs host 151.3 s (drift -0.001 %)
+     221.4 s  PASS: write file on pmem disk
+     221.4 s  poweroff requested
+     227.0 s  PASS: poweroff
+23/23 checks passed
+F2 SLOP DEBIAN CHECK PASS

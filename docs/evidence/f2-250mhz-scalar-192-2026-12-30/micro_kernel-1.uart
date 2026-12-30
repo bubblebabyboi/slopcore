@@ -1,0 +1,64 @@
+OP k_base alone=0.750 with1=9.117 with4=9.203
+OP k_csrr_scratch alone=2.568 with1=10.328 with4=10.285 adds1=1211 adds4=1082 (thousandths)
+OP k_csrr_sstatus alone=2.568 with1=10.262 with4=10.297 adds1=1145 adds4=1094 (thousandths)
+OP k_csrr_time alone=2.568 with1=10.262 with4=10.285 adds1=1145 adds4=1082 (thousandths)
+OP k_csrw_scratch alone=2.561 with1=9.250 with4=9.270 adds1=133 adds4=67 (thousandths)
+OP k_csrw_sepc alone=2.561 with1=9.234 with4=9.250 adds1=117 adds4=47 (thousandths)
+OP k_csrw_sie alone=4.061 with1=9.477 with4=9.859 adds1=360 adds4=656 (thousandths)
+OP k_irq_off alone=2.580 with1=10.664 with4=10.332 adds1=1547 adds4=1129 (thousandths)
+OP k_irq_save_restore alone=10.072 with1=26.246 with4=26.238 adds1=17129 adds4=17035 (thousandths)
+OP k_user_access alone=5.061 with1=21.277 with4=21.266 adds1=12160 adds4=12063 (thousandths)
+OP k_amoadd alone=5.072 with1=11.715 with4=11.605 adds1=2598 adds4=2402 (thousandths)
+OP k_amoadd_aqrl alone=5.072 with1=11.656 with4=11.410 adds1=2539 adds4=2207 (thousandths)
+OP k_lrsc alone=16.092 with1=18.289 with4=18.270 adds1=9172 adds4=9067 (thousandths)
+OP k_cmpxchg alone=17.111 with1=17.438 with4=17.438 adds1=8321 adds4=8235 (thousandths)
+OP k_fence_rw_rw alone=0.656 with1=8.961 with4=9.035 adds1=-156 adds4=-168 (thousandths)
+OP k_fence_w_w alone=0.656 with1=8.973 with4=9.035 adds1=-144 adds4=-168 (thousandths)
+OP k_fence_r_rw alone=0.656 with1=8.961 with4=9.055 adds1=-156 adds4=-148 (thousandths)
+OP k_fence_i alone=226.477 with1=306.074 with4=337.234 adds1=296957 adds4=328031 (thousandths)
+OP k_sfence_one alone=22.516 with1=51.688 with4=69.758 adds1=42571 adds4=60555 (thousandths)
+OP k_sfence_all alone=31.537 with1=78.797 with4=156.121 adds1=69680 adds4=146918 (thousandths)
+OP k_ecall_m alone=46.520 with1=65.676 with4=66.227 adds1=56559 adds4=57024 (thousandths)
+OP k_ebreak_s alone=46.508 with1=65.676 with4=65.727 adds1=56559 adds4=56524 (thousandths)
+OP k_io_load alone=28.080 with1=37.367 with4=37.434 adds1=28250 adds4=28231 (thousandths)
+OP k_io_store alone=22.143 with1=37.367 with4=37.473 adds1=28250 adds4=28270 (thousandths)
+OP k_sd_ld alone=5.146 with1=11.813 with4=11.766 adds1=2696 adds4=2563 (thousandths)
+OP k_sd_lw alone=5.092 with1=11.758 with4=11.766 adds1=2641 adds4=2563 (thousandths)
+OP k_sb_ld alone=13.063 with1=22.676 with4=22.676 adds1=13559 adds4=13473 (thousandths)
+OP k_sw_sw_ld alone=13.486 with1=20.969 with4=20.863 adds1=11852 adds4=11660 (thousandths)
+loads over 16 pages of 4K: KERNEL stride ops=256 cycles=736 cycles/op=2.875
+loads over 16 pages of 4K: KERNEL chase ops=256 cycles=1126 cycles/op=4.398
+loads over 16 pages of 2M: KERNEL stride ops=256 cycles=690 cycles/op=2.695
+loads over 16 pages of 2M: KERNEL chase ops=256 cycles=983 cycles/op=3.840
+loads over 48 pages of 4K: KERNEL stride ops=768 cycles=2372 cycles/op=3.089
+loads over 48 pages of 4K: KERNEL chase ops=768 cycles=3914 cycles/op=5.096
+loads over 48 pages of 2M: KERNEL stride ops=768 cycles=2120 cycles/op=2.760
+loads over 48 pages of 2M: KERNEL chase ops=768 cycles=3389 cycles/op=4.413
+loads over 128 pages of 4K: KERNEL stride ops=2048 cycles=5992 cycles/op=2.926
+loads over 128 pages of 4K: KERNEL chase ops=2048 cycles=10038 cycles/op=4.901
+loads over 128 pages of 2M: KERNEL stride ops=2048 cycles=5320 cycles/op=2.598
+loads over 128 pages of 2M: KERNEL chase ops=2048 cycles=8397 cycles/op=4.100
+loads over 1024 pages of 4K: KERNEL stride ops=2048 cycles=198383 cycles/op=96.867
+loads over 1024 pages of 4K: KERNEL chase ops=2048 cycles=201394 cycles/op=98.337
+loads over 1024 pages of 2M: KERNEL stride ops=2048 cycles=198659 cycles/op=97.001
+loads over 1024 pages of 2M: KERNEL chase ops=2048 cycles=199546 cycles/op=97.435
+loads over 3000 pages of 4K: KERNEL stride ops=6000 cycles=658186 cycles/op=109.698
+loads over 3000 pages of 4K: KERNEL chase ops=6000 cycles=737046 cycles/op=122.841
+loads over 3000 pages of 2M: KERNEL stride ops=6000 cycles=582180 cycles/op=97.030
+loads over 3000 pages of 2M: KERNEL chase ops=6000 cycles=584328 cycles/op=97.388
+KERNEL fill_4K_hit ops=8192 cycles=11475 cycles/op=1.401
+KERNEL fill_64K_miss ops=16384 cycles=33833 cycles/op=2.065
+KERNEL read_64K_miss_stride64 ops=2048 cycles=198485 cycles/op=96.917
+KERNEL copy_4K_hit ops=8192 cycles=17643 cycles/op=2.154
+KERNEL copy_64K_miss ops=16384 cycles=399062 cycles/op=24.357
+depth 2 KERNEL calls ops=128 cycles=789 cycles/op=6.164
+depth 4 KERNEL calls ops=256 cycles=1547 cycles/op=6.043
+depth 8 KERNEL calls ops=512 cycles=3090 cycles/op=6.035
+depth 12 KERNEL calls ops=768 cycles=5340 cycles/op=6.953
+depth 16 KERNEL calls ops=1024 cycles=6899 cycles/op=6.737
+depth 24 KERNEL calls ops=1536 cycles=9944 cycles/op=6.474
+targets 1 KERNEL indirect ops=1024 cycles=5171 cycles/op=5.050
+targets 4 KERNEL indirect ops=1024 cycles=5344 cycles/op=5.219
+targets 16 KERNEL indirect ops=1024 cycles=5376 cycles/op=5.250
+KERNEL nothing ops=1 cycles=22 cycles/op=22.000
+SLOP TEST PASS micro_kernel

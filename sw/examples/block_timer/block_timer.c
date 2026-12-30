@@ -52,6 +52,9 @@ __attribute__((noinline)) static uint32_t sum(const uint32_t *p, int n) {
 }
 
 int main(void) {
+  const uint64_t hz = slop_time_hz();
+  slop_printf("block timer clock: %lu Hz\n", (unsigned long)hz);
+
   /* The easy way: name a block, get a line. */
   uint32_t s = 0;
   SLOP_TIME_BLOCK("sum of 256 words, cold cache") { s = sum(g_buf, 256); }
@@ -80,6 +83,8 @@ int main(void) {
   SLOP_CHECK(slop_cycles_to_ns(99999600ULL * 86400 * 365) == 1000000000ULL * 86400 * 365);
   slop_time_set_hz(100000000);
   SLOP_CHECK(slop_cycles_to_ns(~0ULL / 10) == ~0ULL / 10 * 10);
+  slop_time_set_hz(hz);
+  SLOP_CHECK(slop_cycles_to_ns(hz) == 1000000000ULL);
 
   /* Nested. */
   slop_timer_t outer = slop_timer_start();
@@ -98,6 +103,7 @@ int main(void) {
   slop_delay_cycles(2000);
   slop_time_t r = slop_timer_stop(t);
   slop_irq_global_disable();
+  SLOP_CHECK(r.ns == r.cycles * 1000000000ULL / hz);
   slop_time_print("a disturbed block", r);
   SLOP_CHECK(g_irqs == 1 && r.interrupts == 1 && r.traps == 0);
 

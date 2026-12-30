@@ -7,7 +7,7 @@
 # Usage: [JOBS=N] [PART=I/N] [CORE_TB=./core_tb_ooo] [REFERENCE=./core_tb] run_ooo.sh TAG [core_tb options...]
 #   e.g. run_ooo.sh rand --mem-lat 1:6 --mem-gap 2 --mem-ready 70
 # A build without the vector unit leaves out the programs that need it (vector_tests.txt).
-# ONLY=vector runs only the programs of that list.
+# ONLY=vector selects that list. The vector-fpga run adds the trap replay below.
 # PART=1/2 runs one half, with the same seeds as in the whole list: every run is in exactly
 # one part, and the parts take about the same time (ooo_cycles.txt; test_run_ooo.sh checks
 # both). LIST=1 only lists the runs.
@@ -39,10 +39,17 @@ else
   "$REFERENCE" "$@" +slop_trace=$t.old > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why="fails on the in-order core"
   reference=", $(cycles) on the in-order core"
   "$CORE_TB" "$@" +slop_trace=$t.new > $t.log 2>&1 && grep -q 'CORE TB PASS' $t.log || why=${why:-fails}
-  if [ ! -s $t.old ] || [ ! -s $t.new ]; then
-    why=${why:-"no trace"}
+  if [ ! -s "$t.old" ]; then
+    why=${why:-"no trace from the in-order core"}
+  elif [ ! -s "$t.new" ]; then
+    why=${why:-"no trace from the out-of-order core"}
   elif ! trace $t.old || ! trace $t.new; then
     why=${why:-"cannot read trace"}
+  elif [[ " $* " == *" --expect-trap "* ]]; then
+    # Both cores halt at the fault. There is no terminal loop in which
+    # an extra or missing retirement could be legitimate.
+    cmp -s "$t.old.cut" "$t.new.cut" ||
+      { why=${why:-"trap traces differ"}; diff "$t.old.cut" "$t.new.cut" | head -8 >> "$t.log"; }
   else
     # They can stop at different places in a loop of up to eight instructions.
     n=$(($(wc -l < $t.old.cut))) m=$(($(wc -l < $t.new.cut)))
@@ -102,6 +109,13 @@ awk 'FNR == NR { if (!/^#/) thousands[$1] = $2; next }
   sort -k 1,1nr -k 2,2n | awk -v part="$PART" 'BEGIN { split(part, p, "/") }
     { to = 1; for (i = 2; i <= p[2]; i++) if (sum[i] < sum[to]) to = i
       sum[to] += $1; $1 = ""; if (to == p[1]) print substr($0, 2) }' > "$D/jobs"
+# The nightly caught a missing final retirement at this seed (#505).
+# Replay it once in the vector FPGA PR suite. Job 0 is free after splitting
+# the numbered list, so no other run changes seed, part or trace file.
+if [[ $TAG == vector-fpga && $vector == 1 && ${ONLY:-} == vector && $PART == 1/* ]]; then
+  echo "0 same trap_misalign.bin 100000 --expect-trap 4 --mem-lat 1:6 --mem-gap 2 --mem-ready 70" \
+       "+slop_slower_random +verilator+seed+1 --mem-seed 197" >> "$D/jobs"
+fi
 if [ -n "${LIST:-}" ]; then cat "$D/jobs"; exit; fi
 xargs -P "$JOBS" -L 1 "$D/one" < "$D/jobs"
 sort -n -k 2 "$D/results" | sed -n "s/^PASS [0-9]*/PASS [$TAG]/p"

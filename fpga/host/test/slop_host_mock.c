@@ -259,7 +259,8 @@ static uint32_t mock_rd(uint64_t off) {
              (mock_mem_err ? ST_MEM_ERR : 0) | (mock_uart_head < mock_uart_tail ? ST_TX_VALID : 0);
     case R_CYCLE_LO: {
       // A fixed MMCM reports the nearest kHz in OCL but ticks at the exact rate.
-      const double hz = mock_khz == 322266 ? 322265625.0 : mock_khz * 1000.0;
+      const double hz = mock_khz == 254605 ? 250e6 * 387 / 380 :
+                        mock_khz == 322266 ? 322265625.0 : mock_khz * 1000.0;
       const uint64_t c = (uint64_t)((mock_now() - mock_t0) * hz * (1.0 + mock_ppm * 1e-6));
       mock_cycle_hi = (uint32_t)(c >> 32);
       return (uint32_t)c;

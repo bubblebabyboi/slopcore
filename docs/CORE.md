@@ -13,6 +13,16 @@ second-level cache.
 [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests, and uses
 the same units.
 
+## Measured clock on AWS F2
+
+| FPGA release | Issue width | Sv39 | Vector unit | Full-shell setup / hold slack | Core clock |
+|---|---:|---|---|---|---:|
+| [2026-12-30](evidence/f2-250mhz-release-2026-12-30/README.md) | 2 | on | off | +0.019 / +0.007 ns | 250 MHz |
+
+The SoC used 54,229 LUTs, including 51,116 for the CPU. The whole
+customer design used 106,578 LUTs. A 120 s measurement on the FPGA
+gave 250,000,150.4 Hz, with host uncertainty below 7.792 ppm.
+
 ## Verification strategy
 
 - **Per-module C++ Verilator testbenches** (`tb/cpp/`) with C++ golden
@@ -299,7 +309,7 @@ Linux needs few permissions but much memory. Its firmware sets seven PMP entries
 of the memory lies in one large region. So it pays to let an entry of the table cover more,
 not to have more entries (#327). Python on the simulated F2, 8 million instructions, before
 the second level of the TLB was there. These numbers and all others in this section are of
-the reference core, which the public F2 image has:
+the reference core in the December 26, 2026 vector image.
 
 | Table for each of code, data and page walks | Answers missing per 1,000 instructions | Instructions per cycle | LUTs | Registers |
 |---|---:|---:|---:|---:|

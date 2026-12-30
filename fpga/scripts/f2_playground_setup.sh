@@ -4,9 +4,9 @@
 # Slopcore AFI, and ~/bin/slop-run (bare-metal programs, docs/PROGRAMMING.md) and
 # ~/bin/slop-linux (Debian, docs/LINUX.md section 4). Rerun it to update
 # ~/slopcore, slop_host and the helpers.
-# SLOP_AGFI selects another image. Only an unset variable selects the public one.
+# Default: 250 MHz scalar. Set SLOP_AGFI=agfi-001832f8948ac0d11 for 100 MHz with vectors.
 set -euo pipefail
-AGFI=${SLOP_AGFI-agfi-001832f8948ac0d11}
+AGFI=${SLOP_AGFI-agfi-0137d4febc74b170c}
 [[ $AGFI =~ ^agfi-[0-9a-f]{17}$ ]] || { echo "Invalid SLOP_AGFI" >&2; exit 2; }
 cd ~
 [ -d aws-fpga ] || git clone -q -b v2.3.5 --depth 1 https://github.com/aws/aws-fpga.git aws-fpga

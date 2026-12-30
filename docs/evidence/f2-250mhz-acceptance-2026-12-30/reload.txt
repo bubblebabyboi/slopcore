@@ -1,0 +1,9 @@
+Summary (F2):
+      62.2 s  boot marker: SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login prompt next (kernel uptime 17.89 s)
+      64.7 s  login prompt
+      66.9 s  logged in as root
+      67.0 s  PASS: file survived power-off, save and reload
+      67.5 s  poweroff requested
+      72.5 s  PASS: poweroff
+2/2 checks passed
+F2 SLOP DEBIAN CHECK PASS
