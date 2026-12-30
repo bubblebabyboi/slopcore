@@ -155,13 +155,14 @@ case " $* " in
     if [[ $MOCK_FAULT == pmem ]]; then inject pmem; echo PMEMDISK
     else echo REBOOTED; fi > "$MOCK_OUT/pmem-after.bin" ;;
   *block_timer.bin*)
+    [[ $* == *"--exit SLOP TEST PASS block_timer" ]]
     case "$MOCK_FAULT" in
       timer-clock) inject timer-clock; echo 'block timer clock: 250000000 Hz' ;;
       timer-missing) inject timer-missing ;;
       *) printf 'block timer clock: 100000000 Hz\r\n' ;;
     esac
     if [[ $MOCK_FAULT == timer-failed ]]; then inject timer-failed
-    else printf 'SLOP TEST PASS block_timer\r\n'; fi ;;
+    else printf 'SLOP TEST PASS block_timer'; fi ;;
   *vector_dot.bin*)
     if [[ $MOCK_BITS == 0 ]]; then
       if [[ $MOCK_FAULT == vector ]]; then inject vector; fail FAIL; fi

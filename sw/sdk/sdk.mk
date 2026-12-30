@@ -72,21 +72,22 @@ BIN := $(OUT)/$(PROG).bin
 .PHONY: all run clean
 all: $(BIN) $(OUT)/$(PROG).dis
 
-# Single compile+link step: the SDK is a handful of files, so it is
-# built with each program (no separate library to keep in sync). The
-# linker leaves out every function that the program does not use.
-# A program without VECTOR=1 must run on a core without the vector unit.
 # Force every output when the target or flags change. Relying only on
 # timestamps can reuse an old binary with two builds in the same second.
-sdk_flags = printf '%s\n' '$(subst ','"'"',$(CFLAGS) $(LDFLAGS))'
+# Capture once. CoreMark appends a string describing these flags later.
+sdk_flags := printf '%s\n' '$(subst ','"'"',$(CFLAGS) $(LDFLAGS))'
 ifneq ($(shell $(sdk_flags) | cmp -s - "$(OUT)/march" && echo same),same)
 .PHONY: sdk-flags-changed
 $(ELF) $(BIN) $(OUT)/$(PROG).dis: sdk-flags-changed
 endif
 
+# Single compile+link step: the SDK is a handful of files, so it is
+# built with each program (no separate library to keep in sync). The
+# linker leaves out every function that the program does not use.
+# A program without VECTOR=1 must run on a core without the vector unit.
 $(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) | $(OUT)
 ifneq ($(VECTOR)$(NEEDS_VECTOR),01)
-	@rm -f $(OUT)/march
+	@rm -f $(OUT)/march $(BIN) $(OUT)/$(PROG).dis
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SDK_SRCS) $(SRCS) -lgcc -o $@
 	$(if $(filter 0,$(VECTOR)),@bash $(SLOP_SDK)/no_vector.sh $(RISCV_PREFIX) $@ || { rm -f $@; exit 1; })
 	@$(SIZE) $@
@@ -96,10 +97,10 @@ else
 endif
 
 $(BIN): $(ELF)
-	$(OBJCOPY) -O binary $< $@
+	$(OBJCOPY) -O binary $< $@ || { rm -f $@; exit 1; }
 
 $(OUT)/$(PROG).dis: $(ELF)
-	$(OBJDUMP) -d -S $< > $@
+	$(OBJDUMP) -d -S $< > $@ || { rm -f $@; exit 1; }
 
 $(OUT):
 	mkdir -p $@

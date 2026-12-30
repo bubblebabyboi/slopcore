@@ -168,7 +168,12 @@ step s_hello 0 --load 0x80000000="$P/linux/fw_jump.bin" --load 0x80200000="$P/li
 for e in "$P"/examples/*.bin; do
   want=0  # vector_dot says so and fails if there is no vector unit
   if [ "$(basename "$e")" = vector_dot.bin ] && [ "${vector_bits:-0}" = 0 ]; then want=1; fi
-  step "ex-$(basename "$e" .bin)" $want --bin "$e"
+  if [[ ${e##*/} == block_timer.bin ]]; then
+    # Reading just the common prefix may leave the program name in the FIFO.
+    step ex-block_timer 0 --bin "$e" --exit "SLOP TEST PASS block_timer"
+  else
+    step "ex-$(basename "$e" .bin)" $want --bin "$e"
+  fi
 done
 # 7. Console: raw terminal (pty), the smoke line typed, Ctrl-] detaches.
 printf -v console 'sudo %q --console --bin %q --log %q' "$H" "$FW/fpga_smoke_test.bin" "$OUT/console.uart"

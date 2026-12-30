@@ -972,6 +972,26 @@ The platform check uses the image rate so the binaries can be reused.
 For a calibrated measurement on a particular board, use the measured
 frequency as described below.
 
+**Compare bare metal and Linux.** Build the same
+[`timer_pair.c`](../sw/sdk/tests/timer_pair.c) for each environment.
+The test warms each dependent chain four times, takes 20 samples and
+reports how many hit the expected count. An interrupt or trap disqualifies
+that sample. For each length the fastest clean sample must match the number
+of additions. The empty case must report zero. Check that both programs
+print the same `hz` before comparing their nanoseconds.
+
+```sh
+# On the build machine, from the repository root
+make -C sw/sdk/tests -f ../sdk.mk PROG=timer_pair SRCS=timer_pair.c \
+  SLOP_SDK=.. SLOP_CORE_HZ=250000000 VECTOR=0 OUT="$PWD/build/timer-pair"
+# On a dedicated F2 with the matching image loaded
+sudo ./fpga/host/slop_host --verify --bin build/timer-pair/timer_pair.bin \
+  --exit "SLOP TEST PASS timer_pair"
+# In Debian, beside copies of timer_pair.c and sw/sdk/include/slop_time.h
+gcc -O2 -Wall -Wextra -I. timer_pair.c -o timer_pair
+./timer_pair
+```
+
 **Error.** The resolution is one cycle (4 ns at 250 MHz, 10 ns at 100 MHz).
 For long blocks the clock's real frequency matters. The 100 MHz clock ran
 about 4 parts per million off in our trials, which is 4 us per second.
