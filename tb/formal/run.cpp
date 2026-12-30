@@ -1042,14 +1042,15 @@ int main(int argc, char** argv) {
   check_workflow(proofs);
 
   // Only the proofs that read a file of this list (git diff --name-only). Half of them
-  // read the OOO package. Count it for the ALU decoder and the ordering flags here.
+  // read the OOO package. Count it for both decoders and register bank sizes.
   if (const char* list = std::getenv("CHANGED"); list && *list) {
     const string changed = "\n" + read(list) + "\n";
     auto in_list = [&](const string& f) { return changed.find("\n" + f + "\n") != string::npos; };
     const bool flow = in_list(kWorkflow) || in_list(kHere + "run.cpp") || in_list("scripts/install_formal.sh");
     auto same = [&](const Proof* p) {
       for (const string& f : files_of(*p))
-        if (in_list(f) && (f != "rtl/ooo/slop_ooo_pkg.sv" || p->name == "ooo_alu" || p->name == "ooo_decode"))
+        if (in_list(f) && (f != "rtl/ooo/slop_ooo_pkg.sv" || p->name == "ooo_alu" ||
+                           p->name == "ooo_decode" || p->name == "ooo_regfile"))
           return false;
       return !flow;
     };
