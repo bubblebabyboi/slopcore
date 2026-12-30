@@ -14,6 +14,7 @@
 #                      with V, and `make run` takes a simulator that has it.
 #                      Without it no vector instruction may be in the program.
 #   OPT=-O2            optimisation level
+#   SLOP_CORE_HZ=...   nominal core clock in Hz for bare-metal timers
 #   EXTRA_CFLAGS=...   added to CFLAGS (e.g. -DFOO)
 #   STACK_SIZE=65536   stack bytes (link.ld default 64 KiB)
 #   RISCV_PREFIX=riscv64-elf-   toolchain prefix (auto-detected)
@@ -59,7 +60,8 @@ CFLAGS := -march=$(SLOP_MARCH) -mabi=$(SLOP_MABI) -mcmodel=medany \
           -ffreestanding -fno-common -ffunction-sections -fdata-sections \
           -fno-asynchronous-unwind-tables -fno-math-errno \
           -I$(SLOP_SDK)/include \
-          -DSLOP_PROG='"$(PROG)"' $(if $(filter 1,$(VECTOR)),-DSLOP_NEEDS_VECTOR) $(EXTRA_CFLAGS)
+          -DSLOP_PROG='"$(PROG)"' $(if $(filter 1,$(VECTOR)),-DSLOP_NEEDS_VECTOR) \
+          $(if $(SLOP_CORE_HZ),-DSLOP_CORE_HZ=$(SLOP_CORE_HZ)) $(EXTRA_CFLAGS)
 LDFLAGS := -nostdlib -nostartfiles -static -T $(SLOP_SDK)/link.ld \
            -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
            $(if $(STACK_SIZE),-Wl$(comma)--defsym=__stack_size=$(STACK_SIZE))
@@ -70,32 +72,38 @@ BIN := $(OUT)/$(PROG).bin
 .PHONY: all run clean
 all: $(BIN) $(OUT)/$(PROG).dis
 
+# Force every output when the target or flags change. Relying only on
+# timestamps can reuse an old binary with two builds in the same second.
+# Capture once. CoreMark appends a string describing these flags later.
+sdk_flags := printf '%s\n' '$(subst ','"'"',$(CFLAGS) $(LDFLAGS))'
+ifneq ($(shell $(sdk_flags) | cmp -s - "$(OUT)/march" && echo same),same)
+.PHONY: sdk-flags-changed
+$(ELF) $(BIN) $(OUT)/$(PROG).dis: sdk-flags-changed
+endif
+
 # Single compile+link step: the SDK is a handful of files, so it is
 # built with each program (no separate library to keep in sync). The
 # linker leaves out every function that the program does not use.
 # A program without VECTOR=1 must run on a core without the vector unit.
-$(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) $(OUT)/march | $(OUT)
+$(ELF): $(SRCS) $(SDK_DEPS) $(wildcard *.h) | $(OUT)
 ifneq ($(VECTOR)$(NEEDS_VECTOR),01)
+	@rm -f $(OUT)/march $(BIN) $(OUT)/$(PROG).dis
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SDK_SRCS) $(SRCS) -lgcc -o $@
 	$(if $(filter 0,$(VECTOR)),@bash $(SLOP_SDK)/no_vector.sh $(RISCV_PREFIX) $@ || { rm -f $@; exit 1; })
 	@$(SIZE) $@
+	@$(sdk_flags) > $(OUT)/march
 else
 	@echo "$(PROG) needs a core with the vector unit: make VECTOR=1 (docs/PROGRAMMING.md)" >&2; exit 1
 endif
 
 $(BIN): $(ELF)
-	$(OBJCOPY) -O binary $< $@
+	$(OBJCOPY) -O binary $< $@ || { rm -f $@; exit 1; }
 
 $(OUT)/$(PROG).dis: $(ELF)
-	$(OBJDUMP) -d -S $< > $@
+	$(OBJDUMP) -d -S $< > $@ || { rm -f $@; exit 1; }
 
 $(OUT):
 	mkdir -p $@
-
-# What the program is built for. With another VECTOR it is built again, even in the same OUT.
-.PHONY: march-value
-$(OUT)/march: march-value | $(OUT)
-	@echo $(SLOP_MARCH) | cmp -s - $@ || echo $(SLOP_MARCH) > $@
 
 # ---- run on the RTL SoC simulator (sim/Makefile `soc_rtl_tb`) ----
 SOC_RTL_TB := $(SLOP_ROOT)/$(SLOP_SIM)/soc_rtl_tb

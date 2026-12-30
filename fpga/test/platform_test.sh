@@ -94,6 +94,8 @@ case " $* " in
       MOCK_IMAGE=agfi-00000000000000000
     fi
     printf 'slot=0\nafi=%s\ncore_clk_khz=100000\nvector_bits=%s\n' "$MOCK_IMAGE" "$MOCK_BITS"
+    if [[ $* == *"--calibrate 5"* ]]; then echo core_clk_hz=100000137
+    else echo core_clk_hz=100000000; fi
     if [[ $MOCK_BITS == 0 ]]; then echo "dtb=$MOCK_TREE"; else echo dtb=slop-f2-100-v.dtb; fi
     if [[ $* == *"--calibrate 5"* ]]; then
       echo '[slop_host] calibrated core clock: 100000000.0 Hz over 5.0 s' >&2
@@ -152,6 +154,15 @@ case " $* " in
     [[ $* == *"--save 0xC80000000=$MOCK_OUT/pmem-after.bin:4K"* ]]
     if [[ $MOCK_FAULT == pmem ]]; then inject pmem; echo PMEMDISK
     else echo REBOOTED; fi > "$MOCK_OUT/pmem-after.bin" ;;
+  *block_timer.bin*)
+    [[ $* == *"--exit SLOP TEST PASS block_timer" ]]
+    case "$MOCK_FAULT" in
+      timer-clock) inject timer-clock; echo 'block timer clock: 250000000 Hz' ;;
+      timer-missing) inject timer-missing ;;
+      *) printf 'block timer clock: 100000000 Hz\r\n' ;;
+    esac
+    if [[ $MOCK_FAULT == timer-failed ]]; then inject timer-failed
+    else printf 'SLOP TEST PASS block_timer'; fi ;;
   *vector_dot.bin*)
     if [[ $MOCK_BITS == 0 ]]; then
       if [[ $MOCK_FAULT == vector ]]; then inject vector; fail FAIL; fi
@@ -221,7 +232,8 @@ check good 512 "$tree"
 check good 512 slop-f2-100-v.dtb
 for bad in load wrong-image host-image host ecc missing-pass masked-error unexpected-scrub no-scrub \
            code vector pmem missing-capture wrong-address short ddr hbm stale existing \
-           console-exit console-marker missing missing-hbm linux-marker timebase; do
+           console-exit console-marker missing missing-hbm linux-marker timebase \
+           timer-clock timer-missing timer-failed; do
   check "$bad" 0 "$tree"
 done
 echo 'platform_test: mock F2 sessions and failure checks passed'

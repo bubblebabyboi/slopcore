@@ -955,9 +955,42 @@ exactly 1, 10, 100 and 1000.
 
 **Clock selection.** On bare metal, `slop_time.h` assumes 100 MHz unless
 you supply a frequency. For the 250 MHz image, build with
-`EXTRA_CFLAGS=-DSLOP_CORE_HZ=250000000` or call
+`SLOP_CORE_HZ=250000000` or call
 `slop_time_set_hz(250000000)` before timing. Linux reads the timebase
 from the device tree.
+
+Build the platform test payload for the **nominal** rate reported by
+`slop_host --info` in `core_clk_hz`. The platform check rejects a timer
+built for a different image. For the 250 MHz scalar release use
+
+```sh
+make -C sim examples-bins VECTOR=0 SLOP_CORE_HZ=250000000
+```
+
+Changing this flag rebuilds the examples even in the same output directory.
+The platform check uses the image rate so the binaries can be reused.
+For a calibrated measurement on a particular board, use the measured
+frequency as described below.
+
+**Compare bare metal and Linux.** Build the same
+[`timer_pair.c`](../sw/sdk/tests/timer_pair.c) for each environment.
+The test warms each dependent chain four times, takes 20 samples and
+reports how many hit the expected count. An interrupt or trap disqualifies
+that sample. For each length the fastest clean sample must match the number
+of additions. The empty case must report zero. Check that both programs
+print the same `hz` before comparing their nanoseconds.
+
+```sh
+# On the build machine, from the repository root
+make -C sw/sdk/tests -f ../sdk.mk PROG=timer_pair SRCS=timer_pair.c \
+  SLOP_SDK=.. SLOP_CORE_HZ=250000000 VECTOR=0 OUT="$PWD/build/timer-pair"
+# On a dedicated F2 with the matching image loaded
+sudo ./fpga/host/slop_host --verify --bin build/timer-pair/timer_pair.bin \
+  --exit "SLOP TEST PASS timer_pair"
+# In Debian, beside copies of timer_pair.c and sw/sdk/include/slop_time.h
+gcc -O2 -Wall -Wextra -I. timer_pair.c -o timer_pair
+./timer_pair
+```
 
 **Error.** The resolution is one cycle (4 ns at 250 MHz, 10 ns at 100 MHz).
 For long blocks the clock's real frequency matters. The 100 MHz clock ran
