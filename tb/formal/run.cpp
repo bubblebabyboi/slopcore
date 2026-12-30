@@ -296,6 +296,30 @@ const vector<Proof> kProofs = {
       {"bytes that a line does not write are written", "          filled_q <= '0;", "          filled_q <= filled_q;", true},
       {"a stalled W beat changes", "!wvalid_q && !filled_q[i]", "!filled_q[i]", true},
       {"a later word overwrites a gathered word", "!wvalid_q && !filled_q[i]", "!wvalid_q", true}}},
+    {"ooo_decode",
+     {"rtl/core/slop_pkg.sv", "rtl/core/slop_bext_pkg.sv", "rtl/core/slop_decoder.sv",
+      "rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_decode.sv"},
+     {},
+     {"-D SLOP_VECTOR=1", "-D SLOP_VECTOR=0"},
+     2,
+     false,
+     {{"a fetch fault keeps a valid instruction", "c.valid && !fault_i", "c.valid"},
+      {"a page fault becomes an access fault", "fault_page_i ? STOP_PAGE : STOP_ACCESS", "STOP_ACCESS"},
+      {"vector FP ignores FS", "|| ((opcode == OP_V) && (funct3[1:0] == 2'b01))", ""},
+      {"a vector store ignores VS", "(HAS_V && (opcode == OP_V)) || vec_mem",
+       "(HAS_V && (opcode == OP_V)) || (vec_mem && !opcode[3])"},
+      {"FP arithmetic bypasses the head", "{OP_FP, AMO, SYSTEM}", "{AMO, SYSTEM}"},
+      {"FP loads and stores always run at the head", "fp_mem ? slower_i.fp", "fp_mem ? 1'b1"},
+      {"an atomic bypasses the head", "{OP_FP, AMO, SYSTEM}", "{OP_FP, SYSTEM}"},
+      {"a load may pass an SC", "insn[31:27] != 5'b00010", "insn[31:28] != 4'b0001"},
+      {"a vector store lets loads pass", "(vec_mem && opcode[3]) || new_mode", "new_mode"},
+      {"cycle keeps rename open", "insn[31:20] == 12'hC01", "insn[31:21] == 11'h600"},
+      {"a write of status lets stores pass", "|| new_mode);", ");"},
+      {"a FENCE ignores devices in its successor", "insn[27] || insn[26] || insn[23] || insn[22]",
+       "insn[27] || insn[26]"},
+      {"FENCE.I leaves rename open", "((opcode == MISC_MEM) && (funct3 == 3'b001))", "1'b0"},
+      {"every vector instruction is safe", "(opcode == OP_V) && (funct3 == 3'b111);", "(opcode == OP_V);"},
+      {"a head instruction ignores the request to run alone", "alone = slower_i.head;", "alone = 1'b0;"}}},
     {"ooo_alu",
      {"rtl/core/slop_pkg.sv", "rtl/core/slop_bext_pkg.sv", "rtl/core/slop_alu.sv",
       "rtl/core/slop_bext.sv", "rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_alu.sv"},
@@ -324,6 +348,20 @@ const vector<Proof> kProofs = {
       {"the offset has no sign", "{{52{offset_i[11]}}, offset_i}", "{52'd0, offset_i}"},
       {"a JALR goes to an odd address", "{sum, 1'b0}", "{sum, unused}"},
       {"BGE is taken like BLT", "(a_i == b_i)) ^ invert_i", "(a_i == b_i) ^ invert_i)"}}},
+    {"ooo_regfile",
+     {"rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_regfile.sv"},
+     {},
+     {"-G READS=6", "-G READS=3"},
+     3,
+     false,
+     {{"a disabled write changes the register", "if (we_i) ram_q", "if (1'b1) ram_q", true},
+      {"the last copy misses the write", "if (we_i) ram_q", "if (we_i && r != READS-1) ram_q"},
+      {"one bit of the data is lost", "<= wdata_i;", "<= {1'b0, wdata_i[62:0]};"},
+      {"write addresses alias in the top bit", "ram_q[waddr_i]", "ram_q[{1'b0, waddr_i[REG_W-2:0]}]"},
+      {"the last port reads the first port's address", "ram_q[raddr_i[r]]",
+       "ram_q[raddr_i[r == READS-1 ? 0 : r]]"},
+      {"read sees the incoming data before the edge", "assign rdata_o[r] =",
+       "assign rdata_o[r] = we_i && waddr_i == raddr_i[r] ? wdata_i :"}}},
     {"ooo_iq",
      {"rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_iq.sv"},
      {},
@@ -1019,15 +1057,17 @@ int main(int argc, char** argv) {
   if (proofs.empty() || (argc > 5 && int(proofs.size()) != argc - 5)) fail("no such unit");
   check_workflow(proofs);
 
-  // Only the proofs that read a file of this list (git diff --name-only). The package of
-  // the core counts for the ALU alone, whose decoder is in it: half of the proofs read it.
+  // Only the proofs that read a file of this list (git diff --name-only). Half of them
+  // read the OOO package. Count it for both decoders and register bank sizes.
   if (const char* list = std::getenv("CHANGED"); list && *list) {
     const string changed = "\n" + read(list) + "\n";
     auto in_list = [&](const string& f) { return changed.find("\n" + f + "\n") != string::npos; };
     const bool flow = in_list(kWorkflow) || in_list(kHere + "run.cpp") || in_list("scripts/install_formal.sh");
     auto same = [&](const Proof* p) {
       for (const string& f : files_of(*p))
-        if (in_list(f) && (f != "rtl/ooo/slop_ooo_pkg.sv" || p->name == "ooo_alu")) return false;
+        if (in_list(f) && (f != "rtl/ooo/slop_ooo_pkg.sv" || p->name == "ooo_alu" ||
+                           p->name == "ooo_decode" || p->name == "ooo_regfile"))
+          return false;
       return !flow;
     };
     proofs.erase(std::remove_if(proofs.begin(), proofs.end(), same), proofs.end());

@@ -20,6 +20,7 @@ name: Formal proofs
       - "rtl/core/slop_bus_arb.sv"
       - "rtl/core/slop_cache_pkg.sv"
       - "rtl/core/slop_dcache.sv"
+      - "rtl/core/slop_decoder.sv"
       - "rtl/core/slop_icache.sv"
       - "rtl/core/slop_jpred.sv"
       - "rtl/core/slop_pkg.sv"
