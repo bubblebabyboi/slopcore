@@ -21,4 +21,32 @@ for edit in '3d' '3p' '3s/197/79/' '3s/seed+1/seed+2/' '3s/, 22 on the in-order 
   sed "$edit" "$tmp/pass" >"$tmp/bad"
   if check_vector "$tmp/bad"; then fail "accepted $edit"; fi
 done
+for vector in 0 1; do
+  awk -v v="$vector" 'BEGIN {
+    print "run_ooo.sh: every run is in exactly one part"
+    print "riscv-tests rv64ui+um+ua+uf+ud+uc+mi+si: 123/123 PASS, 0 FAIL"
+    print "random programs: 30 on 5 builds, 0 failed"
+    n = (v ? 1026 : 979)
+    for (f = 0; f <= 1; f++) {
+      tag = f ? "fpga" : "open"
+      extra = f ? " +slop_slower_random +verilator+seed+1" : ""
+      for (i = 1; i <= n; i++)
+        print "PASS [" tag "] test" i ".bin --mem-lat 1:6 --mem-gap 2 --mem-ready 70" extra " --mem-seed " i ": 42 cycles (0 s)"
+      print "directed tests of the out-of-order core [" tag ", VECTOR=" v "]: " n " of " n " runs pass"
+    }
+  }' >"$tmp/pass"
+  check_scalar "$vector" "$tmp/pass"
+  for edit in '1d' '2d' '3s/30/27/' '5d' '5p' '5s/seed 2/seed 1/' '5s/test2/test1/' \
+      's/+seed+1/+seed+2/' '/core .fpga,/d' 's/runs pass/runs fail/'; do
+    sed "$edit" "$tmp/pass" >"$tmp/bad"
+    if check_scalar "$vector" "$tmp/bad"; then fail "scalar accepted $edit"; fi
+  done
+done
+list=$(dirname "$0")/../../sim/riscv_tests_smoke.txt
+awk 'BEGIN {print "test,result,cycles"} {print $1 ",PASS,10"}' "$list" >"$tmp/smoke"
+check_smoke "$list" "$tmp/smoke"
+for edit in '2d' '2s/PASS/FAIL/' '2s/simple/add/'; do
+  sed "$edit" "$tmp/smoke" >"$tmp/bad"
+  if check_smoke "$list" "$tmp/bad"; then fail "smoke accepted $edit"; fi
+done
 echo "CodeBuild worker log checks passed"
