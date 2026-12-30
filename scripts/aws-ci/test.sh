@@ -62,7 +62,27 @@ done
 source "$(dirname "$0")/directed.sh"
 # shellcheck source=scripts/aws-ci/soc.sh
 source "$(dirname "$0")/soc.sh"
+# shellcheck source=scripts/aws-ci/spike.sh
+source "$(dirname "$0")/spike.sh"
+for mode in inorder ooo fpga; do
+  CI_SEEDS='' CI_DAY=2026-12-30 spike_plan 0 "$mode"
+  [[ ${ranges[*]} == '1-100 2191700-2191799' && ${directed[*]} == '1 871849687 21917' ]]
+  CI_SEEDS=1-200 CI_DAY=2026-12-30 spike_plan 1 "$mode"
+  [[ ${ranges[*]} == 1-200 && ${builds[0]} == core_tb ]]
+done
+if CI_SEEDS=1-999999 CI_DAY=2026-12-30 spike_plan 1 fpga; then fail "unexpected seeds"; fi
+if CI_DAY=2026-02-29 spike_plan 0 ooo; then fail "invalid day"; fi
 cd "$tmp"
+cat >spike <<'LOG'
+random programs: 300 on 3 builds and Spike, 0 failed
+  887625  instructions compared with Spike
+47 of 47 kinds of instructions, CSRs and situations
+LOG
+spike_results spike 300 3 1
+for edit in '1s/300/297/' '2d' '3d' '3s/^47/46/'; do
+  sed "$edit" spike >bad
+  if spike_results bad 300 3 1; then fail "accepted Spike $edit"; fi
+done
 VECTOR=1
 dir=build/sim-v1/par_rand
 mkdir -p "$dir" build/examples-v1

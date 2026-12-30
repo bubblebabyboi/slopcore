@@ -1,7 +1,7 @@
 # Slopcore on AWS CodeBuild
 
 AWS builds the exact Git commit on a fresh Ubuntu 24.04 x86-64 machine.
-Eight projects have separate signed push webhooks on the public repository.
+Eleven projects have separate signed push webhooks on the public repository.
 The filters accept branch pushes by the repository owner. Tags, fork pushes
 and pull request events do not start builds. A push to a PR branch in the
 repository tests the branch commit. A merge to main tests the merged commit.
@@ -21,6 +21,11 @@ Main branch on AWS · RTL ![RTL build](https://codebuild.us-east-1.amazonaws.com
 | slopcore-ci-directed | Every reference and FPGA directed case with caches enabled and disabled, plus both initialization seeds |
 | slopcore-ci-act | Architectural tests. The I and M smoke check runs on the reference core. Each full shard reuses its generated programs on both cores and their FPGA versions. |
 | slopcore-ci-linux | Linux boot on the two cores and their FPGA versions, using the pinned images and the commit's device trees |
+| slopcore-ci-debian | Debian in QEMU with the examples from the checkout. Updates an offline copy of the filesystem and verifies every file without a privileged mount. |
+| slopcore-ci-formal | RAM inference, interface proofs and the full set of proofs with `LARGE=1` |
+| slopcore-ci-clean | The documented installer and `make test` on the Ubuntu 24.04 base image |
+| slopcore-ci-spike | Retirement trace comparisons for three core configurations in both vector settings, including the hand-written programs |
+| slopcore-ci-compliance | Weekly RV64I test of the ACT harness on Sail |
 
 ## Triggers
 
@@ -28,7 +33,9 @@ RTL and vector run on every accepted push. Scalar, unit, reference, SDK
 and crypto run with vectors off for the source, test and build paths in
 `hook.sh`. SoC also runs with vectors off for changes to RTL, FPGA, sim,
 testbench, software and core CI files. The vector project enables vectors.
-Directed, ACT and Linux run on manual and scheduled requests only.
+Clean install, formal and Debian also have path filters in `hook.sh`. Each
+selected Debian push tests both vector settings sequentially. Directed,
+ACT and Linux run on manual and scheduled requests only.
 
 To check a specific commit on a single worker, for example, run
 
@@ -50,18 +57,28 @@ already launched AWS job in CodeBuild.
 | RTL regression | 1 build for RTL |
 | In-house core regression | 17 builds for vector and both vector settings of scalar, unit, reference, SDK, crypto, SoC, directed and ACT smoke |
 | Full regression | 33 builds covering the above, eight Linux boots and seven full ACT shards |
+| Clean install | 1 build on a fresh Ubuntu base image |
+| Formal proofs | 1 full proof run |
+| Debian in QEMU | 2 builds, one for each vector setting |
 
-AWS also requests the 33 full builds nightly from 01:47 UTC, independently
-of GitHub's scheduler. DynamoDB records the first main commit selected each
+AWS requests 41 builds nightly from 01:47 UTC, independently of GitHub's
+scheduler. These cover the 33 full builds plus clean install, formal and
+six Spike builds. Spike uses seeds 1 to 100, then 100 rotating seeds based
+on the UTC date. GitHub rotates with the workflow run number. On Mondays
+at 07:17 UTC AWS requests a separate Sail compliance run for RV64I.
+
+The public workflow runs API omits the selected Spike seed range and Sail
+extensions. Custom manual runs of those workflows stay on GitHub. GitHub
+also maintains its own simulator cache. The AWS workers start fresh.
+DynamoDB records the first main commit selected each
 night and the accepted build IDs for two days. Retries use that commit.
 The poller has one concurrent invocation and retries unaccepted requests
 within the hour. No public callback endpoint or GitHub token is needed.
 
 These projects run independently of the GitHub Actions runner queue.
 GitHub hosts the sources, dispatch records, push events and tool downloads.
-The original required checks and workflows remain active. Formal proofs,
-Spike comparisons, compliance, clean install and Debian jobs still use
-GitHub runners. A PR label alone does not trigger AWS. AWS results are in
+The original required checks and workflows remain active. A PR label
+alone does not trigger AWS. AWS results are in
 CodeBuild and CloudWatch Logs. GitHub commit statuses for AWS, when present,
 are snapshots. The workers have no GitHub write token. The FPGA checks run
 testbenches. They cannot flash an FPGA, create an AFI or publish a release.
@@ -70,7 +87,7 @@ testbenches. They cannot flash an FPGA, create an AFI or publish a release.
 
 Each job uses an on-demand Linux Medium worker with four vCPUs and a
 30-minute queue timeout. Build timeouts range from 30 to 150 minutes
-in `stack.sh`. Linux allows eight simultaneous builds and ACT allows nine.
+in `stack.sh`. Linux allows eight simultaneous builds, ACT nine and Spike six.
 The remaining projects allow four each. Each build accrues charges for its
 own runtime. Check build history after a burst of pushes as a project
 can reject a build at the limit. A missing build is never a pass. Each
@@ -94,7 +111,11 @@ bash scripts/aws-ci/stack.sh > build/aws/template.json
 aws cloudformation validate-template --template-body file://build/aws/template.json
 aws cloudformation deploy --stack-name slopcore-ci --capabilities CAPABILITY_IAM \
   --template-file build/aws/template.json --no-fail-on-empty-changeset
-for project in rtl vector scalar unit reference sdk crypto soc; do
+bash scripts/aws-ci/stack.sh extra > build/aws/extra.json
+aws cloudformation validate-template --template-body file://build/aws/extra.json
+aws cloudformation deploy --stack-name slopcore-ci-extra --capabilities CAPABILITY_IAM \
+  --template-file build/aws/extra.json --no-fail-on-empty-changeset
+for project in rtl vector scalar unit reference sdk crypto soc debian formal clean; do
     bash scripts/aws-ci/hook.sh "$project"
 done
 bash scripts/aws-ci/triggers.sh > build/aws/triggers.json
@@ -116,4 +137,5 @@ To pause automatic builds, disable the webhooks in repository settings
 and the EventBridge rule in the `slopcore-ci-triggers` stack.
 To retire the installation, remove those hooks in GitHub, delete the manual
 webhook on each project with `aws codebuild delete-webhook`, then delete
-the trigger stack followed by `slopcore-ci`. Preserve any needed logs first.
+the trigger stack followed by `slopcore-ci-extra` and `slopcore-ci`.
+Preserve any needed logs first.

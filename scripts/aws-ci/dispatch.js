@@ -10,10 +10,16 @@ const boots = ['fpga', 'ooo-fpga', 'default', 'inorder']
 const shards = ['act-scalar', 'act-scalar-v1', 'act-vector-int-a-v1', 'act-vector-int-b-v1',
   'act-vector-fp-v1', 'act-vector-mem-a-v1', 'act-vector-mem-b-v1'];
 const all = ['rtl', ...core, ...boots, ...shards];
+const spike = ['inorder', 'ooo', 'fpga'].flatMap(cpu => ['spike-' + cpu, 'spike-' + cpu + '-v1']);
+const scheduled = [...all, 'clean', 'formal', ...spike];
+const allowed = new Set([...scheduled, 'debian', 'debian-v1', 'compliance']);
 const workflows = new Map([
   [382655838, ['regression', ['rtl']]],
   [385010449, ['core-regression', core]],
   [469539631, ['full-regression', all]],
+  [472392146, ['clean-install', ['clean']]],
+  [469863819, ['formal', ['formal']]],
+  [472721152, ['debian-qemu', ['debian', 'debian-v1']]],
 ]);
 const hour = 3600_000;
 const isSha = s => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s);
@@ -55,7 +61,7 @@ async function api(path) {
 
 async function submit(job, client) {
   const {key, lane, sha} = job;
-  if (!isSha(sha) || !all.includes(lane)) throw Error('Invalid job');
+  if (!isSha(sha) || !allowed.has(lane)) throw Error('Invalid job');
   if (await client.done(key)) return;
   const id = await client.start(key, lane, sha);
   if (!id) throw Error('No build ID');
@@ -65,14 +71,14 @@ async function submit(job, client) {
 
 // Save one commit for the entire night before starting any build. A retry
 // after a partial submission must not pick up a later push to main.
-async function nightly(day, client, request) {
-  const prefix = 'night-' + day + '-';
+async function nightly(day, client, request, weekly = false) {
+  const prefix = (weekly ? 'week-' : 'night-') + day + '-';
   const key = prefix + 'source';
   const saved = await client.source(key);
   const sha = saved ?? (await request('/commits/main')).sha;
   if (!isSha(sha)) throw Error('Invalid nightly source');
   if (saved == null) await client.pin(key, sha);
-  return all.map(lane => ({key: prefix + lane, lane, sha}));
+  return (weekly ? ['compliance'] : scheduled).map(lane => ({key: prefix + lane, lane, sha}));
 }
 
 async function poll(now, since, client, request) {
@@ -89,8 +95,13 @@ async function poll(now, since, client, request) {
     }
   }
   const day = night(now, since);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const monday = Date.parse(today + 'T07:17:00Z');
+  const weekly = new Date(monday).getUTCDay() === 1 && monday >= since &&
+    now >= monday && now - monday < hour;
   await Promise.all([
     day && dispatch('nightly', () => nightly(day, client, request)),
+    weekly && dispatch('weekly', () => nightly(today, client, request, true)),
     dispatch('manual', async () => {
       const result = await request('/actions/runs?event=workflow_dispatch&actor=bubblebabyboi&per_page=100');
       return jobs(result.workflow_runs, now, since);
@@ -101,13 +112,20 @@ async function poll(now, since, client, request) {
 }
 
 function buildRequest(key, lane, sha) {
-  if (!isSha(sha) || !all.includes(lane)) throw Error('Invalid build request');
+  if (!isSha(sha) || !allowed.has(lane)) throw Error('Invalid build request');
   let name = lane.replace(/-v1$/, '');
   const env = [{name: 'CI_VECTOR', value: lane.endsWith('-v1') ? '1' : '0', type: 'PLAINTEXT'}];
   if (name === 'scalar') env.push({name: 'CI_COMPLETE', value: '1', type: 'PLAINTEXT'});
   if (name.startsWith('linux-')) {
     env.push({name: 'CI_CORE', value: name.slice(6), type: 'PLAINTEXT'});
     name = 'linux';
+  }
+  if (name.startsWith('spike-')) {
+    const date = /^night-(\d{4}-\d\d-\d\d)-/.exec(key);
+    if (!date) throw Error('Missing Spike rotation date');
+    env.push({name: 'CI_DAY', value: date[1], type: 'PLAINTEXT'},
+      {name: 'CI_CORE', value: name.slice(6), type: 'PLAINTEXT'});
+    name = 'spike';
   }
   if (name.startsWith('act-')) {
     env.push({name: 'CI_SHARD', value: name.slice(4), type: 'PLAINTEXT'});

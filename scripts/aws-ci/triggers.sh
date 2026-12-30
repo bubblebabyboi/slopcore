@@ -24,14 +24,15 @@ def project($lane): sub("arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::A
     }]},
     Policies:[{PolicyName:"Dispatch",PolicyDocument:{Version:"2012-10-17",Statement:[
       {Effect:"Allow",Action:"codebuild:StartBuild",Resource:(
-        ["rtl","vector","scalar","unit","reference","sdk","crypto","soc","directed","act","linux"]|map(project(.)))},
+        ["rtl","vector","scalar","unit","reference","sdk","crypto","soc","directed","act","linux",
+         "clean","formal","compliance","spike","debian"]|map(project(.)))},
       {Effect:"Allow",Action:["dynamodb:GetItem","dynamodb:PutItem"],Resource:attr("Ledger")},
       {Effect:"Allow",Action:["logs:CreateLogStream","logs:PutLogEvents"],Resource:attr("Logs")}
     ]}}]
   }},
   Poller:{Type:"AWS::Lambda::Function",Properties:{
     FunctionName:"slopcore-ci-trigger",Runtime:"nodejs22.x",Handler:"index.handler",
-    Code:{ZipFile:$dispatch},Role:attr("Role"),Timeout:60,MemorySize:256,
+    Code:{ZipFile:$dispatch},Role:attr("Role"),Timeout:120,MemorySize:256,
     ReservedConcurrentExecutions:1,Environment:{Variables:{LEDGER:{Ref:"Ledger"},SINCE:{Ref:"Since"}}}
   }},
   Timer:{Type:"AWS::Events::Rule",Properties:{

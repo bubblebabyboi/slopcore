@@ -35,6 +35,11 @@ test('each approved button requests exactly its projects at the dispatched commi
   assert.deepEqual(one(382655838, 'regression'), [rtl]);
   assert.deepEqual(one(385010449, 'core-regression'), [vector, ...matrix]);
   assert.deepEqual(one(385010449, 'regression'), []);
+  assert.deepEqual(one(472392146, 'clean-install').map(r => r.lane), ['clean']);
+  assert.deepEqual(one(469863819, 'formal').map(r => r.lane), ['formal']);
+  assert.deepEqual(one(472721152, 'debian-qemu').map(r => r.lane), ['debian', 'debian-v1']);
+  assert.deepEqual(one(472074273, 'random-programs'), []); // inputs unavailable
+  assert.deepEqual(one(382655836, 'compliance'), []);
 });
 
 test('ignore unauthorized, malformed, cancelled or replayed dispatches', () => {
@@ -102,7 +107,9 @@ function fakeClient(t, failAt) {
   };
 }
 
-const nightly = [rtl, vector, ...matrix, ...fullOnly].map(job =>
+const scheduledOnly = ['clean', 'formal', 'spike-inorder', 'spike-inorder-v1',
+  'spike-ooo', 'spike-ooo-v1', 'spike-fpga', 'spike-fpga-v1'].map(lane => ({lane, sha}));
+const nightly = [rtl, vector, ...matrix, ...fullOnly, ...scheduledOnly].map(job =>
   ({...job, key: 'night-2026-12-30-' + job.lane}));
 
 test('pin every build and request both vector settings and serialized OOO tests', () => {
@@ -111,13 +118,25 @@ test('pin every build and request both vector settings and serialized OOO tests'
     assert.equal(r.idempotencyToken, key);
     assert.equal(r.sourceVersion, sha);
     const name = lane.replace(/-v1$/, '');
-    assert.equal(r.projectName, 'slopcore-ci-' + name.replace(/^(linux|act)-.*/, '$1'));
+    assert.equal(r.projectName, 'slopcore-ci-' + name.replace(/^(linux|spike|act)-.*/, '$1'));
     const env = Object.fromEntries(r.environmentVariablesOverride.map(e => [e.name, e.value]));
-    assert.equal(env.CI_CORE, name.startsWith('linux-') ? name.slice(6) : undefined);
+    assert.equal(env.CI_CORE, /^(spike|linux)-/.test(name) ? name.slice(6) : undefined);
+    assert.equal(env.CI_DAY, name.startsWith('spike-') ? '2026-12-30' : undefined);
     assert.equal(env.CI_SHARD, name.startsWith('act-') ? name.slice(4) : undefined);
     assert.equal(env.CI_VECTOR, lane.endsWith('-v1') ? '1' : '0');
     assert.equal(env.CI_COMPLETE, lane.startsWith('scalar') ? '1' : undefined);
   }
+});
+
+test('one compliance build on Monday at 07:17 UTC', async t => {
+  const client = fakeClient(t);
+  const api = path => path === '/commits/main' ? {sha} : {workflow_runs: []};
+  const monday = Date.parse('2027-01-04T07:17:00Z');
+  for (const offset of [-1, 3600000, 86400000]) await poll(monday + offset, now, client, api);
+  await poll(monday, monday + 1, client, api);
+  assert.deepEqual(client.starts, []);
+  for (const offset of [0, 180000]) await poll(monday + offset, now, client, api);
+  assert.deepEqual(client.starts, [{key: 'week-2027-01-04-compliance', lane: 'compliance', sha}]);
 });
 
 test('retry a rejected nightly build at the original commit after main moves', async t => {
