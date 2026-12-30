@@ -10,6 +10,9 @@ function count(x) { return x ~ /^[0-9]+$/ }
 FILENAME ~ /vivado[.]log$/ {
   if ($1 == "ERROR:") fail("Vivado error")
   if ($1 == "F0_RESULT") {
+    # Sv39 is the default. Accept one explicit enable beside SLOP_VECTOR.
+    if (NF == 10 && ($6 == "SLOP_MMU=1" || $7 == "SLOP_MMU=1"))
+      sub(/[[:space:]]SLOP_MMU=1[[:space:]]/, " ")
     if (++results > 1 || NF != 9 || $2 != "strategy=" strategy || $3 != "defines=SYNTHESIS" ||
         $4 != "SLOP_FPGA_TIMING" || $5 != "SLOP_VRF_OREG" || $6 != "SLOP_VECTOR=" vector ||
         $7 != "period=3.75" || !sub(/^wns=/, "", $8) || !number($8)) fail("unexpected F0_RESULT")
@@ -34,10 +37,23 @@ FILENAME ~ /impl_util_hier[.]rpt$/ {
       fail("unexpected utilization columns")
     header++
   }
+  # Vivado indents children two spaces. Parenthesized rows describe a
+  # module's own cells and cannot stand in for an instance or its child.
+  col = index($0, $2)
+  if (col <= core_col) core_col = 0
+  if (col <= mmu_col) mmu_col = 0
   if ($2 == "u_core" && $4 == "slop_ooo_core") {
     if (++cores > 1 || !count($6) || !count($14) || !count($16) || !count($18))
       fail("invalid core utilization")
+    core_col = col
     area = $6 " | " $14 " | " $16 " | " $18
+  }
+  if (core_col && col == core_col+2 && $2 ~ /^(g_mmu[.])?u_mmu$/ && $4 == "slop_mmu") {
+    if (++mmus > 1 || !count($14) || !$14) fail("invalid MMU utilization")
+    mmu_col = col
+  }
+  if (mmu_col && col == mmu_col+2 && $2 == "g_tlb2.u_tlb2" && $4 == "slop_tlb2") {
+    if (++tlbs > 1 || !count($16) || !count($18) || $16+$18 == 0) fail("invalid TLB2 block RAM")
   }
   if ($4 == "slop_ooo_vec") has_vec = 1
   next
@@ -82,6 +98,7 @@ END {
   if (routed != 2 || version != 2) fail("expected routed Vivado 2025.2 reports")
   if (!results || !reports || !timings || !clock_ok) fail("missing or invalid timing")
   if (!header || !cores || has_vec+0 != vector) fail("missing core or wrong vector hierarchy")
+  if (!mmus || !tlbs) fail("missing MMU or second-level TLB under u_core")
   if (!endpoints || rows+0 != expected || (expected ? (!done || worst != wns) : wns < 0))
     fail("incomplete or inconsistent endpoint report")
   printf "| %s | %s | %s | %.3f | %.1f | %d |\n", strategy, vector, area, wns, 1000/(3.75-wns), expected
