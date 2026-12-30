@@ -91,7 +91,7 @@ proc write_checkpoint {args} {
   if {[info exists ::env(STANDIN_VIOLATED)]} {
     set path [string map {.post_route.dcp .post_route.VIOLATED.dcp} $path]
   }
-  close [open $path w]
+  set fh [open $path w]; puts $fh [file tail $path]; close $fh
   if {$routed && [info exists ::env(STANDIN_ROUTE_ERROR)]} { error "error after checkpoint" }
 }
 proc open_checkpoint {dcp} {

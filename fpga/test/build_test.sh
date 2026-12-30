@@ -5,7 +5,7 @@
 # arguments, files and defines, does Verilator take exactly these, is the
 # right hardware in the design, and does the archive for AWS come out? The same
 # for the defines of the simulation in XSIM.
-#   fpga/test/build_test.sh [aws-fpga checkout]
+#   fpga/test/build_test.sh [aws-fpga checkout | --launcher-only]
 # Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts. With
 # one Verilator reads cl_slop.sv, too. It has to know MODMISSING for that: 5.044 does,
 # 5.020 of Ubuntu 24.04 does not.
@@ -15,7 +15,8 @@ set -euo pipefail
 command -v tclsh > /dev/null || { echo "build_test: tclsh is missing, the stand-in for Vivado needs it (Ubuntu: apt-get install tcl)" >&2; exit 1; }
 unset MAKEFLAGS MFLAGS MAKELEVEL  # ooo_clock.tcl calls make, and not as a part of the caller's
 root=$(cd "$(dirname "$0")/../.." && pwd)
-hdk=${1:+$(cd "$1" && pwd)}
+hdk=
+if [ -n "${1:-}" ] && [ "$1" != --launcher-only ]; then hdk=$(cd "$1" && pwd); fi
 out=$root/build/fpga-image
 rm -rf "$out"
 mkdir -p "$out/copy" "$out/aws-fpga"
@@ -37,6 +38,10 @@ else
   echo small_shell=0x10212415 > "$shell/shell_version.txt"
   touch "$shell/design/interfaces/cl_ports.inc"
   cat > "$shell/build/scripts/build_all.tcl" <<'TCL'
+set fh [open $::env(STANDIN_OUT)/environment w]
+puts $fh "cwd=[pwd]"
+foreach v {CL CL_DIR SHELL_MODE BUILD_FLOW ENCRYPT BUILD_TAG SLOP_CL_DEFINES} { puts $fh "$v=$::env($v)" }
+close $fh
 foreach v {CL SHELL_MODE BUILD_FLOW CL_DIR ENCRYPT HDK_SHELL_DIR HDK_SHELL_DESIGN_DIR
            HDK_IP_SRC_DIR HDK_BD_SRC_DIR HDK_BD_GEN_DIR} { set $v $::env($v) }
 lassign $argv PLACE_DIRECT PHY_OPT_DIRECT ROUTE_DIRECT clock_recipe_a clock_recipe_b clock_recipe_c clock_recipe_hbm
@@ -54,6 +59,8 @@ if {$BUILD_FLOW ne "ImplCL"} { source $scripts_dir/synth_$CL.tcl }
 if {$BUILD_FLOW ne "SynthCL"} { source $scripts_dir/build_level_1_cl.tcl }
 TCL
   cat > "$shell/build/scripts/build_level_1_cl.tcl" <<'TCL'
+# In ImplCL the real HDK gets these cells from a synthesis checkpoint.
+if {$BUILD_FLOW eq "ImplCL"} { read_verilog -sv $design_dir/cl_slop.sv }
 read_xdc $constraints_dir/${SHELL_MODE}_cl_pnr_user.xdc
 write_checkpoint -force $checkpoints_dir/$CL.$TAG.post_route.dcp
 TCL
@@ -74,6 +81,62 @@ core_in() { verilator -E -f "$1" | sed -nE 's/^ *(slop_(ooo_)?core) #\(.*/\1/p';
 files() { sed -n 's|.*/\(rtl/.*\.sv\)$|\1|p' "$1" | LC_ALL=C sort; }
 image="SLOP_CORE_CLK_KHZ=100000 SLOP_FPGA_TIMING SLOP_HBM_RECIPE=0 SLOP_VRF_OREG SYNTHESIS XSDB_SLV_DIS"
 tag=2026_01_31-120000
+
+# HDK v2.3.5 launcher contract (#257). Exercise both non-default recipes
+# and the optional probe file. Only the legacy recipe flow can pack a
+# checkpoint that missed timing. Fixed clocks must reject it below.
+launcher() {
+  local flow=$1 dir=$out/$1${STANDIN_VIOLATED:+-violated} checkpoints=$copy/fpga/cl_slop/build/checkpoints
+  local dcp=$checkpoints/cl_slop.$tag.post_route${STANDIN_VIOLATED:+.VIOLATED}.dcp
+  local archive=$checkpoints/$tag.Developer_CL.tar probe=$tag.debug_probes.ltx hash
+  mkdir -p "$dir" "$checkpoints"
+  if [ -n "${STANDIN_VIOLATED:-}" ]; then echo probes > "$checkpoints/$probe"; fi
+  STANDIN_OUT=$dir STANDIN_ROOT=$copy COPYFILE_DISABLE=1 \
+    "$copy/fpga/scripts/build_cl_slop.sh" --flow "$flow" --recipe-b B4 --recipe-hbm H1 --no-vector --tag "$tag" \
+    > "$dir/build.log" 2>&1 || { tail -20 "$dir/build.log" >&2; fail "launcher $flow"; }
+  same "Vivado arguments in $flow" "$(cat "$dir/arguments")" \
+    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 B4 C0 H1"
+  same "Vivado environment in $flow" "$(cat "$dir/environment")" "cwd=$copy/fpga/cl_slop/build/scripts
+CL=cl_slop
+CL_DIR=$copy/fpga/cl_slop
+SHELL_MODE=small_shell
+BUILD_FLOW=$flow
+ENCRYPT=0
+BUILD_TAG=$tag
+SLOP_CL_DEFINES=SLOP_FPGA_TIMING SLOP_VRF_OREG SLOP_VECTOR=0"
+  case "$flow" in
+    SynthCL) [ -s "$dir/cl_slop.f" ] && [ ! -e "$dcp" ] || fail "expected synthesis only" ;;
+    ImplCL)  [ ! -e "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected implementation only" ;;
+    BuildAll)
+      [ -s "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected synthesis and implementation"
+      printf '%s\n' ./to_aws/ "./to_aws/$tag.SH_CL_routed.dcp" "./to_aws/$tag.manifest.txt" > "$dir/members"
+      if [ -n "${STANDIN_VIOLATED:-}" ]; then
+        grep -q 'misses its timing' "$dir/build.log" || fail "no timing warning"
+        echo "./to_aws/$probe" >> "$dir/members"
+        tar -xOf "$archive" "./to_aws/$probe" | cmp - "$checkpoints/$probe"
+      fi
+      same "archive members" "$(tar -tf "$archive" | LC_ALL=C sort)" "$(LC_ALL=C sort "$dir/members")"
+      tar -xOf "$archive" "./to_aws/$tag.SH_CL_routed.dcp" | cmp - "$dcp"
+      hash=$(sha256sum "$dcp")
+      printf '%s\n\n' pci_device_id=0xF054 pci_vendor_id=0x1D0F pci_subsystem_id=0x5160 \
+        pci_subsystem_vendor_id=0x1D0F manifest_format_version=2 "dcp_hash=${hash%% *}" \
+        shell_version=0x10212415 hdk_version=2.3.5 tool_version=v2025.2 "date=$tag" \
+        clock_recipe_a=A1 clock_recipe_b=B4 clock_recipe_c=C0 clock_recipe_hbm=H1 \
+        "dcp_file_name=$tag.SH_CL_routed.dcp" > "$dir/manifest"
+      tar -xOf "$archive" "./to_aws/$tag.manifest.txt" | diff -u "$dir/manifest" -
+      ;;
+  esac
+  [ "$flow" = BuildAll ] || [ ! -e "$archive" ] || fail "$flow should not package an image"
+  rm -r "$checkpoints"
+}
+if [ -z "$hdk" ]; then
+  launcher SynthCL
+  launcher ImplCL
+  launcher BuildAll
+  STANDIN_VIOLATED=1 launcher BuildAll
+  echo "build_test: HDK launcher arguments, environment and archives passed"
+  if [ "${1:-}" = --launcher-only ]; then exit 0; fi
+fi
 
 # slop_fpga_ocl alone gets the parameters that it has in cl_slop.sv. The clock comes from $image.
 cl=$root/fpga/cl_slop/design/cl_slop.sv
