@@ -1,0 +1,38 @@
+SLOP PERF region=1 cycles=27 instret=9
+MICRO region=1 empty ops=1024 cycles=27 instret=9 cycles/op=0.026
+SLOP PERF region=2 cycles=4204 instret=1075
+MICRO region=2 mul_dep ops=1024 cycles=4204 instret=1075 cycles/op=4.105
+SLOP PERF region=3 cycles=1476 instret=1075
+MICRO region=3 mul_indep ops=1024 cycles=1476 instret=1075 cycles/op=1.441
+SLOP PERF region=4 cycles=39971 instret=1072
+MICRO region=4 div_dep ops=1024 cycles=39971 instret=1072 cycles/op=39.034
+SLOP PERF region=5 cycles=39006 instret=1072
+MICRO region=5 div_indep ops=1024 cycles=39006 instret=1072 cycles/op=38.092
+SLOP PERF region=6 cycles=6217 instret=1067
+MICRO region=6 div_short ops=1024 cycles=6217 instret=1067 cycles/op=6.071
+SLOP PERF region=7 cycles=23586 instret=1068
+MICRO region=7 divw_dep ops=1024 cycles=23586 instret=1068 cycles/op=23.033
+SLOP PERF region=8 cycles=37937 instret=1071
+MICRO region=8 rem_indep ops=1024 cycles=37937 instret=1071 cycles/op=37.048
+SLOP PERF region=9 cycles=6503 instret=1070
+MICRO region=9 fadd_d_dep ops=1024 cycles=6503 instret=1070 cycles/op=6.351
+SLOP PERF region=10 cycles=6261 instret=1067
+MICRO region=10 fadd_d_indep ops=1024 cycles=6261 instret=1067 cycles/op=6.114
+SLOP PERF region=11 cycles=6257 instret=1068
+MICRO region=11 fmul_d_dep ops=1024 cycles=6257 instret=1068 cycles/op=6.110
+SLOP PERF region=12 cycles=8296 instret=1073
+MICRO region=12 fmadd_d_dep ops=1024 cycles=8296 instret=1073 cycles/op=8.102
+SLOP PERF region=13 cycles=37945 instret=1068
+MICRO region=13 fdiv_d_dep ops=1024 cycles=37945 instret=1068 cycles/op=37.056
+SLOP PERF region=14 cycles=34871 instret=1067
+MICRO region=14 fdiv_d_indep ops=1024 cycles=34871 instret=1067 cycles/op=34.054
+SLOP PERF region=15 cycles=37937 instret=1066
+MICRO region=15 fsqrt_d_dep ops=1024 cycles=37937 instret=1066 cycles/op=37.048
+SLOP PERF region=16 cycles=34868 instret=1067
+MICRO region=16 fsqrt_d_indep ops=1024 cycles=34868 instret=1067 cycles/op=34.051
+SLOP PERF region=17 cycles=22579 instret=1070
+MICRO region=17 fdiv_s_dep ops=1024 cycles=22579 instret=1070 cycles/op=22.050
+SLOP PERF region=18 cycles=22569 instret=1066
+MICRO region=18 fsqrt_s_dep ops=1024 cycles=22569 instret=1066 cycles/op=22.040
+MICRO CHECK OK micro_units iterations=1024 regions=18
+SLOP TEST PASS micro_units
