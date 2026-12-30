@@ -182,13 +182,20 @@ inline json load(const string& group, const json& lanes) {
   return {{"sha", sha}, {"time", iso(number(row, "started"))}, {"builds", std::move(builds)}};
 }
 
-// Prefer the latest RTL build of the independently resolved main SHA.
-inline void refresh_rtl(json& records) {
-  const string sha = github("/commits/main").at("sha");
-  if (!dispatcher::valid_sha(sha)) return;
+inline json recent_rtl() {
   auto ids = aws("codebuild", "ListBuildsForProject", {{"projectName", "slopcore-ci-rtl"}}).at("ids");
   if (ids.size() > 40) ids.erase(ids.begin() + 40, ids.end());
-  const auto builds = batch(ids);
+  return batch(ids);
+}
+
+template <typename Read, typename Fetch>
+inline void refresh_rtl(json& records, Read read, Fetch fetch) {
+  const string sha = read("/commits/main").at("sha");
+  if (!dispatcher::valid_sha(sha)) return;
+  // The indexed run is a fallback only while main is unknown. Invalidate
+  // it before any AWS call so a failed lookup cannot keep a stale pass.
+  records["rtl"] = {{"sha", sha}, {"time", nullptr}, {"builds", json::object()}};
+  const auto builds = fetch();
   const json* last = nullptr;
   for (const auto& b : builds)
     if (b.value("sourceVersion", "") == sha && (!last || b.at("buildNumber") > last->at("buildNumber"))) last = &b;
@@ -222,7 +229,7 @@ inline json publish() {
     try { records[group] = publisher::load(group, names); }
     catch (const std::exception&) { log("Cannot read group " + group); }
   }
-  try { publisher::refresh_rtl(records); }
+  try { publisher::refresh_rtl(records, github, publisher::recent_rtl); }
   catch (const std::exception&) { log("Cannot verify current RTL build"); }
 
   const auto data = publisher::report(records, publisher::read_log, now_ms());
