@@ -179,6 +179,12 @@ cycle. An instruction translation wait counts only at the start. Each of
 classification table as input. It leaves the original classification and
 the CSR counter selection and accumulation to other checks.
 
+The [head effect checks](OOO_DESIGN.md#commit) run with vectors disabled
+and enabled. In each configuration the solver must find four paths from
+reset through a delayed flush. Each of 13 scalar mutations must also have
+a counterexample from reset. These 13 completion checks are counted
+separately from the out-of-order unit and interface fault inventory.
+
 The same command checks the optional vector interface with arbitrary unit
 replies. It checks scalar NaN boxing, vector length control, the delayed
 register write from a load, index hazards, translation requests and status

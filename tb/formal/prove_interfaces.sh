@@ -66,6 +66,8 @@ check waits 0 '/ev\[21\] =/s/ \&\& !fetch_waits_q//'
 check interrupt 0 '/ev\[24\] =/s/trap_cause/!trap_cause/'
 check tlb 0 '/ev\[25\] =/s/tlb2_hit/data_miss/'
 
+source tb/formal/prove_head_effects.sh
+
 src=rtl/ooo/slop_ooo_vec.sv
 top=fv_ooo_vec
 count=4
