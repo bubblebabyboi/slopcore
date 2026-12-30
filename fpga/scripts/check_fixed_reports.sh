@@ -5,15 +5,24 @@ export LC_ALL=C
 report=${1:?expected the full routed timing report}
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "Fixed route rejected: $*" >&2; exit 1; }
-# Each digest includes every check and its details, including the precise
-# pin names and multiplicities. Unknown IP, added pins and missing or
-# incomplete data must fail. See docs/FPGA_F2.md for provenance.
+# check_fixed_route.tcl verifies ROUTED_FULLY and ERRORS_IN_ROUTES.
+# Vivado changes the header after post-route physical optimization.
+state=
 for f in "$report" "$report.cl" "$report.soc" "$report.skew"; do
   [[ -s $f ]] || die "missing $f"
-  grep -Eq '^[|] Design State +: Routed[[:space:]]*$' "$f" || die "not routed: $f"
+  header=$(grep '^| Design State' "$f") || die "missing design state: $f"
+  case "$header" in
+    '| Design State      : Routed'|'| Design State      : Physopt postRoute') ;;
+    *) die "unexpected design state: $f" ;;
+  esac
+  [[ -z $state || $header == "$state" ]] || die "mixed design states: $f"
+  state=$header
   grep -Fq 'Vivado v.2025.2 (lin64) Build 6299465 ' "$f" || die "unknown Vivado version: $f"
   grep -Eq '^[|] Device +: xcvu47p-fsvh2892[[:space:]]*$' "$f" || die "wrong device: $f"
 done
+# Each digest includes every check and its details, including the precise
+# pin names and multiplicities. Unknown IP, added pins and missing or
+# incomplete data must fail. See docs/FPGA_F2.md for provenance.
 # The global check_timing section ends before the numeric timing table.
 digest=$(sed -n '/^1\. checking no_clock /,/^| Design Timing Summary/p' "$report" | sha256sum)
 [[ ${digest%% *} == 9d46867ae22eb90e3a139dd7ed9b04d51d96d6011d49684b7375f97210165786 ]] ||

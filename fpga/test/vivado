@@ -110,7 +110,10 @@ proc routed_report {file} {
   set fh [open $file w]
   puts $fh "| Tool Version      : Vivado v.2025.2 (lin64) Build 6299465 test"
   puts $fh "| Device            : xcvu47p-fsvh2892"
-  puts $fh "| Design State      : Routed"
+  set state Routed
+  if {[info exists ::env(STANDIN_DESIGN_STATE)]} {set state $::env(STANDIN_DESIGN_STATE)}
+  if {$::timing_fault eq "mixed_state" && [file extension $file] eq ".skew"} {set state Routed}
+  puts $fh "| Design State      : $state"
   return $fh
 }
 proc check_timing {args} {

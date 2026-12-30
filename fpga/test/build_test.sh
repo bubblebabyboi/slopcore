@@ -179,7 +179,8 @@ build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
 build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
 build mmcm-250-scalar slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector
-build mmcm-250-timing slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1" 0 --no-vector --mmu --timing-placement
+STANDIN_DESIGN_STATE='Physopt postRoute' \
+  build mmcm-250-timing slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1" 0 --no-vector --mmu --timing-placement
 
 reject_clock() { # expected error, build options
   local expected=$1 dir=$out/bad-clock checkpoints=$copy/fpga/cl_slop/build/checkpoints
@@ -199,6 +200,10 @@ done
 profiles=(--mmcm-250 --mmcm-254 --mmcm-322)
 reject_clock "requires a flow that runs placement" --timing-placement --flow SynthCL
 STANDIN_VIOLATED=1 reject_clock "refusing to package" --mmcm-250 --timing-placement
+STANDIN_DESIGN_STATE='Physopt postRoute' STANDIN_BAD_TIMING=mixed_state \
+  reject_clock "mixed design states" --mmcm-250
+STANDIN_DESIGN_STATE='Physopt postPlace' reject_clock "unexpected design state" --mmcm-250
+STANDIN_DESIGN_STATE=$'Routed\n| Design State      : Routed' reject_clock "unexpected design state" --mmcm-250
 for profile in "${profiles[@]}"; do
   for other in "${profiles[@]}"; do
     reject_clock "mutually exclusive" "$profile" "$other"
