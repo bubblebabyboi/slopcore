@@ -165,7 +165,7 @@ pack() {
     local report="$checkpoints/$TAG.fixed_timing.rpt"
     if ! vivado -mode batch -source check_fixed_route.tcl -log "$TAG.check.log" \
             -tclargs "$dcp" "$MMCM" "$report" ||
-        ! awk -f "$REPO/fpga/scripts/check_fixed_timing.awk" "$report"; then
+        ! bash "$REPO/fpga/scripts/check_fixed_reports.sh" "$report"; then
       echo "refusing to package an unverified route for --mmcm-$MMCM" >&2
       return 1
     fi

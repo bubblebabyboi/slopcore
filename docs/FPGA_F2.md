@@ -273,6 +273,43 @@ summary with no setup, hold or pulse width failures. Inspect
 crossings, then test a private AFI and measure the core clock on F2
 before publishing any hardware result.
 
+#### Verifying the Small Shell reports
+
+On Vivado 2025.2 build 6299465, the [released 100 MHz F2
+checkpoint](evidence/f2-100mhz-release-2026-12-26/README.md) has 35
+unclocked PCIe pins and one pulse-width diagnostic outside the customer
+logic. The two PCIe clock roots account for 34 pins and one pin. The
+customer logic contains 11 endpoints on constant clocks inside the AWS
+DDR calibration debug arbiter. The Slopcore SoC itself has none of these
+diagnostics.
+
+The build checks the full routed design, then independently checks
+`WRAPPER/CL` and `WRAPPER/CL/SLOP`. It retains the three reports and
+the bus skew report together. `fpga/scripts/check_fixed_reports.sh`
+compares the complete timing diagnostic sections with SHA-256 digests
+from the released checkpoint. The comparison includes pin names, every
+count, all 12 checks and all detail lines. A difference needs review.
+All 43 bus skew checks and the global setup, hold and pulse width
+checks must pass. No clock or path is excluded from timing analysis.
+
+To reproduce the reference, verify the release archive against the
+checksum above. Open the extracted `2026_12_26-002337.SH_CL_routed.dcp`
+in Vivado 2025.2 and run
+
+```tcl
+set r reference.rpt
+report_timing_summary -delay_type min_max -check_timing_verbose -file $r
+foreach {label name} {cl WRAPPER/CL soc WRAPPER/CL/SLOP} {
+  check_timing -verbose -cells [get_cells -quiet $name] -file $r.$label
+}
+report_bus_skew -file $r.skew
+```
+
+Run `bash fpga/scripts/check_fixed_reports.sh reference.rpt` from the
+repository. The released route reports setup +0.133 ns, hold +0.010 ns
+and pulse width 0.000 ns. Each new build still requires a separate
+check of its actual MMCM period, routing and core paths on the same DCP.
+
 #### Experimental 322.265625 MHz core clock (#149)
 
 `fpga/scripts/build_cl_slop.sh --mmcm-322 --no-vector` requests a fixed
