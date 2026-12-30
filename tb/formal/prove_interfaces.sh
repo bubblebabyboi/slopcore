@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Prove the performance events and the optional vector interface (#193).
-# Each output must be correct after one edge from arbitrary state.
+# Prove the performance events, vector and front-end interfaces (#193).
+# Each check states its own interface assumptions and proof boundary.
 set -euo pipefail
 yosys=$1/bin/yosys
 shift
@@ -31,11 +31,13 @@ check() {
   # Disconnect the subunits and let their outputs take arbitrary values.
   if [[ $top == fv_ooo_events ]]; then n=$((count + vector)); fi
   cat >"$out/$name.ys" <<YS
-read_slang --allow-use-before-declare -Wno-unconnected-input-port -Wno-unconnected-output-port ${blocks[*]} -D SLOP_VECTOR=$vector -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D FORMAL -D SYNTHESIS -Irtl/core --top $top ${files[*]} $core tb/formal/${top}.sv
+read_slang --allow-use-before-declare -Wno-unconnected-input-port -Wno-unconnected-output-port ${blocks[*]-} -D SLOP_VECTOR=$vector -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D FORMAL -D SYNTHESIS -Irtl/core --top $top ${files[*]} $core tb/formal/${top}.sv
 select -assert-count $n t:slop_*
 delete t:slop_*
 setundef -undriven -anyseq
 prep -top $top
+${abstract_ram:-}
+memory_map
 async2sync
 opt -full
 check -assert
@@ -87,3 +89,8 @@ check restart 1 '/assign dirty_o/s/ || (vstart_i != 64.d0)//'
 check align 1 '/assign xlate =/s/ \&\& !misalign//'
 check permission 1 '/assign refused/s/!pa_allow_i || //'
 check unpack 1 '/assign access_req_o/s/ \&\& !unpack//'
+
+source tb/formal/prove_fetch_req.sh
+source tb/formal/prove_fetch_pages.sh
+source tb/formal/prove_dec_extra.sh
+source tb/formal/prove_fetch_queue.sh
