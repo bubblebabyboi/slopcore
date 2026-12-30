@@ -467,7 +467,26 @@ module slop_ooo_head
   endfunction
   logic at_first;
   assign at_first = state_q inside {IDLE, BOOK, FPU, VEC, VLS};     // from here the next one can start
-  assign csr_addr_o = at_first ? first.konst[11:0] : run_q.konst[11:0];
+  // Read the CSR number ahead so take_q does not drive the CSR read mux.
+  // Even an empty queue can get a new head on this edge. Forward both
+  // lanes before start chooses between the current and following slots.
+  logic [HEADQ-1:0][11:0] csr_after;
+  logic [11:0] head_csr_q;
+  logic zero_csr_q;
+  always_comb begin
+    for (int i = 0; i < int'(HEADQ); i++) begin
+      csr_after[i] = item_q[i].konst[11:0];
+      for (int l = 0; l < int'(NUM_LANES); l++)
+        if (enters[l] && (put[l] == at_t'(i))) csr_after[i] = in[l].konst[11:0];
+    end
+  end
+  always_ff @(posedge clk_i)
+    head_csr_q <= start ? csr_after[second] : csr_after[take_q];
+  // Reset and flush move take_q to zero but do not clear item_q.
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) zero_csr_q <= 1'b1;
+    else zero_csr_q <= flush_i.valid;
+  assign csr_addr_o = at_first ? (zero_csr_q ? item_q[0].konst[11:0] : head_csr_q) : run_q.konst[11:0];
   assign csr_intent_o = at_first ? intends(first.c.funct3[1:0], first.insn[19:15]) : intends(c.funct3[1:0], run_q.insn[19:15]);
   assign csr_writes = c.csr && intends(c.funct3[1:0], run_q.insn[19:15]);
   // satp, the PMP, and a new value of FS or VS in mstatus or sstatus: younger
@@ -934,6 +953,8 @@ module slop_ooo_head
       chk_booked_q <= '0;
       chk_told_q   <= 1'b0;
     end else if (chk_live_q) begin
+      if (csr_addr_o != (at_first ? first.konst[11:0] : run_q.konst[11:0]))
+        $error("slop_ooo_head: wrong CSR number");
       for (int l = 0; l < int'(NUM_LANES); l++)
         if (enters[l] && !flush_i.valid && valid_q[put[l]]) $error("slop_ooo_head: the queue is full");
       if (flush_i.valid && !(state_q inside {IDLE, FAIL}))
