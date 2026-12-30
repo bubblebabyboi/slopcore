@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+/*
+ * F2 fixed MMCM at 250 MHz * 387 / 380. OCL reports 254605 kHz.
+ * Linux counts one mtime tick per cycle and needs the nearest Hz.
+ */
+/include/ "slop-f2.dts"
+
+/ {
+	cpus {
+		timebase-frequency = <254605263>;
+	};
+};

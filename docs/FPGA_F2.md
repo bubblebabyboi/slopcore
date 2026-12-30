@@ -252,6 +252,27 @@ All four groups remain available to the SDK. A and C use A1 and C0.
 HBM uses H0 (250 MHz) by default. The host reports the nominal clock
 from OCL `CLK_KHZ` and compares it with the measured rate.
 
+#### 254.6 MHz build target (#149)
+
+Run `fpga/scripts/build_cl_slop.sh --mmcm-254 --no-vector --mmu` for the
+two-lane scalar design with Sv39. The F2 Shell supplies 250 MHz. The
+MMCME4 divides by 19, multiplies by 96.75 and divides by 5, giving
+9675/38 MHz (about 254.605263 MHz). The VCO runs at about 1273 MHz.
+See [AMD UG572](https://docs.amd.com/r/en-US/ug572-ultrascale-clocking/MMCM-Attributes)
+and [DS923](https://docs.amd.com/r/en-US/ds923-virtex-ultrascale-plus/MMCM-Switching-Characteristics).
+The host reports `core_clk_khz=254605` and `core_clk_hz=254605263`.
+Linux uses `slop-f2-254.dtb` or `slop-f2-254-v.dtb` for vector builds.
+
+The [earlier 254.6 MHz estimate](evidence/scalar-route-2026-12-30.md)
+covers only a standalone design. This target needs a fresh full Shell
+route. Both fixed clock profiles keep group B at B1 and reject runtime
+recipe changes. Before packaging, Vivado reopens the routed checkpoint
+and verifies the derived clock. The build requires a complete timing
+summary with no setup, hold or pulse width failures. Inspect
+`<tag>.fixed_timing.rpt` in the checkpoint directory, review clock
+crossings, then test a private AFI and measure the core clock on F2
+before publishing any hardware result.
+
 #### Experimental 322.265625 MHz core clock (#149)
 
 `fpga/scripts/build_cl_slop.sh --mmcm-322 --no-vector` requests a fixed

@@ -37,10 +37,17 @@ set slop_defines {}
 if {[info exists ::env(SLOP_CL_DEFINES)]} {
   set slop_defines [string trim $::env(SLOP_CL_DEFINES)]
 }
-set local_mmcm [expr {[lsearch -exact $slop_defines SLOP_MMCM_322] >= 0}]
+source ${repo_root}/fpga/scripts/fixed_clock.tcl
+set local_mmcm 0
+foreach profile {254 322} {
+  if {"SLOP_MMCM_$profile" in $slop_defines} {
+    if {$local_mmcm} { error "fixed clock options are mutually exclusive" }
+    set local_mmcm $profile
+  }
+}
 if {$local_mmcm} {
-  set core_khz 322266
-  print "Slopcore core clock: local MMCM = 322265625 Hz"
+  lassign [slop_fixed_clock $local_mmcm] core_khz core_hz
+  print "Slopcore core clock: local MMCM = $core_hz Hz"
 } else {
   print "Slopcore core clock: clk_extra_b1, recipe $clock_recipe_b = ${core_khz} kHz"
 }
@@ -133,12 +140,7 @@ synth_design -mode out_of_context \
 # Require Vivado to derive the intended period from the Shell input clock.
 # Creating a clock here could hide an incorrect MMCM configuration.
 if {$local_mmcm} {
-  set out_pin [get_pins -hierarchical -filter {NAME =~ *CORE_MMCM*u_bufg*/O}]
-  if {[llength $out_pin] != 1} { error "cannot identify the core clock buffer" }
-  set core_clock [get_clocks -of_objects $out_pin]
-  if {[llength $core_clock] != 1} { error "expected one derived core clock" }
-  set period [get_property PERIOD $core_clock]
-  if {abs($period - 512.0/165.0) > 0.001} { error "unexpected core period: $period ns" }
+  set period [slop_check_fixed_clock $local_mmcm]
   print "Slopcore MMCM clock constraint: $period ns"
 }
 

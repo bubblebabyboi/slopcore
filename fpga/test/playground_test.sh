@@ -20,7 +20,17 @@ cat > "$tmp/bin/sudo" <<'FAKE'
 set -eu
 echo "${0##*/} $*" >> "$HOME/log"
 case "${0##*/}:$1" in
-  git:*|make:*|sudo:DEBIAN_FRONTEND=noninteractive|sudo:*/slop_host) ;;
+  git:*|make:*|sudo:DEBIAN_FRONTEND=noninteractive|sudo:sh|flock:-n) ;;
+  sudo:*/slop_host)
+    if [[ $2 == --info ]]; then
+      echo "core_clk_khz=$MOCK_KHZ"
+      echo "vector_bits=$MOCK_BITS"
+    fi ;;
+  slop_host:--help) echo --info ;;
+  sha256sum:-c) cat > "$HOME/checked" ;;
+  stat:-c) echo 1 ;;
+  od:-An)
+    case "$*" in *-j1080*) echo ef53 ;; *"-j 1028"*) echo 1 ;; *) echo 0 ;; esac ;;
   sudo:fpga-describe-local-image) cat "$HOME/slot" ;;
   sudo:fpga-load-local-image) [[ ! -e $HOME/no-load ]] || exit 0; echo "AFI 0 $5 loaded 0 ok 0" > "$HOME/slot" ;;
   *) exit 99 ;;
@@ -88,4 +98,29 @@ echo "AGFI=$public" > "$src/slop-run"
 if SLOP_AGFI=$other "$setup" 2>/dev/null; then exit 1; fi
 "$run" hello.bin
 [[ $(cat "$HOME/slot") == "AFI 0 $candidate loaded 0 ok 0" ]]
+
+# Run the installed Linux wrapper against a tiny cached release. A stale
+# device tree in that directory must not override the manifest.
+export SLOP=$HOME/slopcore SLOP_LINUX_CACHE=$HOME/cache SLOP_LINUX_TMP=$tmp SLOP_DISK=$HOME/disk
+dl=$SLOP_LINUX_CACHE/test
+mkdir -p "$dl" "$SLOP/fpga/host"
+ln -s "$tmp/bin/sudo" "$SLOP/fpga/host/slop_host"
+for cmd in curl zstd truncate flock stat od sha256sum; do ln -s sudo "$tmp/bin/$cmd"; done
+echo disk > "$SLOP_DISK"
+for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-254,-322}{,-v}.dtb; do
+  echo mock > "$dl/$f"
+  echo "mock  $f" >> "$dl/SHA256SUMS"
+done
+check_tree() {
+  : > "$HOME/log"
+  MOCK_KHZ=$1 MOCK_BITS=$2 "$HOME/bin/slop-linux" --tag test -- --timeout 60
+  grep -Fxq "mock  $3" "$HOME/checked"
+  grep -Fq -- "--dtb $dl/$3 " "$HOME/log"
+}
+check_tree 254605 0 slop-f2-254.dtb
+check_tree 254605 512 slop-f2-254-v.dtb
+check_tree 322266 512 slop-f2-322-v.dtb
+grep -v -- '-254' "$dl/SHA256SUMS" > "$dl/old"
+mv "$dl/old" "$dl/SHA256SUMS"
+check_tree 254605 512 slop-f2-v.dtb
 echo 'playground_test: safe image selection and installation passed'
