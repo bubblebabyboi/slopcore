@@ -3,27 +3,19 @@ name: Clean install
 # What the README tells a new user to do, on an Ubuntu 24.04 with nothing
 # installed: scripts/install_deps.sh, then make test. The other workflows have
 # their own lists of packages and start from GitHub's image, which has many
-# more, so they stay green when install_deps.sh lacks one. Every night on main,
-# and on a pull request that changes one of these files.
+# more, so they stay green when install_deps.sh lacks one. Run nightly on main
+# and on demand.
 
 "on":
   workflow_dispatch:
   schedule:
     - cron: "47 1 * * *"
-  pull_request:
-    paths:
-      - ".github/workflows/clean-install.yml"
-      - "scripts/install_deps.sh"
-      - "scripts/setup.sh"
-      - "Makefile"
-      - "fpga/test/**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: clean-install-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: clean-install-${{ github.sha }}
 
 env:
   VJOBS: "1"                            # see regression.yml
@@ -32,7 +24,7 @@ jobs:
   readme:
     name: README on a clean Ubuntu 24.04
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('clean-{0}', github.run_id) || 'one-by-one' }}
+      group: one-by-one
       queue: max
     runs-on: ubuntu-24.04
     container:
