@@ -37,7 +37,7 @@ options.
 |---|---|
 | `today` | the reference core, with the caches it had before #176 |
 | `ooo2`, `ooo3`, `ooo4` | an out-of-order core with 2, 3 and 4 lanes and the sizes below |
-| `design` | the core of [OOO_DESIGN.md](OOO_DESIGN.md), with 2 lanes and all its rules |
+| `design` | the 2-lane core of [OOO_DESIGN.md](OOO_DESIGN.md), with older [crypto timing](#crypto-timing) |
 | `frost` | FROST, with the numbers from its documents, for comparison |
 
 `record.sh` builds the benchmarks and the simulator, runs them, and keeps
@@ -651,15 +651,10 @@ RTL finished every instruction, so the model can be compared directly
 | C kernels, 13 | 2,404,986 | 4,050,166 | at most 0.65% off, one -2.35% |
 | Linux kernel start-up, memory after 40 cycles | 2,999,999 | 11,880,712 | -0.16% |
 
-These cycles, and `today` in all tables, belong to the reference core at
-commit d79cc4d, before the pipelined crypto unit (#225). Since #225 an instruction
-that needs the result of a carry-less multiply, a bit count, SHA or AES waits
-one or two cycles, and CoreMark takes 5,219,307 cycles. The model does not
-know this yet: those instructions still take one cycle in it, on the reference
-core and on the out-of-order ones. Only `design` has times for the carry-less multiply:
-a user starts after 5 cycles and the next one after 4. In the core that is 4 and 1 since
-#240 (`clmul=4 clmulbusy=1`), which gives CoreMark 1.590 instructions per cycle instead of
-1.579. Adjusting the rest and recording again is still to do.
+These cycles, and `today` in the tables, belong to the reference core at
+commit d79cc4d. The first pipelined crypto unit (#225) took CoreMark from
+5,200,507 to 5,219,307 cycles on that core. The [crypto timing](#crypto-timing)
+changed again with #209 and #240.
 
 Since then the preset `today` has got the new direction predictor (#180, #328), the
 jump predictor and the return stack of 8 (#182), and the data cache that asks for
@@ -740,6 +735,38 @@ than half a minute, on seven tiny traces in `tools/core-model/tests`:
 - the cycles of every preset must equal `tests/expected.txt`. After a wanted
   change: `make check-accept`.
 
+### Crypto timing
+
+The table counts cycles from the start of an instruction to the earliest
+start of one that uses its result, with other operands ready and issue slots
+free. Both RTL columns come from the source at `690a525e` (#503). The F2
+build uses the two-lane out-of-order core.
+
+| Instructions | Reference RTL | Two-lane out-of-order RTL | `today`, `ooo2`, `ooo3`, `ooo4` | `design` |
+|---|---:|---:|---:|---:|
+| CLZ, CTZ, CPOP (including W), XPERM4, XPERM8, SHA-256 and SHA-512 | 2 | 4 | 1 | 1 |
+| AES | 3 | 4 | 1 | 1 |
+| CLMUL, CLMULH, CLMULR | 3 | 4 | 1 | 5 |
+
+Both RTL cores can start a new independent crypto instruction every cycle.
+In the [reference core](../rtl/core/slop_core.sv), `cry_stall` waits one extra
+cycle for [`bop_pipe`](../rtl/core/slop_bext_pkg.sv) and a second for `bop_wb`.
+The [out-of-order core](../rtl/ooo/slop_ooo_slow.sv) sets `LATE=1` for the
+[crypto unit](../rtl/core/slop_crypto_pipe.sv). For a start in cycle S it books
+the result in S+1. A user can start in S+4. The value appears on `result_o`
+in S+5.
+
+The [`design` preset](../tools/core-model/config.cpp) still spaces independent
+carry-less multiplies 4 cycles apart. Use `design clmul=4 clmulbusy=1` to match
+the two-lane RTL for those three instructions alone. In the [RTL comparison
+for #240](PERFORMANCE.md#coremark-over-time), the same CoreMark binary took
+3,652,347 cycles before the change and 3,582,557 after it.
+
+For #186 the [reference model](../tools/core-model/inorder.cpp) still needs
+both latencies. The [out-of-order model](../tools/core-model/ooo.cpp) needs
+to send the other instructions through the slow queue. Both need fresh
+traces to check the changes against RTL.
+
 ## What is modelled
 
 **Both:** L1 caches with the RTL's way of replacing lines (`used=1`: the one since
@@ -770,8 +797,9 @@ instructions need 5 cycles to rename.
   has retired (`flush`).
 - One queue for each ALU (`split`). Places can be filled again only later
   (`hold`, `turn`), and a load keeps its place until its data is there.
-- Multiplier, divider and crypto unit start through the second ALU's slot, and
-  their results take the place of a load (`slow`, `clmul`, `clmulbusy`).
+- Multiply, divide and carry-less multiply start through the second ALU's slot,
+  and their results take the place of a load (`slow`, `clmul`, `clmulbusy`).
+  The other [crypto instructions](#crypto-timing) use integer ALU slots.
 - Vector, floating-point, atomic and device instructions start one after the
   other as soon as nothing older can fail, and younger ones go on (`head`). Only
   loads wait until an atomic, a device access or a vector store before them is
