@@ -1,0 +1,45 @@
+TIMER_BARE run=1
+block timer clock: 250000000 Hz
+sum of 256 words, cold cache: 2,232 ns (558 cycles)
+sum of 256 words, warm cache: min 2,544 ns, median 2,628 ns, max 2,628 ns (9 runs)
+1, 10, 100, 1000 dependent additions: 1, 10, 100, 1000 cycles
+a disturbed block: 8,340 ns (2,085 cycles) disturbed: 1 interrupts, 0 traps
+SLOP TEST PASS block_timer
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+SLOP TEST PASS timer_pair
+TIMER_BARE run=2
+block timer clock: 250000000 Hz
+sum of 256 words, cold cache: 2,228 ns (557 cycles)
+sum of 256 words, warm cache: min 2,476 ns, median 2,628 ns, max 2,628 ns (9 runs)
+1, 10, 100, 1000 dependent additions: 1, 10, 100, 1000 cycles
+a disturbed block: 8,352 ns (2,088 cycles) disturbed: 1 interrupts, 0 traps
+SLOP TEST PASS block_timer
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+SLOP TEST PASS timer_pair
+TIMER_BARE run=3
+block timer clock: 250000000 Hz
+sum of 256 words, cold cache: 2,108 ns (527 cycles)
+sum of 256 words, warm cache: min 2,476 ns, median 2,628 ns, max 2,628 ns (9 runs)
+1, 10, 100, 1000 dependent additions: 1, 10, 100, 1000 cycles
+a disturbed block: 8,356 ns (2,089 cycles) disturbed: 1 interrupts, 0 traps
+SLOP TEST PASS block_timer
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+SLOP TEST PASS timer_pair
