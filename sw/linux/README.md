@@ -13,6 +13,7 @@ the hardware contract is [`docs/LINUX_PLATFORM.md`](../../docs/LINUX_PLATFORM.md
 | `slop-*-v.dtb` in `build/linux` | the same trees for a core with the vector unit: `scripts/build_dtbs.sh` adds the names `zve32x` to `zve64d` |
 | `dts/slop-f2.dts` | AWS F2: 48 GiB DDR4 node 0 + 16 GiB pmem disk + 16 GiB HBM node 1, 62.5 MHz |
 | `dts/slop-f2-100.dts` | the same F2 board with the 100 MHz timebase, for AFIs whose core clock is 100 MHz (#53) |
+| `dts/slop-f2-250.dts` | F2 target of 250 MHz. OCL reports `CLK_KHZ=250000` and Linux uses `250000000` Hz |
 | `dts/slop-f2-254.dts` | F2 target of 254.605263 MHz. OCL reports `CLK_KHZ=254605` and Linux uses `254605263` Hz |
 | `dts/slop-f2-300.dts` | F2 with the intermediate 300 MHz timebase (#162) |
 | `dts/slop-f2-322.dts` | F2 target of 322.265625 MHz. OCL reports `CLK_KHZ=322266` and Linux uses `322265625` Hz |
@@ -26,7 +27,7 @@ the hardware contract is [`docs/LINUX_PLATFORM.md`](../../docs/LINUX_PLATFORM.md
 Build (Ubuntu 24.04; package list in `docs/LINUX.md` §2):
 
 ```bash
-bash scripts/build_opensbi.sh            # build/linux/fw_jump.bin + slop-{f2,f2-100,f2-254,f2-300,f2-322,qemu,sim}{,-v}.dtb, slop.dtb
+bash scripts/build_opensbi.sh            # build/linux/fw_jump.bin + slop-{f2,f2-100,f2-250,f2-254,f2-300,f2-322,qemu,sim}{,-v}.dtb, slop.dtb
 bash scripts/build_linux_kernel.sh       # build/linux/Image, Image-initramfs, modules
 sudo bash scripts/build_debian_rootfs.sh # build/debian/slop-debian-13-riscv64.ext4(.zst)
 bash scripts/qemu_slop_boot.sh          # boot it in QEMU (Ctrl-A X quits)

@@ -6,6 +6,7 @@
  *   node 1  HBM system RAM    0x10_8000_0000 .. 0x14_7FFF_FFFF (16 GiB, no CPUs)
  * mtime ticks at the core clock: 62.5 MHz for AFIs built with recipe B1.
  * slop-f2-100.dts is this board with the 100 MHz timebase (recipe B5, #53).
+ * slop-f2-250.dts sets the timebase for the 250 MHz target.
  * slop-f2-254.dts sets the timebase for the 254.605263 MHz target.
  * slop-f2-300.dts sets the intermediate 300 MHz timebase (#162).
  * slop-f2-322.dts sets the timebase for the 322.265625 MHz target.
