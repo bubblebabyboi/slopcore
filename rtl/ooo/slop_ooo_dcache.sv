@@ -525,28 +525,35 @@ module slop_ooo_dcache
 
   addr_t look;
   ways_t look_match, look_same;
+  ways_t put_match, side_match;
   ways_t head_match;                              // for the quick answers: where the head goes, without a choice
   logic  look_hit, put_hits, side_looks, side_hits;
   // The tags of the next word are compared with those of the last one: only the same page.
   assign look = ((side_q == LOOK) || guess1_q) ? side_addr_q[55:3] : ahead_q ? head_addr_i[55:3] : put_i.addr;
+  // Compare in parallel. Choosing the address before the full tag compare
+  // put the side state in front of all ways on the store queue's enable.
   always_comb
     for (int k = 0; k < int'(WAYS); k++) begin
-      look_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ look.tag));
       head_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ head_addr_i[55-:TAG_W]));
+      put_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ put_i.addr[55-:TAG_W]));
+      side_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ side_addr_q[55-:TAG_W]));
       look_same[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag[PART-1:0] ^ look.tag[PART-1:0]));
     end
-  assign look_hit = |look_match;
+  assign look_match = ((side_q == LOOK) || guess1_q) ? side_match : ahead_q ? head_match : put_match;
+  assign look_hit = ((side_q == LOOK) || guess1_q) ? (|side_match) : ahead_q ? (|head_match) : (|put_match);
   // A store of the queue waits while the head is at work, so also between the two halves of an
   // AMO. In the first cycle of a request it may still go, if the tags are its own.
   assign put_may = put_i.valid && !walked_q && (side_q == FREE) && !walk_lock_i && !ahead_q && !then_q && !asked_q;
   assign put_looks = put_may && !tags_move;
   assign side_looks = (side_q == LOOK) && cached_q && !tags_move;
-  assign put_hits = put_looks && look_hit;
+  // put_looks implies FREE and !ahead_q. Only guess1_q can still select
+  // the side address in the expression for look.
+  assign put_hits = put_looks && (guess1_q ? (|side_match) : (|put_match));
   // Whole words only: they need no word of memory.
   assign joins = collects && put_may && (&put_i.bytes) &&
                  !(|(put_i.addr[55:3+WORD_W] ^ {tag_q, set_q}));
   assign put_ready_o = put_hits || joins;
-  assign side_hits = side_looks && look_hit;
+  assign side_hits = side_looks && (|side_match);
   // Only lines have tags, so what hits is no device. A load must not have read the RAMs
   // before the last store was in them.
   assign stale = (w_q && (w_at_q == ahead_at_q)) || (wrote_q && (wrote_at_q == ahead_at_q));
@@ -582,7 +589,7 @@ module slop_ooo_dcache
         LOOK: begin
           side_q   <= !cached_q ? (early_q ? FREE : DEVICE)
                     : !side_hits ? FREE : (side_op_q == DOP_STORE) ? DONE : DATA;
-          missed_q <= side_looks && !look_hit;
+          missed_q <= side_looks && !(|side_match);
         end
         DATA:    side_q <= walker_q ? DONE : FREE;
         DEVICE:  if (device_goes) side_q <= ANSWER;
