@@ -95,6 +95,6 @@ module slop_ooo_dcache_harness
       .SETS(SETS), .WAYS(WAYS), .PART(PART),
       .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
   ) u_dcache (
-      .ask_i(ask), .page_i(page), .tell_o(tell), .put_i(put), .*);
+      .ask_i(ask), .keys_i('0), .page_i(page), .tell_o(tell), .put_i(put), .*);
 endmodule
 `default_nettype wire

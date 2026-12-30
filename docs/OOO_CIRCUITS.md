@@ -424,6 +424,14 @@ core, that question took 12 levels.
 
 - **Eight bits of the tag pick the way,** and the whole tag, compared beside it, says
   whether it is a hit. For that a set never holds two lines with the same eight bits.
+  In M1 the core compares each RAM tag and the tag of the forwarded word with two
+  possible keys. One comes from the small TLB. The other comes from a page already
+  known on a retry, or from the address for a large page or a bare build. M2 chooses
+  between the two sets of matches and still checks the full tag and permissions.
+  This moves the short comparisons off the path from the registered page number
+  to the next instruction's operands. It adds work in M1 after the tags have been
+  put in RAM order. The [connected proof](VERIFICATION.md#formal-proofs) checks
+  that the same words are selected in the same cycle.
 - **A whole line goes in or out in one cycle.** There are as many ways as words in a
   line, and word w of way k is in RAM k ^ w. So a load finds its word of every way at one
   place of all RAMs, and the words of one line are in different RAMs. In the RAMs a line

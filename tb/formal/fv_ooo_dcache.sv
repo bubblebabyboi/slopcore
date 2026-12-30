@@ -239,7 +239,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   slop_ooo_dcache #(
       .SETS(2), .WAYS(2), .PART(2), .C0_BASE(64'h100), .C0_SIZE(64'h100)
   ) dut (
-      .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .page_i(page), .tell_o(tell),
+      .clk_i, .rst_ni, .cache_en_i(cache_en), .ask_i(ask), .keys_i('0), .page_i(page), .tell_o(tell),
       .put_i(put_q), .next_i((put_q.valid && !put_ready) ? behind_i : {3'd0, put_n.addr[8:3]}), .put_ready_o(put_ready),
       .head_req_i(head_req), .head_early_i(head_q.on && early_q), .head_addr_i({55'd0, head_q.addr}), .head_op_i(head_q.op),
       .head_bytes_i(head_q.bytes), .head_data_i(head_q.data), .head_rsp_o(head_rsp),

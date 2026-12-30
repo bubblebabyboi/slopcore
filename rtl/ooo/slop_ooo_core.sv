@@ -113,6 +113,7 @@ module slop_ooo_core
   // Memory
   cache_ask_t                    cache_ask;
   cache_page_t                   cache_page;
+  cache_keys_t                   cache_keys;
   cache_tell_t                   cache_tell;
   search_t                       search;
   found_t                        found;
@@ -513,7 +514,7 @@ module slop_ooo_core
       .book_i({head_book, slow_book}), .book_bet_i(head_bets), .no_bets_i(slower.bet), .go_o(mem_go),
       .data_go_o(data_go), .came_i(came.mem), .data_came_i(came.data), .base_i(opnd[0]),
       .ask_o(cache_ask), .search_o(search), .found_i(found), .book_data_i({head_result, slow_result}), .book_ok_i(head_result_ok),
-      .cache_page_o(cache_page), .cache_tell_i(cache_tell), .leave_o(leave), .gone_o(mem_gone),
+      .keys_o(cache_keys), .cache_page_o(cache_page), .cache_tell_i(cache_tell), .leave_o(leave), .gone_o(mem_gone),
       .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(load_report),
       .page_ask_o(page_ask), .page_ahead_o(page_ahead), .page_end_i(page_end), .page_i(page),
       .store_left_i(mem_left.store), .left_o(load_left));
@@ -633,12 +634,12 @@ module slop_ooo_core
   // ------------------------------------------------------------
   logic ev_load, ev_dmiss;
   slop_ooo_dcache #(
-      .SETS(DC_SETS), .WAYS(DC_WAYS),
+      .SETS(DC_SETS), .WAYS(DC_WAYS), .EARLY_PICK(1'b1),
       .WALK_PMP_STABLE(FPGA_TIMING && slop_pkg::HAS_MMU),
       .C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)
   ) u_dcache (
       .clk_i, .rst_ni, .cache_en_i,
-      .ask_i(cache_ask), .page_i(cache_page), .tell_o(cache_tell),
+      .ask_i(cache_ask), .keys_i(cache_keys), .page_i(cache_page), .tell_o(cache_tell),
       .put_i(store_put), .next_i(store_next), .put_ready_o(store_put_ready),
       .head_req_i(head_req), .head_early_i(head_early), .head_addr_i(head_pa), .head_op_i(head_op), .head_bytes_i(head_bytes),
       .head_data_i(head_data), .head_rsp_o(head_rsp), .head_pre_i(head_pre), .head_pre_addr_i(head_va[11:3]),

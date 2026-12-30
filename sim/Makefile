@@ -207,6 +207,10 @@ $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs
 # take many minutes, CHANGED=/path/to/list only what reads a file of that list;
 # docs/VERIFICATION.md.
 FORMAL_TOOLS ?= $(ROOT)/deps/oss-cad-suite
+.PHONY: formal-pick
+formal-pick:
+	cd $(ROOT) && bash tb/formal/prove_pick.sh $(abspath $(FORMAL_TOOLS))
+
 .PHONY: formal-walk
 formal-walk:
 	cd $(ROOT) && bash tb/formal/prove_walk.sh $(abspath $(FORMAL_TOOLS)) \

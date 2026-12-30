@@ -5,7 +5,7 @@
 //
 // Loads. One can come in every cycle, and none ever waits:
 //   X    ask_i    the data RAMs get its address, straight from the adder
-//   M1            they read into their output registers; tags, from LUT RAM
+//   M1   keys_i   read into output registers. EARLY_PICK compares both possible pages
 //   M2   page_i   tags are compared, the word is picked, shifted and extended
 //        tell_o   the data, or no hit. The load then tries again
 //
@@ -103,13 +103,17 @@ module slop_ooo_dcache
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
     parameter logic [63:0] C1_SIZE = 64'h0,
-    parameter bit WALK_PMP_STABLE = 1'b0
+    parameter bit WALK_PMP_STABLE = 1'b0,
+    parameter bit EARLY_PICK = 1'b0             // keys_i supplies both page candidates in M1
 ) (
     input  wire                clk_i,
     input  wire                rst_ni,
     input  wire                cache_en_i,        // 0: head and walker go to memory
     // Load pipe
     input  wire cache_ask_t    ask_i,             // X
+    /* verilator lint_off UNUSEDSIGNAL */        // only with EARLY_PICK
+    input  wire cache_keys_t   keys_i,            // M1
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire cache_page_t   page_i,            // M2
     output cache_tell_t        tell_o,
     // Store queue
@@ -394,13 +398,42 @@ module slop_ooo_dcache
   logic        can_miss;                          // a line can be asked for in this cycle
   logic [63:0] picked, word;
   assign m2_addr = {page_i.page, m2_offset_q[11:3]};
-  assign pick_new = m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
+  // A tag may start in the page offset. The low eight page bits suffice
+  // for PART <= 8 at any supported geometry. A wider key or a standalone
+  // cache without M1 keys retains the M2 comparison.
+  localparam bit PREPICK = EARLY_PICK && (PART <= 8);
+  logic [WAYS:0] match_early;
+  if (PREPICK) begin : g_pick
+    logic [PART-1:0] direct, tlb, forwarding;
+    ways_t hit_direct, hit_tlb;
+    logic [WAYS:0] direct_q, tlb_q;
+    logic use_direct_q;
+    assign direct = PART'({keys_i.direct, m1_offset_q[11:3]} >> AT_W);
+    assign tlb = PART'({keys_i.tlb, m1_offset_q[11:3]} >> AT_W);
+    assign forwarding = m1_clash ? wrote_part_q : tag_q[PART-1:0];
+    for (genvar k = 0; k < int'(WAYS); k++) begin : g_way
+      assign hit_direct[k] = m1_part[k] == direct;
+      assign hit_tlb[k] = m1_part[k] == tlb;
+    end
+    // Compare the tags in RAM order, in parallel. Keep the choice
+    // of page off both paths until M2. The extra bit is the forwarded word.
+    always_ff @(posedge clk_i) begin
+      direct_q <= {forwarding == direct, hit_direct};
+      tlb_q <= {forwarding == tlb, hit_tlb};
+      use_direct_q <= keys_i.use_direct;
+    end
+    assign match_early = use_direct_q ? direct_q : tlb_q;
+  end else begin : g_late
+    assign match_early = '0;
+  end
+  assign pick_new = PREPICK ? m2_new_q && match_early[WAYS]
+                            : m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
   always_comb begin
     picked = {64{pick_new}} & m2_new_data_q;
     for (int k = 0; k < int'(WAYS); k++) begin
       m2_match[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag ^ m2_addr.tag));
       m2_same[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag[PART-1:0] ^ m2_addr.tag[PART-1:0]));
-      pick[k] = m2_there_q[k] && !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0]));
+      pick[k] = m2_there_q[k] && (PREPICK ? match_early[k] : !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0])));
       picked |= {64{pick[k]}} & ram[k];
     end
     m2_line = !(|(tag_q ^ m2_addr.tag));

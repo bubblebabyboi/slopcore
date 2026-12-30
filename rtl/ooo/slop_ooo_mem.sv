@@ -475,6 +475,7 @@ module slop_ooo_mem
     output cache_ask_t                        ask_o,
     // M1
     output search_t                           search_o,
+    output cache_keys_t                       keys_o,
     // M2
     input  wire found_t                       found_i,
     input  wire  [1:0][63:0]                  book_data_i,   // as book_i
@@ -629,6 +630,11 @@ module slop_ooo_mem
     allowed = big_ok || (here && (m1_q.is_store ? entry.store_ok : entry.load_ok));
     refused = !big_ok && here && (m1_q.is_store ? entry.store_no : !entry.load_ok);
     mapped_page = m1_q.known ? m1_q.page : big_ok ? {big.block, addr_q[20:12]} : entry.page;
+    // The data cache can compare both before it knows whether the large
+    // translation matches. In bare mode even a retry uses the address.
+    keys_o.direct = (HAS_MMU && m1_q.known) ? m1_q.page[7:0] : addr_q[19:12];
+    keys_o.tlb = entry.page[7:0];
+    keys_o.use_direct = !HAS_MMU || m1_q.known || big_ok;
     // Aligned, and an address of Sv39. In machine mode others are right, too,
     // but there is no memory: the head may find that out.
     unique case (m1_q.funct3[1:0])
