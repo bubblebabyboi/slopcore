@@ -116,8 +116,23 @@ case " $* " in
   *" --memtest "*) if [[ $MOCK_FAULT == host ]]; then inject host; exit 2; fi ;;
   *cpu_soc_test.bin*" --scrub never "*|*" --scrub never "*cpu_soc_test.bin*)
     if [[ $MOCK_FAULT == ecc ]]; then inject ecc; fail timeout; fi
+    case "$MOCK_FAULT" in
+      clean|missing-pass|masked-error|unexpected-scrub)
+        inject "$MOCK_FAULT"
+        if [[ $MOCK_FAULT != missing-pass ]]; then echo 'SOC CPU PASS'; fi
+        if [[ $MOCK_FAULT == masked-error ]]; then echo '[slop_host] first memory error: SLVERR' >&2; fi
+        if [[ $MOCK_FAULT == unexpected-scrub ]]; then echo '[slop_host] scrubbed DDR4 (64 GiB)' >&2; fi
+        echo '[slop_host] result: PASS (SOC CPU PASS)' >&2
+        exit 0 ;;
+    esac
     echo '[slop_host] first memory error: read of SoC PA 0x80000000: SLVERR' >&2
     fail 'memory error (STATUS.mem_err)' ;;
+  *cpu_soc_test.bin*)
+    if [[ $MOCK_FAULT == no-scrub ]]; then inject no-scrub
+    else echo '[slop_host] scrubbed DDR4 (64 GiB)' >&2; fi
+    echo 'SOC CPU PASS'
+    echo '[slop_host] result: PASS (SOC CPU PASS)' >&2
+    exit 0 ;;
   *" --ignore-mem-err "*)
     addr=0x0000001480000000
     if [[ $MOCK_FAULT == missing-capture && $* == *f2_platform_test.bin* ]]; then
@@ -173,8 +188,11 @@ check() {  # fault or good, vector width, optional required Linux DTB
   PATH=$work/bin MOCK_DIR=$work MOCK_OUT=$out MOCK_FAULT=$fault MOCK_BITS=$bits \
     MOCK_IMAGE=$image MOCK_TREE=$tree bash "$work/scripts/f2_platform_tests.sh" "$image" "$payload" "$out" "$@" \
     > "$work/log" 2>&1 || rc=$?
-  if [[ $fault == good ]]; then
+  if [[ $fault == good || $fault == clean ]]; then
     [[ $rc == 0 ]] || { cat "$work/log" >&2; exit 1; }
+    if [[ $fault == clean ]]; then
+      grep -Fq '#62 not reproduced' "$out/results.txt"
+    fi
     for step in ecc62-noscrub cpu-scrub memtest-engine platform platform-oob platform-failcode platform-reboot \
                 memtest-core ram-range ram-range-outside smoke s_hello ex-hello ex-vector_dot ex-hbm_touch console bulk-t1 bulk-t8; do
       grep -q "^$step " "$out/results.txt" || { echo "missed $step" >&2; exit 1; }
@@ -197,10 +215,12 @@ check() {  # fault or good, vector width, optional required Linux DTB
   [[ -z $(ls -A "$TMPDIR") ]] || { echo "bulk files left after $fault" >&2; exit 1; }
 }
 check good 0
+check clean 0 "$tree"
 check good 0 "$tree"
 check good 512 "$tree"
 check good 512 slop-f2-100-v.dtb
-for bad in load wrong-image host-image host ecc code vector pmem missing-capture wrong-address short ddr hbm stale existing \
+for bad in load wrong-image host-image host ecc missing-pass masked-error unexpected-scrub no-scrub \
+           code vector pmem missing-capture wrong-address short ddr hbm stale existing \
            console-exit console-marker missing missing-hbm linux-marker timebase; do
   check "$bad" 0 "$tree"
 done
