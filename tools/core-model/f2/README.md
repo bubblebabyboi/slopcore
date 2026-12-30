@@ -83,3 +83,22 @@ about clock or cache changes.
 Boot is a separate measurement. Record host times at the SoC release and
 the login prompt on each fresh load. The guest command runner starts after
 login and cannot count events during early kernel startup.
+
+## Fixed workload results
+
+The 4,000,000-byte text from the pinned guest has SHA-256
+`8d0d67934cc9728ebfa45553896abed1dcc0f2a331bcac10d5e0aa9824164b2d`.
+The summary checks the exact SHA-256 of these two output lines, each
+with one final LF. The first can be checked independently by indexing
+identifiers in the first 12,000 lines, sorting by count and spelling,
+and computing the JSON length and three most common word lengths.
+The second must be the unprivileged login name.
+
+```text
+REAL PROGRAMS: python 4145 self 386992 [(7, 477), (6, 426), (8, 421)]
+slop
+```
+
+The compiler artifact must run its help command. Compression must
+round-trip to the original bytes and pass the gzip integrity test.
+The two generated files must each be identical across all three runs.

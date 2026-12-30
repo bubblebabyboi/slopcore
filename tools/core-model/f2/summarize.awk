@@ -3,6 +3,9 @@
 # Do not print log text, or emit any rows until the whole run passes.
 # Spread is 100 * (max - min) / median, undefined for a zero median.
 BEGIN {
+    # Exact stdout including the final LF on the pinned guest. See README.md.
+    want["python"] = "e8d6b133d60a7125a626271731d8e960c2739d9eb04640dd4df9441d3282c9d3"
+    want["ssh"] = "6103a94644491ac53d69b6f90a8c5fca8ac3a0a2d1c7b270203e054d87f27d9f"
     OFS = "\t"
     jobs = split("gcc python gzip ssh", job)
     n = split("wall_ns wall_cycles block_cycles enabled_ns running_ns cycles instructions branches " \
@@ -44,7 +47,7 @@ $1 ~ /^SLOP_(COUNT|BENCH)\r*$/ {
         f[pair[1]] = pair[2]
     }
     if ($1 == "SLOP_BENCH" && "input_bytes" in f) {
-        if (NF != 3 || !uint(f["input_bytes"]) || f["input_bytes"] + 0 == 0) fail("invalid input size")
+        if (NF != 3 || input_seen++ || f["input_bytes"] !~ /^4000000$/) fail("invalid input size")
         clock_rate(f["clock_hz"])
         next
     }
@@ -55,6 +58,7 @@ $1 ~ /^SLOP_(COUNT|BENCH)\r*$/ {
         sha = f["sha256"]
         if (NF != 5 || f["result"] != "ok" || length(sha) != 64 || sha ~ /[^0-9a-f]/)
             fail("missing or failed output check")
+        if (label in want && sha != want[label]) fail("incorrect workload output")
         if (checked[label,run]++) fail("duplicate output check")
         # Force a string comparison even if the entire digest is decimal.
         if (label in digest && ("x" digest[label]) != ("x" sha)) fail("output changed")
@@ -81,6 +85,7 @@ $1 ~ /^SLOP_(COUNT|BENCH)\r*$/ {
 END {
     if (bad) exit 1
     if (!finished) fail("missing completion")
+    if (!input_seen) fail("missing input size")
     for (j = 1; j <= jobs; j++)
         for (r = 1; r <= 3; r++)
             if (!counted[job[j],r] || !checked[job[j],r]) fail("incomplete set of runs")

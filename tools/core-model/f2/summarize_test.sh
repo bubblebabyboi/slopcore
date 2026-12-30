@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 {
     echo "unrelated boot messages"
-    echo "SLOP_BENCH input_bytes=42 clock_hz=250000152"
+    echo "SLOP_BENCH input_bytes=4000000 clock_hz=250000152"
     for run in 1 2 3; do
         # In run 2 ns * Hz / 1e9 ends in .999999992. A double rounds up.
         case $run in
@@ -19,7 +19,12 @@ trap 'rm -rf "$tmp"' EXIT
         for job in gcc python gzip ssh; do
             id=$((id + 1))
             echo "SLOP_COUNT label=$job run=$run status=ok wall_ns=$ns clock_hz=250000152 wall_cycles=$wall block_cycles=4994657500 enabled_ns=19978618888 running_ns=19978618888 cycles=4994657900 instructions=321456789 branches=$branches direction_misses=$misses jump_misses=2 icache_misses=3 dcache_misses=4 itlb_misses=5 dtlb_misses=6"
-            printf 'SLOP_BENCH label=%s run=%d result=ok sha256=%d%063d\n' "$job" "$run" "$id" 0
+            case $job in
+                python) digest=e8d6b133d60a7125a626271731d8e960c2739d9eb04640dd4df9441d3282c9d3 ;;
+                ssh) digest=6103a94644491ac53d69b6f90a8c5fca8ac3a0a2d1c7b270203e054d87f27d9f ;;
+                *) digest=$(printf '%d%063d' "$id" 0) ;;
+            esac
+            printf 'SLOP_BENCH label=%s run=%d result=ok sha256=%s\n' "$job" "$run" "$digest"
         done
     done
     echo "SLOP_BENCH finished failed=0"
@@ -31,7 +36,7 @@ awk -F '\t' '
     $2 == "branches" && $3 == 100 && $4 == 200 && $5 == 300 && $6 == 100 {ok++}
     $2 == "direction_misses" && $4 == 0 && $6 == "NA" {ok++}
     $2 == "wall_cycles" && $3 == 4994657641 && $4 == 4994657643 && $5 == 4994657644 && $6 > 0 {ok++}
-    NR > 1 && (length($7) != 64 || substr($7,1,1) != int((NR-2)/14)+1 || $8 != 250000152) {exit 1}
+    NR > 1 && (length($7) != 64 || substr($7,1,1) != substr("1e36",int((NR-2)/14)+1,1) || $8 != 250000152) {exit 1}
     END {if (NR != 57 || ok != 12) exit 1}
 ' "$tmp/summary"
 awk '{printf "%s\r\n", $0}' "$tmp/good" | awk -f "$script" | cmp - "$tmp/summary"
@@ -48,6 +53,11 @@ reject() {
     test -s "$tmp/err"
     if grep -q PRIVATE "$tmp/err"; then exit 1; fi
 }
+reject '2d'
+reject '2p'
+reject '2s/4000000/3999999/'
+reject '/label=python .*sha256=/s/sha256=./sha256=1/'
+reject '/label=ssh .*sha256=/s/sha256=./sha256=2/'
 reject '3d'
 reject '4d'
 reject '3p'
@@ -60,7 +70,7 @@ reject '4s/result=ok/result=failed/'
 reject '4s/0$/1/'
 reject '4s/0$//'
 reject '4s/0$/X/'
-reject '2s/input_bytes=42/input_bytes=0/'
+reject '2s/input_bytes=4000000/input_bytes=0/'
 reject '3s/clock_hz=250000152/clock_hz=250000151/'
 reject '11s/wall_cycles=4994657641/wall_cycles=4994657642/'
 reject '3s/ block_cycles=[0-9]*//'
