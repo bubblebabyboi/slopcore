@@ -708,7 +708,7 @@ $(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: $(ROOT)/tb/cpp/ooo_window.h
 $(BUILD)/ooo_fetch_tb $(BUILD)/ooo_fetch_small_tb: VFLAGS := +define+SLOP_RANDOM_TABLES $(VFLAGS)
 .PHONY: ooo_fetch ooo_fetch_small
 ooo: ooo_fetch ooo_fetch_small
-ooo-lint: ooo-lint_fetch
+ooo-lint: ooo-lint_fetch ooo-lint_fetch_small
 ooo-list: ooo-list_fetch
 ooo-levels: ooo-levels_fetch
 

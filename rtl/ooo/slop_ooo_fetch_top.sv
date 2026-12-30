@@ -5,8 +5,10 @@
 module slop_ooo_fetch_top
   import slop_ooo_pkg::*;
 #(
-    parameter int unsigned NEAR = 256,
-    parameter int unsigned FAR  = 4096
+    parameter int unsigned NEAR  = 256,
+    parameter int unsigned FAR   = 4096,
+    parameter int unsigned TAG   = 13,
+    parameter int unsigned PAGES = 16
 ) (
     input  wire                      clk_i,
     input  wire                      rst_ni,
@@ -57,7 +59,7 @@ module slop_ooo_fetch_top
   branch_t                  branch;
   wire                      fault, fault_page, take_back, ireq_valid, ireq_first, page_first;
   wire  [63:0]              fault_addr, va, ireq_addr;
-  slop_ooo_fetch #(.NEAR(NEAR), .FAR(FAR)) u_fetch (
+  slop_ooo_fetch #(.NEAR(NEAR), .FAR(FAR), .TAG(TAG), .PAGES(PAGES)) u_fetch (
       .clk_i, .rst_ni, .boot_pc_i, .room_i(room_q), .give_o(give), .take_back_o(take_back), .instr_o(instr), .branch_o(branch),
       .fault_o(fault), .fault_page_o(fault_page), .fault_addr_o(fault_addr), .flush_i(flush_q),
       .resolve_i(resolve_q), .commit_i(commit_q), .calls_i(calls_q), .priv_i(priv_q), .satp_i(satp_q), .va_o(va), .pa_ok_i(pa_ok_q), .pa_i(pa_q),
