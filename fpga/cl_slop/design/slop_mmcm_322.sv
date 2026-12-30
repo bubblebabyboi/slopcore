@@ -1,0 +1,64 @@
+// The F2 Shell supplies 250 MHz. PFD = 250 / 4 = 62.5 MHz,
+// VCO = 62.5 * 20.625 = 1289.0625 MHz, output = VCO / 4.
+// The direct feedback connection selects internal compensation (UG572).
+`default_nettype none
+module slop_mmcm_322 (
+  input  wire clk_main_i,
+  input  wire rst_main_ni,
+  input  wire sdk_rst_ni,
+  output wire clk_core_o,
+  output wire rst_src_no
+);
+  wire feedback, raw_clk, locked;
+  logic [3:0] restart_q;
+
+  MMCME4_BASE #(
+    .CLKIN1_PERIOD    (4.000),
+    .DIVCLK_DIVIDE    (4),
+    .CLKFBOUT_MULT_F  (20.625),
+    .CLKOUT0_DIVIDE_F (4.000)
+  ) u_mmcm (
+    .CLKIN1   (clk_main_i),
+    .RST      (restart_q[3]),
+    .PWRDWN   (1'b0),
+    .CLKFBOUT (feedback),
+    .CLKFBIN  (feedback),
+    .CLKOUT0  (raw_clk),
+    .LOCKED   (locked),
+    .CLKFBOUTB (), .CLKOUT0B (),
+    .CLKOUT1 (), .CLKOUT1B (), .CLKOUT2 (), .CLKOUT2B (),
+    .CLKOUT3 (), .CLKOUT3B (), .CLKOUT4 (), .CLKOUT5 (), .CLKOUT6 ()
+  );
+  BUFG u_bufg (.I(raw_clk), .O(clk_core_o));
+
+  // Assert both converter resets immediately on loss of lock, even if
+  // the clock stops. Stretch the low pulse across four main clock edges.
+  // CDC_RST_CORE and CDC_RST_CVT_MAIN release each side on its own clock.
+  wire lock_ok;
+  xpm_cdc_async_rst CDC_LOCK (
+    .src_arst  (locked),
+    .dest_clk  (clk_main_i),
+    .dest_arst (lock_ok)
+  );
+
+  // UG572 requires a reset after losing lock. Sample the asynchronous
+  // falling edge as data before using it to restart the MMCM. Four
+  // cycles (16 ns) exceed DS923's 5 ns minimum pulse. The SDK can hold
+  // the core in reset independently while the MMCM acquires lock.
+  (* ASYNC_REG = "TRUE" *) logic [1:0] lock_sync_q;
+  logic was_locked_q;
+  always_ff @(posedge clk_main_i or negedge rst_main_ni) begin
+    if (!rst_main_ni) begin
+      lock_sync_q  <= '0;
+      was_locked_q <= 1'b0;
+      restart_q    <= '1;
+    end else begin
+      lock_sync_q  <= {lock_sync_q[0], lock_ok};
+      was_locked_q <= lock_sync_q[1];
+      if (was_locked_q && !lock_sync_q[1]) restart_q <= '1;
+      else restart_q <= {restart_q[2:0], 1'b0};
+    end
+  end
+  assign rst_src_no = sdk_rst_ni & lock_ok & was_locked_q & !restart_q[3];
+endmodule
+`default_nettype wire

@@ -94,15 +94,23 @@ these files in `build/linux/`.
 |---|---:|---|---|
 | 62.5 MHz (B1) | 62,500,000 | `slop-f2.dtb` | `slop-f2-v.dtb` |
 | 100 MHz (B5, #53) | 100,000,000 | `slop-f2-100.dtb` | `slop-f2-100-v.dtb` |
-| 300 MHz (target, #162) | 300,000,000 | `slop-f2-300.dtb` | `slop-f2-300-v.dtb` |
+| 300 MHz (intermediate, #162) | 300,000,000 | `slop-f2-300.dtb` | `slop-f2-300-v.dtb` |
+| 322.265625 MHz (target) | 322,265,625 | `slop-f2-322.dtb` | `slop-f2-322-v.dtb` |
 
 Use `slop_host --info` to check the loaded image's clock and vector support.
-It recommends a file in `dtb=` for these rates. The 300 MHz trees prepare for
-a future image. Loading a device tree leaves the FPGA clock unchanged.
+It recommends a file in `dtb=` for these rates. Loading a device tree leaves
+the FPGA clock unchanged.
 
-The host reads the clock from OCL `CLK_KHZ`. By default it warns if the
-timebase differs and fixes the copy loaded into memory. The file on disk
-stays unchanged.
+Request the 322.265625 MHz profile with `--mmcm-322` at build time.
+This profile disables runtime clock changes through `--recipe-b`. The OCL
+register `CLK_KHZ` holds the rounded value `322266`. For this profile
+`slop_host --info` reports both `core_clk_khz=322266` and
+`core_clk_hz=322265625`. Use the latter for the nominal timer rate.
+Multiplying the rounded value by 1,000 would add 375 Hz.
+
+By default the host warns if the timebase differs and fixes the copy
+loaded into memory. The file on disk stays unchanged. With `--calibrate`
+the host uses the measured frequency, which can differ from the nominal rate.
 
 ## Boot
 

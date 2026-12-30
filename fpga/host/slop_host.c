@@ -110,11 +110,17 @@ static inline bool is_slop_id(uint32_t id) { return id == SLOP_ID || id == SLOP_
 #define MAX_LOADS 64
 #define MAX_SAVES 16
 #define MAX_MARKERS 16
-// Core clock = AWS_CLK_GEN clk_extra_b1, in kHz per group-B recipe B0..B5
+// For AFIs using AWS_CLK_GEN clk_extra_b1, kHz per group-B recipe B0..B5
 // (aws-fpga v2.3.5 hdk/docs/Clock_Recipes_User_Guide.md; the same table as
 // fpga/cl_slop/build/scripts/synth_cl_slop.tcl, which builds the
 // recipe's value into OCL CLK_KHZ).
 static const uint32_t RECIPE_B_KHZ[6] = {125000, 62500, 225000, 62500, 75000, 100000};
+// A fixed MMCM is independent of group B. OCL CLK_KHZ carries its nearest
+// kHz. Linux and the calibration reference need the exact nominal rate.
+#define MMCM_322_KHZ 322266u
+static uint32_t nominal_hz(uint32_t khz) {
+  return khz == MMCM_322_KHZ ? 322265625u : khz * 1000u;
+}
 
 #ifdef SV_TEST
 // HDK XSIM co-simulation build (fpga/host/cosim/): the SDK calls are
@@ -142,8 +148,8 @@ static pci_bar_handle_t ocl = PCI_BAR_HANDLE_INIT;
 static pci_bar_handle_t pcis = PCI_BAR_HANDLE_INIT;
 static uint8_t *pcis_map;          // mmap'd BAR4 (write combining), NULL = burst API
 static uint64_t ram_size;          // SoC RAM window (bytes)
-static uint32_t core_khz;          // core clock = mtime rate (0: unknown)
-static uint32_t core_hz;           // the same in Hz, measured with --calibrate
+static uint32_t core_khz;          // nominal clock rounded to kHz (0: unknown)
+static uint32_t core_hz;           // mtime rate in Hz, measured with --calibrate
 static uint32_t vector_bits;       // VLEN of the vector unit, 0: there is none
 static bool keep_timebase;         // --keep-timebase: load the DTB as it is
 static int verbose = 1;
@@ -188,6 +194,11 @@ static uint32_t rd(uint64_t off) {
   if (v == UINT32_MAX && (fpga_pci_peek(ocl, R_ID, &id) != 0 || id == UINT32_MAX))
     die(3, "the FPGA does not answer (register 0x%03" PRIx64 " reads as all ones)", off);
   return v;
+}
+static void attach_ocl(int slot) {
+  if (fpga_pci_attach(slot, FPGA_APP_PF, APP_PF_BAR0, 0, &ocl) != 0) die(3, "attach OCL BAR0 failed");
+  const uint32_t id = rd(R_ID);
+  if (!is_slop_id(id)) die(3, "OCL ID 0x%08x is not the Slopcore CL (0x%08x)", id, SLOP_ID);
 }
 static void wr(uint64_t off, uint32_t v) {
   if (fpga_pci_poke(ocl, off, v) != 0) die(3, "OCL write 0x%03" PRIx64 " failed", off);
@@ -509,6 +520,7 @@ static const char *dtb_for_khz(uint32_t khz) {
   if (khz == 62500) return vector_bits ? "slop-f2-v.dtb" : "slop-f2.dtb";
   if (khz == 100000) return vector_bits ? "slop-f2-100-v.dtb" : "slop-f2-100.dtb";
   if (khz == 300000) return vector_bits ? "slop-f2-300-v.dtb" : "slop-f2-300.dtb";
+  if (khz == MMCM_322_KHZ) return vector_bits ? "slop-f2-322-v.dtb" : "slop-f2-322.dtb";
   return NULL;
 }
 
@@ -556,7 +568,7 @@ static void fdt_check_timebase(const char *path, uint8_t *fdt, size_t len) {
     info("WARNING: %s has no /cpus/timebase-frequency (the core clock is %u Hz)", path, hz);
   } else if (t.found == hz && !t.n_fixed) {
     info("%s: timebase-frequency %u Hz = the core clock", path, t.found);
-  } else if (t.n_fixed && hz != core_khz * 1000u) {
+  } else if (t.n_fixed && hz != nominal_hz(core_khz)) {
     info("%s: timebase-frequency %u Hz replaced by the measured core clock, %u Hz", path, t.found, hz);
   } else if (t.n_fixed) {
     info("WARNING: %s: timebase-frequency %u Hz, but the core clock is %u Hz: loaded with %u Hz "
@@ -612,7 +624,7 @@ static void clk_report(const char *what, struct clk_point p, struct clk_point q)
   if (ppm < 0) snprintf(bound, sizeof bound, "error unknown: host clock not synchronized");
   else snprintf(bound, sizeof bound, "error below %.3f ppm", ppm);
   info("%s: %.1f Hz over %.1f s (%+.3f ppm from nominal; %s)", what, hz,
-       (double)(q.ns - p.ns) * 1e-9, core_khz ? (hz / (core_khz * 1000.0) - 1.0) * 1e6 : 0.0, bound);
+       (double)(q.ns - p.ns) * 1e-9, core_khz ? (hz / nominal_hz(core_khz) - 1.0) * 1e6 : 0.0, bound);
 }
 // Measure the core clock for `seconds` and use the result as core_hz.
 static void calibrate(double seconds) {
@@ -624,7 +636,7 @@ static void calibrate(double seconds) {
   }
   q = clk_point();
   clk_report("calibrated core clock", p, q);
-  const double hz = clk_hz(p, q), nominal = core_khz * 1000.0;
+  const double hz = clk_hz(p, q), nominal = nominal_hz(core_khz);
   if (core_khz && (hz < nominal * 0.999 || hz > nominal * 1.001))
     die(3, "the measured core clock %.0f Hz is not the expected %.0f Hz", hz, nominal);
   core_hz = (uint32_t)(hz + 0.5);
@@ -880,19 +892,23 @@ static void usage(const char *p) {
 "  -S N               FPGA slot (default 0)\n"
 "  --afi agfi-...     load this AFI first (else it must already be loaded)\n"
 "  --info             print the AFI, clock, memory and matching DTB if known as\n"
-"                     key=value lines on stdout and exit; the SoC is not touched\n"
+"                     key=value lines on stdout and exit. core_clk_hz gives the\n"
+"                     timebase in Hz, core_clk_khz the rounded nominal clock.\n"
+"                     The host does not start or stop the SoC\n"
 "  --recipe-b N       program AWS_CLK_GEN group B recipe N (0..5; 1 = 62.5 MHz,\n"
 "                     5 = 100 MHz) instead of keeping the AFI's build recipe\n"
-"                     (CLK_KHZ); the RTC increment follows\n"
+"                     (CLK_KHZ). The RTC increment follows. Unavailable on\n"
+"                     the fixed 322.265625 MHz clock\n"
 "  --linux            OpenSBI fw_jump (--fw) at 0x80000000, Linux --image at\n"
 "                     0x80200000, --dtb at --dtb-addr (0x83000000) [--initrd F\n"
 "                     at --initrd-addr (0x84000000)]; a /chosen/rng-seed in the\n"
 "                     DTB is filled with fresh random bytes, and a\n"
 "                     /cpus/timebase-frequency other than the core clock is\n"
 "                     replaced by it. Use slop-f2.dtb at 62.5 MHz,\n"
-"                     slop-f2-100.dtb at 100 MHz or slop-f2-300.dtb at 300 MHz.\n"
+"                     slop-f2-100.dtb at 100 MHz, slop-f2-300.dtb at 300 MHz\n"
+"                     or slop-f2-322.dtb at 322.265625 MHz.\n"
 "                     Only AFIs with vectors accept the -v trees, such as\n"
-"                     slop-f2-100-v.dtb and slop-f2-300-v.dtb\n"
+"                     slop-f2-100-v.dtb, slop-f2-300-v.dtb and slop-f2-322-v.dtb\n"
 "  --calibrate S      first measure the real core clock against this host's\n"
 "                     clock for S seconds and give Linux that value as its\n"
 "                     timebase-frequency (600 s: well below 1 ppm)\n"
@@ -1081,31 +1097,26 @@ int main(int argc, char **argv) {
   // Release the CL resets with the build's clock recipes first (the OCL
   // registers sit behind them), then optionally reprogram group B.
   if (aws_clkgen_deassert_resets(slot) != 0) die(3, "aws_clkgen_deassert_resets failed");
+  attach_ocl(slot);
+  const uint32_t khz = rd(R_CLK_KHZ);
   if (recipe_b >= 0) {
+    if (khz == MMCM_322_KHZ)
+      die(3, "--recipe-b cannot change the fixed 322.265625 MHz core clock");
     // Groups A/C: HDK defaults A1, C0. HBM: the build's recipe from OCL
     // CAPS[7:4] (recipe + 1) when the CL reports it, else H2 (v3 CL).
-    uint32_t hbm_recipe = 2;
-    if (fpga_pci_attach(slot, FPGA_APP_PF, APP_PF_BAR0, 0, &ocl) == 0) {
-      uint32_t v = 0, caps = 0;
-      if (fpga_pci_peek(ocl, R_ID, &v) == 0 && is_slop_id(v) &&
-          fpga_pci_peek(ocl, R_VERSION, &caps) == 0 && (caps >> 16) >= 4 &&
-          fpga_pci_peek(ocl, R_CAPS, &caps) == 0 && ((caps >> 4) & 0xF) != 0)
-        hbm_recipe = ((caps >> 4) & 0xF) - 1;
-      fpga_pci_detach(ocl);
-      ocl = PCI_BAR_HANDLE_INIT;
-    }
+    const uint32_t hbm = (rd(R_VERSION) >> 16) >= 4 ? (rd(R_CAPS) >> 4) & 0xF : 0;
+    const uint32_t hbm_recipe = hbm ? hbm - 1 : 2;
+    fpga_pci_detach(ocl);
+    ocl = PCI_BAR_HANDLE_INIT;
     info("AWS_CLK_GEN: group B recipe B%d (A1 C0 H%u for the other groups)", recipe_b, hbm_recipe);
     if (aws_clkgen_set_recipe(slot, 1, (uint32_t)recipe_b, 0, hbm_recipe, 0) != 0)
       die(3, "aws_clkgen_set_recipe failed");
+    attach_ocl(slot);
   }
-  if (fpga_pci_attach(slot, FPGA_APP_PF, APP_PF_BAR0, 0, &ocl) != 0) die(3, "attach OCL BAR0 failed");
   if (fpga_pci_attach(slot, FPGA_APP_PF, APP_PF_BAR4, BURST_CAPABLE, &pcis) != 0)
     die(3, "attach PCIS BAR4 failed");
 
-  const uint32_t id = rd(R_ID);
-  if (!is_slop_id(id)) die(3, "OCL ID 0x%08x is not the Slopcore CL (0x%08x)", id, SLOP_ID);
   const uint32_t version = rd(R_VERSION);
-  const uint32_t khz = rd(R_CLK_KHZ);
   const bool v4 = (version >> 16) >= 4;
   ram_size = v4 ? (uint64_t)rd(R_RAM_SIZE_MB) << 20 : 0x08000000ull;
   const uint32_t caps = v4 ? rd(R_CAPS) : 0;
@@ -1129,13 +1140,15 @@ int main(int argc, char **argv) {
   // The core clock is also the mtime rate, so the Linux DTB's
   // timebase-frequency must equal it (checked when --dtb is loaded).
   core_khz = recipe_b >= 0 ? RECIPE_B_KHZ[recipe_b] : khz <= 1000000 ? khz : 0;
+  core_hz = nominal_hz(core_khz);
   const char *dtb_name = dtb_for_khz(core_khz);
   if (recipe_b >= 0)
     info("core clock %.3f MHz (--recipe-b B%d; the AFI's build recipe is %.3f MHz)",
          core_khz / 1000.0, recipe_b, khz / 1000.0);
+  else if (khz == MMCM_322_KHZ)
+    info("core clock %.6f MHz (fixed MMCM, OCL CLK_KHZ=%u)", core_hz / 1e6, khz);
   else
     info("core clock %.3f MHz (the AFI's build recipe, OCL CLK_KHZ)", core_khz / 1000.0);
-  core_hz = core_khz * 1000u;
   if (calibrate_s > 0) calibrate(calibrate_s);
   if (core_khz && (linux_mode || info_only))
     info("Linux timebase-frequency must be %u Hz%s%s", core_hz,
@@ -1144,6 +1157,7 @@ int main(int argc, char **argv) {
     printf("slot=%d\nafi=%s\nshell=0x%08x\ncl_version=0x%08x\ncore_clk_khz=%u\nbuild_clk_khz=%u\n"
            "ram_mb=%" PRIu64 "\nhbm=%d\nl2_kib=%u\nvector_bits=%u\n", slot, loaded.ids.afi_id, loaded.sh_version,
            version, core_khz, khz, ram_size >> 20, has_hbm ? 1 : 0, l2_kib, vector_bits);
+    printf("core_clk_hz=%u\n", core_hz);
     if (has_hbm && (caps >> 4) & 0xF) printf("hbm_recipe=H%u\n", ((caps >> 4) & 0xF) - 1);
     if (dtb_name) printf("dtb=%s\n", dtb_name);
     fflush(stdout);
@@ -1460,7 +1474,7 @@ run_again:
           why, t1 - t0, c1 - c0, reboots ? "" : "");
   if (reboots) fprintf(stderr, "[slop_host] reboots: %d\n", reboots);
   fprintf(stderr, "[slop_host] measured core clock: %.3f MHz (cycle counter / wall time; "
-          "expected %.3f MHz)\n", mhz, core_khz / 1000.0);
+          "expected %.*f MHz)\n", mhz, core_khz == MMCM_322_KHZ ? 6 : 3, nominal_hz(core_khz) / 1e6);
   clk_report("core clock during the run", p0, clk_point());
   fprintf(stderr, "[slop_host] traps: %u, last cause 0x%08x%08x pc 0x%08x%08x, STATUS 0x%08x\n",
           rd(R_TRAP_COUNT), rd(R_TRAP_CAUSE_HI), rd(R_TRAP_CAUSE_LO), rd(R_TRAP_PC_HI),

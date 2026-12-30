@@ -76,14 +76,37 @@ proc synth_design {args} {
   set fh [open $::standin_out/$top.f w]; puts $fh [join $lines \n]; close $fh
 }
 proc create_project {args} { set ::standin_files {} }
-proc write_checkpoint {args} { close [open [lindex $args end] w] }
+proc write_checkpoint {args} {
+  set path [lindex $args end]
+  if {[info exists ::env(STANDIN_VIOLATED)]} {
+    set path [string map {.post_route.dcp .post_route.VIOLATED.dcp} $path]
+  }
+  close [open $path w]
+}
+proc get_pins {args} {
+  if {$args ne {-hierarchical -filter {NAME =~ *CORE_MMCM*u_bufg*/O}}} { error "unknown pins: $args" }
+  set src [lsearch -inline $::standin_files */slop_mmcm_322.sv]
+  if {![regexp {BUFG +u_bufg\M} [standin_text $src]]} { error "missing core clock buffer" }
+  return CORE_MMCM/u_bufg/O
+}
+proc get_clocks {args} {
+  if {$args eq "-of_objects CORE_MMCM/u_bufg/O"} {
+    if {[info exists ::env(STANDIN_NO_CLOCK)]} { return {} }
+    return core_clock
+  }
+  return {}
+}
 proc get_timing_paths {args} { expr {"-slack_lesser_than" in $args ? {} : "path"} }
 proc get_property {name args} {
+  if {$name eq "PERIOD" && $args eq "core_clock"} {
+    if {[info exists ::env(STANDIN_PERIOD)]} { return $::env(STANDIN_PERIOD) }
+    return 3.103
+  }
   switch $name { SLACK { return 0.1 } LOGIC_LEVELS { return 8 } default { return {} } }
 }
 foreach command {
   add_cells_to_pblock add_files close_design close_project create_clock create_pblock current_project
-  get_clocks get_files get_pblocks get_ports link_design opt_design phys_opt_design place_design read_ip
+  get_files get_pblocks get_ports link_design opt_design phys_opt_design place_design read_ip
   report_design_analysis report_drc report_timing report_timing_summary report_utilization resize_pblock
   route_design set_clock_uncertainty set_param set_property update_compile_order write_debug_probes
 } { proc $command {args} {} }

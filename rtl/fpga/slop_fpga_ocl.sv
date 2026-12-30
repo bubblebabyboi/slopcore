@@ -2,8 +2,8 @@
 // slop_fpga_top (SoC + mbus->AXI4 bridge + virtual UART FIFOs)
 // plus the OCL register block (slop_ocl_regs) that exposes its
 // control / status / cycle counter / UART ports as AXI4-Lite
-// registers. Everything here is on clk_i (the AWS_CLK_GEN core
-// clock); fpga/cl_slop/design/cl_slop.sv adds the clock domain
+// registers. Everything here is on clk_i (the selected
+// core clock); fpga/cl_slop/design/cl_slop.sv adds the clock domain
 // crossings to the Shell (AXI4-Lite clock converter on the OCL
 // side, AXI4 clock converter on the DDR side) and the Shell glue.
 // Kept free of Xilinx primitives so Verilator lints and simulates
@@ -26,7 +26,8 @@ module slop_fpga_ocl #(
     parameter bit          HBM_PRESENT = 1'b0,
     parameter logic [3:0]  HBM_RECIPE = 4'd0,     // AWS_CLK_GEN Hn of the build
     parameter int unsigned L2_KIB = 0,
-    parameter int unsigned L2_WAYS = 8
+    parameter int unsigned L2_WAYS = 8,
+    parameter logic [31:0] CORE_CLK_HZ = CORE_CLK_KHZ * 32'd1000
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -115,7 +116,8 @@ module slop_fpga_ocl #(
   assign soc_in_reset_o = soc_in_reset;
 
   slop_ocl_regs #(
-      .CORE_CLK_KHZ(CORE_CLK_KHZ), .TX_CW(TX_CW), .RX_CW(RX_CW),
+      .CORE_CLK_KHZ(CORE_CLK_KHZ), .CORE_CLK_HZ(CORE_CLK_HZ),
+      .TX_CW(TX_CW), .RX_CW(RX_CW),
       .RAM_SIZE_MB(RAM_MB[31:0]), .HBM_PRESENT(HBM_PRESENT),
       .HBM_RECIPE(HBM_RECIPE), .L2_KIB(16'(L2_KIB))
   ) u_regs (

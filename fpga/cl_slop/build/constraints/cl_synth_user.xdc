@@ -1,4 +1,3 @@
-# Slopcore CL (issue #54): no synthesis-only user constraints. Clocks come
-# from the HDK-generated generated_cl_clocks_aws.xdc (clock recipes);
-# the Xilinx clock converters and XPM CDC cells carry their own CDC
-# constraints.
+# generated_cl_clocks_aws.xdc supplies the Shell input clocks. Vivado
+# derives the optional local MMCM clock from clk_main_a0 (UG903).
+# No synthesis-only user constraints are needed.

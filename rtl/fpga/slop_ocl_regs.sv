@@ -42,7 +42,8 @@ module slop_ocl_regs #(
     parameter logic [31:0] RAM_SIZE_MB = 32'd128,
     parameter bit          HBM_PRESENT = 1'b0,
     parameter logic [3:0]  HBM_RECIPE = 4'd0,
-    parameter logic [15:0] L2_KIB = 16'd0     // second-level cache, 0 = none
+    parameter logic [15:0] L2_KIB = 16'd0,    // second-level cache, 0 = none
+    parameter logic [31:0] CORE_CLK_HZ = CORE_CLK_KHZ * 32'd1000
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -187,8 +188,8 @@ module slop_ocl_regs #(
   localparam logic [31:0] ID_VALUE      = 32'h534C_4F50;  // "SLOP"
   localparam logic [7:0]  VLENB = slop_pkg::HAS_V ? 8'(slop_pkg::VLEN / 8) : 8'd0;
   localparam logic [31:0] VERSION_VALUE = 32'h0004_0002;  // platform v4, rev 2
-  // Default RTC increment: 10^6 / CORE_CLK_KHZ ns per cycle, Q8.24.
-  localparam logic [63:0] RTC_INC_DEF64 = (64'd1000000 << 24) / 64'(CORE_CLK_KHZ);
+  // Default RTC increment: ns per cycle, Q8.24. Only the host register rounds to kHz.
+  localparam logic [63:0] RTC_INC_DEF64 = (64'd1000000000 << 24) / 64'(CORE_CLK_HZ);
 
   // Control registers.
   logic        rst_req_q, cache_en_q, l2_en_q;

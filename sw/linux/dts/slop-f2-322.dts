@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+/*
+ * AWS F2 target of 322.265625 MHz. OCL CLK_KHZ rounds to 322266,
+ * but mtime ticks at the full core rate of 322265625 Hz.
+ */
+/include/ "slop-f2.dts"
+
+/ {
+	cpus {
+		timebase-frequency = <322265625>;
+	};
+};

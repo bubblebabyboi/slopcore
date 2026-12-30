@@ -13,7 +13,7 @@ source ${HDK_SHELL_DIR}/build/scripts/synth_cl_header.tcl
 set repo_root [file normalize ${CL_DIR}/../..]
 set rtl_dir   ${repo_root}/rtl
 
-# Core clock = AWS_CLK_GEN clk_extra_b1; its frequency per group-B
+# Default core clock = AWS_CLK_GEN clk_extra_b1; its frequency per group-B
 # recipe (HDK docs/Clock_Recipes_User_Guide.md), exposed to the host
 # as the OCL CLK_KHZ register.
 switch $clock_recipe_b {
@@ -25,7 +25,6 @@ switch $clock_recipe_b {
   "B5" { set core_khz 100000 }
   default { error "unknown clock_recipe_b $clock_recipe_b" }
 }
-print "Slopcore core clock: clk_extra_b1, recipe $clock_recipe_b = ${core_khz} kHz"
 # HBM AXI clock (clk_hbm_axi) recipe number, reported in OCL CAPS so the
 # host reprograms the same recipe when it changes group B at run time.
 if {![regexp {^H([0-9])$} $clock_recipe_hbm -> hbm_recipe]} {
@@ -37,6 +36,13 @@ print "Slopcore HBM AXI clock: clk_hbm_axi, recipe $clock_recipe_hbm"
 set slop_defines {}
 if {[info exists ::env(SLOP_CL_DEFINES)]} {
   set slop_defines [string trim $::env(SLOP_CL_DEFINES)]
+}
+set local_mmcm [expr {[lsearch -exact $slop_defines SLOP_MMCM_322] >= 0}]
+if {$local_mmcm} {
+  set core_khz 322266
+  print "Slopcore core clock: local MMCM = 322265625 Hz"
+} else {
+  print "Slopcore core clock: clk_extra_b1, recipe $clock_recipe_b = ${core_khz} kHz"
 }
 set slop_define_args {}
 foreach d $slop_defines { lappend slop_define_args -verilog_define $d }
@@ -123,6 +129,18 @@ synth_design -mode out_of_context \
              -include_dirs [list ${rtl_dir}/core ${src_post_enc_dir}] \
              -part ${DEVICE_TYPE} \
              -keep_equivalent_registers
+
+# Require Vivado to derive the intended period from the Shell input clock.
+# Creating a clock here could hide an incorrect MMCM configuration.
+if {$local_mmcm} {
+  set out_pin [get_pins -hierarchical -filter {NAME =~ *CORE_MMCM*u_bufg*/O}]
+  if {[llength $out_pin] != 1} { error "cannot identify the core clock buffer" }
+  set core_clock [get_clocks -of_objects $out_pin]
+  if {[llength $core_clock] != 1} { error "expected one derived core clock" }
+  set period [get_property PERIOD $core_clock]
+  if {abs($period - 512.0/165.0) > 0.001} { error "unexpected core period: $period ns" }
+  print "Slopcore MMCM clock constraint: $period ns"
+}
 
 # Down to the units of the core: SLOP, slop_fpga_top, SoC, CPU, core, unit.
 report_utilization -hierarchical -hierarchical_depth 7 \
