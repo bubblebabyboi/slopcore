@@ -1,0 +1,4 @@
+iq_2 slop_ooo_iq_top rtl/ooo/slop_ooo_pkg.sv rtl/ooo/slop_ooo_iq.sv rtl/ooo/slop_ooo_iq_top.sv
+rename_2 slop_ooo_rename_top rtl/ooo/slop_ooo_pkg.sv rtl/ooo/slop_ooo_rename.sv rtl/ooo/slop_ooo_rename_top.sv
+exec_2 slop_ooo_exec_top rtl/ooo/slop_ooo_pkg.sv rtl/ooo/slop_ooo_alu.sv rtl/ooo/slop_ooo_branch.sv rtl/ooo/slop_ooo_regfile.sv rtl/ooo/slop_ooo_exec.sv rtl/ooo/slop_ooo_exec_top.sv
+sq_8 slop_ooo_sq_top PLACES=8 rtl/ooo/slop_ooo_pkg.sv rtl/ooo/slop_ooo_sq.sv rtl/ooo/slop_ooo_sq_top.sv

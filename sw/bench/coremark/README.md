@@ -7,6 +7,24 @@ CoreMark/MHz = iterations / cycles × 10^6 over CoreMark's timed region.
 Measured numbers are in [`docs/evidence/`](../../../docs/evidence/), not
 here.
 
+## 250 MHz F2 release
+
+[Download the GCC 16.2.0 `-O3` kit with profile-guided optimization](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz)
+and [its SHA-256 checksum](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz.sha256).
+See [the board instructions](RELEASE.md) to run validation and performance.
+To build only these two binaries, prepare the sources and profiles as in
+[the comparison](#scalar-f2-comparison-at-250-mhz-194), then run
+
+```sh
+mkdir -p build
+bash sw/bench/coremark/build_f2.sh --release "$FROST/sw/apps/coremark" build/release
+grep '  frost-' docs/evidence/f2-250mhz-coremark-2026-12-30/binaries.sha256 |
+    (cd build/release/kit && sha256sum -c -)
+```
+
+The release checker uses `--release` for the pair. The comparison checker
+still expects all four sets of logs by default.
+
 ## Source
 
 The benchmark files are not in this repository. `fetch_coremark.sh`
@@ -77,8 +95,11 @@ The port follows EEMBC's `barebones` port. It differs in these ways:
     for 1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 100, 200, 500, 1000 and
     2000 iterations. The reference comes from the same unmodified
     sources built natively for x86-64 with EEMBC's `posix` port (Ubuntu
-    GCC 13.3 `-O2`), run with the same seeds. At other counts the
-    program says that `crcfinal` was not checked.
+    GCC 13.3 `-O2`), run with the same seeds. At 25,000 iterations the
+    F2 build also checks `0xcc42` (performance) and `0x80cd` (validation),
+    obtained by running the initializers and `iterate()` natively with
+    the same 2,000-byte data set. At other counts the program says
+    that `crcfinal` was not checked.
 
   Only if every check passes does it print
   `COREMARK CHECK OK iterations=<n>` (the `bench.json` `expect` line)
@@ -102,13 +123,13 @@ A 10 s region at 62.5 MHz needs several hundred iterations, which takes
 hours of Verilator time per run, too long for the harness. The evidence
 has such runs, at 1000 iterations with both seed sets, made with the
 harness code and a raised cycle limit. In those runs CoreMark validates
-itself and prints its `CoreMark 1.0` line. On F2 hardware, build with
-`BENCH_ITERATIONS=1000` or more to get a run that meets the rule. The
+itself and prints its `CoreMark 1.0` line. On the 250 MHz F2, use
+`BENCH_ITERATIONS=25000 COREMARK_CLOCK_HZ=250000000` for both seed sets. The
 `ITER` override of `make perf` does not raise `bench.json`'s
 `max_cycles` (2e8), which is enough for about 270 iterations in the
 default configuration.
 
-## Build
+## Default SDK build
 
 The flags are the SDK's (`sw/sdk/sdk.mk`): GCC `-O2 -mstrict-align
 -mcmodel=medany -mabi=lp64d -std=gnu11 -ffreestanding -fno-common
@@ -130,7 +151,7 @@ Make variables, besides the usual `sdk.mk` ones (`OUT`, `RISCV_PREFIX`,
 
 ## Variants (`bench.json`)
 
-- **`scalar`** is the CoreMark/MHz headline. It uses the performance
+- **`scalar`** is the SDK baseline for the harness. It uses the performance
   seeds and the SDK ISA without V:
   `-march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh`.
   This is the same ISA string as Dhrystone's headline.
@@ -145,6 +166,61 @@ Make variables, besides the usual `sdk.mk` ones (`OUT`, `RISCV_PREFIX`,
   It is a correctness run, not the score.
 
 To report a result, use EEMBC's scaling format, `CoreMark/MHz 1.0 : N /
-C / P`, with `C` = `GCC16.1.0` plus the flags above and `P` = data on
+C / P`, with `C` = the compiler version and flags printed by the binary and `P` = data on
 the stack in RAM, plus the memory model and the cache configuration of
 the run (`docs/PERFORMANCE.md` §4).
+
+## Scalar F2 comparison at 250 MHz (#194)
+
+`build_f2.sh` prepares four images offline. Each uses 25,000 iterations and
+the same Slopcore port, RAM and stack. `normal` uses the scalar SDK defaults.
+`frost` applies [FROST's published GCC recipe](https://github.com/twosigma/frost/tree/b19ce5990686354afcd169d1aa1e7ee79a63bce3/sw/apps/coremark)
+including its uncompressed ISA, optimization flags, source order and five
+branch profiles trained on the 1,200-byte profile data set. We retain the
+bare-metal SDK flags including `-mstrict-align` because misaligned accesses
+trap. The toolchain is bare-metal GCC 16.2.0. FROST used Bootlin's Linux GCC
+16.2.0 and BRAM. Report these differences with any comparison.
+
+Use a local checkout of FROST at the linked revision and the verified EEMBC
+sources above. From the repository root with GNU make, Bash, `sha256sum`
+and `riscv64-elf-` tools on PATH, choose a new output directory.
+
+```sh
+mkdir -p build
+bash sw/bench/coremark/build_f2.sh "$FROST/sw/apps/coremark" build/cm250
+```
+
+Set `MAKE=gmake`, `COREMARK_DIR` or `RISCV_PREFIX` as needed. The build
+verifies the profile hashes and GCC's edge-count dumps for each benchmark
+source. Keep the build directories with their logs, ELF files and dumps.
+Only `build/cm250/kit` is needed on the board. No FROST files are in the kit.
+
+On an authorized, reserved F2 with the intended image already in slot 0,
+run this Bash block in the kit directory. Set `HOST` to the absolute path
+of the matching `slop_host` and `AGFI` to the expected loaded image ID.
+Each run resets the SoC and overwrites guest memory. Use the board build
+record to confirm two lanes and Sv39. The host can check the image ID,
+clock and vector configuration.
+
+```bash
+set -euo pipefail
+sha256sum -c SHA256SUMS
+mkdir logs
+for name in normal-validation normal-performance frost-validation frost-performance; do
+    sudo -n "$HOST" --info >"logs/$name.info" 2>"logs/$name.info.host"
+    for field in slot=0 "afi=$AGFI" vector_bits=0 l2_kib=0 core_clk_hz=250000000 build_clk_khz=250000; do
+        grep -Fxq "$field" "logs/$name.info"
+    done
+    sudo -n "$HOST" --bin "$name.bin" --verify --on-reboot exit --timeout 120 \
+        --exit 'SLOP TEST PASS coremark' >"logs/$name.uart" 2>"logs/$name.host"
+done
+bash check_f2.sh "$AGFI" logs
+```
+
+Keep all four successful host exits and the logs. The last command can
+be repeated offline. It requires the expected CRCs, compiler flags, L1 on,
+L2 off, no traps or reboots, and a measured clock within 0.1% of 250 MHz
+including host clock uncertainty. Each timed region must cover ten seconds
+at both nominal and measured frequency including that uncertainty. Only
+performance runs earn scores. The checker divides 25,000 by timed cycles
+and multiplies by the measured Hz for iterations/s or by 10⁶ for CoreMark/MHz.

@@ -4,9 +4,9 @@
 #   slop-run program.bin           [-- slop_host options]
 #   slop-run some/dir              (a folder with .c files)
 # --vector: compile with V. The program then needs an AFI with the vector unit.
-# SLOP_AGFI selects another image. Only an unset variable selects the public one.
+# Default: 250 MHz scalar. Set SLOP_AGFI=agfi-001832f8948ac0d11 for 100 MHz with vectors.
 set -euo pipefail
-AGFI=${SLOP_AGFI-agfi-001832f8948ac0d11}
+AGFI=${SLOP_AGFI-agfi-0137d4febc74b170c}
 [[ $AGFI =~ ^agfi-[0-9a-f]{17}$ ]] || { echo "Invalid SLOP_AGFI" >&2; exit 2; }
 SLOP=$HOME/slopcore
 srcs=(); vector=0
@@ -16,6 +16,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ ${#srcs[@]} -gt 0 ] || { echo "usage: slop-run [--vector] file.c|dir|file.bin [-- slop_host options]"; exit 2; }
+if [[ $vector == 1 && $AGFI == agfi-0137d4febc74b170c ]]; then
+  echo 'The 250 MHz image is scalar. For vectors use SLOP_AGFI=agfi-001832f8948ac0d11 slop-run --vector file.c' >&2
+  exit 2
+fi
 # Load the Slopcore AFI if this slot does not already have it.
 loaded() {
   awk -v id="$AGFI" '$1=="AFI" && $2=="0" && $3==id && $4=="loaded" {ok=1} END {exit !ok}' <<< "$1"

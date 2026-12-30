@@ -119,6 +119,10 @@ static const struct {
     {500, 0xa14c, 0x5e45},
     {1000, 0xd340, 0x26c2},
     {2000, 0x4983, 0x0cac},
+#if ITERATIONS == 25000
+    /* F2: independently checked by native iterate() on both seed sets. */
+    {25000, 0xcc42, 0x80cd},
+#endif
 };
 
 static int cm_failures;

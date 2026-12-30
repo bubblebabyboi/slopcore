@@ -5,7 +5,7 @@
 # arguments, files and defines, does Verilator take exactly these, is the
 # right hardware in the design, and does the archive for AWS come out? The same
 # for the defines of the simulation in XSIM.
-#   fpga/test/build_test.sh [aws-fpga checkout]
+#   fpga/test/build_test.sh [aws-fpga checkout | --launcher-only]
 # Without a checkout of the HDK (v2.3.5) a few lines stand in for its scripts. With
 # one Verilator reads cl_slop.sv, too. It has to know MODMISSING for that: 5.044 does,
 # 5.020 of Ubuntu 24.04 does not.
@@ -15,7 +15,8 @@ set -euo pipefail
 command -v tclsh > /dev/null || { echo "build_test: tclsh is missing, the stand-in for Vivado needs it (Ubuntu: apt-get install tcl)" >&2; exit 1; }
 unset MAKEFLAGS MFLAGS MAKELEVEL  # ooo_clock.tcl calls make, and not as a part of the caller's
 root=$(cd "$(dirname "$0")/../.." && pwd)
-hdk=${1:+$(cd "$1" && pwd)}
+hdk=
+if [ -n "${1:-}" ] && [ "$1" != --launcher-only ]; then hdk=$(cd "$1" && pwd); fi
 out=$root/build/fpga-image
 rm -rf "$out"
 mkdir -p "$out/copy" "$out/aws-fpga"
@@ -37,6 +38,10 @@ else
   echo small_shell=0x10212415 > "$shell/shell_version.txt"
   touch "$shell/design/interfaces/cl_ports.inc"
   cat > "$shell/build/scripts/build_all.tcl" <<'TCL'
+set fh [open $::env(STANDIN_OUT)/environment w]
+puts $fh "cwd=[pwd]"
+foreach v {CL CL_DIR SHELL_MODE BUILD_FLOW ENCRYPT BUILD_TAG SLOP_CL_DEFINES} { puts $fh "$v=$::env($v)" }
+close $fh
 foreach v {CL SHELL_MODE BUILD_FLOW CL_DIR ENCRYPT HDK_SHELL_DIR HDK_SHELL_DESIGN_DIR
            HDK_IP_SRC_DIR HDK_BD_SRC_DIR HDK_BD_GEN_DIR} { set $v $::env($v) }
 lassign $argv PLACE_DIRECT PHY_OPT_DIRECT ROUTE_DIRECT clock_recipe_a clock_recipe_b clock_recipe_c clock_recipe_hbm
@@ -54,6 +59,8 @@ if {$BUILD_FLOW ne "ImplCL"} { source $scripts_dir/synth_$CL.tcl }
 if {$BUILD_FLOW ne "SynthCL"} { source $scripts_dir/build_level_1_cl.tcl }
 TCL
   cat > "$shell/build/scripts/build_level_1_cl.tcl" <<'TCL'
+# In ImplCL the real HDK gets these cells from a synthesis checkpoint.
+if {$BUILD_FLOW eq "ImplCL"} { read_verilog -sv $design_dir/cl_slop.sv }
 read_xdc $constraints_dir/${SHELL_MODE}_cl_pnr_user.xdc
 write_checkpoint -force $checkpoints_dir/$CL.$TAG.post_route.dcp
 TCL
@@ -74,6 +81,62 @@ core_in() { verilator -E -f "$1" | sed -nE 's/^ *(slop_(ooo_)?core) #\(.*/\1/p';
 files() { sed -n 's|.*/\(rtl/.*\.sv\)$|\1|p' "$1" | LC_ALL=C sort; }
 image="SLOP_CORE_CLK_KHZ=100000 SLOP_FPGA_TIMING SLOP_HBM_RECIPE=0 SLOP_VRF_OREG SYNTHESIS XSDB_SLV_DIS"
 tag=2026_01_31-120000
+
+# HDK v2.3.5 launcher contract (#257). Exercise both non-default recipes
+# and the optional probe file. Only the legacy recipe flow can pack a
+# checkpoint that missed timing. Fixed clocks must reject it below.
+launcher() {
+  local flow=$1 dir=$out/$1${STANDIN_VIOLATED:+-violated} checkpoints=$copy/fpga/cl_slop/build/checkpoints
+  local dcp=$checkpoints/cl_slop.$tag.post_route${STANDIN_VIOLATED:+.VIOLATED}.dcp
+  local archive=$checkpoints/$tag.Developer_CL.tar probe=$tag.debug_probes.ltx hash
+  mkdir -p "$dir" "$checkpoints"
+  if [ -n "${STANDIN_VIOLATED:-}" ]; then echo probes > "$checkpoints/$probe"; fi
+  STANDIN_OUT=$dir STANDIN_ROOT=$copy COPYFILE_DISABLE=1 \
+    "$copy/fpga/scripts/build_cl_slop.sh" --flow "$flow" --recipe-b B4 --recipe-hbm H1 --no-vector --tag "$tag" \
+    > "$dir/build.log" 2>&1 || { tail -20 "$dir/build.log" >&2; fail "launcher $flow"; }
+  same "Vivado arguments in $flow" "$(cat "$dir/arguments")" \
+    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 B4 C0 H1"
+  same "Vivado environment in $flow" "$(cat "$dir/environment")" "cwd=$copy/fpga/cl_slop/build/scripts
+CL=cl_slop
+CL_DIR=$copy/fpga/cl_slop
+SHELL_MODE=small_shell
+BUILD_FLOW=$flow
+ENCRYPT=0
+BUILD_TAG=$tag
+SLOP_CL_DEFINES=SLOP_FPGA_TIMING SLOP_VRF_OREG SLOP_VECTOR=0"
+  case "$flow" in
+    SynthCL) [ -s "$dir/cl_slop.f" ] && [ ! -e "$dcp" ] || fail "expected synthesis only" ;;
+    ImplCL)  [ ! -e "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected implementation only" ;;
+    BuildAll)
+      [ -s "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected synthesis and implementation"
+      printf '%s\n' ./to_aws/ "./to_aws/$tag.SH_CL_routed.dcp" "./to_aws/$tag.manifest.txt" > "$dir/members"
+      if [ -n "${STANDIN_VIOLATED:-}" ]; then
+        grep -q 'misses its timing' "$dir/build.log" || fail "no timing warning"
+        echo "./to_aws/$probe" >> "$dir/members"
+        tar -xOf "$archive" "./to_aws/$probe" | cmp - "$checkpoints/$probe"
+      fi
+      same "archive members" "$(tar -tf "$archive" | LC_ALL=C sort)" "$(LC_ALL=C sort "$dir/members")"
+      tar -xOf "$archive" "./to_aws/$tag.SH_CL_routed.dcp" | cmp - "$dcp"
+      hash=$(sha256sum "$dcp")
+      printf '%s\n\n' pci_device_id=0xF054 pci_vendor_id=0x1D0F pci_subsystem_id=0x5160 \
+        pci_subsystem_vendor_id=0x1D0F manifest_format_version=2 "dcp_hash=${hash%% *}" \
+        shell_version=0x10212415 hdk_version=2.3.5 tool_version=v2025.2 "date=$tag" \
+        clock_recipe_a=A1 clock_recipe_b=B4 clock_recipe_c=C0 clock_recipe_hbm=H1 \
+        "dcp_file_name=$tag.SH_CL_routed.dcp" > "$dir/manifest"
+      tar -xOf "$archive" "./to_aws/$tag.manifest.txt" | diff -u "$dir/manifest" -
+      ;;
+  esac
+  [ "$flow" = BuildAll ] || [ ! -e "$archive" ] || fail "$flow should not package an image"
+  rm -r "$checkpoints"
+}
+if [ -z "$hdk" ]; then
+  launcher SynthCL
+  launcher ImplCL
+  launcher BuildAll
+  STANDIN_VIOLATED=1 launcher BuildAll
+  echo "build_test: HDK launcher arguments, environment and archives passed"
+  if [ "${1:-}" = --launcher-only ]; then exit 0; fi
+fi
 
 # slop_fpga_ocl alone gets the parameters that it has in cl_slop.sv. The clock comes from $image.
 cl=$root/fpga/cl_slop/design/cl_slop.sv
@@ -109,24 +172,40 @@ default=$(sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' "$root
 
 build() {  # name, module of the core, extra defines, 1 with vectors or 0, options of the script
   local core=$1 module=$2 define=$3 vector=$4 dir=$out/$1 list=$out/$1/cl_slop.f checkpoints=$copy/fpga/cl_slop/build/checkpoints
-  local recipe=B5 want="$image" opts=(--recipe-b B5) params=$out/parameters.f
+  local recipe=B5 want="$image" opts=(--recipe-b B5) params=$out/parameters.f mmcm='' khz hz
   shift 4
-  if [[ "$define" == *SLOP_MMCM_322* ]]; then
-    recipe=B1
-    opts=(--mmcm-322)
-    want=${image/100000/322266}
-    params=$dir/parameters.f
-  fi
+  local place=SSI_SpreadLogic_high
+  if [[ " $* " == *' --timing-placement '* ]]; then place=ExtraTimingOpt; fi
   mkdir -p "$dir"
-  if [ "$recipe" = B1 ]; then
-    sed "s/100000/322266 -GCORE_CLK_HZ=32'd322265625/" "$out/parameters.f" > "$params"
+  case " $define " in
+    *" SLOP_MMCM_250 "*) mmcm=250; khz=250000; hz=250000000 ;;
+    *" SLOP_MMCM_254 "*) mmcm=254; khz=254605; hz=254605263 ;;
+    *" SLOP_MMCM_322 "*) mmcm=322; khz=322266; hz=322265625 ;;
+  esac
+  if [ -n "$mmcm" ]; then
+    recipe=B1
+    opts=("--mmcm-$mmcm")
+    want=${image/100000/$khz}
+    params=$dir/parameters.f
+    sed "s/100000/$khz -GCORE_CLK_HZ=32'd$hz/" "$out/parameters.f" > "$params"
   fi
   STANDIN_OUT=$dir STANDIN_ROOT=$copy \
     "$copy/fpga/scripts/build_cl_slop.sh" "${opts[@]}" --tag $tag "$@" > "$dir/build.log" 2>&1 ||
     { tail -20 "$dir/build.log" >&2; fail "the build $core failed"; }
   same "arguments of Vivado" "$(cat "$dir/arguments")" \
-    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
+    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs $place AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
+  grep -Fxq "place=$place" "$checkpoints/$tag.slop_source.txt" || fail "missing placement directive for $core"
   same "defines, $core" "$(defines "$list")" "$(words <<< "$want $define")"
+  if [ -n "$mmcm" ]; then
+    # Preprocess the real wrapper with the synthesis defines even without
+    # the HDK. Check both the clock generator and the exact RTC timebase.
+    touch "$dir/cl_ports.vh"
+    grep '^+define+' "$list" > "$dir/defines.f"
+    verilator -E -I"$root/fpga/cl_slop/design" -I"$dir" -f "$dir/defines.f" "$cl" |
+      tr -d '[:blank:]' > "$dir/cl.sv"
+    grep -Fq ".CORE_HZ(32'd$hz))CORE_MMCM(" "$dir/cl.sv" || fail "wrong MMCM clock in $core"
+    grep -Fq ".CORE_CLK_HZ(32'd$hz)," "$dir/cl.sv" || fail "wrong RTC clock in $core"
+  fi
   tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q "^clock_recipe_b=$recipe$" ||
     fail "the archive has no manifest with the clock recipe"
   local mmu=1
@@ -144,7 +223,7 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
   [ -z "$cl_lint" ] || verilator --lint-only -Wno-MODMISSING -Wno-DECLFILENAME --top-module cl_slop \
     "-I$root/fpga/cl_slop/design" "-I$hdk/hdk/common/shell_stable/design/interfaces" \
-    "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/{slop_mmcm_322,cl_slop_hbm,cl_slop}.sv >> "$dir/lint.log"
+    "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/{slop_mmcm,cl_slop_hbm,cl_slop}.sv >> "$dir/lint.log"
   echo "build_test: F2 image, $core: vector=$vector, $(files "$list" | wc -l | tr -d ' ') files, $(defines "$list")"
 }
 cl_lint=$hdk
@@ -159,6 +238,12 @@ build no-vector slop_ooo_core SLOP_VECTOR=0 0 --no-vector
 build reference slop_core SLOP_INORDER "$default" --reference-core
 build mmcm-vector slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=1" 1 --vector
 build mmcm-scalar slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
+build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
+build mmcm-250-scalar slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector
+STANDIN_DESIGN_STATE='Physopt postRoute' \
+  build mmcm-250-timing slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1" 0 --no-vector --mmu --timing-placement
 
 reject_clock() { # expected error, build options
   local expected=$1 dir=$out/bad-clock checkpoints=$copy/fpga/cl_slop/build/checkpoints
@@ -171,18 +256,47 @@ reject_clock() { # expected error, build options
   [ ! -e "$checkpoints/$tag.Developer_CL.tar" ] || fail "packaged failed build"
   rm -rf "$checkpoints"
 }
-reject_clock "mutually exclusive" --mmcm-322 --recipe-b B1
-reject_clock "mutually exclusive" --recipe-b B5 --mmcm-322
-reject_clock "needs fresh synthesis" --mmcm-322 --flow ImplCL
-for def in SLOP_MMCM_322 SLOP_MMCM_322=0 SLOP_CORE_CLK_KHZ=100000 SLOP_CORE_CLK_HZ=322266000; do
+for def in SLOP_MMCM_250 SLOP_MMCM_250=0 SLOP_MMCM_254 SLOP_MMCM_254=0 SLOP_MMCM_322 SLOP_MMCM_322=0 \
+           SLOP_LOCAL_MMCM_HZ=1 SLOP_CORE_CLK_KHZ=100000 SLOP_CORE_CLK_HZ=322266000; do
   reject_clock "select the core clock" --define "$def"
 done
-mkdir -p "$copy/fpga/cl_slop/build/checkpoints"
-touch "$copy/fpga/cl_slop/build/checkpoints/cl_slop.$tag.post_route.dcp"
-reject_clock "needs a new build tag" --mmcm-322
-STANDIN_NO_CLOCK=1 reject_clock "expected one derived core clock" --mmcm-322
-STANDIN_PERIOD=3.333 reject_clock "unexpected core period" --mmcm-322
-STANDIN_VIOLATED=1 reject_clock "refusing to package" --mmcm-322
+profiles=(--mmcm-250 --mmcm-254 --mmcm-322)
+reject_clock "requires a flow that runs placement" --timing-placement --flow SynthCL
+STANDIN_VIOLATED=1 reject_clock "refusing to package" --mmcm-250 --timing-placement
+STANDIN_DESIGN_STATE='Physopt postRoute' STANDIN_BAD_TIMING=mixed_state \
+  reject_clock "mixed design states" --mmcm-250
+STANDIN_DESIGN_STATE='Physopt postPlace' reject_clock "unexpected design state" --mmcm-250
+STANDIN_DESIGN_STATE=$'Routed\n| Design State      : Routed' reject_clock "unexpected design state" --mmcm-250
+for profile in "${profiles[@]}"; do
+  for other in "${profiles[@]}"; do
+    reject_clock "mutually exclusive" "$profile" "$other"
+  done
+  reject_clock "mutually exclusive" "$profile" --recipe-b B1
+  reject_clock "mutually exclusive" --recipe-b B5 "$profile"
+  reject_clock "needs fresh synthesis" "$profile" --flow ImplCL
+  mkdir -p "$copy/fpga/cl_slop/build/checkpoints"
+  touch "$copy/fpga/cl_slop/build/checkpoints/cl_slop.$tag.post_route.dcp"
+  reject_clock "needs a new build tag" "$profile"
+  STANDIN_NO_CLOCK=1 reject_clock "expected one derived core clock" "$profile"
+  STANDIN_TWO_CLOCKS=1 reject_clock "expected one derived core clock" "$profile"
+  STANDIN_PERIOD=3.333 reject_clock "unexpected core period" "$profile"
+  STANDIN_NO_ROUTE=1 reject_clock "no routed design" "$profile"
+  STANDIN_VIOLATED=1 reject_clock "refusing to package" "$profile"
+  STANDIN_ROUTE_ERROR=1 reject_clock "error after checkpoint" "$profile"
+  for bad in missing truncated setup hold pulse no_paths failing unmet \
+             no_clock unconstrained missing_clock missing_endpoints \
+             missing_pcie missing_cl missing_soc extra_cl extra_soc \
+             missing_skew skew duplicate_skew \
+             unrouted route_errors missing_max missing_min negative_max negative_min; do
+    STANDIN_BAD_TIMING=$bad reject_clock "refusing to package" "$profile"
+  done
+  # The synthesis clock still matches here. The reopened design must too.
+  STANDIN_ROUTED_PERIOD=3.333 reject_clock "unexpected core period" "$profile"
+done
+STANDIN_PERIOD=3.928 reject_clock "unexpected core period" --mmcm-250
+STANDIN_PERIOD=4.000 reject_clock "unexpected core period" --mmcm-254
+STANDIN_PERIOD=3.103 reject_clock "unexpected core period" --mmcm-254
+STANDIN_PERIOD=3.928 reject_clock "unexpected core period" --mmcm-322
 if "$copy/fpga/scripts/build_cl_slop.sh" --define SLOP_VECTOR=0 > /dev/null 2>&1; then
   fail "--define SLOP_VECTOR must be refused: the record would say something else"
 fi

@@ -1,0 +1,8 @@
+create_clock -name clk -period 3.333 [get_ports clk_i]
+size        slack_ns     MHz  levels     LUTs   as_RAM  registers
+iq_2           0.468     349       6     2719        0       3342
+Slack (MET) :             0.468ns  (required time - arrival time)
+  Source:                 uop_q_reg[1][src][0][from][tag][0]/C
+  Destination:            u_iq/load_q_reg[1][2][0]/D
+  Data Path Delay:        2.846ns  (logic 0.772ns (27.127%)  route 2.074ns (72.873%))
+  Logic Levels:           6  (LUT3=1 LUT5=1 LUT6=4)

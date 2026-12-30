@@ -94,12 +94,17 @@ these files in `build/linux/`.
 |---|---:|---|---|
 | 62.5 MHz (B1) | 62,500,000 | `slop-f2.dtb` | `slop-f2-v.dtb` |
 | 100 MHz (B5, #53) | 100,000,000 | `slop-f2-100.dtb` | `slop-f2-100-v.dtb` |
+| 254.605263 MHz (target) | 254,605,263 | `slop-f2-254.dtb` | `slop-f2-254-v.dtb` |
 | 300 MHz (intermediate, #162) | 300,000,000 | `slop-f2-300.dtb` | `slop-f2-300-v.dtb` |
 | 322.265625 MHz (target) | 322,265,625 | `slop-f2-322.dtb` | `slop-f2-322-v.dtb` |
 
 Use `slop_host --info` to check the loaded image's clock and vector support.
 It recommends a file in `dtb=` for these rates. Loading a device tree leaves
 the FPGA clock unchanged.
+
+The `--mmcm-254` profile uses `core_clk_khz=254605` in the OCL register.
+The timer and the device tree use the more precise `core_clk_hz=254605263`.
+Select the profile at build time. The host rejects `--recipe-b` on it.
 
 Request the 322.265625 MHz profile with `--mmcm-322` at build time.
 This profile disables runtime clock changes through `--recipe-b`. The OCL

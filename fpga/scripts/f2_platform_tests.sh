@@ -15,7 +15,9 @@
 # fw/fpga_smoke_uart_in.txt, examples/*.bin (SDK examples), linux/
 # (fw_jump.bin, Image, *.dtb, s_hello.bin). The examples come from make -C sim
 # examples-bins, with VECTOR=1 for an image with the vector unit and VECTOR=0
-# for one without. Every step writes
+# for one without. Match the timer to the image. For 250 MHz use
+# make -C sim examples-bins VECTOR=0 SLOP_CORE_HZ=250000000
+# Every step writes
 # OUT_DIR/<step>.host (slop_host stderr) and OUT_DIR/<step>.uart, and
 # a line to OUT_DIR/results.txt.
 set -euo pipefail
@@ -43,17 +45,37 @@ H=$(cd "$(dirname "${BASH_SOURCE[0]}")/../host" && pwd)/slop_host
 [[ -x $H ]] || die "build slop_host first"
 R=$OUT/results.txt
 : > "$R"
+cpu_pass() {
+  grep -Eq '^SOC CPU PASS[[:space:]]*$' "$1" &&
+    grep -Fq '[slop_host] result: PASS (SOC CPU PASS)' "$2" &&
+    ! grep -Eq 'first memory error:|result: (FAIL|TIMEOUT)|finisher: reboot|reboots:' "$2"
+}
 step() {  # step NAME EXPECTED_RC slop_host args...
   local name=$1 want=$2 start=$SECONDS rc=0 verdict=OK
   shift 2
   local host="$OUT/$name.host" uart="$OUT/$name.uart"
   sudo "$H" "$@" > "$uart" 2> "$host" || rc=$?
+  # Uninitialized DDR can already have valid ECC for every line read by
+  # this program. Distinguish that observation from reproducing #62.
+  if [[ $name == ecc62-noscrub && $rc == 0 ]]; then
+    want=0
+    cpu_pass "$uart" "$host" || verdict=MISMATCH
+    if grep -Fq 'scrubbed DDR4' "$host"; then verdict=MISMATCH; fi
+    if [[ $verdict == OK ]]; then
+      echo 'No ECC error observed before scrub (#62 not reproduced)' | tee -a "$R"
+    fi
+  fi
   # A different failure returning 1 must not pass a negative test.
   [[ $rc == "$want" ]] || verdict=MISMATCH
   case $name in
     ecc62-noscrub)
-      grep -Eq 'first memory error: read of SoC PA .*SLVERR' "$host" &&
-        grep -Fq 'result: FAIL (memory error (STATUS.mem_err))' "$host" || verdict=MISMATCH ;;
+      if [[ $rc != 0 ]]; then
+        grep -Eq 'first memory error: read of SoC PA .*SLVERR' "$host" &&
+          grep -Fq 'result: FAIL (memory error (STATUS.mem_err))' "$host" || verdict=MISMATCH
+      fi ;;
+    cpu-scrub)
+      grep -Fq '[slop_host] scrubbed DDR4 (64 GiB)' "$host" &&
+        cpu_pass "$uart" "$host" || verdict=MISMATCH ;;
     platform-oob|ram-range-outside)
       # --ignore-mem-err lets the program finish. The bridge must still
       # record the first byte above RAM and the right kind of error.
@@ -62,6 +84,11 @@ step() {  # step NAME EXPECTED_RC slop_host args...
     platform-failcode)
       grep -Fq 'finisher fail code 42 (0x002a3333)' "$host" &&
         grep -Fq 'result: FAIL (finisher: fail)' "$host" || verdict=MISMATCH ;;
+    ex-block_timer)
+      # A test can pass every cycle check and still print the wrong time.
+      # Use the nominal image rate, not the separate five-second estimate.
+      grep -Eq "^block timer clock: $image_hz Hz[[:space:]]*$" "$uart" &&
+        grep -Eq '^SLOP TEST PASS block_timer[[:space:]]*$' "$uart" || verdict=MISMATCH ;;
     ex-vector_dot)
       if [[ $want == 1 ]]; then
         grep -Fq 'built for vectors (VECTOR=1), but this core has no vector unit' "$uart" &&
@@ -92,6 +119,8 @@ for info in "$OUT/image.txt" "$OUT/calibrated.txt"; do
   grep -Fxq "afi=$AGFI" "$info" || die "host reports a different image"
 done
 grep -F 'calibrated core clock:' "$OUT/clock.host" | tee -a "$R"
+image_hz=$(sed -n 's/^core_clk_hz=//p' "$OUT/image.txt")
+[[ $image_hz =~ ^[1-9][0-9]*$ ]] || die "invalid nominal core frequency"
 vector_bits=$(sed -n 's/^vector_bits=//p' "$OUT/image.txt")
 [[ $vector_bits =~ ^[0-9]+$ ]] || die "invalid vector width"
 if [[ $# == 4 && $vector_bits != 0 ]]; then
@@ -106,8 +135,7 @@ fi
 [[ ${4:-$dtb} == "$dtb" && -s $P/linux/$dtb ]] || die "expected $dtb for this image"
 DTB=$P/linux/$dtb
 (cd "$P" && sha256sum fw/* examples/* linux/*) >> "$OUT/instance-info.txt"
-# 1. #62 root cause: fresh AFI, DDR4 not scrubbed -> the first D$ refill
-#    of a never-written line (the stack) reads an ECC error (SLVERR).
+# 1. Probe for #62 on a fresh AFI before initializing DDR4.
 step ecc62-noscrub 1 --scrub never --bin "$FW/cpu_soc_test.bin" --timeout 10
 # 2. The fix: scrub DDR4 once (memory engine), then no memory error.
 step cpu-scrub 0 --bin "$FW/cpu_soc_test.bin" --timeout 20
@@ -140,7 +168,12 @@ step s_hello 0 --load 0x80000000="$P/linux/fw_jump.bin" --load 0x80200000="$P/li
 for e in "$P"/examples/*.bin; do
   want=0  # vector_dot says so and fails if there is no vector unit
   if [ "$(basename "$e")" = vector_dot.bin ] && [ "${vector_bits:-0}" = 0 ]; then want=1; fi
-  step "ex-$(basename "$e" .bin)" $want --bin "$e"
+  if [[ ${e##*/} == block_timer.bin ]]; then
+    # Reading just the common prefix may leave the program name in the FIFO.
+    step ex-block_timer 0 --bin "$e" --exit "SLOP TEST PASS block_timer"
+  else
+    step "ex-$(basename "$e" .bin)" $want --bin "$e"
+  fi
 done
 # 7. Console: raw terminal (pty), the smoke line typed, Ctrl-] detaches.
 printf -v console 'sudo %q --console --bin %q --log %q' "$H" "$FW/fpga_smoke_test.bin" "$OUT/console.uart"
@@ -151,7 +184,7 @@ echo "console                rc=$rc (want 4: detached)" | tee -a "$R"
 [[ $rc == 4 ]] || die "console did not detach"
 grep -Fq 'FPGA SMOKE PASS' "$OUT/console.uart" || die "console smoke marker missing"
 # 8. Bulk load / save of multi-GB images, DDR4 and HBM.
-bulk=$(mktemp -d)
+bulk=$(mktemp -d "${TMPDIR:-/tmp}/bulk.XXXXXXXX")
 trap 'rm -rf "$bulk"' EXIT
 dd if=/dev/urandom of="$bulk/source" bs=1M count=4096 status=none
 [[ $(wc -c < "$bulk/source") -eq 4294967296 ]] || die "short bulk input"

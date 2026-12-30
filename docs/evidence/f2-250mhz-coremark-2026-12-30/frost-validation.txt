@@ -1,0 +1,29 @@
+SLOP PERF region=0 cycles=4008132338 instret=5691969485
+2K validation run parameters for coremark.
+CoreMark Size    : 666
+Total ticks      : 4008132338
+Total time (secs): 16.032529
+Iterations/Sec   : 1559.329751
+Iterations       : 25000
+Compiler version : GCC16.2.0
+Compiler flags   : -march=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpause -mabi=lp64d -mcmodel=medany -mstrict-align -O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling -fbranch-probabilities -fprofile-correction -mtune=generic-ooo -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno
+Memory location  : STACK
+seedcrc          : 0x18f2
+[0]crclist       : 0xe3c1
+[0]crcmatrix     : 0x0747
+[0]crcstate      : 0x8d84
+[0]crcfinal      : 0x80cd
+Correct operation validated. See README.md for run and reporting rules.
+COREMARK validation run: iterations=25000 cycles=4008132338 instret=5691969485 cycles/iteration=160325 CoreMark/MHz=6.237
+COREMARK CRC seedcrc=0x18f2 crclist=0xe3c1 crcmatrix=0x0747 crcstate=0x8d84 crcfinal=0x80cd (crcfinal matches the host reference)
+COREMARK CHECK OK iterations=25000
+SLOP TEST PASS coremark
+
+[slop_host] no vector unit: a vector instruction is an illegal instruction
+[slop_host] core clock 250.000000 MHz (fixed MMCM, OCL CLK_KHZ=250000)
+[slop_host] loaded frost-validation.bin: 28080 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.82 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS coremark) after 16.034 s, 4008421908 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000141.3 Hz over 16.0 s (+0.565 ppm from nominal; error below 237.563 ppm)
+[slop_host] traps: 0, last cause 0x000000000000000d pc 0x0000000080004228, STATUS 0x000002c0

@@ -1,0 +1,27 @@
+SLOP PERF region=0 cycles=4335770453 instret=6557729359
+2K performance run parameters for coremark.
+CoreMark Size    : 666
+Total ticks      : 4335770453
+Total time (secs): 17.343082
+Iterations/Sec   : 1441.496977
+Iterations       : 25000
+Compiler version : GCC16.2.0
+Compiler flags   : -march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh -mabi=lp64d -mcmodel=medany -mstrict-align -O2 -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno
+Memory location  : STACK
+seedcrc          : 0xe9f5
+[0]crclist       : 0xe714
+[0]crcmatrix     : 0x1fd7
+[0]crcstate      : 0x8e3a
+[0]crcfinal      : 0xcc42
+Correct operation validated. See README.md for run and reporting rules.
+CoreMark 1.0 : 1441.496977 / GCC16.2.0 -march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh -mabi=lp64d -mcmodel=medany -mstrict-align -O2 -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno / STACK
+COREMARK performance run: iterations=25000 cycles=4335770453 instret=6557729359 cycles/iteration=173430 CoreMark/MHz=5.765
+COREMARK CRC seedcrc=0xe9f5 crclist=0xe714 crcmatrix=0x1fd7 crcstate=0x8e3a crcfinal=0xcc42 (crcfinal matches the host reference)
+COREMARK CHECK OK iterations=25000
+SLOP TEST PASS coremark
+
+performance  iterations=25000 mcycle=4335770453 minstret=6557729359 nominal_s=17.343082 measured_MHz=250.000 crcfinal=0xcc42 CoreMark/MHz=5.765988
+clock_Hz=250000156.8 host_time_bound_ppm=514.817 CoreMark_per_s=1441.497881 CoreMark_per_MHz=5.765988 clock_source=run
+[slop_host] result: PASS (SLOP TEST PASS coremark) after 17.344 s, 4336013899 core cycles
+[slop_host] core clock during the run: 250000156.8 Hz over 17.3 s (+0.627 ppm from nominal; error below 514.817 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000008 pc 0x000000000001bd44, STATUS 0x000002c0

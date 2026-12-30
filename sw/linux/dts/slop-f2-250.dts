@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+/* F2 fixed MMCM at 250 MHz. Linux counts one mtime tick per core cycle. */
+/include/ "slop-f2.dts"
+
+/ {
+	cpus {
+		timebase-frequency = <250000000>;
+	};
+};
