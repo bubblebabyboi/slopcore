@@ -113,6 +113,7 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   shift 4
   mkdir -p "$dir"
   case " $define " in
+    *" SLOP_MMCM_250 "*) mmcm=250; khz=250000; hz=250000000 ;;
     *" SLOP_MMCM_254 "*) mmcm=254; khz=254605; hz=254605263 ;;
     *" SLOP_MMCM_322 "*) mmcm=322; khz=322266; hz=322265625 ;;
   esac
@@ -173,6 +174,8 @@ build mmcm-vector slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=1" 1 --vector
 build mmcm-scalar slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
 build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
+build mmcm-250-scalar slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector
 
 reject_clock() { # expected error, build options
   local expected=$1 dir=$out/bad-clock checkpoints=$copy/fpga/cl_slop/build/checkpoints
@@ -185,13 +188,15 @@ reject_clock() { # expected error, build options
   [ ! -e "$checkpoints/$tag.Developer_CL.tar" ] || fail "packaged failed build"
   rm -rf "$checkpoints"
 }
-reject_clock "mutually exclusive" --mmcm-254 --mmcm-322
-reject_clock "mutually exclusive" --mmcm-322 --mmcm-254
-for def in SLOP_MMCM_254 SLOP_MMCM_254=0 SLOP_MMCM_322 SLOP_MMCM_322=0 \
+for def in SLOP_MMCM_250 SLOP_MMCM_250=0 SLOP_MMCM_254 SLOP_MMCM_254=0 SLOP_MMCM_322 SLOP_MMCM_322=0 \
            SLOP_LOCAL_MMCM_HZ=1 SLOP_CORE_CLK_KHZ=100000 SLOP_CORE_CLK_HZ=322266000; do
   reject_clock "select the core clock" --define "$def"
 done
-for profile in --mmcm-254 --mmcm-322; do
+profiles=(--mmcm-250 --mmcm-254 --mmcm-322)
+for profile in "${profiles[@]}"; do
+  for other in "${profiles[@]}"; do
+    reject_clock "mutually exclusive" "$profile" "$other"
+  done
   reject_clock "mutually exclusive" "$profile" --recipe-b B1
   reject_clock "mutually exclusive" --recipe-b B5 "$profile"
   reject_clock "needs fresh synthesis" "$profile" --flow ImplCL
@@ -214,6 +219,8 @@ for profile in --mmcm-254 --mmcm-322; do
   # The synthesis clock still matches here. The reopened design must too.
   STANDIN_ROUTED_PERIOD=3.333 reject_clock "unexpected core period" "$profile"
 done
+STANDIN_PERIOD=3.928 reject_clock "unexpected core period" --mmcm-250
+STANDIN_PERIOD=4.000 reject_clock "unexpected core period" --mmcm-254
 STANDIN_PERIOD=3.103 reject_clock "unexpected core period" --mmcm-254
 STANDIN_PERIOD=3.928 reject_clock "unexpected core period" --mmcm-322
 if "$copy/fpga/scripts/build_cl_slop.sh" --define SLOP_VECTOR=0 > /dev/null 2>&1; then

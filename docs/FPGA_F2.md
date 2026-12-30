@@ -177,7 +177,8 @@ so the AFI can be published and rebuilt from this repository.
 
 ```
 Shell SDA ──────────────────────────────> AWS_CLK_GEN (all 4 MMCM groups)
-                                             └─ clk_extra_b1 = core clock
+                                             └─ clk_extra_b1 = default core clock
+Shell clk_main_a0 ─> local MMCM ─> BUFG ─> core clock for --mmcm-* builds
 Shell OCL (AXI-Lite, clk_main_a0) ─> OCL_CDC (AXI-Lite clock converter)
    ─> SLOP = slop_fpga_ocl (core clock)
         slop_ocl_regs (OCL register map below)
@@ -252,6 +253,21 @@ All four groups remain available to the SDK. A and C use A1 and C0.
 HBM uses H0 (250 MHz) by default. The host reports the nominal clock
 from OCL `CLK_KHZ` and compares it with the measured rate.
 
+#### 250 MHz build target (#149)
+
+Run `fpga/scripts/build_cl_slop.sh --mmcm-250 --no-vector --mmu` for the
+two-lane scalar core with Sv39. Use `--vector` in place of `--no-vector`
+for the vector build. The build selects `SLOP_MMCM_250`. The local
+`MMCME4_BASE` takes the Shell's 250 MHz clock with an input divider of 1,
+multiplies by 5 for a 1250 MHz VCO and divides by 5 for a 4 ns core period.
+A BUFG distributes this clock. Both AXI clock converters stay in the
+design even though the nominal core and Shell frequencies match.
+
+`slop_host --info` reports `core_clk_khz=250000` and
+`core_clk_hz=250000000`. The RTC advances by 4 ns per cycle.
+Use `slop-f2-250.dtb` for Linux or `slop-f2-250-v.dtb` for a vector
+build. Both set `timebase-frequency` to 250000000 Hz.
+
 #### 254.6 MHz build target (#149)
 
 Run `fpga/scripts/build_cl_slop.sh --mmcm-254 --no-vector --mmu` for the
@@ -264,16 +280,18 @@ The host reports `core_clk_khz=254605` and `core_clk_hz=254605263`.
 Linux uses `slop-f2-254.dtb` or `slop-f2-254-v.dtb` for vector builds.
 
 The [earlier 254.6 MHz estimate](evidence/scalar-route-2026-12-30.md)
-covers only a standalone design. This target needs a fresh full Shell
-route. Both fixed clock profiles keep group B at B1 and reject runtime
-recipe changes. Before packaging, Vivado reopens the routed checkpoint
-and verifies the derived clock. The build requires a complete timing
+covers only a standalone design.
+
+#### Verifying the Small Shell reports
+
+Every fixed profile requires a fresh full Shell route. Each keeps
+group B at B1 and rejects `--recipe-b` at build time and in the host.
+Before packaging, Vivado reopens the routed checkpoint and verifies
+the derived clock. The build requires a complete timing
 summary with no setup, hold or pulse width failures. Inspect
 `<tag>.fixed_timing.rpt` in the checkpoint directory, review clock
 crossings, then test a private AFI and measure the core clock on F2
 before publishing any hardware result.
-
-#### Verifying the Small Shell reports
 
 On Vivado 2025.2 build 6299465, the [released 100 MHz F2
 checkpoint](evidence/f2-100mhz-release-2026-12-26/README.md) has 35
