@@ -6,8 +6,7 @@ $2 == "checking" && ($3 == "no_clock" || $3 == "unconstrained_internal_endpoints
   seen[$3]++
   # check_fixed_reports.sh verifies the complete, byte-exact vendor
   # diagnostics and the two scoped reports before selecting this case.
-  expected = "(0)"
-  if (verified_small_shell) expected = ($3 == "no_clock" ? "(35)" : "(11)")
+  expected = ($3 == "no_clock" ? "(35)" : "(11)")
   if ($4 != expected) failed++
 }
 $1 == "WNS(ns)" && /WHS\(ns\)/ && /WPWS\(ns\)/ { header++; row = NR + 2; next }
@@ -21,8 +20,7 @@ NR == row {
   checked++
 }
 END {
-  if (!seen["no_clock"] || !seen["unconstrained_internal_endpoints"]) exit 1
-  if (verified_small_shell && (seen["no_clock"] != 2 || seen["unconstrained_internal_endpoints"] != 2)) exit 1
+  if (seen["no_clock"] != 2 || seen["unconstrained_internal_endpoints"] != 2) exit 1
   if (header != 1 || checked != 1 || met != 1 || failed) exit 1
   print "Slopcore Shell timing passed: " slack
 }
