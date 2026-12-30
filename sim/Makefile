@@ -1488,7 +1488,7 @@ fpga-image-f2: $(FPGA_FW) $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.
 # Without L2_KIB, 16 KiB. slop_host_tb_inorder has the in-order core.
 HOST_TB ?= slop_host_tb
 HOSTDIR := $(ROOT)/fpga/host
-$(OBJ)/slop_host_sim.o: $(HOSTDIR)/slop_host.c $(HOSTDIR)/cosim/slop_host_cosim.h | $(OBJ)
+$(OBJ)/slop_host_sim.o: $(HOSTDIR)/slop_host.c $(HOSTDIR)/clock_measure.h $(HOSTDIR)/cosim/slop_host_cosim.h | $(OBJ)
 	$(CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DSV_TEST -I$(HOSTDIR)/test/mock -c -o $@ $<
 $(BUILD)/slop_host_tb$(L2X) $(BUILD)/slop_host_tb_inorder$(L2X): $(ROOT)/tb/cpp/slop_host_tb.cpp $(OBJ)/slop_host_sim.o $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$(@F) --top-module slop_fpga_ocl $(if $(findstring _inorder,$@),$(INORDER)) $(L2_DEF) "-GRAM_SIZE=64'h1400000000" \

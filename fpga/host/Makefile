@@ -11,7 +11,7 @@ CPPFLAGS += -I$(SDK_DIR)/userspace/include
 LDFLAGS += -L$(SDK_DIR)/userspace/lib
 LDLIBS  += -lfpga_mgmt -lrt -lpthread
 
-slop_host: slop_host.c
+slop_host: slop_host.c clock_measure.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
 # Host-side test without an FPGA or the SDK (#75): slop_host.c built
@@ -21,7 +21,7 @@ slop_host: slop_host.c
 # copy threads); other hosts: the co-simulation seam (-DSV_TEST).
 TEST_BUILD ?= ../../build/host-test
 TEST_CFLAGS := -O1 -g -std=gnu11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=undefined $(if $(filter Linux,$(shell uname -s)),,-DSV_TEST)
-$(TEST_BUILD)/slop_host_mock: slop_host.c test/slop_host_mock.c $(wildcard test/mock/*.h) cosim/slop_host_cosim.h
+$(TEST_BUILD)/slop_host_mock: slop_host.c clock_measure.h test/slop_host_mock.c $(wildcard test/mock/*.h) cosim/slop_host_cosim.h
 	mkdir -p $(TEST_BUILD)
 	$(CC) -Itest/mock $(TEST_CFLAGS) -o $@ test/slop_host_mock.c -lpthread
 
@@ -29,10 +29,17 @@ $(TEST_BUILD)/test_slop_host: test/test_slop_host.c
 	mkdir -p $(TEST_BUILD)
 	$(CC) $(TEST_CFLAGS) -o $@ $<
 
-test: $(TEST_BUILD)/slop_host_mock $(TEST_BUILD)/test_slop_host
+$(TEST_BUILD)/test_clock: test/test_clock.c clock_measure.h
+	mkdir -p $(TEST_BUILD)
+	$(CC) $(TEST_CFLAGS) -o $@ $<
+
+test-clock: $(TEST_BUILD)/test_clock
+	$(TEST_BUILD)/test_clock
+
+test: test-clock $(TEST_BUILD)/slop_host_mock $(TEST_BUILD)/test_slop_host
 	$(TEST_BUILD)/test_slop_host $(TEST_BUILD)/slop_host_mock
 
 clean:
 	rm -f slop_host
 	rm -rf $(TEST_BUILD)
-.PHONY: clean test
+.PHONY: clean test test-clock
