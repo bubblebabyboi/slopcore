@@ -50,9 +50,11 @@ package slop_cache_pkg;
       input logic [63:0] pa, input logic en,
       input logic [63:0] b0, input logic [63:0] s0,
       input logic [63:0] b1, input logic [63:0] s1);
+    // Compare both bounds in parallel. The windows are parameters, so
+    // their ends are constants. Keep bit 64 for a window reaching 2^64.
     pma_cacheable = en &&
-        (((s0 != 64'd0) && (pa >= b0) && ((pa - b0) < s0)) ||
-         ((s1 != 64'd0) && (pa >= b1) && ((pa - b1) < s1)));
+        (((s0 != 64'd0) && (pa >= b0) && ({1'b0, pa} < ({1'b0, b0} + {1'b0, s0}))) ||
+         ((s1 != 64'd0) && (pa >= b1) && ({1'b0, pa} < ({1'b0, b1} + {1'b0, s1}))));
   endfunction
 endpackage
 `default_nettype wire
