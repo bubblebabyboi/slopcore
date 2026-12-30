@@ -148,6 +148,7 @@ int main(int argc, char** argv) {
   long irq_timer_after = -1;
   long irq_timer_every = 0;
   bool trace = std::getenv("CORE_TB_TRACE") != nullptr;
+  bool commit_trace = false;
   const bool htif_console = std::getenv("CORE_TB_HTIF_CONSOLE") != nullptr;
   bool tohost_lo_pending = false;  // console mode: low word stored
   std::string htif_line;
@@ -172,6 +173,8 @@ int main(int argc, char** argv) {
     } else if (argv[i][0] == '+') {
       // Verilator plusarg (e.g. +verilator+rand+reset+2), handled
       // by commandArgs; must not be read as the cycle limit.
+      constexpr char prefix[] = "+slop_trace=";
+      if (std::strncmp(argv[i], prefix, sizeof(prefix) - 1) == 0) commit_trace = true;
     } else {
       max_cycles = std::strtoull(argv[i], nullptr, 0);
     }
@@ -376,16 +379,25 @@ int main(int argc, char** argv) {
 
     if (dut->trap_o && expect_trap >= 0) {
       const uint64_t cause = dut->trap_cause_o;
+      const uint64_t pc = dut->trap_pc_o;
+      // The OOO trace writes a commit on the following rising edge.
+      // The last older instruction can still be pending when the fault
+      // reaches the head. Keep trap_halt_i asserted and let that writer
+      // finish before final() closes the file. No further bus transaction.
+      if (commit_trace) {
+        dut->clk_i = 1;
+        dut->eval();
+      }
       if (cause == static_cast<uint64_t>(expect_trap)) {
         std::printf("CORE TB PASS %s (expected trap cause %llu at pc 0x%lx, %llu cycles)\n",
                     prog_path, static_cast<unsigned long long>(cause),
-                    static_cast<unsigned long>(dut->trap_pc_o),
+                    static_cast<unsigned long>(pc),
                     static_cast<unsigned long long>(cycle));
         return finish(0);
       }
       std::printf("CORE TB TRAP %s cause=%llu pc=0x%lx cycle=%llu\n", prog_path,
                   static_cast<unsigned long long>(cause),
-                  static_cast<unsigned long>(dut->trap_pc_o),
+                  static_cast<unsigned long>(pc),
                   static_cast<unsigned long long>(cycle));
       return finish(3);
     }

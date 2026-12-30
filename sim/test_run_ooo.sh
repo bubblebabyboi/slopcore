@@ -19,7 +19,10 @@ for option in "$@"; do
     if [[ $option = *.new ]]; then
       case ${BAD_TRACE:-} in missing) continue ;; wrong) value=y ;; esac
     fi
-    echo "1 2 80000000 $value" > "${option#*=}" ;;
+    echo "1 2 80000000 $value" > "${option#*=}"
+    if [[ ${BAD_TRACE:-} == short && $option == *.old && " $* " == *" --expect-trap "* ]]; then
+      echo "1 3 80000004 x" >> "${option#*=}"
+    fi ;;
   esac
 done
 if [ "$1" = "${FAILS:-}" ]; then echo "CORE TB FAIL $1 test 3 ($((${#1} * 100)) cycles)"; exit 1; fi
@@ -27,7 +30,7 @@ echo "CORE TB PASS $1 ($((${#1} * 100)) cycles)"
 END
 chmod +x "$SIM_BUILD/core_tb"; cp "$SIM_BUILD/core_tb" "$SIM_BUILD/core_tb_ooo"
 fail() { echo "FAIL: $*"; exit 1; }
-run() { bash "$HERE/run_ooo.sh" test --mem-lat 1:6; }
+run() { bash "$HERE/run_ooo.sh" test --mem-lat 1:6 "$@"; }
 for suite in 0 1 vector; do
   vector=$suite
   export ONLY=
@@ -57,9 +60,11 @@ unset ONLY
 ! LIST=1 CORE_TB=false run > /dev/null 2> "$SIM_BUILD/log" || fail "interrupt sweep without a cycle count"
 grep -q "No cycle count" "$SIM_BUILD/log" || fail "no reason for the missing cycle count"
 ! PART=2/9 BAD_TRACE=missing run > "$SIM_BUILD/log" || fail "unnoticed missing trace"
-grep -q "no trace" "$SIM_BUILD/log" || fail "no reason for the missing trace"
+grep -q "no trace from the out-of-order core" "$SIM_BUILD/log" || fail "no reason for the missing trace"
 ! PART=2/9 BAD_TRACE=wrong run > "$SIM_BUILD/log" || fail "unnoticed mismatch"
 grep -q "retires something else" "$SIM_BUILD/log" || fail "no reason for the mismatch"
+! PART=2/9 BAD_TRACE=short run --expect-trap 4 > "$SIM_BUILD/log" || fail "unnoticed truncated trap trace"
+grep -q "trap traces differ" "$SIM_BUILD/log" || fail "no reason for the truncated trap trace"
 PART=2/9 run | tail -1 | grep -q "runs pass" || fail "a list that passes"
 ! PART=2/9 FAILS=$(PART=2/9 LIST=1 run | awk 'NR == 3 { print $3 }') run > "$SIM_BUILD/log" || fail "a run that fails is not noticed"
 grep -q "CORE TB FAIL .* test 3" "$SIM_BUILD/log" || fail "no output of the run that fails"
