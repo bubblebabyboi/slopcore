@@ -2,9 +2,8 @@
 
 ## 1. Goal
 
-A verifiable RV64GC SoC, with vectors as an option, and hardware acceleration for Solana /
-Ethereum / Bitcoin primitives, hardened with OpenROAD, on a credible
-path to an MPW shuttle. v1 target is simulation + OpenROAD only.
+A verifiable RV64GC SoC with optional vector support, tested in simulation
+and on the AWS F2 FPGA.
 
 ## 2. ISA contract (target, phased)
 
@@ -44,9 +43,9 @@ The SoC instantiates `slop_cpu` (core + L1 I$/D$);
 `slop_soc_fabric` routes its memory bus: the RAM window to
 the external `mem_req_*`/`mem_rsp_*` memory-bus port
 (valid/ready requests, line bursts, any latency; AXI4-mappable,
-see `docs/CORE.md`), everything else to the on-chip devices as
-single uncached accesses. RAM is external at block level (simulation model, ASIC
-SRAM wrapper, or FPGA BRAM/DDR bridge behind the memory bus).
+see [CORE.md](CORE.md)), everything else to the devices as single uncached
+accesses. External RAM is a simulation model or FPGA BRAM/DDR behind the
+memory bus.
 
 Cacheability (PMA): the L1 caches cache only the configured
 windows — by default `0x8000_0000..0xFFFF_FFFF` (DRAM);
@@ -54,8 +53,7 @@ everything else (ROM, CLINT, PLIC, UART) is I/O,
 accessed uncached as single in-order bus beats so device side
 effects happen exactly once.
 
-## 5. Physical targets (v1, non-binding)
+## 5. Hardware target
 
-Nangate45 @ 100 MHz for the whole SoC in ORFS (done). Sky130 closure
-is expected to be area-dominated (RV64GCV ≫ TinyTapeout tile,
-tight even in Caravel user area) — hierarchy/macro hardening required.
+The [AWS F2 build](FPGA_F2.md) runs at 100 MHz. See the
+[FPGA timing results](FPGA_TIMING_53.md) for the measurements.

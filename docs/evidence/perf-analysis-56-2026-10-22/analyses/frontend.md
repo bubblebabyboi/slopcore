@@ -1,6 +1,6 @@
 # #56 analysis: front end and control flow
 
-Recorded as written on 2026-10-22, before reconciliation. `docs/PERFORMANCE.md` sections 12-14 reconcile the three analyses and drop the claims the counters do not support; where this file and PERFORMANCE.md differ, PERFORMANCE.md is the result.
+Simulation and FPGA results from 2026-10-22, before reconciliation. `docs/PERFORMANCE.md` sections 12-14 reconcile the three analyses and drop the claims the counters do not support; where this file and PERFORMANCE.md differ, PERFORMANCE.md is the result.
 
 ## Where the cycles go
 
@@ -9,7 +9,7 @@ FRONT-END LENS: about half of every scalar cycle on main (eeaa332) is lost in in
 METHOD. Two sources:
 (1) The measured #56 counters: perf-baseline-56-2026-10-22, branch 56-perf-harness at de21e4b.
 (2) A trace-driven cycle model of the eeaa332 pipeline, with the front end coded to the RTL rules. Validated against the RTL counters before any what-if:
-- Model cycles vs the RTL baseline cycles: CoreMark scalar 14,337,836 vs 14,337,806 (+0.0002%); validation +39 cycles; Dhrystone scalar 3,070,286 vs 3,070,244; SHA-256 C +8; Zknh +8. sky130: CoreMark +0.005%, Dhrystone +13, SHA C +40, Zknh +39.
+- Model cycles vs the RTL baseline cycles: CoreMark scalar 14,337,836 vs 14,337,806 (+0.0002%); validation +39 cycles; Dhrystone scalar 3,070,286 vs 3,070,244; SHA-256 C +8; Zknh +8.
 - Exact matches: ic_access (6,806,626 / 1,502,031 / 1,384,025), ret_branch, br_taken, jal_redir, jalr_redir and muldiv_busy (375,840 / 6,000).
 - micro_pipe agrees within 1 cycle per region, except brpat_always/alt/rand: a branch to the next instruction cannot be seen as taken in a PC trace.
 - Scalar C kernels agree to -0.2..+1.1% (FPU latencies other than fadd/fmul/fmadd/fdiv/fsqrt are estimated). CoreMark sdk is -0.29% (9,443 vector ops not modelled).
@@ -19,7 +19,7 @@ MECHANISM (rtl/core/sigil_core.sv, sigil_icache.sv):
 - IF asks the blocking I$ for one aligned 32-bit word per instruction. The I$ takes S_IDLE->S_LOOKUP->S_IDLE, and the core issues the next request only after the response (ifq_pend_q / ifw_valid_q). Result: 1 word per 2 cycles, 3 with SRAM_OREG.
 - The second RVC parcel of a word is refetched (micro alu16 = alu32 = 2.04 CPI).
 - A 32-bit instruction at pc%4==2 takes two fetches (straddle micro 4.06).
-- Every taken branch, jal or jalr resolves in EX with predict-not-taken: br_taken 4.04 vs br_nt 2.04, call_ret 10.04; sky130 +3 per taken control transfer.
+- Every taken branch, jal or jalr resolves in EX with predict-not-taken: br_taken 4.04 vs br_nt 2.04, call_ret 10.04.
 
 FETCH PORT SATURATION. Counters show the fetch port is ~95% busy:
 
@@ -29,7 +29,7 @@ FETCH PORT SATURATION. Counters show the fetch port is ~95% busy:
 | Dhrystone | 1,502,031 | 3,004,062 | 3,070,244 | 97.8% |
 | SHA C | 5,020,738 | 10,041,476 | 10,156,268 | 98.9% |
 
-sky130 CoreMark: 3 x 6,699,401 = 87% of cycles. CoreMark averages 2.97 B per instruction (51.4% RVC), but the pipe delivers 2 B/cycle, so IPC cannot exceed ~0.5.
+CoreMark averages 2.97 B per instruction (51.4% RVC), but the pipe delivers 2 B/cycle, so IPC cannot exceed ~0.5.
 
 PER-BENCHMARK, default soc. Each row gives the counter stk view, then the model's front-end cost split. Model terms: the floor is a near-ideal front end with perfect prediction; redirects = F0 minus F0+perfect; straddles = F0 minus the no-straddle run; the remainder is the issue gap.
 - CoreMark scalar (IPC 0.366): stk fetch_lat 40.4%, straddle 5.4%, br+jal+jalr 4.8%, dc_lat 9.5%, muldiv 2.6%. Model: 45.0% of cycles are front end.
@@ -40,12 +40,11 @@ PER-BENCHMARK, default soc. Each row gives the counter stk view, then the model'
 - Dhrystone scalar (IPC 0.337): 46.6% front end. Issue gap 17.1%, redirects 16.7% (179,999 = 17.4% of instructions), straddles 12.9% (210,011 = 20.3% of instructions). Floor IPC 0.632.
 - SHA-256 C: 57.8% front end. Straddles 22.5% (1,159,176 = 31.2% of instructions), gap 32.4%, redirects 2.9% (loops, 96.6% taken).
 - SHA-256 Zknh: 52.2% front end (gap 33.9%, straddles 13.6%, redirects 4.7%). Bulk C and Zknh are the same within 0.3 points.
-- sky130 (registered SRAM reads): front end is 58.0% (CoreMark), 56.1% (Dhrystone), 69.4% (SHA C), 65.0% (Zknh). Each redirect and each straddle costs 3.0 cycles. This is why sky130 is 1.58-1.85x slower.
 - Dhrystone sdk: same front end plus vls 19.3% (vector struct copy). The model reproduces RTL minus stk_vls to within 4k cycles.
 - Front end is negligible here:
   - RVV paths: SHA RVV x16 is vec 89.6% / fetch 3.6%, so at most 1.037x from the front end. RVV kernels are vec+vls >= 95%, fetch <= 2.6%.
   - Accelerator regions: block API is fetch 33.4 + straddle 3.3 + br 4.2 against io 21.7. The CPU-side driver is front-end bound, but busy-wait polls depend on engine timing, so these regions are not modelled.
-- I$ misses are negligible everywhere: CoreMark 39 misses = 468 cycles (0.003%); sky130 4 KiB DM 1,187 x 13 = 15,431 (0.07%). Dhrystone 13, SHA 8. Hot code is <= 6 KiB.
+- I$ misses are negligible everywhere: CoreMark 39 misses = 468 cycles (0.003%). Dhrystone 13, SHA 8. Hot code is <= 6 KiB.
 
 BRANCH BEHAVIOUR, from traces matching the RTL counters:
 - CoreMark: 1,053,669 conditional branches (20.1% of instructions), 58.6% taken; 36,387 returns; 6,387 indirect calls.
@@ -91,7 +90,7 @@ ASSUMPTIONS:
 - The model predicts at extraction into IF/ID, updates the BHT with the true outcome, and updates the RAS only on the correct path.
 - Mispredicts flush from EX as today.
 - The I$ stays blocking except in F4.
-- D$ timing is unchanged: 1 freeze cycle per access (2 on sky130), unpipelined.
+- D$ timing is unchanged: 1 freeze cycle per access, unpipelined.
 
 ## Upgrade candidates
 
@@ -107,25 +106,25 @@ ASSUMPTIONS:
 
 **Estimated speedup.**
 
-Counter arithmetic: each RVC-then-straddle pair saves 1 of 2 cycles (2 of 3 on sky130). CoreMark straddles 708,693 x ~1 cycle ≈ 0.7M ≈ 4.9% of 14.34M.
+Counter arithmetic: each RVC-then-straddle pair saves 1 of 2 cycles. CoreMark straddles 708,693 x ~1 cycle ≈ 0.7M ≈ 4.9% of 14.34M.
 
-Model results (default / sky130):
-- CoreMark: 14,337,836 -> 13,650,879 = 1.050x / 1.207x
-- Dhrystone: 1.103x / 1.320x
-- SHA-256 C: 1.194x / 1.329x
-- Zknh: 1.166x / 1.303x
+Model results (default):
+- CoreMark: 14,337,836 -> 13,650,879 = 1.050x
+- Dhrystone: 1.103x
+- SHA-256 C: 1.194x
+- Zknh: 1.166x
 
 The fpga config is the same as default.
 
 **Estimated cost.**
 
-- Area: no new storage beyond one control bit next to ifw_q (32 b, already present); roughly 0.1 kµm² on nangate45 (<0.02% of 0.662 mm²) and about 15 LUTs / 1 FF on FPGA.
+- Area: one extra control bit next to ifw_q (32 b, already present), about 15 LUTs / 1 FF on FPGA.
 - fmax: low to medium. The 'keep word' term depends on parcel_long from the I$ response, which already drives pc_d. It adds a term to the ifw_valid/ifw_q enables; IF-stage state is a family-A sink at −3.48 ns in the #53 10 ns baseline, and ifw_q CE is a +0.21 ns path at 16 ns in the CL build.
 - Verification: low, about 0.5 person-week. Directed tests: RVC pairs within a word across a trap, interrupt and FENCE.I; a straddle after an RVC; self-modifying code within one word.
 
 **Risk.**
 
-Small absolute gain on default/FPGA. It is completely subsumed by candidate 2, so only do it if candidate 2 is deferred. Its value is mainly on sky130 (1.21-1.33x), where each I$ access costs 3 cycles.
+Small absolute gain on default/FPGA. It is completely subsumed by candidate 2, so only do it if candidate 2 is deferred.
 
 ### 2. Decoupled 64-bit fetch (F3): widen irsp to the I$'s native 64-bit data word, add a 2-entry doubleword fetch queue with a parcel aligner, and prefetch the next sequential doubleword whenever the I$ is idle and the queue has room
 
@@ -135,7 +134,6 @@ The fetch port is saturated (2 x ic_access / cycles):
 - CoreMark 13,613,252 / 14,337,806 = 95%
 - Dhrystone 98%
 - SHA C 99%
-- sky130 CoreMark 3 x 6,699,401 = 87%
 
 Why F3 helps:
 - Average instruction size is 2.97 B (CoreMark) but delivery is 2 B/cycle; 8 B per 2-cycle access gives 4 B/cycle.
@@ -153,12 +151,12 @@ Counter-only bound (after the fix, the floor is instret + mem_stall_cyc + muldiv
 - SHA C: 3,714,106 + 475,170 + 3 x 146,433 = 4.63M -> 2.19x
 - Zknh: 1.90x
 
-Model results (default / sky130); it adds load-use bubbles that were hidden by the fetch gap and the post-redirect I$ occupancy:
-- CoreMark: 14.338M -> 10.197M = 1.406x / 1.751x
+Model results (default); it adds load-use bubbles that were hidden by the fetch gap and the post-redirect I$ occupancy:
+- CoreMark: 14.338M -> 10.197M = 1.406x
 - CoreMark sdk: 1.419x
-- Dhrystone: 1.431x / 1.716x
-- SHA-256 C: 2.150x / 2.640x
-- Zknh: 1.845x / 2.357x
+- Dhrystone: 1.431x
+- SHA-256 C: 2.150x
+- Zknh: 1.845x
 - Bulk C / Zknh: 2.175x / 1.859x
 - Dhrystone sdk (vector LS held constant): 3,482,242 -> 2,736,207 = 1.273x
 
@@ -170,7 +168,7 @@ Variants:
 
 **Estimated cost.**
 
-- Area: about 2.3 kµm² nangate45 (~0.35% of the 0.662 mm² SoC; ~2.4% of the 95.2 kµm² core pipeline). Made up of ~240 stored bits (2 x (64 data + ~54 address) + valid) at ~8 µm²/bit, plus the aligner, a +8 incrementer and control, minus ifw_q and straddle_lo_q. Bottom-up estimate, not synthesized.
+- About 240 stored bits (2 x (64 data + ~54 address) + valid), plus the aligner, a +8 incrementer and control, minus ifw_q and straddle_lo_q.
 - FPGA: about 250-350 LUTs and ~240 FFs (+3% of u_core's own 9,396 LUTs, +0.4% of the 80.5k-LUT SIGIL).
 - fmax: low to medium.
   - The fetch address now comes from the queue's registered next-block pointer, which matches #53's step-7 contingency (a registered fetch_va) and keeps adders off pc_d.
@@ -216,12 +214,12 @@ Counter arithmetic on F3 (each transfer is either predicted-taken at 1 cycle or 
 - CoreMark: 5,246,413 + 1,365,221 + 375,840 + 766,500 x 1 + 89,706 x 3 = 8.02M -> at most 1.787x
 - Dhrystone: 1,036,022 + 390,046 + 6,000 + 181,992 + 6,009 x 3 = 1.63M -> at most 1.881x
 
-Model results, F3+bim64 (default / sky130), and the marginal gain over F3 alone:
-- CoreMark: 8.424M = 1.702x / 2.084x; +21.1% over F3
+Model results, F3+bim64 (default), and the marginal gain over F3 alone:
+- CoreMark: 8.424M = 1.702x; +21.1% over F3
 - CoreMark sdk: 1.713x
-- Dhrystone: 1.804x / 2.129x; +26.1%
-- SHA C: 2.315x / 2.836x; +7.7%
-- Zknh: 2.070x / 2.590x
+- Dhrystone: 1.804x; +26.1%
+- SHA C: 2.315x; +7.7%
+- Zknh: 2.070x
 - Dhrystone sdk: 3,482,242 -> 2,312,219 = 1.506x (fpga config 1.483x)
 - C kernels: 1.50-2.48x
 
@@ -232,12 +230,7 @@ Variants (CoreMark / Dhrystone / SHA C):
 
 **Estimated cost.**
 
-- Area: about 5.2 kµm² nangate45 (0.8% of SoC; ~5.5% of the core pipeline). Breakdown:
-  - BHT 128 b ≈ 1.0 kµm²
-  - RAS 4 x 64 b ≈ 2.0 kµm²
-  - Predecode, immediate select and target adder ≈ 1.0 kµm²
-  - Predicted bit and target through IF/ID and ID/EX plus the EX compare ≈ 1.2 kµm²
-  - Static-only (no BHT) ≈ 4.2 kµm²
+- A 128-bit BHT, 4 x 64-bit RAS, predecode and target adder, prediction and target through IF/ID and ID/EX, and an EX compare.
 - FPGA: about 350 LUTs and ~400 FFs; the BHT fits in 2-4 LUTRAM LUTs.
 - fmax: medium for the zero-bubble form, low to medium for the r1 form.
   - Zero-bubble puts predecode plus an adder after the I$/queue data into the next-fetch address; this is the same pc_r/pc_d region #53 already calls tight. Mitigate with a split carry-select adder on imm[12:0]/[20:0].
@@ -266,17 +259,17 @@ On today's fetch:
 
 Counter arithmetic: (744,296 − 89,706 remaining flushes) x 2 = 1.31M -> 9.1% fewer CoreMark cycles. Dhrystone: (179,999 − 6,009) x 2 = 0.35M = 11.3%.
 
-Model (default / sky130):
-- CoreMark: 1.118x / 1.093x; one-bubble r1 variant 1.060x / 1.055x
-- Dhrystone: 1.193x / 1.110x; r1 1.117x / 1.069x
-- SHA C: 1.029x / 1.027x
-- Zknh: 1.047x / 1.040x
+Model (default):
+- CoreMark: 1.118x; one-bubble r1 variant 1.060x
+- Dhrystone: 1.193x; r1 1.117x
+- SHA C: 1.029x
+- Zknh: 1.047x
 - Perfect-prediction ceiling on today's fetch: CoreMark 1.135x, Dhrystone 1.200x
 - Static BTFN + JAL + RAS4: CoreMark 1.098x, Dhrystone 1.182x
 
 **Estimated cost.**
 
-- Area: same as candidate 3 (~5.2 kµm², ~350 LUTs).
+- Area: same as candidate 3 (~350 LUTs).
 - fmax: the zero-bubble form needs the adder on the I$-data -> pc_d path (medium to high risk at 100 MHz). The r1 form registers the target in ID and gates ireq_valid with a registered 'predicted-taken in IF/ID' bit (low risk).
 - Verification: same as candidate 3, 2-3 person-weeks.
 
@@ -288,7 +281,7 @@ Worse speedup per unit of cost than 2 or 3: the same hardware buys 1.12x here ag
 
 **Evidence.**
 
-With F3 the blocking I$ (one access per 2 cycles, 3 on sky130) is the remaining fetch limit, especially on sky130 and after redirects: a useless sequential prefetch occupies the I$ when the EX redirect arrives. Model F3+bim64 -> F4+bim64.
+With F3 the blocking I$ (one access per 2 cycles) is the remaining fetch limit, especially after redirects: a useless sequential prefetch occupies the I$ when the EX redirect arrives. Model F3+bim64 -> F4+bim64.
 
 **Estimated speedup.**
 
@@ -296,55 +289,44 @@ Increments over F3+bim64 (model):
 - CoreMark: 1.702x -> 1.752x (+2.9%)
 - Dhrystone: 1.804x -> 1.840x (+2.0%)
 - SHA C: +1.8%
-- sky130 CoreMark: 2.084x -> 2.242x (+7.6%)
-- sky130 Dhrystone: +4.0%
-- sky130 SHA C: 2.836x -> 3.242x (+14.3%)
 
 The near-ideal front end with perfect prediction (64 B/access, 4-deep, pipelined) tops out at CoreMark 1.819x, Dhrystone 1.874x, SHA C 2.369x (default).
 
 **Estimated cost.**
 
-- Area: about 0.5 kµm² (FSM, address mux, one extra queue entry ≈ 120 b).
+- Area: FSM, address mux and one extra queue entry (~120 b).
 - FPGA: about 100-150 LUTs.
 - fmax: medium. The hit (tag LUTRAM -> 44-bit compare) now gates acceptance and the next array address in the same cycle. With SRAM_OREG it is a natural 2-stage read pipeline.
 - Verification: medium, 1-2 person-weeks (icache_tb plus core tests with random bus latency, fill_kill/inval in flight).
 
 **Risk.**
 
-Small gain on default/FPGA. It mainly benefits sky130, where each access is 3 cycles. Touches the I$, which #53 is also editing.
+Small gain on default/FPGA. Touches the I$, which #53 is also editing.
 
-### 6. 128-bit fetch block for the sky130 build (F3 with W=16)
-
-**Evidence.**
-
-- The sky130 L1 data way is a sky130_sram_1rw1r_128x256_8 already read 128 bits wide and then half-selected (SOC_AREA.md), so a 16-byte block costs no macro change on sky130.
-- On sky130 the fetch stays partly bandwidth-bound even with F3: 8 B per 3-cycle access = 2.67 B/cycle < 2.97 B/instruction.
+### 6. 128-bit fetch block (F3 with W=16)
 
 **Estimated speedup.**
 
-Model (CoreMark / Dhrystone):
-- sky130, F3 -> F3w16: 1.751x -> 1.886x (+7.7%) / 1.716x -> 1.817x
-- sky130 with BHT (registered-queue form): F3s+bim64 1.849x -> F3w16s+bim64 2.079x (+12.4%)
+Modelled CoreMark gain over F3
 - default: 1.406x -> 1.460x (+3.8%)
 
 **Estimated cost.**
 
-- sky130: no macro change; the queue grows by ~2 x 64 b (≈ 1 kµm² nangate45-equivalent).
-- nangate45: needs a 256x128 fakeram or two 512x64 macros per way read together.
+- The queue grows by about 2 x 64 bits.
 - FPGA: +1 BRAM36 per way.
 - fmax: low (queue width only).
 - Verification: small on top of candidate 2.
 
 **Risk.**
 
-Only worth it for the sky130 respin; on default/FPGA the gain is 3-4%.
+On default/FPGA the gain is 3-4%.
 
 ### 7. Not recommended from this lens: larger or global predictors and BTBs, a larger or more associative I$, wider decode / dual issue
 
 **Evidence.**
 
 - Predictors: gshare-4K vs bim64 is +0.8% on CoreMark, +0.3% on Dhrystone and 0 on SHA (F3 model). A 64-entry BTB instead of predecoded targets is equal or worse (1.117x vs 1.118x on F0) at ~4.5 kbit.
-- I$: CoreMark 39 misses = 468 cycles (0.003%); sky130 4 KiB DM 1,187 x 13 = 15,431 (0.07%); all hot code is <= 6 KiB (micro_imem: footprints <= 8 KiB hit).
+- I$: CoreMark 39 misses = 468 cycles (0.003%); all hot code is <= 6 KiB (micro_imem: footprints <= 8 KiB hit).
 - Decode width: even a near-ideal front end with perfect prediction leaves single-issue IPC at 0.666 (CoreMark) and 0.632 (Dhrystone). The floor is retire + 1 D$ freeze cycle per load/store (mem_stall_cyc 1,365,221 = 16% of F3+bim64 cycles) + mul holds (375,840) + load-use, so a second decode slot has nothing to issue.
 - Software-only control (not a uarch change): building without C (no straddles) gives 1.088x CoreMark, 1.148x Dhrystone, 1.290x SHA C on today's core. That quantifies the straddle cost; candidate 2 recovers it in hardware.
 
@@ -357,9 +339,7 @@ Only worth it for the sky130 respin; on default/FPGA the gain is 3-4%.
 
 **Estimated cost.**
 
-- gshare-4K: 8 kbit ≈ 64 kµm² in flops (≈10% of SoC) or an SRAM macro.
-- BTB64: ≈ 36 kµm² in flops.
-- I$ growth: macro area (6.2 mm² of sky130 macros already).
+- gshare-4K needs 8 kbit of storage.
 - Dual issue: very high area and verification cost.
 
 **Risk.**

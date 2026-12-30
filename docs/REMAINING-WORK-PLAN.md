@@ -1,8 +1,8 @@
 # Slopcore — Remaining Work Plan (agent handoff)
 
 > **Historical, from 2026-10-20.** Most packages are done; W2 (scalar
-> multiply sequencer), W4 (security review) and W7 (chip layout) are
-> dropped, and the crypto engine is gone. Open work lives in the GitHub
+> multiply sequencer) and W4 (security review) are dropped, and the
+> crypto engine is gone. Open work lives in the GitHub
 > epics listed in `README.md`.
 
 - Date: 2026-10-20
@@ -33,7 +33,7 @@
    checkout: `./scripts/install_deps.sh --gcc15` and
    `./scripts/setup.sh --fetch-act`.
 6. Run anything over ~2 minutes (Verilator builds, `make core-test`,
-   riscv-tests, ACT, synthesis, OpenROAD) in the background with
+   riscv-tests, ACT, synthesis) in the background with
    output to a log under `build/`, and report wall-clock time.
 7. Before opening a PR that touches RTL or testbenches, also lint
    with CI's Verilator 5.020 in Docker (exact command in
@@ -59,14 +59,8 @@
   `0x2000_0000` via an AXI-Lite bridge. On-core test
   `sw/soc-tests/crypto_soc_test.c` passes `SOC CRYPTO PASS`
   (SHA-256 + field ops + secp256k1 ECDSA verify) in `soc_rtl_tb`.
-- Synthesis (not P&R): whole SoC synthesizes with all 15 large
-  arrays on SRAM macros. Nangate45: 0.66 mm², 162 MHz unrepaired.
-  Sky130hd: 8.59 mm² synthesized, ~11.8–13.5 mm² placed estimate,
-  12.3 MHz unrepaired (OpenRAM half-cycle reads dominate). Detail:
-  `docs/SOC_AREA.md`. Standalone `slop_crypto` macro has an older
-  full OpenROAD P&R + GDS (nangate45, issue #3, closed).
 - Stale docs warning: `docs/TASKS.md` and `docs/ROADMAP.md` predate
-  the in-house core. They still show B3/B4 pending and Ara-era
+  the in-house core. They still show B4 pending and Ara-era
   items. Trust `README.md`, `docs/CORE.md`, `docs/evidence/`, and
   GitHub issue state over those two files until W0 fixes them.
 
@@ -75,9 +69,8 @@
 Close the remaining distance between "verified in simulation" and
 "usable": land the finished RTL on `main`, close the last baseline
 gate, complete the crypto feature set under a security review,
-harden verification with random regression, and produce at least
-one physical proof (full-SoC OpenROAD closure and/or FPGA Linux
-boot) with honest, dated evidence for every claim.
+harden verification with random regression, and boot Linux on
+FPGA with honest, dated evidence for every claim.
 
 ## Success criteria (whole plan)
 
@@ -98,9 +91,8 @@ boot) with honest, dated evidence for every claim.
   order, one PR at a time, re-running its stated gates. Do not
   squash the stack into one mega-merge; the per-PR evidence files
   are the audit trail.
-- **Simulation evidence before spend.** No AWS F2 hours (W8/F4) and
-  no MPW commitment (W7) until the cheap simulation/synthesis gates
-  for that track pass.
+- **Simulation evidence before spend.** Run the simulation and synthesis
+  gates before using AWS F2 hours (W8/F4).
 - **Security gates usage, not development.** W2/W3 crypto features
   may be built and KAT-tested before W4, but no real keys, no
   "production" wording, and no README warning removal until W4.
@@ -109,11 +101,6 @@ boot) with honest, dated evidence for every claim.
   (`docs/CORE.md`). Do not optimize IPC unless a package says so;
   if you touch timing/area, keep ISA semantics bit-exact and
   re-run the full gates.
-- **Sky130 size needs an owner decision** (see Open questions)
-  before W7 P&R: current caches do not fit Caravel. The default
-  assumption in this plan is "shrink L1 to 4 KiB + 4 KiB for the
-  sky130 config only" — reversible, parameter-only — unless the
-  owner chooses otherwise.
 
 ## Work packages
 
@@ -134,7 +121,7 @@ Issues: PRs #33–#50; epics #18, #24, #26. Depends on: nothing.
 3. Delete or retire the local `integrate-prs` branch once `main`
    matches it (`git diff main..integrate-prs` empty). Report any
    commit left behind instead of force-pushing.
-4. Update `docs/TASKS.md` and `docs/ROADMAP.md` to reality: B1–B3
+4. Update `docs/TASKS.md` and `docs/ROADMAP.md` to reality: B1 and B2
    closed, B4 status per W1, in-house core stages 1–9 done,
    remaining work = this plan's W1–W8 with issue links.
 5. Reconcile issue checkboxes with reality (notably #4, #32):
@@ -146,7 +133,7 @@ Acceptance: `origin/main` tip includes #50; full gates green on
 ### W1 — Close B4: on-core crypto proof incl. Ed25519 (issue #4)
 
 Depends on: W0 (SoC + caches on `main`). Unblocks: W6 (benchmark
-accelerator path), W7 (SoC closure input), W8/F5 crypto step.
+accelerator path) and W8/F5 crypto step.
 
 Current gap: `sw/soc-tests/crypto_soc_test.c` covers SHA-256,
 field mul, `2*G`, and secp256k1 ECDSA verify on the RTL SoC.
@@ -308,43 +295,6 @@ only W0. Do after W3 if Keccak/SHA-512 numbers are wanted too.
 Acceptance: three reproducible numbers with method + configs;
 issue #10 closed. No extrapolation to clocks not measured.
 
-### W7 — Physical: full-SoC OpenROAD + MPW decision (#11, #13)
-
-Depends on: W0, W1. Owner decision needed first (Open
-questions): sky130 cache size / fit strategy.
-
-Starting point: synthesis only (`docs/SOC_AREA.md`). Known
-blockers, in order:
-
-1. RTL prep: register SRAM macro outputs (VRF first, then all
-   15) to break OpenRAM half-cycle paths — costs +1 cycle on
-   VRF reads and cache hits; re-run full gates + `srammacro`
-   (`make core-test` includes it) and re-measure fmax. Add the
-   missing reset synchronizer in `slop_soc_top` (flagged in
-   `docs/SOC_AREA.md`). Confirm the OpenRAM hold-time signoff
-   assumption with macro characterization or timed gate-level
-   sim (`vendor_model_check.sh` documents the gap).
-2. Apply the owner's cache/config decision for sky130
-   (parameters on `slop_cpu`: `IC_SETS/WAYS`, `DC_SETS/WAYS`
-   — see `docs/CORE.md`). Re-run synthesis for the chosen
-   config before P&R.
-3. Hierarchical ORFS flow: hardened `slop_crypto` macro + core
-   subsystem (`flow/designs/sky130hd/slop_soc/`,
-   `scripts/openroad_docker.sh`). Clock/reset strategy, IO
-   plan. Iterate floorplan → place → CTS → route to timing /
-   DRC / antenna clean. Record die area honestly at each step.
-4. Caravel go/no-go with real placed numbers (issue #13):
-   if RV64GCV+crypto still exceeds the user area, the recorded
-   fallback is crypto macro + RV64GC host, vector deferred to
-   FPGA/ASIC-v2. Wrapper, padring, DFT/scan decision only
-   after a "go".
-5. Final DRC/LVS/antenna-clean GDS + efabless precheck +
-   shuttle checklist/costs, all dated under `docs/evidence/`.
-
-Acceptance: #11 closes with SoC-level timing/DRC reports +
-GDS; #13 closes with a dated go/no-go backed by those reports.
-"Place-and-route complete" never means taped out.
-
 ### W8 — FPGA: AWS EC2 F2 bring-up (issue #32, `docs/FPGA_F2.md`)
 
 Depends on: W0. F1/F2 are partly done by the PR stack
@@ -399,7 +349,6 @@ a new issue for it:
 - IPC/performance work (prefetch, store buffer, pipelined
   cache hits — listed as ideas in `docs/CORE.md` only).
 - Key storage, TRNG, secure boot (W4 documents requirements).
-- Tape-out, fabrication, or silicon claims of any kind.
 
 ## Validation plan (standard gate set)
 
@@ -417,11 +366,9 @@ commands: background + log under `build/` (see How to use).
 | RTL SoC crypto | `make -C sim socrtl` | `SOC CRYPTO PASS`, `SOC RTL TB PASS` |
 | Linux boot (long, not per-commit) | the same workflow, or `sim/run_linux_boot.sh` | `SLOP_LINUX_BOOT_OK`, ~113M cycles |
 
-Package-specific gates are stated inside W2–W8. The
-highest-risk validation step in this plan is the ACT re-run
-after W7.1 (registered SRAM outputs change cache/VRF timing):
-treat any new ACT failure there as a real regression, not a
-waiver candidate, until root-caused.
+Package-specific gates are stated inside W2–W8. Rerun ACT whenever
+registered SRAM outputs change cache or VRF timing. Investigate any
+new failures before considering a waiver.
 
 ## Risks and open questions
 
@@ -429,10 +376,6 @@ Risks:
 
 - PR-stack bit-rot: the longer #33–#50 stay unmerged, the more
   W0 rebases cost. Mitigation: W0 before any new RTL work.
-- Sky130 fmax/area may still miss after W7.1–W7.2 (unrepaired
-  numbers are fanout-dominated; placed results will differ).
-  Mitigation: decide go/no-go on placed data, keep the
-  RV64GC+crypto fallback real.
 - riscv-dv (W5) will likely find real core bugs. That is its
   purpose; budget triage time, do not gate other tracks on a
   fully clean random regression.
@@ -441,13 +384,8 @@ Risks:
 
 Open questions (owner must answer; defaults assumed above):
 
-1. Sky130 fit strategy for W7: shrink L1 to 4 KiB + 4 KiB
-   (assumed default), denser SRAM/DFFRAM, fewer VRF replicas,
-   or RV64GC-without-V for MPW?
-2. W8 before F4: AWS region and F2-hours budget cap?
-3. Track priority after W0+W1: crypto (W2–W4), physical (W7),
-   or FPGA (W8) first? This plan is executable in any order
-   after W1; it does not choose for the owner.
+1. W8 before F4: AWS region and F2-hours budget cap?
+2. Track priority after W0+W1: crypto (W2–W4) or FPGA (W8) first?
 
 ## Appendix — starter prompt for the next agent
 

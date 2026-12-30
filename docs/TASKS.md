@@ -10,6 +10,5 @@ with one line of measured results; raw logs are not committed.
 | [#114](https://github.com/bubblebabyboi/slopcore/issues/114) | CPU control and status registers in SystemRDL |
 | [#115](https://github.com/bubblebabyboi/slopcore/issues/115) | Hardware wall-clock timer callable from C |
 
-Dropped on 2026-12-26: the crypto engine ([#25](https://github.com/bubblebabyboi/slopcore/issues/25), [#5](https://github.com/bubblebabyboi/slopcore/issues/5), [#12](https://github.com/bubblebabyboi/slopcore/issues/12)), the
-sky130 layout and MPW work ([#26](https://github.com/bubblebabyboi/slopcore/issues/26), [#11](https://github.com/bubblebabyboi/slopcore/issues/11), [#13](https://github.com/bubblebabyboi/slopcore/issues/13)), and hardware
+Dropped on 2026-12-26: the crypto engine ([#25](https://github.com/bubblebabyboi/slopcore/issues/25), [#5](https://github.com/bubblebabyboi/slopcore/issues/5), [#12](https://github.com/bubblebabyboi/slopcore/issues/12)) and hardware
 multithreading ([#59](https://github.com/bubblebabyboi/slopcore/issues/59)).

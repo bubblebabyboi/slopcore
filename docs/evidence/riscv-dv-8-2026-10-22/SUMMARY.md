@@ -132,7 +132,7 @@ Branch `8-dvfix-viota`, RTL `65a48ae` (fixed) and the same with the
 
 Branch `8-dvfix-nanbox`, RTL `65a48ae`: `fpvec_nanbox_directed` (tests
 1-24, every `.vf` class) passes on Spike and on the core (default,
-random bus, uncached, and the xinit/oreg/vrforeg/fakeram45/sky130/
+random bus, uncached, and the xinit/oreg/vrforeg/
 mdcomb/ds1 builds) and fails at test 1 with the check reverted;
 `sigil_vf_nanbox_test` seeds 1-48 PASS on the default `core_tb` and
 49-54 on the SRAM_OREG and VRF_OREG builds (about 178,000 records

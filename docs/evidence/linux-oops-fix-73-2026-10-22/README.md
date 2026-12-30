@@ -95,7 +95,7 @@ index of every fault address in the F2 logs.
 | `ae1587c` | `sigil_mmu`: `walk_abandon_o` = a fetch walk preempted in `W_VS_READ`/`W_G_READ` by a data miss, or a G-stage GPA-width fault ending `W_G_READ`. `sigil_core`: the drop condition becomes `(sfence_fire \|\| trap_take \|\| walk_abandon) && ((dq_pend_q && dq_walk_q && !drsp_valid_i) \|\| (walk_issue && dreq_ready_i))`. |
 | `882e440`, `6f15748` | Simulation assertions `a_walk_rsp` (the walker takes only its own response) and `a_walk_live` (a live walker request belongs to the current walk), checked in every testbench. |
 | `69cc541` | Atomic Svadu A/D update. `walk_lock_o` keeps the port from the leaf read to the write-back, and for a VS leaf under two-stage translation also across the G-stage walk of the PTE's GPA. Without it, an older store to the PTE is overwritten by the stale `pte_q\|A`. The hunt rated this "unconfirmed, low"; `ptw_ad_store_race` and `ptw_svadu_race{,_hyp}` confirm it on the base RTL. |
-| `d2946b9`, `27a8b76`, `b06ecfb` | 13 walker race tests in core-test (rand, nocache, xinit, SRAM macros). |
+| `d2946b9`, `27a8b76`, `b06ecfb` | 13 walker race tests in core-test (rand, nocache, xinit, srammacro builds). |
 | `cb523fa`, `efe871d` | Simulation-only checkers (`tb/sv/sigil_oops_chk.sv`, `tb/sv/sigil_ptw_inv.sv`) and the `sim/Makefile.oops` runners. |
 
 The change is unconditional; it is not behind `SIGIL_FPGA_TIMING`.
@@ -132,7 +132,7 @@ worktree at the same SHA.
 |---|---|
 | `make lint`: Verilator 5.048 / 5.020 (Ubuntu package) / 5.044 (macOS) | PASS: 19 lint runs, 0 warnings, on each |
 | `make test` | PASS (ALL PHASE-0 KATs) |
-| `make core-test` | PASS: 293 `TB PASS`, 0 FAIL, 0 assertion failures. The 13 walker race tests pass rand / nocache / xinit1 / xinit3; 50/50 directed runs on each SRAM-macro build |
+| `make core-test` | PASS: 293 `TB PASS`, 0 FAIL, 0 assertion failures. The 13 walker race tests pass rand / nocache / xinit1 / xinit3; 50/50 directed runs on each srammacro build |
 | `make riscv-tests` | PASS: 123/123 |
 | full ACT, 2578 ELFs | 2577/2578. Only `PMPSm_cfg_A_tor_zero-00` fails, the known PA0 waiver. Vx 821/821, Vls 1051/1051, Vf 162/162 |
 | `make -C sim socrtl sochash examples fpgatop-quick fpgatop-f2-quick fpgaocl-quick srammacro` | PASS, 0 failures |

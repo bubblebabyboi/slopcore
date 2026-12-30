@@ -39,11 +39,9 @@
   `if (FPGA_TIMING) begin : g_x ... end else begin : g_x_off <origin/main code> end`,
   or a select on the constant parameter. There are no scattered
   `ifdef`s, and both branches are always elaborated and linted.
-- **The ASIC configs do not change.** With the define absent, the
-  default, SRAM_OREG/sky130 (the #11 GDS in flight) and nangate45
-  (107.9 MHz) configs elaborate to the same logic as `origin/main`. An
-  equivalence check proves this from the first RTL commit on (step 0),
-  not only at the end.
+- **Other builds stay unchanged.** With the define absent, the default
+  and SRAM_OREG builds elaborate to the same logic as `origin/main`. An
+  equivalence check verifies this from the first RTL commit (step 0).
 - **Crypto blocks take a parameter.** `sha512_block`,
   `slop_hash_stream` and `slop_crypto_top` get
   `parameter bit FPGA_TIMING = 0`, and `slop_crypto_bridge` passes in
@@ -54,9 +52,6 @@
   block next to it (the style of the existing checks in
   `slop_core.sv`). Every simulation run with the define compares new
   against old every cycle.
-- **ASIC-useful refactors wait.** Changes that would also help ASIC
-  timing are listed under "ASIC promotion candidates". None is
-  unconditional now.
 
 ## How this plan was chosen
 
@@ -218,7 +213,7 @@ setting:
   - `sha512_block` with `-GFPGA_TIMING=1`.
   - Lint with Verilator 5.048 locally and with CI's 5.020 in Docker.
 - **`sim/Makefile`:**
-  - An `fpga` family in `SRAM_MACROS`:
+  - An `fpga` family in `SRAM_BUILDS`:
     `SRAM_DEF_fpga := +define+SLOP_VRF_OREG +define+SLOP_FPGA_TIMING`.
     `srammacro` then runs `vec_tb`, `core_tb` (every directed test,
     random bus latency) and `soc_rtl_tb` (crypto firmware) in the FPGA
@@ -228,11 +223,8 @@ setting:
   - A `soc_tb` build with both defines for the Linux boot and the KVM
     smoke test.
 - **`scripts/fpga_timing_equiv.sh`** (removed with #300):
-  - Yosys synthesis of `slop_soc_top` for three configs: default,
-    `SLOP_SRAM_FAKERAM45`, and `SLOP_SRAM_SKY130` with the SKY130
-    SoC parameters. It uses the sv2v front end, as
-    `scripts/synth_caches.sh` does.
-  - Each config is built from the branch and from `origin/main`, then
+  - Yosys synthesis of `slop_soc_top` using the sv2v front end.
+  - The default config is built from the branch and from `origin/main`, then
     compared with `eqy` (or `equiv_make`/`equiv_simple`/`equiv_induct`)
     and an identical `stat`.
   - It runs on build2 for every RTL step.
@@ -862,11 +854,10 @@ setting (`SLOP_VRF_OREG` + `SLOP_FPGA_TIMING`).
   TestFloat; riscv-dv (#8) where available.
 - **System:** crypto SoC firmware; the OpenSBI + Linux RTL boot to
   `SLOP_LINUX_BOOT_OK`; KVM smoke.
-- **ASIC invariance:** `scripts/fpga_timing_equiv.sh` (removed with #300) clean for
-  default, FAKERAM45 and SKY130, and `scripts/fpga_timing_stat.sh`
-  (canonical netlists and cell counts identical to `main`'s). The
-  perf-harness default, sky130, oreg and vrforeg cycle counts must be
-  bit-identical to the `main` baseline.
+- **Equivalence:** `scripts/fpga_timing_equiv.sh` (removed with #300) clean for
+  the default configuration, and `scripts/fpga_timing_stat.sh` reporting
+  canonical netlists and cell counts identical to `main`. The default,
+  oreg and vrforeg simulations must match the `main` baseline cycle for cycle.
 - **Bare-metal CPI gate** (once #56 lands) [P3, J-perf]: perf-harness
   cycle counts in `fpga` equal `vrforeg`, except for +1 per active
   indexed vector element, which is counted from the harness counters.
@@ -957,8 +948,7 @@ the Status column.
 
 ## CPI impact
 
-**FPGA_TIMING off** (default, sky130, nangate45): identical to
-`origin/main`.
+**FPGA_TIMING off** (default) matches `origin/main`.
 
 **FPGA_TIMING on**, by instruction class:
 
@@ -1005,9 +995,9 @@ in the kernel's silent early phase after 30–46 min (a boot needs more
 than 500M cycles; an earlier record measured about 17k cycles/s for
 this model), so it was stopped.
 
-## ASIC impact and promotion candidates
+## Equivalence with FPGA_TIMING off
 
-**ASIC impact.** None, by construction. The step-0 equivalence check
+The step-0 equivalence check
 runs at every RTL step; since step 15 it covers `slop_core` too
 (hierarchical, both the default and SRAM_OREG configs). Generic Yosys
 cell counts of the source text are not an identity test: they differ
@@ -1015,40 +1005,11 @@ for byte-identical RTL depending on what else is read. Since gates
 round 3, `scripts/fpga_timing_stat.sh` compares the elaborated
 netlists in canonical form (`scripts/netlist_canon.cpp` removes names
 and order) for `slop_core` (default, SRAM_OREG) and `slop_soc_top`
-(default, SRAM_OREG, and the nangate45 and sky130 macro configs): they
-are identical to `main`'s, and so are the synthesized cell counts.
+(default, SRAM_OREG). They are identical to `main`’s, and so are the
+synthesized cell counts.
 It found one difference of structure but not of function, which the
 proofs accept: the VLS clear condition re-associated (fixed in round
-3). The flow
-changes touch only `fpga/f0`. Nothing needs to rerun on the sky130 or
-nangate45 flows.
-
-**Promotion candidates.** These are refactors that would also help
-ASIC timing. Making any of them unconditional needs an owner decision
-and new GDS runs.
-
-- **The `mt_q` EX-port lookup (step 5).** The nangate45 worst path is
-  family A: `vls_i_q` → `vls_index` → `mmu_d_pa` → D$ data macro, with
-  0.74 ns slack at a `period_min` of 9.26 ns (see
-  `evidence/soc-pnr-nangate45-11-2026-10-21`). It costs 0 cycles on
-  hits.
-- **Parallel PMP with shared TOR compares (step 2).**
-- **One-hot TLB lookup (step 3).**
-- **CSR legality from write intent, and FPU/M requests without
-  `ex_illegal` (step 1).** A pure fix.
-- **The EX network (step 4):** registered forwarding selects, operand
-  copies, one-hot result select, precomputed link, misalignment
-  adder.
-- **CSR read pre-decode (step 10) and `fill_idx_q` (step 8).**
-- **K1 and K2 (step 12).**
-- **SHA-512 16-word window (step 13).** It is also an area win, with
-  about 4,096 fewer flops on sky130.
-
-**Not candidates:**
-
-- speculative `S_IDLE` array reads (SRAM macro read power);
-- `it_q` and the redirect port (area for little ASIC gain);
-- every flow item.
+3). The flow changes touch only `fpga/f0`.
 
 ## Follow-up IPC levers (outside #53)
 

@@ -1,14 +1,14 @@
 # #56 analysis: execution units and parallelism
 
-Recorded as written on 2026-10-22, before reconciliation. `docs/PERFORMANCE.md` sections 12-14 reconcile the three analyses and drop the claims the counters do not support; where this file and PERFORMANCE.md differ, PERFORMANCE.md is the result.
+Simulation and FPGA results from 2026-10-22, before reconciliation. `docs/PERFORMANCE.md` sections 12-14 reconcile the three analyses and drop the claims the counters do not support; where this file and PERFORMANCE.md differ, PERFORMANCE.md is the result.
 
 ## Where the cycles go
 
-Source: branch 56-perf-harness at de21e4b, docs/evidence/perf-baseline-56-2026-10-22/{headline.md, default|sky130|fpga/results.csv}. Main eeaa332 RTL, rtl/ tree 89b98cb227c6. Unless noted, numbers are default/soc. sky130 and fpga are noted where they differ. The repo was not modified. The helper scripts are in counters/.
+Source: branch 56-perf-harness at de21e4b, docs/evidence/perf-baseline-56-2026-10-22/{headline.md, default|fpga/results.csv}. Main eeaa332 RTL, rtl/ tree 89b98cb227c6. Unless noted, numbers are default/soc. The text calls out differences for fpga. The repo was not modified. The helper scripts are in counters/.
 
 THE CEILING THAT LIMITS EVERY CANDIDATE IN THIS LENS: the I$ port.
 - How fetch works:
-  - The I$ accepts a request only in S_IDLE, and a hit answers in S_LOOKUP (rtl/core/sigil_icache.sv), so the port can start a new request at most every 2 cycles (every 3 on sky130).
+  - The I$ accepts a request only in S_IDLE, and a hit answers in S_LOOKUP (rtl/core/sigil_icache.sv), so the port can start a new request at most every 2 cycles.
   - The core starts the next fetch only after the previous response (sigil_core.sv, `ireq_valid_o ... !ifq_pend_q`).
   - Every instruction re-fetches its own aligned 32-bit word. Two RVC halves in one word are fetched twice, and the other 32 bits of the 64-bit array read are thrown away.
 - Fetches per instruction: CoreMark makes 6,806,626 I$ accesses for 5,246,413 instructions, 1.297 per instruction (straddles plus 683,136 squashed wrong-path instructions).
@@ -20,7 +20,6 @@ THE CEILING THAT LIMITS EVERY CANDIDATE IN THIS LENS: the I$ port.
   | Dhrystone | 97.8% | 66,026 (2.2%) |
   | SHA-256 C | 98.9% | 1.1% |
   | Zknh | 97.4% | 2.6% |
-  | sky130 CoreMark (3 cycles per access) | 87.3% | 12.7% |
 
 - What this means:
   - Scalar code already runs at 95–99% of its fetch ceiling. CoreMark's ceiling IPC is 5,246,413 / (2 x 6,806,626 + misses) = 0.385, and it measures 0.366. The absolute ceiling is 1/2.028 = 0.493, from the micro_pipe alu32_dep result.
@@ -35,12 +34,12 @@ PER BENCHMARK, from the execution-unit and parallelism lens (stk % of cycles):
   - retire 36.6, fetch_lat 40.4, straddle 5.4, dc_lat 9.5, branch+jal+jalr 4.8, muldiv 2.6, loaduse 0.7, FPU 0, vec 0.
   - dc_lat is exactly 1 cycle x 1,365,092 loads and stores.
   - muldiv is 187,920 MUL x 2.0 busy cycles = 375,840 (no divides). Its real marginal cost is about 1 cycle per MUL, 1.3%.
-  - The execution units are not a CoreMark lever on today's front end. sky130 has the same shape: fetch_lat 60.6, muldiv 1.6.
+  - The execution units are not a CoreMark lever on today's front end.
 - **Dhrystone scalar**: 3,070,244 cycles, IPC 0.337.
   - fetch 40.6 + straddle 8.9, dc_lat 12.7, branch 3.7, muldiv 0.2 (2,000 DIV x 3 cycles).
 - **Dhrystone sdk**: vls is 19.3%: 4,000 vle8/vse8 at vl=56 (the 56-byte record copy) x 168 cycles = 3 cycles per byte.
   - The element-serial VLS makes the vectorized struct copy about 10x slower than 7 ld/sd pairs. That is why sdk scores 0.327 DMIPS/MHz against 0.371 for scalar.
-  - On fpga the vls share is 21.8% (196 cycles per instruction); on sky130 it is 16.9% (252).
+  - On fpga the vls share is 21.8% (196 cycles per instruction).
 - **SHA-256 plain C**: 9,918 cycles/hash, 3,627 instructions/hash, fetch-bound.
 - **SHA-256 Zknh**: 6,753 cycles/hash. The Zknh ops are single-cycle in bext. The 1.47x is just the instruction-count cut (2,667 vs 3,627 per hash, -26.5%) at the same fetch ceiling.
 - **SHA-256 RVV x16**: 4,642 cycles/hash, vec 89.6%.
@@ -60,17 +59,15 @@ PER BENCHMARK, from the execution-unit and parallelism lens (stk % of cycles):
   - Vector integer multiply costs (k+4) per element: vwmul e8 is 5 per element (mac_i8 vec 49.7%), vwmacc e32 is 6 (idot vec 49.2%).
   - Vector ALU ops cost 1 per element +4.
   - VLS costs 3 cycles per element at any SEW (vle8 vl=512 = 1,537.6 cycles). It is 26–28% of gemm and fir, 47–53% of the mac kernels, saxpy and daxpy, and 86–99% of vadd, memcpy and memset.
-  - fpga (VRF_OREG) adds +1 per vector op and +1 per stored element. sky130 adds +1 per op, with loads at 4 per element and stores at 5.
+  - fpga (VRF_OREG) adds +1 per vector op and +1 per stored element.
 - **Scalar FP C kernels**: stk_fpu is 18.7–27.2%. Every fmadd holds EX 6 cycles (dgemm C: 131,072 x 6 = 786,432). The I$ is idle 20–33% of the time, so this time is recoverable.
 
 PARALLELISM CEILINGS:
-- **Dual-issue and FGMT** share the saturated I$ port, so today they can gain at most 1/0.9495 = 1.053x on CoreMark, 1.022x on Dhrystone and 1.011x on SHA-C (sky130 CoreMark 1.146x).
+- **Dual-issue and FGMT** share the saturated I$ port, so today they can gain at most 1/0.9495 = 1.053x on CoreMark, 1.022x on Dhrystone and 1.011x on SHA-C.
 - **Multicore** escapes that limit through private I$s, and CoreMark's bus is 0.0% busy.
 - **If the front end were fixed** (another lens): the best single-issue case would be retire 36.6 + dc_lat 9.5 + branch 4.8 + muldiv 2.6 + loaduse 0.7 = 54.2% of today's CoreMark cycles (IPC 0.675). Only then do issue width and multithreading become worth their cost.
 
 COST REFERENCES:
-- nangate45, hierarchical (docs/SOC_AREA.md): SoC 689,218 µm²; the core including L1s is about 585,100.
-  - fpu 51,448; vec 62,231; VRF 3 x 13,252; muldiv 39,147; csr 57,009; mmu 65,119; pipeline and RFs 95,212; crypto top and bridge 45,895 (measured before the hash stream existed).
 - FPGA, F0 VU47P (docs/evidence/fpga-f0-2026-10-21/impl_util_hier.rpt):
   - u_cpu 54,848 LUTs / 15,427 FFs.
   - fpu 5,571 LUTs / 1,346 FFs / 9 DSPs; vec 13,091 LUTs / 4 DSPs; muldiv 2,514 LUTs / 16 DSPs; hash_stream 13,653 LUTs.
@@ -78,7 +75,7 @@ COST REFERENCES:
 - Timing:
   - The F2 build runs at 62.5 MHz. Its worst path is VRF bank to D$ enable, 43 levels (fpga-cl-54).
   - The F0 out-of-context (OOC) run at 10 ns gives 68.0 MHz, and 70.3 MHz with VRF_OREG. Its worst path is then EX/MEM to MEM-stage translate/PMP/trap to exmem_result, 68 levels (fpga-vrf-oreg-53 log).
-  - nangate45 reaches 162 MHz unrepaired. So fmax risk means the FPGA MEM stage and the VRF-to-memory paths.
+  - The main risks to FPGA timing are the MEM stage and the VRF-to-memory paths.
 
 ## Upgrade candidates
 
@@ -108,7 +105,7 @@ COST REFERENCES:
 
 **Estimated cost.**
 
-- **Area**: about 2–3k µm² nangate45 (0.3–0.4% of 689k), for a 4-entry write FIFO in the bridge (about 160 flops) and 2-word acceptance in hash_stream. About 200–400 LUTs.
+- **Area**: a 4-entry write FIFO in the bridge (about 160 flops) and 2-word acceptance in hash_stream. About 200–400 LUTs.
 - **fmax risk**: low. Only the bridge and device port change, and they are off the core's MEM-stage critical path.
 - **Verification**: low–medium. Read-after-posted-write ordering (status reads drain the FIFO first), backpressure when the buffer is full, FIPS/hashlib KATs through sha256chain_bulk and the hash-stream TB.
 
@@ -137,14 +134,13 @@ vfmacc at vl=N goes from 8N+4 to N+4+7 cycles; savings are config-independent.
 | saxpy | 32 x 889 = 28,448 saved | 1.67x | |
 | daxpy | 32 x 441 saved | 1.64x | |
 
-- sky130: dgemm 1.85x, sgemm 2.00x, fir 2.19x.
 - fpga: dgemm 2.30x, fir 2.53x.
 - CoreMark, Dhrystone and SHA: 0.
 
 **Estimated cost.**
 
-- **Area**: about 520 extra pipeline flops (copies of ua/ub/uc and control, a second sum_q) plus an in-order tag FIFO of about 7 x 20 bits in vec S2/S3. About 4–8k µm² (0.6–1.2% SoC; fpu is 51,448 today). FPGA about +600 FFs and +300–600 LUTs, no new DSPs (9 today).
-- **fmax risk**: low. The stage functions and logic depth are unchanged. Per-stage valids can actually cut the 145-load FPU-enable fanout named in SOC_AREA.
+- **Area**: about 520 extra pipeline flops (copies of ua/ub/uc and control, a second sum_q) plus an in-order tag FIFO of about 7 x 20 bits in vec S2/S3. FPGA about +600 FFs and +300–600 LUTs, no new DSPs (9 today).
+- **fmax risk**: low. The stage functions and logic depth are unchanged.
 - **Verification**: medium. The fp_eval cross-check on every completion stays. Run Vf ACT 162/162 and the vec_tb random suite. The read-ahead grows from 3 to about 10 elements, which the RVV overlap rules allow; the partial-write retry needs re-checking. div/sqrt stay iterative, and scalar latency is unchanged if mixed op classes drain first.
 
 **Risk.**
@@ -178,12 +174,11 @@ vls cycles x (1 - 1/k), where k is the elements per 64-bit access.
 | e64 kernels | 1.0x | |
 
 - fpga config: Dhrystone sdk 1.236x, memset-e8 6.25x. This removes the +1 cycle per stored element that VRF_OREG adds.
-- sky130: Dhrystone sdk 1.17x, mac_i8 2.01x.
 - Combined with #2: sgemm 3.32x, fir 3.98x. Combined with #4: mac_i8 4.17x.
 
 **Estimated cost.**
 
-- **Area**: an aligned fast path with element-serial fallback for misaligned or non-cacheable addresses. About 2–4k µm² (0.3–0.6%), about 300–600 LUTs.
+- **Area**: an aligned fast path with element-serial fallback for misaligned or non-cacheable addresses. About 300–600 LUTs.
 - **fmax risk**: medium. It lives in the MEM-stage VLS sequencer, and the VRF-to-D$ and MEM-stage paths are the FPGA critical family (43–68 levels). Compute the pack decision in the registered RD/VLS_RW cycle.
 - **Verification**: medium. Vls ACT 1051 tests. Check vstart on faults (a page boundary never splits an aligned 8-byte word), mask byte-enables, and fault-only-first.
 
@@ -208,7 +203,7 @@ Masked-off elements in an accessed word are read but not written, so restrict th
 
 **Estimated cost.**
 
-- **Area**: DMA with address, length, an 8x64 FIFO (about 600 flops), a second master on sigil_soc_fabric (single-master today), and a SHA-256 mode mux in hash_stream. About 6–9k µm² nangate45 (about 1%), about 0.8–1.2k LUTs and 0.8k FFs.
+- **Area**: DMA with address, length, an 8x64 FIFO (about 600 flops), a second master on sigil_soc_fabric (single-master today), and a SHA-256 mode mux in hash_stream. About 0.8–1.2k LUTs and 0.8k FFs.
 - **fmax risk**: low. It is a separate registered block plus one arbiter input.
 - **Verification**: medium-high: a new bus master, arbitration against I$/D$ refills, errors, and coherence. The D$ is write-back, so software must clean the buffer first (FENCE.I's DOP_CLEAN cleans the whole 16 KiB D$, about a few thousand cycles, small next to about 41k cycles for 64 KiB). SDK API changes, KATs.
 
@@ -235,12 +230,11 @@ Savings = n x ((k+4) x vl - (vl+2)).
 | idot_i32 | 64 x 318 = 20,352 saved | 1.65x | |
 
 - With #3: mac_i8 4.17x (7.2x over C), mac_i16 3.94x, idot 2.72x.
-- sky130: about 1.38–1.43x.
 - CoreMark, Dhrystone and SHA: 0.
 
 **Estimated cost.**
 
-- **Area**: about neutral. Add stage valids to MUL1/MUL2 and a 2:1 operand mux (about 2–3k µm²), and delete the vector unit's own iterative multiplier, which frees about 4 DSPs on FPGA.
+- **Area**: about neutral. Add stage valids to MUL1/MUL2 and a 2:1 operand mux, and delete the vector unit's own iterative multiplier, which frees about 4 DSPs on FPGA.
 - **fmax risk**: low–medium. The operand mux sits in front of the 16-DSP multiplier.
 - **Verification**: medium. Vx ACT 821 (vmul*, vwmul*, vmacc, vsmul) and vec_tb random. The scalar M path keeps its current latency.
 
@@ -266,7 +260,7 @@ vsmul rounding and saturation and the mulh variants need the post-processing kep
 
 **Estimated cost.**
 
-- **Area**: under 1–2k µm². It reuses the MUL1/MUL2 registers and adds a scoreboard bit and a WB mux input. About 100–200 LUTs.
+- **Area**: It reuses the MUL1/MUL2 registers and adds a scoreboard bit and a WB mux input. About 100–200 LUTs.
 - **fmax risk**: low–medium. Keep MUL2's sum out of the EX forward path and use an interlock instead.
 - **Verification**: low–medium: RV64M ACT, riscv-tests um, core-test muldiv.
 
@@ -300,7 +294,7 @@ CoreMark, Dhrystone and SHA: 0. Vectorized code gets more from #2.
 
 **Estimated cost.**
 
-- **Area**: about 2–4k µm² on top of #2 (FP scoreboard, FP RF write-port arbitration with FP loads). About 300 LUTs.
+- **Area**: about 300 LUTs on top of #2 (FP scoreboard, FP RF write-port arbitration with FP loads).
 - **fmax risk**: medium. The scoreboard check sits in ID/EX issue.
 - **Verification**: high. FP traps are impossible (only fflags), but in-flight FP ops must be killable until they pass the commit point. fflags/fcsr reads must drain the pipe, and fmv/fcvt to integer registers needs integer scoreboard bits. TestFloat, F/D ACT and riscv-tests uf/ud.
 
@@ -334,8 +328,8 @@ The chaining gain shrinks after #2 and #3, and gives 0 on CoreMark, Dhrystone an
 
 **Estimated cost.**
 
-- **Back-to-back issue**: about 1–2k µm², medium verification. Release EX after S0 for element-wise ops with vl ≥ 4; reductions, gathers and slides excluded.
-- **Chaining**: a second VRF write path (the 3 replicas take every write today), about +40k µm² (+6%), +1–2k LUTs and BRAMs.
+- **Back-to-back issue**: medium verification. Release EX after S0 for element-wise ops with vl ≥ 4; reductions, gathers and slides excluded.
+- **Chaining**: a second VRF write path (the 3 replicas take every write today), +1–2k LUTs and BRAMs.
 - **fmax risk**: medium-high. The VRF port mux sits on the F2 critical-path family.
 - **Verification**: high: element-ordering hazards, VRF collision rules, interrupt latency.
 
@@ -347,7 +341,7 @@ Chaining is a large change. Only the back-to-back part is cheap.
 
 **Evidence.**
 
-- CoreMark bus busy is 0.0% (default and sky130 soc) and Dhrystone 0.0% (default), so a second core does not contend.
+- CoreMark bus busy is 0.0% (default soc) and Dhrystone 0.0% (default), so a second core does not contend.
 - Private I$s escape the saturated I$ port (94.9% occupancy), which caps every single-core parallelism option at 1.053x.
 
 **Estimated speedup.**
@@ -358,7 +352,6 @@ Chaining is a large change. Only the back-to-back part is cheap.
 
 **Estimated cost.**
 
-- **Area**: +585k µm² nangate45 (+85% of 689k; sigil_cpu incl. L1 macros). A scalar-only second core is about 478k (+69%).
 - **FPGA**: +55k LUTs / 15k FFs (fits VU47P: about 134k of 1.30M).
 - **fmax risk**: low per core, medium on the shared fabric and arbiter.
 - **Verification**: very high: MSI snooping or a shared L2 for the write-back D$ with LR/SC and AMOs, per-hart CLINT msip/mtimecmp, PLIC contexts, multi-hart boot and SBI.
@@ -377,12 +370,12 @@ No single-thread gain, and the headline per-MHz scores do not change.
 
 **Estimated speedup.**
 
-- **Today**: at most 1/(1-0.0505) = 1.053x CoreMark, 1.022x Dhrystone, 1.011x SHA-C (sky130 CoreMark ≤1.146x). Essentially 0 until fetch delivers ≥2 instructions per cycle.
+- **Today**: at most 1/(1-0.0505) = 1.053x CoreMark, 1.022x Dhrystone, 1.011x SHA-C. Essentially 0 until fetch delivers ≥2 instructions per cycle.
 - **After a front-end fix**: the best single-issue case is 54.2% of today's CoreMark cycles. If 30% of instructions pair, retire falls by 0.30 x 36.6 = 11.0 points, from 54.2% to 43.2%, so 1.25x over the fixed single-issue core.
 
 **Estimated cost.**
 
-- **Area**: 2nd ALU, +2R/+1W ports on the flop integer RF (about 7–10k µm²), dual decode/RVC, 64-bit fetch alignment buffer, doubled forwarding and hazard logic. About +40–50k µm² (+6–7%), +6–10k LUTs.
+- **Area**: 2nd ALU, +2R/+1W ports on the flop integer RF, dual decode/RVC, 64-bit fetch alignment buffer, doubled forwarding and hazard logic. +6–10k LUTs.
 - **fmax risk**: high: wider forwarding muxes in EX and issue logic against #53's 100 MHz push, with the FPGA already at 68-level MEM paths.
 - **Verification**: very high (full ACT, riscv-dv, all pairing hazards).
 
@@ -401,11 +394,11 @@ It has value only after a front-end fix (another lens). Do not start it first.
 
 - **SHA RVV**: 16/4+4 = 8 vs 20 cycles per op, so 213,131 x 12 = 2,557,572 saved; 4,753,403 to 2,195,831, 2.16x (4,642 to 2,144 cycles/hash, still 3.7x the accelerator's 572).
 - vadd_i32: 32 x 96 = 3,072 saved, 1.08x. Other kernels ≤1.05x until #2/#3/#5 land.
-- 4 FP lanes after #2: dgemm only 1.18x more, for about +120k µm².
+- 4 FP lanes after #2: dgemm only 1.18x more.
 
 **Estimated cost.**
 
-- **Area**: 3 more S2 integer lanes, extract/insert muxes, and a VRF reorganized to 3 x 64x256 or banked. About +45–60k µm² (+7–9%), +10–20k LUTs.
+- **Area**: 3 more S2 integer lanes, extract/insert muxes, and a VRF reorganized to 3 x 64x256 or banked. +10–20k LUTs.
 - **fmax risk**: high. The VRF port to D$ and result path is the F2 critical path (43 levels at 62.5 MHz).
 - **Verification**: high: Vx/Vls ACT and vec_tb with tails and masks per lane.
 
@@ -427,7 +420,7 @@ Poor value: the main beneficiary, SHA, already has an accelerator 8x faster than
 
 **Estimated cost.**
 
-- **Area**: duplicate integer and FP RFs (about 20k µm² each), most CSR state including H (part of csr's 57k, about +45k), VRF (about +45k if V per thread), and thread-tagged TLB/PC. About +150k µm² (+22%), +15–20k LUTs.
+- **Area**: duplicate integer and FP RFs, most CSR state including H, VRF (if V per thread), and thread-tagged TLB/PC. +15–20k LUTs.
 - **fmax risk**: medium-high: thread-select muxes on RF/CSR read paths.
 - **Verification**: very high (privilege, H extension, interrupts per thread).
 

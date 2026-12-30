@@ -126,4 +126,4 @@ distribution over all failing paths).
 - The cut steps only remove paths through nets whose names survive
   synthesis, so the fetch PMP / fetch control (D) and TLB fill (E)
   paths could not be cut by name.
-- No RTL change, no functional gates (nothing to gate), no ASIC run.
+- No RTL change, no functional gates (nothing to gate).

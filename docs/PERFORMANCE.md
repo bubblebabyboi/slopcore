@@ -7,7 +7,7 @@ This document covers Slopcore's performance (issue
   simulation counters, configurations, benchmarks, validation, metrics
   and reports.
 - **§10.** Running the same benchmarks on AWS F2 hardware.
-- **§11, baseline.** Results for main `eeaa332` in simulation (three
+- **§11, baseline.** Results for main `eeaa332` in simulation (two
   configurations, two memory models) and on F2 hardware.
 - **§12.** Where the cycles go.
 - **§13.** SHA-256 on the scalar core, with Zknh, with RVV and on the
@@ -24,9 +24,9 @@ Every number in §11–14 comes from [`docs/evidence/`](evidence/README.md)
 of each run. Figures come in three kinds:
 
 - **Measured** figures come from those runs.
-- **Model** figures come from a trace-driven model of the front end. It
-  reproduces the RTL cycle counts to within 0.0002–0.005% on CoreMark
-  and Dhrystone.
+- **Model** figures come from a trace-driven model of the front end. For the
+  scalar runs it overestimates RTL cycles by [0.0002% on CoreMark and
+  0.0014% on Dhrystone](evidence/perf-analysis-56-2026-10-22/frontend-model/whatif.md).
 - **Estimate** figures are arithmetic on the measured counters, under
   an assumption stated next to them.
 
@@ -271,7 +271,7 @@ make -C sim perf BENCHES=coremark VARIANTS=scalar ITER=1000 MAX_CYCLES=150000000
 | Variable | Default | Meaning |
 |---|---|---|
 | `BENCHES` | all of `sw/bench/*/` | benchmarks to run |
-| `CONFIG` | `default` | RTL builds: any of `default inorder sky130 oreg fpga` (§4) |
+| `CONFIG` | `default` | RTL builds: any of `default inorder oreg fpga` (§4) |
 | `VECTOR` | the line in `slop_pkg.sv` | `1` or `0`: all of these with or without the [vector unit](CORE.md#with-or-without-the-vector-unit). Without it, the variants that are built with V are left out |
 | `MEM` | `soc axi` | testbench and memory model: `soc`, `axi` (§4) |
 | `JOBS` | 4 | simulations run in parallel |
@@ -299,10 +299,9 @@ git show 599df35^:docs/evidence/perf-baseline-56-2026-10-22/default/results.json
 build/sim/benchmarks diff build/perf/baseline.json build/perf/new
 ```
 
-The baseline itself was produced by
-`run_baseline.sh`:
-all three configurations, both memory models, `REPEAT=2`. §10 runs the
-same images on F2 hardware.
+The baseline below includes `default` and `fpga` from the original
+`run_baseline.sh` run, each with both memory models and `REPEAT=2`.
+§10 runs the same images on F2 hardware.
 
 ## 2. What a run measures
 
@@ -356,7 +355,7 @@ markers and the same kind of line; its accounting comes
 [last](#the-accounting-of-the-reference-core).
 
 - **No effect on any netlist.** Every synthesis flow defines
-  `SYNTHESIS` (ORFS/slang `-DSYNTHESIS`, `synth_*.sh`, Vivado
+  `SYNTHESIS` (Vivado
   `-verilog_define SYNTHESIS`, sv2v `-DSYNTHESIS`). The preprocessor
   skips the include. With `SYNTHESIS` defined, the preprocessed RTL
   is byte-identical to the RTL without the harness.
@@ -490,7 +489,6 @@ synthesized design, with the same defines and parameters:
 |---|---|---|---|
 | `default` | default SoC | I$ 64 KiB, D$ 32 KiB, 8 ways each, 64 B lines | 1 cycle |
 | `inorder` | the same with the [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) (`SLOP_INORDER`), which all the following have, too | default | 1 cycle |
-| `sky130` | sky130hd chip configuration: `SLOP_SRAM_SKY130`, the OpenRAM macro behavioural models, `SLOP_SOC_PARAMS_SKY130` (srammacro family `sky130`) | I$ and D$ 4 KiB direct-mapped | 2 cycles (`SRAM_OREG`: caches and VRF) |
 | `oreg` | `SLOP_SRAM_OREG` on the default arrays (family `oreg`) | default | 2 cycles |
 | `fpga` | the structures of the F2 build: `SLOP_VRF_OREG` and `SLOP_FPGA_TIMING` (family `fpga`, #53) | default | VRF 2 cycles, caches 1 |
 
@@ -504,7 +502,7 @@ so every run of the same image gives identical counts (§6).
   comes 1 cycle after the request beat that completes the request, then
   one 8-byte beat per cycle, and requests are always accepted. A 64-byte
   line refill therefore takes 1 + 8 bus cycles after the request is
-  accepted. This is an ideal on-chip SRAM.
+  accepted. This is an ideal local SRAM.
 - **`axi`**: `fpga_top_tb` (`slop_fpga_top`, the top of the design on the
   F2). RAM sits behind the real `slop_mbus_axi4` bridge, a 64-bit AXI4
   port, in the AXI DDR model (`tb/cpp/axi4_slave_model.h`). The default
@@ -797,17 +795,17 @@ against (§1, `benchmarks diff`).
     test`, `make core-test` (every coverage file byte-identical to
     main's), riscv-tests 123/123, `srammacro`, the SDK examples and ACT
     2,577/2,578 (only the `PMPSm_cfg_A_tor_zero-00` waiver fails).
-    Rerun from that clean worktree, all three configurations reproduce
+    Rerun from that clean worktree, both retained configurations reproduce
     the baseline counter for counter
     (`perf-56-gates-2026-10-22.log`).
 - **Simulation.** `run_baseline.sh` at `8d15410` ran on sigil-verify on
   2026-10-22 from 11:20 to 11:41Z. Tools: Verilator 5.048,
   riscv64-unknown-elf-gcc 16.1.0 and Python 3.12.3.
-  - Each configuration (`default`, `sky130`, `fpga`) was run with
+  - Each retained configuration (`default` and `fpga`) was run with
     `make -C sim perf CONFIG=<config> MEM="soc axi" REPEAT=2 JOBS=12`.
-  - That is 14 images, 168 simulations and 2136 region results. All are
+  - Together these cover 14 images, 112 simulations and 1424 region results. All are
     valid, and both repeats are identical.
-  - The images are bit-identical across the three configurations.
+  - The images are bit-identical across both retained configurations.
   - `default` is identical to every earlier #56 evidence set.
 - **Hardware.** The same 14 images, plus two 1000-iteration CoreMark
   images, ran on an `f2.6xlarge` with the public AFI
@@ -828,17 +826,17 @@ the repeats. Its cycles are the program's own counter window, which is
 a few tens of cycles shorter than the marker window that the
 simulation columns use (§2).
 
-| Benchmark | default soc | default axi | sky130 soc | sky130 axi | fpga soc | fpga axi | F2 hardware |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Dhrystone scalar, DMIPS/MHz** | **0.371** | 0.371 | **0.216** | 0.201 | 0.371 | 0.371 | **0.371** = 23.17 DMIPS |
-| cycles (2000 runs) | 3,070,244 | 3,070,652 | 5,272,386 | 5,670,943 | 3,070,244 | 3,070,652 | 3,070,662 |
-| IPC | 0.337 | 0.337 | 0.196 | 0.183 | 0.337 | 0.337 | 0.337 |
-| Dhrystone sdk, DMIPS/MHz | 0.327 | 0.327 | 0.191 | 0.173 | 0.317 | 0.317 | 0.327 |
-| **CoreMark scalar, CoreMark/MHz** | **1.395** | 1.395 | **0.868** | 0.867 | 1.395 | 1.395 | **1.395** = 87.19 CoreMark |
-| cycles (20 iterations) | 14,337,806 | 14,339,056 | 23,030,662 | 23,060,820 | 14,337,806 | 14,339,056 | 14,339,138 |
-| IPC | 0.366 | 0.366 | 0.228 | 0.228 | 0.366 | 0.366 | 0.366 |
-| CoreMark sdk, CoreMark/MHz | 1.372 | 1.372 | 0.856 | 0.855 | 1.372 | 1.372 | 1.372 |
-| CoreMark validation seeds | 1.392 | 1.392 | 0.867 | 0.865 | 1.392 | 1.392 | 1.392 |
+| Benchmark | default soc | default axi | fpga soc | fpga axi | F2 hardware |
+|---|---:|---:|---:|---:|---:|
+| **Dhrystone scalar, DMIPS/MHz** | **0.371** | 0.371 | 0.371 | 0.371 | **0.371** = 23.17 DMIPS |
+| cycles (2000 runs) | 3,070,244 | 3,070,652 | 3,070,244 | 3,070,652 | 3,070,662 |
+| IPC | 0.337 | 0.337 | 0.337 | 0.337 | 0.337 |
+| Dhrystone sdk, DMIPS/MHz | 0.327 | 0.327 | 0.317 | 0.317 | 0.327 |
+| **CoreMark scalar, CoreMark/MHz** | **1.395** | 1.395 | 1.395 | 1.395 | **1.395** = 87.19 CoreMark |
+| cycles (20 iterations) | 14,337,806 | 14,339,056 | 14,337,806 | 14,339,056 | 14,339,138 |
+| IPC | 0.366 | 0.366 | 0.366 | 0.366 | 0.366 |
+| CoreMark sdk, CoreMark/MHz | 1.372 | 1.372 | 1.372 | 1.372 | 1.372 |
+| CoreMark validation seeds | 1.392 | 1.392 | 1.392 | 1.392 | 1.392 |
 
 - **CoreMark on hardware.** The 87.19 CoreMark figure comes from the
   1000-iteration image: an 11.47 s timed region at 62.5 MHz, with
@@ -847,9 +845,7 @@ simulation columns use (§2).
 - **Same images.** The simulation figures and the hardware figures come
   from the same images.
 - **Absolute figures.** At the #53 target of 100 MHz, `default` would
-  give 37.1 DMIPS and 139.5 CoreMark. At the 25 MHz that the W7 sky130
-  floorplan meets after global routing, `sky130` would give 5.4 DMIPS
-  and 21.7 CoreMark. Both are arithmetic on the simulation cycles
+  give 37.1 DMIPS and 139.5 CoreMark, calculated from simulation cycles
   ([`derived.md`](evidence/perf-analysis-56-2026-10-22/counters/derived.md)).
 
 ### 11.3 Hardware against simulation
@@ -884,24 +880,24 @@ The table gives the speedup of RVV intrinsics over the scalar C of the
 same configuration and memory model, with GCC 16 `-O3`
 auto-vectorization in brackets.
 
-| Kernel | C cycles/call (default soc) | default soc | default axi | sky130 soc | sky130 axi | fpga soc | F2 hardware |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| vadd_i32 | 19,520 | 1.81x (1.55x) | 1.72x | 2.04x | 1.74x | 1.65x | 1.73x |
-| vadd_i64 | 9,842 | 1.77x (1.38x) | 1.68x | 1.83x | 1.50x | 1.61x | 1.69x |
-| daxpy | 14,988 | 1.66x (1.40x) | 1.66x | 1.83x | 1.61x | 1.57x | 1.66x |
-| saxpy | 32,904 | 1.86x (1.67x) | 1.85x | 2.20x | 1.99x | 1.75x | 1.85x |
-| ddot | 12,857 | 1.63x (1.00x) | 1.63x | 1.89x | 1.68x | 1.62x | 1.63x |
-| idot_i32 | 19,500 | 1.51x (1.24x) | 1.51x | 1.87x | 1.72x | 1.51x | 1.51x |
-| memcpy | 8,280 | 2.51x (1.00x) | 2.46x | 2.24x | 1.72x | 2.17x | 2.47x |
-| memset | 5,208 | 2.96x (1.00x) | 2.96x | 3.05x | 3.01x | 2.29x | 2.95x |
-| dgemm 32×32 | 721,504 | 1.85x (1.00x) | 1.82x | 2.97x | 3.85x | 1.84x | 1.82x |
-| sgemm 32×32 | 809,562 | 2.07x (1.00x) | 2.07x | 2.90x | 3.14x | 2.06x | 2.07x |
-| fir_f32 | 479,294 | 2.56x (1.28x) | 2.56x | 3.48x | 3.47x | 2.55x | 2.56x |
-| mac_i8 | 86,059 | 1.73x (1.40x) | 1.73x | 2.22x | 2.15x | 1.73x | 1.73x |
-| mac_i16 | 43,052 | 1.85x (1.66x) | 1.85x | 2.30x | 2.17x | 1.85x | 1.85x |
+| Kernel | C cycles/call (default soc) | default soc | default axi | fpga soc | F2 hardware |
+|---|---:|---:|---:|---:|---:|
+| vadd_i32 | 19,520 | 1.81x (1.55x) | 1.72x | 1.65x | 1.73x |
+| vadd_i64 | 9,842 | 1.77x (1.38x) | 1.68x | 1.61x | 1.69x |
+| daxpy | 14,988 | 1.66x (1.40x) | 1.66x | 1.57x | 1.66x |
+| saxpy | 32,904 | 1.86x (1.67x) | 1.85x | 1.75x | 1.85x |
+| ddot | 12,857 | 1.63x (1.00x) | 1.63x | 1.62x | 1.63x |
+| idot_i32 | 19,500 | 1.51x (1.24x) | 1.51x | 1.51x | 1.51x |
+| memcpy | 8,280 | 2.51x (1.00x) | 2.46x | 2.17x | 2.47x |
+| memset | 5,208 | 2.96x (1.00x) | 2.96x | 2.29x | 2.95x |
+| dgemm 32×32 | 721,504 | 1.85x (1.00x) | 1.82x | 1.84x | 1.82x |
+| sgemm 32×32 | 809,562 | 2.07x (1.00x) | 2.07x | 2.06x | 2.07x |
+| fir_f32 | 479,294 | 2.56x (1.28x) | 2.56x | 2.55x | 2.56x |
+| mac_i8 | 86,059 | 1.73x (1.40x) | 1.73x | 1.73x | 1.73x |
+| mac_i16 | 43,052 | 1.85x (1.66x) | 1.85x | 1.85x | 1.85x |
 
-The `e8` forms of memcpy and memset run at 0.29x to 0.49x of C
-everywhere. §12.4 explains why most of the RVV advantage is the
+In these simulations the `e8` versions of memcpy and memset reach 0.29x to 0.40x
+of the C versions’ throughput. §12.4 explains why most of the RVV advantage is the
 scalar code's fetch cost.
 
 ### 11.5 What changes between configurations
@@ -914,22 +910,7 @@ scalar code's fetch cost.
     vl=512 goes from 1,537.6 to 2,049.6 cycles;
   - as a result, Dhrystone `sdk` is +3.2%, SHA-256 RVV ×16 +4.6%,
     memcpy RVV +15.5% and memset RVV +29%.
-- **`sky130` is 1.58–1.85x slower on scalar code.** The registered SRAM
-  reads (`SRAM_OREG`) cause most of it:
-  - the fetch issue gap grows from 2 to 3 cycles;
-  - a load takes 5 cycles instead of 2.5;
-  - load-use takes 8 cycles instead of 4;
-  - a taken branch takes 6 instead of 4, and call/return 15 instead
-    of 10.
-
-  The 4 KiB direct-mapped L1s add the rest:
-  - Dhrystone gets 8,004 D$ misses and 6,004 write-backs. They cost
-    4.0% of cycles on `soc` and 10.7% on `axi`.
-  - An 8 KiB random working set misses on every access.
-
-  The M unit and the FPU have the same latencies in all three
-  configurations. Vector code loses less, so RVV speedups over C are
-  larger in `sky130`.
+- **M unit and FPU latencies** are the same in both configurations.
 - **Memory model.** In `default` and `fpga`, the 24-cycle `axi` model
   adds less than 0.02% to Dhrystone and CoreMark. It adds up to 6.8% to
   the kernels and 8% to the bulk accelerator hashes. The I$ miss
@@ -969,19 +950,6 @@ Each cell is a percentage of the region's cycles, for `default` with
 | scalar C kernels (13) | 0.22–0.42 | 21.8–42.0 | 29.0–40.0 | 0–18.6 | 0–9.8 | | fpu 18.7–27.2 (FP), muldiv 9.5–10.5 (int MAC) | | | 7.1–15.7 | ≤ 0.8 | |
 | RVV kernels (15) | | 0.3–3.4 | 0.3–4.0 | | | | | 0–71.0 | 26.0–99.2 | | ≤ 0.5 | |
 
-`sky130`, `soc` (`axi` in brackets where it differs):
-
-| Region | IPC | retire | fetch_lat | straddle | redirect | muldiv | vec | vls | dc_lat | dc_miss soc (axi) | io |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| CoreMark scalar | 0.228 | 22.8 | **60.6** | 3.1 | 0.0 | 1.6 | | | 11.9 | 0.0 (0.0) | |
-| Dhrystone scalar | 0.196 (0.183) | 19.6 | **57.5** | 4.0 | 0.0 | 0.1 | | | 14.8 | **4.0 (10.7)** | |
-| Dhrystone sdk | 0.171 (0.155) | 17.1 | 46.6 | 1.6 | 0.0 | 0.1 | | 16.9 | 12.1 | 5.6 (14.6) | |
-| SHA-256 C | 0.232 | 23.2 | 63.6 | 7.2 | 0.0 | | | | 5.9 | | |
-| SHA-256 Zknh | 0.248 | 24.8 | 62.2 | 4.3 | 0.0 | | | | 8.6 | | |
-| SHA-256 RVV ×16 | 0.043 | 4.3 | 4.5 | | | | 88.2 | 2.7 | 0.2 | | |
-| SHA-256 accelerator, block API | 0.197 | 19.7 | 53.7 | 1.6 | 0.0 | | | | 9.8 | | 15.1 |
-| bulk SHA-512 accelerator | 0.176 | 17.6 | 48.4 | 0.0 | 0.0 | | | | 13.1 | 3.3 (9.6) | 17.4 |
-
 `fpga` has the same accounting as `default` for every region with no
 vector instruction. For Dhrystone `sdk`, `vls` is 21.8% in `fpga`.
 
@@ -991,26 +959,25 @@ The table gives cycles per operation, net of the window, from the
 `micro_*` benchmarks (`headline.md`). With `soc` memory, the `axi`
 model is within 0.1 cycles of these for everything except the misses.
 
-| Operation | default (= fpga) | sky130 |
-|---|---:|---:|
-| any ALU instruction, 32-bit or 16-bit, dependent or not | 2.03 | 3.04 |
-| 32-bit instruction straddling a 4-byte fetch word | 4.05 | 6.08 |
-| branch not taken / taken; `jal` | 2.03 / 4.03; 4.02 | 3.04 / 6.05; 6.04 |
-| call + return | 10.03 | 15.04 |
-| `ld` hit, independent; `sd` hit | 2.53; 2.53 | 5.04; 5.04 |
-| `ld` hit, dependent (load to load); `ld` + use (per pair) | 3.02; 4.02 | 5.04; 8.04 |
-| `mul`; `div` (63 quotient bits) | 4.14; 36.1 | 4.17; 36.1 |
-| `fadd.d`; `fmadd.d`; `fdiv.d` | 6.13; 8.13; 33.1 | 6.22; 8.18; 33.2 |
-| `vadd.vv` e8, vl = 512 | 518.1 (fpga 519.1) | 519.1 |
-| `vle8.v` / `vse8.v`, vl = 512 | 1,537.6 / 1,537.6 (fpga 2,049.6) | 2,051.3 / 2,563.2 |
-| uncached access to the crypto engine (`dc_unc_cyc / dc_unc`) | 5.0 | 5.0 |
-| dependent D$ miss: `soc` / `axi` / F2 hardware | 14.1 / 39.1 / 40.6 | 17.2 / 42.2 |
-| I$ miss penalty: `soc` / `axi` | 12 / 37 | 13 / 38 |
+| Operation | default (= fpga) |
+|---|---:|
+| any ALU instruction, 32-bit or 16-bit, dependent or not | 2.03 |
+| 32-bit instruction straddling a 4-byte fetch word | 4.05 |
+| branch not taken / taken; `jal` | 2.03 / 4.03; 4.02 |
+| call + return | 10.03 |
+| `ld` hit, independent; `sd` hit | 2.53; 2.53 |
+| `ld` hit, dependent (load to load); `ld` + use (per pair) | 3.02; 4.02 |
+| `mul`; `div` (63 quotient bits) | 4.14; 36.1 |
+| `fadd.d`; `fmadd.d`; `fdiv.d` | 6.13; 8.13; 33.1 |
+| `vadd.vv` e8, vl = 512 | 518.1 (fpga 519.1) |
+| `vle8.v` / `vse8.v`, vl = 512 | 1,537.6 / 1,537.6 (fpga 2,049.6) |
+| uncached access to the crypto engine (`dc_unc_cyc / dc_unc`) | 5.0 |
+| dependent D$ miss: `soc` / `axi` / F2 hardware | 14.1 / 39.1 / 40.6 |
+| I$ miss penalty: `soc` / `axi` | 12 / 37 |
 
 Five facts explain most of §12.1:
 
-1. **Fetch delivers at most one instruction every 2 cycles (3 on
-   sky130).**
+1. **Fetch delivers at most one instruction every 2 cycles.**
    - The I$ accepts one request per lookup, and the core issues the
      next fetch only after the previous response.
    - Each instruction fetches its own aligned 32-bit word. The second
@@ -1018,12 +985,12 @@ Five facts explain most of §12.1:
      again, so a 16-bit instruction costs the same as a 32-bit one.
    - A 32-bit instruction at `pc % 4 == 2` takes two fetches.
 2. **There is no prediction.** A taken branch, `jal` or `jalr` costs 2
-   more cycles than falling through (3 on sky130). The cost depends
+   more cycles than falling through. The cost depends
    only on the outcome.
-3. **Every load and store holds MEM for 1 cycle (2 on sky130).** On
+3. **Every load and store holds MEM for 1 cycle.** On
    `default`, only about half of that cycle shows: an independent load
    costs 2.53 cycles against 2.03 for an ALU op, because the frozen
-   cycle overlaps the fetch gap. On sky130 the full 2 cycles show.
+   cycle overlaps the fetch gap.
 4. **The M unit, the FPU and the vector unit do not overlap work.**
    Every operation costs its EX occupancy plus about 1 cycle, and
    dependent and independent sequences cost the same.
@@ -1036,7 +1003,7 @@ Five facts explain most of §12.1:
 
 ### 12.3 The fetch port is saturated
 
-The I$ port is busy for `ic_access × 2` cycles (× 3 on sky130).
+The I$ port is busy for `ic_access × 2` cycles.
 
 | Region | I$ port busy | I$ accesses per instruction | bytes per instruction | 16-bit share | taken redirects per instruction |
 |---|---:|---:|---:|---:|---:|
@@ -1047,7 +1014,6 @@ The I$ port is busy for `ic_access × 2` cycles (× 3 on sky130).
 | SHA-256 accelerator, block API | 78.3% | 1.41 | 2.72 | 64.1% | 0.189 |
 | bulk SHA-512 accelerator | 72.4% | 1.50 | 2.51 | 74.4% | 0.248 |
 | SHA-256 RVV ×16 | 9.3% | 1.01 | 4.00 | 0.2% | 0.001 |
-| sky130 CoreMark scalar | 87.3% | 1.28 | 2.97 | 51.4% | 0.142 |
 
 - **Scalar code runs at 95–99% of its fetch ceiling.** CoreMark needs
   2.97 bytes per instruction, but the port delivers 2 bytes per cycle,
@@ -1076,10 +1042,6 @@ what removing that bubble would save. The front-end model and the
     2.03). CoreMark has 744,296 of them (`br_taken + jal_redir +
     jalr_redir`), which is 1.49 M cycles or 10.4%, against the 4.8% that
     `redirect` shows. Dhrystone: 11.7%, against 3.7%.
-  - On sky130, `redirect` is 0.0% everywhere, yet a taken branch costs
-    3 cycles more than a fall-through. The 3-cycle fetch never puts a
-    wrong-path instruction into a slot, so the whole cost lands in
-    `fetch_lat`.
 - **`dc_lat` overstates the cost of a D$ hit about 2x on `default`.**
   - `stk_dc_lat` is exactly 1 cycle per access (CoreMark: 1,365,092 =
     `dc_load + dc_store`).
@@ -1112,8 +1074,9 @@ what removing that bubble would save. The front-end model and the
   are 16-bit, which the fetch refetches. The 2,000 divides cost 0.2%.
 - **Dhrystone `sdk`.** It runs the same scalar code, plus one 56-byte
   struct copy per run that GCC turns into `vle8`/`vse8`.
-  - Each of those instructions takes 168 cycles (3 per byte), which is
-    672,000 cycles or 19.3%; 21.8% on `fpga` and 16.9% on `sky130`.
+  - The 4,000 instructions take 168 cycles each on `default` (3 per byte),
+    for 672,000 cycles in total (19.3%). On `fpga` they average 196 cycles
+    each, for 784,000 cycles in total (21.8%).
   - The whole `sdk` build is 411,998 cycles slower than `scalar`. Hence
     0.327 against 0.371 DMIPS/MHz.
 - **SHA-256 C and Zknh** — see §13.3. Both are front-end bound
@@ -1149,9 +1112,6 @@ what removing that bubble would save. The front-end model and the
     11.0% on `axi`, at 12.2 and 37.7 cycles each.
   - **Kernels on `axi`.** At most 6.8% (vadd_i32/i64 RVV). The vector
     LS sequencer waits for these misses, so they show up as `vls`.
-  - **sky130 Dhrystone.** Conflict misses in the 4 KiB direct-mapped D$.
-  - **sky130 kernels above 4 KiB.** For example, dgemm C on sky130
-    `axi`: `stk_dc_miss` 55.6%.
 - **The core is latency-bound, not bandwidth-bound.** Bus occupancy is
   at most 32.5% (bulk accelerator on `axi`), with one line in flight.
 - **Write-backs.** Until #275 they ran ahead of the refill. Compared
@@ -1204,28 +1164,27 @@ driver. That driver, not the engine, is what to improve next (§13.4).
 Cycles per hash, `soc` (the `axi` model is within 0.02%), with the
 speedup over plain C in brackets. The F2 column is the median of the
 hardware repeats. Hashes/s at 62.5 MHz are measured on F2 hardware.
-The 100 MHz (#53 target, `default`) and 25 MHz (W7 sky130 floorplan,
-`sky130`) columns are arithmetic on the simulation cycles.
+The 100 MHz column uses simulated `default` cycles at the #53 target.
 
-| Implementation | default | sky130 | fpga | F2 hardware | hashes/s, F2 at 62.5 MHz | at 100 MHz | sky130 at 25 MHz |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| plain C | 9,918.2 | 15,634.4 | 9,918.2 | 9,918.4 | 6,301 | 10,082 | 1,599 |
-| C + Zknh | 6,753.2 (1.47x) | 10,747.4 (1.45x) | 6,753.2 (1.47x) | 6,753.4 | 9,255 | 14,808 | 2,326 |
-| RVV ×16 multi-buffer | 4,642.0 (2.14x) | 4,949.1 (3.16x) | 4,854.6 (2.04x) | 4,642.6 | 13,462 | 21,542 | 5,051 |
-| **accelerator, `slop_sha256_block`** | **572.1 (17.34x)** | **792.2 (19.74x)** | 572.1 (17.34x) | **572.1** | **109,250** | 174,797 | 31,559 |
-| accelerator, `slop_sha256` (byte API) | 2,793.1 (3.55x) | 4,422.2 (3.54x) | 2,793.1 (3.55x) | 2,793.3 | 22,375 | 35,802 | 5,653 |
-| SHA-512 chain (64 B), accelerator | 2,472.2 | 3,775.3 | 2,472.2 | 2,472.3 | 25,280 | 40,450 | 6,622 |
-| SHA3-256 chain, accelerator | 1,370.1 | 2,120.2 | 1,370.1 | 1,370.1 | 45,616 | 72,986 | 11,791 |
+| Implementation | default | fpga | F2 hardware | hashes/s, F2 at 62.5 MHz | at 100 MHz |
+|---|---:|---:|---:|---:|---:|
+| plain C | 9,918.2 | 9,918.2 | 9,918.4 | 6,301 | 10,082 |
+| C + Zknh | 6,753.2 (1.47x) | 6,753.2 (1.47x) | 6,753.4 | 9,255 | 14,808 |
+| RVV ×16 multi-buffer | 4,642.0 (2.14x) | 4,854.6 (2.04x) | 4,642.6 | 13,462 | 21,542 |
+| **accelerator, `slop_sha256_block`** | **572.1 (17.34x)** | 572.1 (17.34x) | **572.1** | **109,250** | 174,797 |
+| accelerator, `slop_sha256` (byte API) | 2,793.1 (3.55x) | 2,793.1 (3.55x) | 2,793.3 | 22,375 | 35,802 |
+| SHA-512 chain (64 B), accelerator | 2,472.2 | 2,472.2 | 2,472.3 | 25,280 | 40,450 |
+| SHA3-256 chain, accelerator | 1,370.1 | 1,370.1 | 1,370.1 | 45,616 | 72,986 |
 
 Bulk hashing of 64 KiB, in bytes per cycle (MB/s = bytes/cycle × MHz):
 
-| Implementation | default soc | default axi | sky130 soc | fpga soc | F2 hardware | MB/s on F2 |
-|---|---:|---:|---:|---:|---:|---:|
-| SHA-256 plain C | 0.0065 | 0.0065 | 0.0041 | 0.0065 | 0.0065 | 0.40 |
-| SHA-256 Zknh | 0.0095 | 0.0095 | 0.0060 | 0.0095 | 0.0095 | 0.59 |
-| SHA-256 RVV ×16 (16 segments) | 0.0131 | 0.0130 | 0.0121 | 0.0124 | 0.0130 | 0.81 |
-| SHA-512 accelerator | 0.2388 | 0.2205 | 0.1740 | 0.2388 | 0.2195 | 13.72 |
-| SHA3-256 accelerator | 0.2398 | 0.2215 | 0.1748 | 0.2398 | 0.2206 | 13.78 |
+| Implementation | default soc | default axi | fpga soc | F2 hardware | MB/s on F2 |
+|---|---:|---:|---:|---:|---:|
+| SHA-256 plain C | 0.0065 | 0.0065 | 0.0065 | 0.0065 | 0.40 |
+| SHA-256 Zknh | 0.0095 | 0.0095 | 0.0095 | 0.0095 | 0.59 |
+| SHA-256 RVV ×16 (16 segments) | 0.0131 | 0.0130 | 0.0124 | 0.0130 | 0.81 |
+| SHA-512 accelerator | 0.2388 | 0.2205 | 0.2388 | 0.2195 | 13.72 |
+| SHA3-256 accelerator | 0.2398 | 0.2215 | 0.2398 | 0.2206 | 13.78 |
 
 ### 13.3 Where the cycles go
 
@@ -1246,8 +1205,6 @@ Figures are for `default`/`soc`; the per-hash numbers are in
 - **RVV ×16 is bound by the vector unit.**
   - It issues 213,131 vector instructions at vl = 16, e32, each taking
     N + 4 = 19.98 EX cycles. `vec` is 89.6% of cycles and fetch 3.6%.
-  - It escapes the fetch ceiling, which is also why sky130 slows it by
-    only 6.6%, against 57.6% for C. That gives 3.16x over C there.
   - `fpga` (`VRF_OREG`) makes it 4.6% slower.
 - **The accelerator's block API spends its time in the CPU.**
   - Per hash: 159 instructions plus 31 uncached 32-bit accesses (16
@@ -1311,40 +1268,38 @@ were dropped.
   - *Estimate* figures are counter arithmetic under a stated
     assumption.
   - *Bound* figures assume the targeted cycles disappear completely.
-- **Area** is nangate45, against the 689 kµm² SoC (`docs/SOC_AREA.md`).
-  LUT counts are against the SoC's roughly 80 k LUTs on the VU47P
+- LUT counts are against the SoC’s roughly 80 k LUTs on the VU47P
   (F0 implementation).
 - **Costs** are bottom-up estimates; none was synthesized.
 - **fmax risk** is judged against the #53 timing path families.
 
 ### 14.1 Ranked list
 
-| # | Candidate | Roadmap item | Fixes (counter evidence) | Speedup | Area / FPGA | fmax risk | Verification |
+| # | Candidate | Roadmap item | Fixes (counter evidence) | Speedup | FPGA resources | fmax risk | Verification |
 |---:|---|---|---|---|---|---|---|
-| 1 | **Decoupled 64-bit fetch.** Return the I$'s full 64-bit word, add a 2-entry doubleword queue with a parcel aligner, and prefetch the next block while the I$ is idle. | — | I$ port 95–99% busy. `fetch_lat` + straddle = 45.8% of CoreMark, 49.5% of Dhrystone, 57.3% of SHA-256 C. 2.97 bytes per instruction against 2 bytes per cycle delivered. | *Model*: CoreMark **1.41x** (1.395 → about 1.96/MHz), Dhrystone **1.43x** (0.371 → about 0.53), SHA-256 C 2.15x, Zknh 1.85x, scalar C kernels 1.25–1.60x. sky130: CoreMark 1.75x, Dhrystone 1.72x. RVV about 1.0x. Without the response bypass: 1.27x / 1.29x. | 2.3–4.0 kµm² (0.35–0.6%); 250–600 LUT, 240–300 FF | low–medium | medium–high, 1–4 weeks |
-| 2 | **Branch prediction on top of #1.** 64-entry bimodal BHT, predecoded branch and `jal` targets (no BTB), 4-entry RAS. Mispredicts use the existing EX flush. | **branch predictor** | 744,296 taken transfers on CoreMark (14.2% of instructions) and 179,999 on Dhrystone (17.4%). Each costs 2 cycles today and 3 after #1. bim64 accuracy is 92.1% (CoreMark) and 96.5% (Dhrystone); RAS-4 is 99.7% / 100%. | *Model*, cumulative with #1: CoreMark **1.70x** (about 2.37/MHz, +21% over #1), Dhrystone **1.80x** (about 0.67, +26%), SHA-256 C 2.32x, C kernels 1.50–2.48x. sky130: 2.08x / 2.13x. With a one-bubble target path: 1.59x / 1.70x. Static BTFN + `jal` + RAS-4 only: 1.66x / 1.77x. | 4.2–5.2 kµm² (0.6–0.8%); about 350 LUT, 400 FF | medium (zero-bubble), low–medium (one-bubble) | medium, 2–3 weeks |
-| 3 | **D$ hits without the MEM freeze.** Launch the array read from the #53 EX address unit, compare tags in MEM, and add a 1-entry store buffer. | — | `stk_dc_lat` is exactly 1 cycle per access: 1,365,092 cycles = 9.5% of CoreMark, 12.7% of Dhrystone. About 0.5 cycle of it shows today, and all of it after #1–2. | *Estimate*: today 1.05x (CoreMark) and 1.07x (Dhrystone). After #1–2, at most **1.19x / 1.30x** on top (*bound*: the freeze is 16% / 23% of the model's cycles). | about 2.5 kµm² (0.4%); 300 LUT, 150 FF | medium–high (may relieve #53 family A) | high, 2–3 weeks |
-| 4 | **Vector unit-stride LS packing.** One 64-bit D$ access per aligned 8 bytes instead of one per element. | — | 3 cycles per element at every SEW. Dhrystone `sdk` struct copy: 672,000 cycles (19.3%). `vls` share: memcpy-e8 99.2%, memset-e8 94.8%, vadd_i32 87.9%. | *Estimate* (`vls × (1 − 1/k)`): Dhrystone `sdk` **1.20x** (0.327 → 0.393 DMIPS/MHz; `fpga` 1.24x), memcpy-e8 7.6x, memset-e8 5.9x, vadd_i32 1.78x, mac_i8 1.76x, mac_i16 1.66x, saxpy 1.35x. e64 kernels 1.0x. No change on scalar code. | 2.5–4 kµm² (0.4–0.6%); 300–600 LUT | medium (VRF→D$ is the F2 critical family) | high, about 2 weeks |
-| 5 | **Accelerator feed.** A 2-entry posted uncached-store buffer on the core side, then 64-bit HDATA writes, then SDK loop unrolling. | — | An uncached access takes 5.0 cycles (1 `dc_lat` + 4 `io`). The block API makes 31 per hash (`io` 21.7%). Bulk feed: 16.75 cycles per 4-byte word, `io` 4.0 of them. Bus at most 32.5% busy. | *Estimate*: posted stores alone give bulk SHA-512/SHA3 1.26–1.32x and the block API 1.13x. With 64-bit HDATA, bulk about 2.5x. No change elsewhere. | about 3.4 kµm² (0.5%); 260 FF, 150 LUT | low | medium (I/O ordering, CLINT/PLIC side effects, imprecise I/O store errors) |
-| 6 | **Pipelined FPU** (one op per cycle for add, mul and FMA), so the vector unit can stream FP elements. | — | `vfmacc` takes 8 cycles per element. `stk_vec` matches 8N + 4 exactly (dgemm 1,069,568). `vec` share: dgemm 68.5%, sgemm 68.4%, fir 71.0%. | *Estimate*: dgemm/sgemm 2.32x, fir 2.56x, ddot 1.81x, saxpy 1.67x, daxpy 1.64x. No change on CoreMark, Dhrystone or SHA. | 4–8 kµm² (0.6–1.2%); about 600 FF, 300–600 LUT, no DSP | low | medium |
+| 1 | **Decoupled 64-bit fetch.** Return the I$'s full 64-bit word, add a 2-entry doubleword queue with a parcel aligner, and prefetch the next block while the I$ is idle. | — | I$ port 95–99% busy. `fetch_lat` + straddle = 45.8% of CoreMark, 49.5% of Dhrystone, 57.3% of SHA-256 C. 2.97 bytes per instruction against 2 bytes per cycle delivered. | *Model*: CoreMark **1.41x** (1.395 → about 1.96/MHz), Dhrystone **1.43x** (0.371 → about 0.53), SHA-256 C 2.15x, Zknh 1.85x, scalar C kernels 1.25–1.60x. RVV about 1.0x. Without the response bypass: 1.27x / 1.29x. | 250–600 LUT, 240–300 FF | low–medium | medium–high, 1–4 weeks |
+| 2 | **Branch prediction on top of #1.** 64-entry bimodal BHT, predecoded branch and `jal` targets (no BTB), 4-entry RAS. Mispredicts use the existing EX flush. | **branch predictor** | 744,296 taken transfers on CoreMark (14.2% of instructions) and 179,999 on Dhrystone (17.4%). Each costs 2 cycles today and 3 after #1. bim64 accuracy is 92.1% (CoreMark) and 96.5% (Dhrystone); RAS-4 is 99.7% / 100%. | *Model*, cumulative with #1: CoreMark **1.70x** (about 2.37/MHz, +21% over #1), Dhrystone **1.80x** (about 0.67, +26%), SHA-256 C 2.32x, C kernels 1.50–2.48x. With a one-bubble target path: 1.59x / 1.70x. Static BTFN + `jal` + RAS-4 only: 1.66x / 1.77x. | about 350 LUT, 400 FF | medium (zero-bubble), low–medium (one-bubble) | medium, 2–3 weeks |
+| 3 | **D$ hits without the MEM freeze.** Launch the array read from the #53 EX address unit, compare tags in MEM, and add a 1-entry store buffer. | — | `stk_dc_lat` is exactly 1 cycle per access: 1,365,092 cycles = 9.5% of CoreMark, 12.7% of Dhrystone. About 0.5 cycle of it shows today, and all of it after #1–2. | *Estimate*: today 1.05x (CoreMark) and 1.07x (Dhrystone). After #1–2, at most **1.19x / 1.30x** on top (*bound*: the freeze is 16% / 23% of the model's cycles). | 300 LUT, 150 FF | medium–high (may relieve #53 family A) | high, 2–3 weeks |
+| 4 | **Vector unit-stride LS packing.** One 64-bit D$ access per aligned 8 bytes instead of one per element. | — | 3 cycles per element at every SEW. Dhrystone `sdk` struct copy: 672,000 cycles (19.3%). `vls` share: memcpy-e8 99.2%, memset-e8 94.8%, vadd_i32 87.9%. | *Estimate* (`vls × (1 − 1/k)`): Dhrystone `sdk` **1.20x** (0.327 → 0.393 DMIPS/MHz; `fpga` 1.24x), memcpy-e8 7.6x, memset-e8 5.9x, vadd_i32 1.78x, mac_i8 1.76x, mac_i16 1.66x, saxpy 1.35x. e64 kernels 1.0x. No change on scalar code. | 300–600 LUT | medium (VRF→D$ is the F2 critical family) | high, about 2 weeks |
+| 5 | **Accelerator feed.** A 2-entry posted uncached-store buffer on the core side, then 64-bit HDATA writes, then SDK loop unrolling. | — | An uncached access takes 5.0 cycles (1 `dc_lat` + 4 `io`). The block API makes 31 per hash (`io` 21.7%). Bulk feed: 16.75 cycles per 4-byte word, `io` 4.0 of them. Bus at most 32.5% busy. | *Estimate*: posted stores alone give bulk SHA-512/SHA3 1.26–1.32x and the block API 1.13x. With 64-bit HDATA, bulk about 2.5x. No change elsewhere. | 260 FF, 150 LUT | low | medium (I/O ordering, CLINT/PLIC side effects, imprecise I/O store errors) |
+| 6 | **Pipelined FPU** (one op per cycle for add, mul and FMA), so the vector unit can stream FP elements. | — | `vfmacc` takes 8 cycles per element. `stk_vec` matches 8N + 4 exactly (dgemm 1,069,568). `vec` share: dgemm 68.5%, sgemm 68.4%, fir 71.0%. | *Estimate*: dgemm/sgemm 2.32x, fir 2.56x, ddot 1.81x, saxpy 1.67x, daxpy 1.64x. No change on CoreMark, Dhrystone or SHA. | about 600 FF, 300–600 LUT, no DSP | low | medium |
 | 7 | **Vector integer multiply on the M unit's pipelined multiplier.** | — | `vwmul`/`vwmacc` take 5–6 cycles per element in the iterative vector multiplier. `vec` share: mac_i8 49.7%, idot 49.2%. | *Estimate*: mac_i8 1.49x, mac_i16 1.54x, idot_i32 1.65x. Combined with #4: mac_i8 about 4.2x. | about neutral; frees about 4 DSPs | low–medium | medium |
 | 8 | **Smaller items** (§14.2) | — | | 1–30% on narrow workloads | | | |
-| 9 | **Dual core**: two `slop_cpu` on a 2-master fabric with coherent D$s. | **multicore** | Bus is 0.0% busy on CoreMark and Dhrystone. Private I$s escape the saturated port. | *Estimate*: 2.0x aggregate throughput on independent, cache-resident work. Single-thread 1.0x. Per-MHz scores unchanged. Bulk hashing 1.0x (one accelerator). | +585 kµm² (+85%); +55 k LUT | low per core, medium on the fabric | very high (coherence, LR/SC, per-hart CLINT/PLIC, multi-hart boot and SBI) |
-| 10 | **In-order dual issue.** | **superscalar** | The I$ port is 94.9% busy (CoreMark), so a second issue slot would wait on the same fetch. | *Bound*: today at most **1.053x** CoreMark, 1.022x Dhrystone, 1.011x SHA C. After #1–3 it can shorten only the retire cycles (62% of the model's #1+#2 CoreMark cycles). The pairing rate is unmeasured, so there is no figure (§14.5). | +40–50 kµm² (+6–7%); +6–10 k LUT | high | very high |
-| 11 | **Fine-grained multithreading**, 2 threads. | **multithreading** | Both threads share the same saturated I$ port. The stalls it would hide (`dc_lat`, redirects, `muldiv`) already overlap the fetch gap. | *Bound*: today at most 1.053x aggregate on CoreMark and 1.022x on Dhrystone, single-thread 1.0x or worse. After #1–2, at most about 1.6x aggregate (single-issue IPC ≤ 1 against the model's 0.62). | about +150 kµm² (+22%); +15–20 k LUT | medium–high | very high (per-thread privilege and H-extension state) |
+| 9 | **Dual core**: two `slop_cpu` on a 2-master fabric with coherent D$s. | **multicore** | Bus is 0.0% busy on CoreMark and Dhrystone. Private I$s escape the saturated port. | *Estimate*: 2.0x aggregate throughput on independent, cache-resident work. Single-thread 1.0x. Per-MHz scores unchanged. Bulk hashing 1.0x (one accelerator). | +55 k LUT | low per core, medium on the fabric | very high (coherence, LR/SC, per-hart CLINT/PLIC, multi-hart boot and SBI) |
+| 10 | **In-order dual issue.** | **superscalar** | The I$ port is 94.9% busy (CoreMark), so a second issue slot would wait on the same fetch. | *Bound*: today at most **1.053x** CoreMark, 1.022x Dhrystone, 1.011x SHA C. After #1–3 it can shorten only the retire cycles (62% of the model's #1+#2 CoreMark cycles). The pairing rate is unmeasured, so there is no figure (§14.5). | +6–10 k LUT | high | very high |
+| 11 | **Fine-grained multithreading**, 2 threads. | **multithreading** | Both threads share the same saturated I$ port. The stalls it would hide (`dc_lat`, redirects, `muldiv`) already overlap the fetch gap. | *Bound*: today at most 1.053x aggregate on CoreMark and 1.022x on Dhrystone, single-thread 1.0x or worse. After #1–2, at most about 1.6x aggregate (single-issue IPC ≤ 1 against the model's 0.62). | +15–20 k LUT | medium–high | very high (per-thread privilege and H-extension state) |
 
 ### 14.2 Smaller items
 
-| Candidate | Speedup | Cost | Note |
-|---|---|---|---|
-| Non-blocking scalar `mul` (2-stage side pipe) | CoreMark 1.013–1.027x today (*estimate*). Worth about twice that after #1. mac_i8/idot C 1.05–1.12x. | under 2 kµm² | Bundle it with #1. |
-| Back-to-back vector issue (hide the +4 per instruction) | SHA-256 RVV ×16 about 1.20x (*estimate*) | 1–2 kµm² | Chaining VLS with arithmetic is bounded at 1.4–2.0x on the kernels, but costs about +40 kµm² for a second VRF write path. Not now. |
-| Non-blocking scalar FP, after #6 | Scalar FP C kernels 1.18–1.29x (*estimate*) | 2–4 kµm² | Only for FP code that RVV does not cover. Verification is high. |
-| I$ that accepts a request during a hit lookup, after #1 | +2.9% CoreMark on `default`; +7.6% CoreMark and +14.3% SHA C on sky130 (*model*) | about 0.5 kµm² | High fmax risk on FPGA: the tag compare would sit in front of the I$ enable, on #53 path family B. On sky130 the registered SRAM read already makes it a 2-stage pipeline. |
-| 16-byte fetch blocks, sky130 respin | sky130 CoreMark +7.7% over #1 (*model*); `default` +3.8% | queue +2 × 64 b | The sky130 L1 macro already reads 128 bits. |
-| D$ next-line prefetch (1-line stream buffer) | Bulk accelerator on `axi` 1.08x (*estimate*), about 1.14x at 100 MHz. No change on the headline benchmarks. | about 7.4 kµm² | Its value grows with the core clock on F2. |
-| Write-back buffer (refill first, write the victim back after) | sky130 Dhrystone `axi` 1.046x. About 1.00x on `default`. | about 0.8 kµm² | Built (#275). |
-| sky130 respin: 2-line D$ victim buffer | sky130 Dhrystone 1.04x (`soc`), 1.12x (`axi`) | about 0.06 mm² on sky130 | Next tapeout only. Do not disturb the in-flight GDS. |
+| Candidate | Speedup | Note |
+|---|---|---|
+| Non-blocking scalar `mul` (2-stage side pipe) | CoreMark 1.013–1.027x today (*estimate*). Worth about twice that after #1. mac_i8/idot C 1.05–1.12x. | Bundle it with #1. |
+| Back-to-back vector issue (hide the +4 per instruction) | SHA-256 RVV ×16 about 1.20x (*estimate*) | Chaining VLS with arithmetic is bounded at 1.4–2.0x on the kernels, but needs extra logic for a second VRF write path. Not now. |
+| Non-blocking scalar FP, after #6 | Scalar FP C kernels 1.18–1.29x (*estimate*) | Only for FP code that RVV does not cover. Verification is high. |
+| I$ that accepts a request during a hit lookup, after #1 | +2.9% CoreMark on `default` (*model*) | High fmax risk on FPGA: the tag compare would sit in front of the I$ enable, on #53 path family B. |
+| 16-byte fetch blocks | `default` +3.8% (*model*) | Queue grows by 2 × 64 bits. |
+| D$ next-line prefetch (1-line stream buffer) | Bulk accelerator on `axi` 1.08x (*estimate*), about 1.14x at 100 MHz. No change on the headline benchmarks. | Its value grows with the core clock on F2. |
+| Write-back buffer (refill first, write the victim back after) | About 1.00x on `default`. | Built (#275). |
 
 **Software only (no RTL change).**
 
@@ -1353,7 +1308,7 @@ were dropped.
 | Keep `-falign-functions=64` on hot code | Without it, the SHA-512 chain takes 43% more cycles, SHA3 37% more and Zknh 6.8% more | measured |
 | `-O2`, not `-O3` | CoreMark `-O3` is 19% slower (more straddles) | measured |
 | Do not let GCC turn small struct copies into `vle8`/`vse8` (Dhrystone `sdk`) | `scalar` scores 0.371 DMIPS/MHz, against 0.327 for `sdk` | measured |
-| Use e64, not e8, for RVV memcpy/memset | e8 runs at 0.29–0.49x of C; e64 at 2.5–3.0x | measured |
+| Use e64 for RVV memcpy/memset | In simulation, e64 reaches 2.14–2.96x the throughput of C and e8 reaches 0.29–0.40x | measured |
 | Pack the `slop_sha256` byte API by word | 846 extra instructions per hash, measured. 2,793 → about 690 cycles/hash | estimate |
 
 ### 14.3 Roadmap items: branch predictor, superscalar, multithreading, multicore
@@ -1383,8 +1338,6 @@ were dropped.
     heavy platform work: coherence, LR/SC across harts, per-hart
     CLINT/PLIC, and multi-hart SBI.
   - It leaves the per-MHz scores unchanged.
-  - It does not fit the sky130 chip: the W7 floorplan already fails
-    detail routing at about twice the available routing.
   - Consider it for the FPGA after #1–4, if throughput rather than
     single-thread speed is the goal.
 
@@ -1402,19 +1355,17 @@ were dropped.
 | Question | Front end | Memory | Execution | What decides | Result |
 |---|---|---|---|---|---|
 | How much does the fetch fix give CoreMark? | 1.41x (*model*) | 1.45x (1.43–1.52x). Counter arithmetic: 3.5 cycles per redirect, 0.3 load-use bubbles per load | not estimated; best single-issue case 54% of today's cycles | The model reproduces the RTL to 0.0002% and simulates load-use and post-redirect I$ occupancy, where the memory figure assumes them. The model's own floor with perfect prediction (IPC 0.67) agrees with the execution analysis (0.68). | **1.41x** |
-| What does a taken branch cost? | 2 cycles: 10.4% of CoreMark | — | uses `stk_branch+jal+jalr` = 4.8% | `micro_pipe`: `br_taken` 4.03 against `br_nt` 2.03. On sky130 `redirect` is 0.0% while 744,296 redirects each cost 3 cycles. The refetch is charged to `fetch_lat` (§12.4). | **10.4%**. The `redirect` category is not the branch cost. |
+| What does a taken branch cost? | 2 cycles: 10.4% of CoreMark | — | uses `stk_branch+jal+jalr` = 4.8% | `micro_pipe`: `br_taken` 4.03 against `br_nt` 2.03. | **10.4%**. The `redirect` category is not the branch cost. |
 | Does the predictor need a BTB? | No: predecoded targets | "a BTB becomes the next lever" | — | Trace: BTB-64 1.117x against predecode 1.118x. Prediction at extraction already hides the target. | **No BTB** |
 | What does a D$ hit cost? | 1 cycle, fully exposed after the fetch fix | 0.5 today, 1 after | 0.5 today | `ld_indep` and `st` 2.53 against 2.03 for an ALU op. All three agree. | 0.5 today, 1 after #1 |
-| Pipelined I$ (a request accepted during lookup): fmax risk | medium | high | — | #53 timing: the I$ enable is on path family B (−3.857 ns at 10 ns), the second-worst. The tag compare would go in front of it. | **High on FPGA**, natural on sky130. Small gain (+2.9%), ranked low. |
+| Pipelined I$ (a request accepted during lookup): fmax risk | medium | high | — | #53 timing: the I$ enable is on path family B (−3.857 ns at 10 ns), the second-worst. The tag compare would go in front of it. | **High on FPGA**. Small gain (+2.9%), ranked low. |
 | Where to post the accelerator's stores | — | in the D$ (core side), removes all 4 `io` cycles | in the crypto bridge, `io` 4.0 → 0.5 | RTL (`slop_dcache.sv`, `slop_soc_fabric.sv`, `slop_crypto_bridge.sv`): the 4 `io` cycles are the D$ uncached state machine (`S_UNC_REQ`→`S_UNC_RSP`→`S_UNC_DONE`) plus the fabric's `D_ACC`/`D_RSP` handshake. The bridge's own wait is only part of that. | **Core side** (#5). A bridge-only post saves less; measure it before choosing it. |
 | Dual issue after the fetch fix | "nothing to issue" | — | 1.25x if 30% of instructions pair | Neither is measured. Retire is 62% of the model's #1+#2 cycles, so dual issue is not useless, but the 30% pairing rate is an assumption. | **Both figures dropped.** Only today's bound (1.053x) stands. Measure the pairing rate from the traces. |
 | Multithreading after the fix | — | — | "about 1.2x realistic" | No counter or model supports 1.2x. | **Dropped.** The bound (about 1.6x) stands. |
 | Verification effort of the fetch fix | 3–4 weeks | 1–2 weeks | — | Not measurable. The front-end estimate includes the 4-byte PMP grain splitting a doubleword, and page-boundary prefetch, which the memory estimate does not cover. | **1–4 weeks**; plan for the upper end |
 | Vector LS packing gains | — | 1.20x Dhrystone `sdk`, 7.6x memcpy-e8 | same | Same counter arithmetic | agreed |
 
-Also dropped: the memory analysis's sky130 fetch-fix figure (about
-1.68x, counter arithmetic), replaced by the model's 1.75x, and its
-CoreMark/MHz projection of about 2.02, replaced by about 1.96.
+The model also revised the projected CoreMark/MHz from about 2.02 to about 1.96.
 
 ### 14.6 Ordering with #53
 
@@ -1433,7 +1384,7 @@ CoreMark/MHz projection of about 2.02, replaced by about 1.96.
 
 | Evidence set | What |
 |---|---|
-| [`perf-baseline-56-2026-10-22`](evidence/perf-baseline-56-2026-10-22/README.md) | **The baseline (§11–12).** Main `eeaa332`, `default`/`sky130`/`fpga` × `soc`/`axi`, `REPEAT=2`, 2136/2136 valid. Includes `headline.md`, per-config `results.csv`/`report.md`, `micro_table.md` and `kernels_report.md`. |
+| [`perf-baseline-56-2026-10-22`](evidence/perf-baseline-56-2026-10-22/README.md) | **The baseline (§11–12).** Main `eeaa332`, `default`/`fpga` × `soc`/`axi`, `REPEAT=2`, 1424/1424 valid. Includes `headline.md`, per-config `results.csv`/`report.md`, `micro_table.md` and `kernels_report.md`. |
 | [`perf-f2-56-2026-10-22`](evidence/perf-f2-56-2026-10-22/README.md) | **F2 hardware (§10, §11.3).** 46/46 runs on the public AFI at 62.5 MHz, compared region by region with the simulation. Includes the run and validation scripts. |
 | [`perf-analysis-56-2026-10-22`](evidence/perf-analysis-56-2026-10-22/README.md) | **Analysis (§12–14).** Counter-derived tables, the front-end model (source, runs, what-if table, check against the RTL), and the three analyses. |
 | `perf-56-gates-2026-10-22.log` | Gates on the final branch (lint, test, core-test, riscv-tests, srammacro, examples, ACT with `act-core-perf-56-2026-10-22.csv`), the baseline reproduced from a clean worktree, and the how-to commands of §1 run as written |
@@ -1443,4 +1394,3 @@ CoreMark/MHz projection of about 2.02, replaced by about 1.96.
 | [`perf-kernels-56-2026-10-22`](evidence/perf-kernels-56-2026-10-22/README.md) | Kernels, the code-placement experiment |
 | [`perf-micro-56-2026-10-22`](evidence/perf-micro-56-2026-10-22/micro_table.md) | Microbenchmark calibration |
 | [`perf-sha256chain-56-2026-10-22`](evidence/perf-sha256chain-56-2026-10-22/report.md) | SHA chains and bulk hashing (#10), the alignment experiment |
-

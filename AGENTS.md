@@ -47,7 +47,7 @@ new job does that, too, right after it has installed its packages.
 ## Long-running commands
 
 Run anything that takes more than a minute or two (Verilator builds,
-`make core-test`, riscv-tests, ACT, TestFloat, synthesis, OpenROAD) in
+`make core-test`, riscv-tests, ACT, TestFloat, synthesis) in
 the background, logging to a file under `build/`, and keep working
 while it runs. Report wall-clock time with results.
 

@@ -7,12 +7,6 @@ synthesis timing report). End state: baremetal tests, then
 OpenSBI + Linux to `SLOP_LINUX_BOOT_OK`, using the same
 payloads already proven in `soc_tb` / QEMU (`docs/QEMU.md`).
 
-This plan starts only after the #31 OpenROAD rerun closes
-timing/liberty on the crypto macro (done 2026-10-14:
-setup WS 4.34 ns, TNS 0 at the 100 MHz constraint; that
-result is for `slop_crypto_top` on nangate45 and says
-nothing about core Fmax on FPGA — see below).
-
 ## Feasibility check (2026-10-21, research only — nothing launched)
 
 Verdict: **the whole SoC (core + vector unit + L1s + crypto engine +
@@ -32,10 +26,8 @@ peripherals) fits comfortably; reaching 100 MHz is the open risk.**
   bus (#44), multi-cycle FPU and M unit (#41/#43), element-serial
   vector unit with a banked sync-read VRF (#38), vector FP on the
   shared FPU (#47). Gap 4 (Vivado elaboration) remains F0.
-- **Fmax expectation:** the unrepaired Nangate45 worst path is 6.19 ns
-  (`vls_started_q` → vector `cnt_ok_q`, `docs/SOC_AREA.md`). FPGA
-  fabric is typically 2–4× slower on the same logic depth, so a first
-  build may land around 50–80 MHz; 100 MHz likely needs a few vector /
+- **Fmax expectation:** a first build may land around 50–80 MHz.
+  Reaching 100 MHz likely needs a few vector /
   FPU paths pipelined. A labelled lower-clock interim bitstream is an
   acceptable first step.
 - **Tooling:** the AWS F2 HDK supports the Small Shell only (no built-in
@@ -948,9 +940,7 @@ Rerun the one-liner to update `~/slopcore`, `slop_host` and the helpers.
    BRAM with an IF-stage fetch-latency fix.
 3. **Single-cycle FP and whole-vector datapaths will not
    close 10 ns as-is.** The scalar `slop_fpu` is now
-   multi-cycle behind a generic EX stall handshake (Nangate45
-   synth 5.34 ns register-to-register, unplaced, see
-   `docs/evidence/fpu-multicycle-upstream-2026-10-15.log`),
+   multi-cycle behind a generic EX stall handshake,
    but the vector FP path still calls the combinational
    `fp_eval` per element, and `slop_vec`
    evaluates up to `512/SEW` elements combinationally
@@ -963,8 +953,7 @@ Rerun the one-liner to update `~/slopcore`, `slop_host` and the helpers.
    unit TBs re-run after every such refactor.
 4. **Synthesis portability is unproven for the core.**
    The core has only been Verilated. The FPU uses packed
-   structs only and synthesizes (sv2v + Yosys,
-   `scripts/synth_fpu.sh`). Vivado handles much more
+   structs only and synthesizes (sv2v + Yosys). Vivado handles much more
    SystemVerilog, but elaboration of the full core in
    Vivado is itself milestone F0, not an assumption.
 
