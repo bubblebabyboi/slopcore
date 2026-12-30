@@ -199,8 +199,15 @@ What to know when building the rest:
 
 ## CoreMark over time
 
+The [250 MHz F2 release run](evidence/f2-250mhz-release-2026-12-30/README.md#coremark-on-the-fpga)
+measured **5.765988 CoreMark/MHz** and **1,441.498 CoreMark/s** with the
+scalar SDK, GCC 16.2.0 and 25,000 timed iterations. A separate
+[paired compiler comparison](evidence/f2-250mhz-coremark-2026-12-30/README.md)
+on the same FPGA image measured 5.767215 with the SDK and 6.268804
+with the FROST profiles. Use the SDK for comparisons between releases.
+
 One row per merged core change: 20 iterations in simulation, `soc`
-memory, same binary throughout. Release notes quote this table. The cycles come
+memory, same binary throughout. The cycles come
 from the program's own counter. The simulator also counts the measurement markers.
 
 | Change | Cycles | CoreMark/MHz | Step |

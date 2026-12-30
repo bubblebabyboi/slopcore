@@ -10,8 +10,8 @@ serve as regression tests (`make -C sim examples`).
 Everything below matches the code in this repository. Every cycle count
 quoted here comes from running the examples on `soc_rtl_tb`, the
 cycle-accurate Verilator model of the real SoC RTL, unless it says something
-else. The F2 image contains an earlier core, which mostly takes more cycles;
-the results are the same. For Linux (Debian with gcc and glibc) on the same
+else. On F2, cycle counts depend on the image and memory latency.
+For Linux (Debian with gcc and glibc) on the same
 hardware, see [`LINUX.md`](LINUX.md).
 
 ## Contents
@@ -336,8 +336,9 @@ The F2 build (`docs/FPGA_F2.md`) wraps the same SoC. Its RAM window is
 80 GiB: all 64 GiB of the FPGA's DDR4 and its 16 GiB of HBM
 ([section 8.1](#81-the-f2-memory-map-64-gib-ddr4-and-16-gib-hbm)). The
 UART is a virtual UART, which the host reads and writes through the OCL
-register BAR. The core clock is **100 MHz** (`AWS_CLK_GEN` recipe B5).
-The public AFI is **`agfi-001832f8948ac0d11`**.
+register BAR. The default image, `agfi-0137d4febc74b170c`, has a two-lane
+scalar core with Sv39 and a fixed **250 MHz** nominal clock. The SDK
+runs in machine mode with translation off.
 
 The quickest start is the playground setup on a new `f2.6xlarge`
 (FPGA Developer AMI), which installs the SDK, a RISC-V GCC and
@@ -347,7 +348,20 @@ The quickest start is the playground setup on a new `f2.6xlarge`
 curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | bash
 ~/bin/slop-run ~/hello/hello.c   # build with the SDK template, run on the FPGA
 ~/bin/slop-run prog.bin          # or run an image you built
-~/bin/slop-run --vector ~/slopcore/sw/examples/vector_dot/vector_dot.c   # needs an AFI with the vector unit
+```
+
+For RVV, explicitly select the **100 MHz** vector image. The
+`--vector` flag controls compilation. Switching images resets the FPGA.
+
+```sh
+SLOP_AGFI=agfi-001832f8948ac0d11 ~/bin/slop-run --vector ~/slopcore/sw/examples/vector_dot/vector_dot.c
+```
+
+`slop-linux` defaults to `slop-linux-f2-250-2026-12-30`. To boot the
+earlier vector release, select its image and boot files together.
+
+```sh
+SLOP_AGFI=agfi-001832f8948ac0d11 ~/bin/slop-linux --tag slop-linux-f2-2026-12-26
 ```
 
 The host runtime is `fpga/host/slop_host.c`. Build it on the F2
@@ -361,7 +375,8 @@ make -C fpga/host SDK_DIR=<aws-fpga>/sdk
 To run an SDK program:
 
 ```sh
-sudo fpga-load-local-image -S 0 -I agfi-001832f8948ac0d11 -H     # if the slot does not have it (fpga-describe-local-image -S 0 -H)
+sudo fpga-load-local-image -S 0 -I agfi-0137d4febc74b170c -H     # only if the slot does not already have this image
+sudo fpga/host/slop_host --info
 sudo fpga/host/slop_host --bin build/myprog.bin --timeout 30
 ```
 
@@ -370,8 +385,9 @@ What `slop_host` does:
 1. Loads the AFI if you pass `--afi agfi-...`. Leave it out when the AFI
    is already loaded: every load resets the FPGA, and the next run zeroes
    DDR4 again (step 4).
-2. Releases the CL resets with the AFI's build clock recipe (B1 =
-   62.5 MHz); `--recipe-b N` programs another recipe instead.
+2. Releases the CL resets with the image's clock settings. The 250 MHz
+   image uses a fixed MMCM and rejects `--recipe-b`. The 100 MHz vector
+   image uses `AWS_CLK_GEN` recipe B5.
 3. Holds the SoC in reset and waits for DDR4 and HBM.
 4. Zeroes all 64 GiB of DDR4 once per AFI load (about 17 s). DDR4 has
    ECC, and reading memory that was never written is an error
@@ -385,7 +401,7 @@ What `slop_host` does:
    marker (exit 1), a test-finisher write (power off: exit 0, fail code:
    exit 1), a memory error (exit 1) or `--timeout` seconds (default 60;
    exit 2).
-8. Prints the measured core clock, the trap counters and any memory
+8. Prints the core clock, the trap counters and any memory
    error it captured.
 
 Other useful options:
@@ -413,7 +429,7 @@ use it for bare-metal programs only.
 `SOC CPU PASS`) by default, and its default fail marker `FAIL`
 matches `SLOP TEST FAIL`; `--exit` / `--fail` override them.
 
-Status: on a real `f2.6xlarge` at a measured 100 MHz, the current AFI
+On a real `f2.6xlarge` at a measured 100 MHz, the earlier vector AFI
 `agfi-001832f8948ac0d11` passed the firmware tests, all 8 SDK
 examples and full memory tests of DDR4 and HBM
 (2026-12-26, [`evidence/f2-100mhz-release-2026-12-26/`](evidence/f2-100mhz-release-2026-12-26/README.md)).
@@ -483,11 +499,11 @@ passed on the F2 with 0 errors.
 
 Things to know:
 
-- **Latency** (measured on the F2, cold 64-byte refill from the core):
-  DDR4 45.6 cycles = 729 ns, HBM 50.8 cycles = 813 ns; L1 hit about 9
-  cycles including the `rdcycle`. The core has one memory request in
-  flight, so a sequential read runs at 77 MB/s (DDR4) and 70 MB/s
-  (HBM): HBM gives this core more memory, not more speed.
+- **Latency on the earlier 62.5 MHz F2 image.** A cold 64-byte refill
+  took 45.6 cycles (729 ns) from DDR4 and 50.8 cycles (813 ns) from HBM.
+  An L1 hit took about 9 cycles including `rdcycle`. That core had one
+  memory request in flight and read sequentially at 77 MB/s from DDR4
+  and 70 MB/s from HBM.
 - **Big inputs and outputs:** put data into memory before the run and
   read results back after it, at PCIe speed (3.6 GB/s load, about
   1 GB/s save):
@@ -786,8 +802,9 @@ removed on 2026-12-26. Programs that need it still run on FPGA image
 
 ## 10. Interrupts and the timer
 
-The CLINT's `mtime` counts **one tick per core clock**. In simulation
-it matches `mcycle`, and on F2 it runs at 100 MHz. The `time` CSR
+The CLINT's `mtime` counts **one tick per core clock**. That gives
+250 ticks per microsecond on the default F2 image and 100 on the
+earlier vector image at their nominal clocks. The `time` CSR
 reads the same counter. The machine timer interrupt is pending while
 `mtime >= mtimecmp`. `mtimecmp` resets to 0, so it is pending from
 reset; enabling `MTIE` without first setting `mtimecmp` interrupts
@@ -936,8 +953,14 @@ exactly 1, 10, 100 and 1000.
   printing of an inner `SLOP_TIME_BLOCK`; use `slop_timer_start` and
   `slop_timer_stop` for nested blocks.
 
-**Error.** The resolution is one cycle (10 ns at 100 MHz). For long
-blocks the clock's real frequency matters: the F2's 100 MHz clock ran
+**Clock selection.** On bare metal, `slop_time.h` assumes 100 MHz unless
+you supply a frequency. For the 250 MHz image, build with
+`EXTRA_CFLAGS=-DSLOP_CORE_HZ=250000000` or call
+`slop_time_set_hz(250000000)` before timing. Linux reads the timebase
+from the device tree.
+
+**Error.** The resolution is one cycle (4 ns at 250 MHz, 10 ns at 100 MHz).
+For long blocks the clock's real frequency matters. The 100 MHz clock ran
 about 4 parts per million off in our trials, which is 4 us per second.
 `slop_host --calibrate 600` measures it before the program starts, prints
 the bound of its error, and hands the value to Linux as the timebase, so
@@ -1027,13 +1050,11 @@ benchmarks in `sw/bench/`) runs and validates such programs; see
 - **Devices are uncached and slow next to the core:** each MMIO access
   is a single bus round trip. No device has DMA, so cache coherence is
   never an issue.
-- **Clock on F2:** the F2 core clock is **100 MHz**, with `mtime` at the
-  same rate. Divide cycle counts by 100e6 for seconds. AFIs before
-  2026-12-26 run at 62.5 MHz; `slop_host` prints the core clock of the
-  loaded AFI on every run.
-  Cycle counts on F2 differ from simulation, because DDR latency is
-  real: a line fill takes ~8–40 bus cycles in `fpga_top_tb`, but about
-  54 core cycles from DDR4 and 66 from HBM on the F2.
+- **Clock on F2.** Divide cycles by the loaded image's clock in Hz
+  for seconds. At the default nominal 250 MHz, one million cycles take
+  4 ms. Use `slop_host --info` to check the image and `--calibrate 600` to
+  measure the clock. Memory latency in core cycles varies with the
+  clock and the memory device.
 - **One hart, M-mode only** in the SDK. Supervisor and user mode and
   Sv39 exist in the core, but using them means writing your own trap and
   page-table setup (as OpenSBI and Linux do; see `docs/CORE.md`).

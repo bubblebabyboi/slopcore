@@ -1,0 +1,10 @@
+smoke calibration and boot
+250000150.4 Hz over 120.0 s (+0.602 ppm from nominal; error below 7.792 ppm)
+250000158.2 Hz over 26.1 s (+0.633 ppm from nominal; error below 533.101 ppm)
+debian calibration and boot
+250000194.6 Hz over 120.0 s (+0.778 ppm from nominal; error below 32.709 ppm)
+250000231.0 Hz over 205.1 s (+0.924 ppm from nominal; error below 28.877 ppm)
+validation
+250000163.5 Hz over 17.4 s (+0.654 ppm from nominal; error below 283.339 ppm)
+performance
+250000156.8 Hz over 17.3 s (+0.627 ppm from nominal; error below 514.817 ppm)

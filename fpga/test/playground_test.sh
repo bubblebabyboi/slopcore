@@ -6,8 +6,9 @@ scripts=$(cd "$(dirname "$0")/../scripts" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp/home PATH=$tmp/bin:/usr/bin:/bin
-unset SLOP_AGFI
-public=agfi-001832f8948ac0d11
+unset SLOP_AGFI SLOP_LINUX_TAG
+public=agfi-0137d4febc74b170c
+vector=agfi-001832f8948ac0d11
 candidate=agfi-0123456789abcdef0
 other=agfi-0abcdef0123456789
 src=$HOME/slopcore/fpga/scripts
@@ -56,6 +57,14 @@ echo "AFI 0 $public loaded 0 ok 0" > "$HOME/slot"
 for s in slop-run slop-linux; do cmp "$HOME/bin/$s" "$src/$s"; done
 "$run" hello.bin
 if grep -q 'fpga-load-' "$HOME/log"; then exit 1; fi
+# Compiling for V must never switch images implicitly or reset the slot.
+: > "$HOME/log"
+if "$run" --vector hello.c 2>"$tmp/error"; then exit 1; else [[ $? == 2 ]]; fi
+grep -Fq "SLOP_AGFI=$vector" "$tmp/error"
+[[ ! -s $HOME/log ]]
+SLOP_AGFI=$vector "$run" --vector vector.bin
+grep -Fxq "sudo fpga-load-local-image -S 0 -I $vector -H" "$HOME/log"
+: > "$HOME/log"
 cat > "$HOME/slot" <<END
 AFI 1 $candidate loaded 0 ok 0
 AFI 0 ${candidate}a loaded 0 ok 0
@@ -111,6 +120,22 @@ for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-250,-254,-3
   echo mock > "$dl/$f"
   echo "mock  $f" >> "$dl/SHA256SUMS"
 done
+# Check the two public image and Linux release pairs before testing overrides.
+tag=slop-linux-f2-250-2026-12-30
+old=slop-linux-f2-2026-12-26
+ln -s "$dl" "$SLOP_LINUX_CACHE/$tag"
+MOCK_KHZ=250000 MOCK_BITS=0 "$scripts/slop-linux" -- --timeout 60
+[[ $(cat "$HOME/slot") == "AFI 0 $public loaded 0 ok 0" ]]
+grep -Fq -- "--dtb $SLOP_LINUX_CACHE/$tag/slop-f2-250.dtb " "$HOME/log"
+legacy=$SLOP_LINUX_CACHE/$old
+mkdir "$legacy"
+for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-100}.dtb; do
+  echo mock > "$legacy/$f"
+  echo "mock  $f" >> "$legacy/SHA256SUMS"
+done
+SLOP_AGFI=$vector MOCK_KHZ=100000 MOCK_BITS=512 "$scripts/slop-linux" --tag "$old" -- --timeout 60
+[[ $(cat "$HOME/slot") == "AFI 0 $vector loaded 0 ok 0" ]]
+grep -Fq -- "--dtb $legacy/slop-f2-100.dtb " "$HOME/log"
 check_tree() {
   : > "$HOME/log"
   MOCK_KHZ=$1 MOCK_BITS=$2 "$HOME/bin/slop-linux" --tag test -- --timeout 60

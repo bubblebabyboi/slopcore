@@ -80,11 +80,10 @@ implementation of the whole `slop_soc_top` for `xcvu47p-fsvh2892-2-e`
   (`F0_STRATEGY=iter`) → WNS **+0.782 ns** (≈108.5 MHz), no failing endpoint, hold +0.019 ns
   ([evidence](evidence/README.md#100-mhz-integration-relative-path-root-cause-pmp-port-proof-gates-2026-10-24-branch-53-100mhz-afi)).
 
-**All results on this page are of an earlier core,** `slop_core`, the
-[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests: the public
-image has it, and Vivado has not built another one yet. The scripts under `fpga/` now build,
-time and simulate the out-of-order core, and the reference core with one option
-([below](#building-the-dcp)). Whether the out-of-order core reaches 100 MHz is open (#149, #194).
+These F0 results cover `slop_core`, the
+[reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core)
+used in the 100 MHz vector image. For the two-lane out-of-order core,
+see the [250 MHz full-Shell route](#250-mhz-build-target-149).
 
 ## F1 status (2026-10-21, #52): FPGA SoC top + AXI4 DDR bridge
 
@@ -247,7 +246,7 @@ settable at run time (`slop_host --recipe-b N` →
 |---|---:|---|
 | **B1** (default) | **62.5 MHz** | **interim label for the first AFI** — F0 closed ~68 MHz OOC; the CL build closes 16 ns with +0.147 ns |
 | B4 | 75 MHz | after partial #53 progress |
-| **B5** | **100 MHz** | #53: the reference core closes 10 ns (core +0.133 ns); the public AFI ([below](#flash-slopcore-on-your-own-f2)) |
+| **B5** | **100 MHz** | #53, the [2026-12-26 vector image](#flash-slopcore-on-your-own-f2) with the reference core, +0.133 ns at 10 ns |
 
 All four groups remain available to the SDK. A and C use A1 and C0.
 HBM uses H0 (250 MHz) by default. The host reports the nominal clock
@@ -268,6 +267,15 @@ directive. The default remains `SSI_SpreadLogic_high`. Both runs use
 `AggressiveExplore` for physical optimization and routing and apply the
 same timing checks before packaging. The build records the placement
 directive in `<TAG>.slop_source.txt`. Use a fresh tag for each run.
+
+The full F2 Small Shell route for the scalar build at `690a525e` (#503)
+met timing in Vivado 2025.2 on the XCVU47P. The worst slacks were
++0.019 ns for setup (WNS), +0.007 ns for hold (WHS) and 0.000 ns for
+pulse width (WPWS). The customer logic used 106,578 LUTs, including
+51,116 for the CPU. The [250 MHz release record](evidence/f2-250mhz-release-2026-12-30/README.md)
+includes the physical clock measurements, Linux checks and benchmark.
+To reproduce the winning route, use the additional floorplan and
+physical optimization steps from its `slop-f2-250-route.tcl` asset.
 
 `slop_host --info` reports `core_clk_khz=250000` and
 `core_clk_hz=250000000`. The RTC advances by 4 ns per cycle.
@@ -396,7 +404,8 @@ converter. Unmapped reads return `0xBAAD_DEC0`; registers alias every
 fpga/scripts/build_cl_slop.sh --recipe-b B1 [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core] [--tag NAME]
 ```
 
-The image has the out-of-order core, or with `--reference-core` the core of the public image.
+The build uses the out-of-order core by default. `--reference-core` selects
+the core used in the 100 MHz vector image.
 Both get the structures that the FPGA needs for its clock (`SLOP_FPGA_TIMING`,
 `SLOP_VRF_OREG`). No image has the [second-level cache](#second-level-cache) yet.
 
@@ -438,7 +447,7 @@ the reference core:
 | Image, B1, 2026-10-21 | r7iz.8xlarge (32 vCPUs) | 1 h 07 to 1 h 09 min | below |
 | Image, B1, 2026-10-22 | r7iz.8xlarge | 1 h 03 min | [`f2-platform-73`](evidence/f2-platform-73-2026-10-22/SUMMARY.md) |
 | Image, B5, two builds, 2026-10-22 | not recorded | 48 and 51 min | [`f2-100mhz-cl`](evidence/f2-100mhz-cl-2026-10-22/README.md) |
-| Image, B5, the public one, 2026-12-26 | not recorded | 52 min 30 s | [`f2-100mhz-release`](evidence/f2-100mhz-release-2026-12-26/README.md) |
+| Image, B5, vector release, 2026-12-26 | not recorded | 52 min 30 s | [`f2-100mhz-release`](evidence/f2-100mhz-release-2026-12-26/README.md) |
 | AWS makes the AFI from it (`create-fpga-image`) | none of ours | 26 and 23 min | created and available times in the two files above |
 | Clock run, whole SoC alone (`fpga/f0/f0_ooc.tcl`), older flow, 2026-10-21 and 2026-10-22 | r7iz.8xlarge | 27 and 33 min | [F0](#f0-result-2026-10-21-51), [`fpga-timing-53-baseline`](evidence/fpga-timing-53-baseline-2026-10-22.md) |
 | Clock run, the hard circuits alone (`fpga/scripts/ooo_clock.tcl`) | | never run | |
@@ -613,9 +622,9 @@ SoC takes long to stop or never does, after a memory error, and when the FPGA
 no longer answers.
 
 ```
-sudo ./slop_host --afi agfi-XXXX --bin cpu_soc_test.bin               # baremetal
-sudo ./slop_host --linux --fw fw_jump.bin --image Image --dtb slop.dtb \
-                  --timeout 300 --stdin --log boot.log                 # OpenSBI + Linux
+sudo ./slop_host --afi agfi-0137d4febc74b170c --bin cpu_soc_test.bin    # baremetal
+sudo ./slop_host --linux --fw fw_jump.bin --image Image-initramfs --dtb slop-f2-250.dtb \
+                  --timeout 300 --stdin --log boot.log                 # initramfs smoke test
 sudo ./slop_host --no-cache --tohost 0x80001000 --bin rv64ui-p-add.bin  # riscv-tests (HTIF)
 ```
 
@@ -665,8 +674,9 @@ this variable set also installs that image as the default for both helpers.
 A later explicit selection overrides it. Running setup with the variable
 unset restores the public default. The setup script itself can reload slot 0.
 
-A scalar image needs a Linux payload with a non-vector DTB. The trees in
-`slop-linux-f2-2026-12-26` require vectors, including the unsuffixed trees.
+For the 250 MHz scalar image use `slop-f2-250.dtb` from
+`slop-linux-f2-250-2026-12-30`. The trees in `slop-linux-f2-2026-12-26`
+require vectors, including the unsuffixed trees.
 Use a matching release with its own `SHA256SUMS` and `SLOP_LINUX_TAG`
 (and `SLOP_LINUX_URL` if hosted elsewhere), or supply a locally built
 DTB directly to `slop_host --linux`. Linux requires the MMU.
@@ -710,9 +720,10 @@ devices are the contract in [`LINUX_PLATFORM.md`](LINUX_PLATFORM.md).
   recipe **H0 = 250 MHz** (`build_cl_slop.sh --recipe-hbm`): the HDK
   default H2 (450 MHz) missed timing by 0.92 ns post-place on the HBM
   port → AXI3 slice `WREADY` → payload-register CE path, and one port at
-  32 B × 250 MHz = 8 GB/s is still twice what the core-clock memory engine
-  can use. The build's HBM recipe is in OCL `CAPS[7:4]` so `slop_host
-  --recipe-b` reprograms the same one. The Shell HBM monitor APB ports are
+  32 B × 250 MHz = 8 GB/s was twice what the original core-clock memory
+  engine could use. OCL `CAPS[7:4]` identifies the build's HBM recipe.
+  `slop_host --recipe-b` preserves that recipe on images with an adjustable
+  core clock. The Shell HBM monitor APB ports are
   connected. STATUS bit 7 = both stacks initialized.
 - PCIS also crosses SLR1 → SLR2 through two register slices (PCIS enters the
   CL in SLR1); the SmartConnect, DDR4 controller, SoC and its clock
@@ -943,19 +954,21 @@ sudo fpga/host/slop_host --memtest all                      # full-range DDR4 + 
 
 ## Flash Slopcore on your own F2
 
-The whole Slopcore SoC — in-house RV64GCV core (vector unit, L1 caches),
-CLINT/PLIC/UART/boot ROM, test finisher, RTC — with all
-**64 GiB of DDR4 and 16 GiB of HBM** is published as a **public AFI**.
-Proven on hardware 2026-12-26 at a measured 100 MHz (#53, #32): Debian 13
-boots on this AFI to a login prompt in 3 min 58 s and passes 25 of 25
-acceptance checks plus a save/reload of its disk, and the AFI passed all 23 hardware tests
-([`evidence/f2-100mhz-release-2026-12-26/`](evidence/f2-100mhz-release-2026-12-26/README.md)).
+For the **250 MHz scalar image**, pair `agfi-0137d4febc74b170c` with
+`slop-linux-f2-250-2026-12-30`. This build uses the two-lane out-of-order
+core with the Sv39 MMU and no vector unit, 64 GiB DDR4 and 16 GiB HBM.
+See the [routed timing](#250-mhz-build-target-149) for the fixed MMCM
+clock. Leave `--recipe-b` unset.
 
-**To boot Debian on it, see [`LINUX.md` §4](LINUX.md#4-boot-debian-on-your-f2)**:
-after the playground setup below, `~/bin/slop-linux` downloads the
-release's OpenSBI, kernel, device tree and Debian disk, loads this AFI
-and boots to a login prompt, keeping your disk across sessions. For
-bare-metal programs see [`PROGRAMMING.md`](PROGRAMMING.md#8-running-on-aws-f2).
+For Debian, follow the [setup and boot instructions](LINUX.md#41-one-command-slop-linux).
+They also show how to switch back to the 100 MHz image for vector programs.
+For bare-metal programs see [PROGRAMMING.md](PROGRAMMING.md#8-running-on-aws-f2).
+
+**Earlier 100 MHz vector image.** The hardware results below apply to
+`slop-linux-f2-2026-12-26` (#53, #32). Debian 13 reached the login
+prompt in 3 min 58 s and passed 25 of 25 acceptance checks plus a
+save/reload of its disk. The AFI passed all 23 hardware tests
+([evidence](evidence/f2-100mhz-release-2026-12-26/README.md)).
 
 | | |
 |---|---|
@@ -983,6 +996,8 @@ Earlier AFIs, kept as history:
   core also has the walker race (#74), so use it for bare-metal
   programs only.
 
+### Load and check the 250 MHz scalar image
+
 1. Launch an **`f2.6xlarge`** in **us-east-1** (zones a–d offer F2) from the
    AWS **FPGA Developer AMI** (Ubuntu, 1.19.x). About $2/h On-Demand —
    stop or terminate it when you are done (tip: `sudo shutdown -h +120`
@@ -999,16 +1014,19 @@ Earlier AFIs, kept as history:
    relative image paths to `slop_host` names files in `~/aws-fpga`
    (#75); in scripts use a subshell, `(cd ~/aws-fpga && source
    sdk_setup.sh)`.
-3. Load the public Slopcore AFI and check it:
+3. Load the scalar image and check slot 0.
    ```sh
-   sudo fpga-load-local-image -S 0 -I agfi-001832f8948ac0d11 -H
+   sudo fpga-load-local-image -S 0 -I agfi-0137d4febc74b170c -H
    sudo fpga-describe-local-image -S 0 -H     # status 'loaded', 0x1d0f:0xf054
    ```
 4. Build the host runtime and your payloads:
    ```sh
    git clone https://github.com/bubblebabyboi/slopcore ~/slopcore && cd ~/slopcore
    make -C fpga/host SDK_DIR=$HOME/aws-fpga/sdk
+   sudo fpga/host/slop_host --info
    ```
+   Check for `core_clk_hz=250000000`, `vector_bits=0` and
+   `dtb=slop-f2-250.dtb`.
    Baremetal programs: see [`PROGRAMMING.md`](PROGRAMMING.md) (any program
    linked at `0x8000_0000` that talks to the 16550 UART works). The test
    firmware used for the evidence builds with `make -C sim` (e.g.
@@ -1018,29 +1036,29 @@ Earlier AFIs, kept as history:
    # baremetal: load at 0x8000_0000, release reset, stream the UART
    sudo fpga/host/slop_host --bin build/soc-tests/cpu_soc_test.bin
    # Linux: OpenSBI fw_jump + kernel Image + DTB (+ disk in the pmem window)
-   sudo fpga/host/slop_host --linux --fw fw_jump.bin --image Image --dtb slop-f2-100.dtb \
-        --load 0xC80000000=disk.ext4 --save 0xC80000000=disk-saved.ext4:8G --console
+   sudo fpga/host/slop_host --linux --fw fw_jump.bin --image Image --dtb slop-f2-250.dtb \
+        --load 0xC80000000=slop-debian-13-riscv64.ext4 --save 0xC80000000=disk-saved.ext4:8G --console
    ```
-   The host prints the UART, stops on the test finisher or a pass/fail
-   marker, and reports the **measured core clock**. The first run after an
-   AFI load zeroes all DDR4 once (≈17 s; DDR4 has ECC, #62). The Linux
-   files are assets of the release `slop-linux-f2-2026-12-26`; the full
+   The host streams the UART and reports the nominal clock. Use
+   `--info --calibrate 5` to measure the clock. The first run after an
+   AFI load zeroes all DDR4 once (DDR4 has ECC, #62). The Linux
+   files are assets of the release `slop-linux-f2-250-2026-12-30`. The full
    Linux command, the disk and what a power-off saves are in
    [`LINUX.md` §4.2](LINUX.md#42-by-hand-the-slop_host-command-reference).
 
 **One-command playground:** on a fresh `f2.6xlarge` (FPGA Developer AMI),
-`curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | bash`
+`curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | SLOP_AGFI=agfi-0137d4febc74b170c bash`
 installs the SDK, a RISC-V compiler, `zstd` and `tmux`, clones Slopcore,
 builds `slop_host`, loads the AFI and installs two helpers in `~/bin`:
 [`slop-run`](../fpga/scripts/slop-run) (`slop-run ~/hello/hello.c`
 compiles a program with the SDK and runs it on the FPGA) and
 [`slop-linux`](../fpga/scripts/slop-linux) (boots Debian with a
 persistent disk, [`LINUX.md` §4.1](LINUX.md#41-one-command-slop-linux)).
+Run `~/bin/slop-linux --tag slop-linux-f2-250-2026-12-30` to boot Debian.
 Rerun the one-liner to update `~/slopcore`, `slop_host` and the helpers.
 
-6. Rebuild the AFI yourself: `fpga/scripts/build_cl_slop.sh` on the FPGA
-   Developer AMI (non-F2 instance), then `aws s3 cp` the tarball and
-   `aws ec2 create-fpga-image` (see the F3 section).
+To rebuild this configuration, follow the [250 MHz build instructions](#250-mhz-build-target-149)
+on a non-F2 FPGA Developer AMI, then see the F3 section for packaging.
 
 ## Platform facts (verified 2026-10-14)
 

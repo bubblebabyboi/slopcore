@@ -25,7 +25,7 @@
 #   --fresh      start again from the release image (the old disk is
 #                renamed DISK.old)
 #   --disk PATH  use another disk file (default ~/slop-disk.ext4)
-#   --tag TAG    boot another release (default slop-linux-f2-2026-12-26)
+#   --tag TAG    boot another release (default slop-linux-f2-250-2026-12-30)
 #   -- ...       pass the rest to slop_host (e.g. -- --log console.log)
 # Environment: SLOP (checkout with fpga/host/slop_host; ~/slopcore),
 # SLOP_AGFI, SLOP_LINUX_TAG, SLOP_DISK, SLOP_LINUX_URL (download
@@ -34,8 +34,8 @@
 # /dev/shm).
 set -euo pipefail
 
-TAG=${SLOP_LINUX_TAG:-slop-linux-f2-2026-12-26}
-AGFI=${SLOP_AGFI-agfi-001832f8948ac0d11}
+TAG=${SLOP_LINUX_TAG:-slop-linux-f2-250-2026-12-30}
+AGFI=${SLOP_AGFI-agfi-0137d4febc74b170c}
 [[ $AGFI =~ ^agfi-[0-9a-f]{17}$ ]] || { echo "Invalid SLOP_AGFI" >&2; exit 2; }
 SLOP=${SLOP:-$HOME/slopcore}
 DISK=${SLOP_DISK:-$HOME/slop-disk.ext4}
@@ -259,7 +259,7 @@ trap 'rm -rf "$TMP"' EXIT
 SAVED=$TMP/pmem.ext4
 
 say "booting Debian from $DISK"
-say "the login prompt comes about 4 min after the SoC starts (6 min on 62.5 MHz AFIs); log in as $NAME / $NAME"
+say "at the Debian prompt, log in as $NAME / $NAME"
 say "'sudo poweroff' saves the disk and ends the session; Ctrl-] leaves without saving"
 if [ -z "${TMUX:-}${STY:-}" ]; then
   say "tip: run slop-linux inside tmux: if SSH drops, the session and its unsaved changes are lost"
