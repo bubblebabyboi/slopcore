@@ -109,15 +109,25 @@ default=$(sed -n 's/^ *localparam int unsigned VECTOR = \([01]\);.*/\1/p' "$root
 
 build() {  # name, module of the core, extra defines, 1 with vectors or 0, options of the script
   local core=$1 module=$2 define=$3 vector=$4 dir=$out/$1 list=$out/$1/cl_slop.f checkpoints=$copy/fpga/cl_slop/build/checkpoints
+  local recipe=B5 want="$image" opts=(--recipe-b B5) params=$out/parameters.f
   shift 4
+  if [[ "$define" == *SLOP_MMCM_322* ]]; then
+    recipe=B1
+    opts=(--mmcm-322)
+    want=${image/100000/322266}
+    params=$dir/parameters.f
+  fi
   mkdir -p "$dir"
+  if [ "$recipe" = B1 ]; then
+    sed "s/100000/322266 -GCORE_CLK_HZ=32'd322265625/" "$out/parameters.f" > "$params"
+  fi
   STANDIN_OUT=$dir STANDIN_ROOT=$copy \
-    "$copy/fpga/scripts/build_cl_slop.sh" --recipe-b B5 --tag $tag "$@" > "$dir/build.log" 2>&1 ||
+    "$copy/fpga/scripts/build_cl_slop.sh" "${opts[@]}" --tag $tag "$@" > "$dir/build.log" 2>&1 ||
     { tail -20 "$dir/build.log" >&2; fail "the build $core failed"; }
   same "arguments of Vivado" "$(cat "$dir/arguments")" \
-    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 B5 C0 H0"
-  same "defines, $core" "$(defines "$list")" "$(words <<< "$image $define")"
-  tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q '^clock_recipe_b=B5$' ||
+    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
+  same "defines, $core" "$(defines "$list")" "$(words <<< "$want $define")"
+  tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q "^clock_recipe_b=$recipe$" ||
     fail "the archive has no manifest with the clock recipe"
   local mmu=1
   [[ " $define " != *" SLOP_MMU=0 "* ]] || mmu=0
@@ -130,11 +140,11 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   same "the core in slop_cpu" "$(core_in "$list")" "$module"
   check_modules slop_fpga_ocl "$list" "$dir/design.log" "$module" "$vector" "$mmu"
   verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --top-module slop_fpga_ocl \
-    -f "$out/parameters.f" -f "$list" > "$dir/lint.log"
+    -f "$params" -f "$list" > "$dir/lint.log"
   # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
   [ -z "$cl_lint" ] || verilator --lint-only -Wno-MODMISSING -Wno-DECLFILENAME --top-module cl_slop \
     "-I$root/fpga/cl_slop/design" "-I$hdk/hdk/common/shell_stable/design/interfaces" \
-    "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/cl_slop{_hbm,}.sv >> "$dir/lint.log"
+    "$hdk/hdk/common/lib/interfaces.sv" -f "$list" "$root"/fpga/cl_slop/design/{slop_mmcm_322,cl_slop_hbm,cl_slop}.sv >> "$dir/lint.log"
   echo "build_test: F2 image, $core: vector=$vector, $(files "$list" | wc -l | tr -d ' ') files, $(defines "$list")"
 }
 cl_lint=$hdk
@@ -147,6 +157,32 @@ build out-of-order slop_ooo_core "" "$default"
 build vector slop_ooo_core SLOP_VECTOR=1 1 --vector
 build no-vector slop_ooo_core SLOP_VECTOR=0 0 --no-vector
 build reference slop_core SLOP_INORDER "$default" --reference-core
+build mmcm-vector slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=1" 1 --vector
+build mmcm-scalar slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=0" 0 --no-vector
+
+reject_clock() { # expected error, build options
+  local expected=$1 dir=$out/bad-clock checkpoints=$copy/fpga/cl_slop/build/checkpoints
+  shift
+  mkdir -p "$dir"
+  if STANDIN_OUT=$dir STANDIN_ROOT=$copy "$copy/fpga/scripts/build_cl_slop.sh" --tag "$tag" "$@" > "$dir/log" 2>&1; then
+    fail "accepted $* ($expected)"
+  fi
+  grep -qF "$expected" "$dir/log" || { tail -20 "$dir/log" >&2; fail "expected $expected"; }
+  [ ! -e "$checkpoints/$tag.Developer_CL.tar" ] || fail "packaged failed build"
+  rm -rf "$checkpoints"
+}
+reject_clock "mutually exclusive" --mmcm-322 --recipe-b B1
+reject_clock "mutually exclusive" --recipe-b B5 --mmcm-322
+reject_clock "needs fresh synthesis" --mmcm-322 --flow ImplCL
+for def in SLOP_MMCM_322 SLOP_MMCM_322=0 SLOP_CORE_CLK_KHZ=100000 SLOP_CORE_CLK_HZ=322266000; do
+  reject_clock "select the core clock" --define "$def"
+done
+mkdir -p "$copy/fpga/cl_slop/build/checkpoints"
+touch "$copy/fpga/cl_slop/build/checkpoints/cl_slop.$tag.post_route.dcp"
+reject_clock "needs a new build tag" --mmcm-322
+STANDIN_NO_CLOCK=1 reject_clock "expected one derived core clock" --mmcm-322
+STANDIN_PERIOD=3.333 reject_clock "unexpected core period" --mmcm-322
+STANDIN_VIOLATED=1 reject_clock "refusing to package" --mmcm-322
 if "$copy/fpga/scripts/build_cl_slop.sh" --define SLOP_VECTOR=0 > /dev/null 2>&1; then
   fail "--define SLOP_VECTOR must be refused: the record would say something else"
 fi
@@ -200,6 +236,7 @@ xsim_defines "+define+SLOP_INORDER +define+SLOP_MMU=0" --reference-core --no-mmu
 
 # The scripts that only measure the clock. They run in the repository.
 cd "$root"
+bash fpga/test/mmcm/test.sh
 tclsh fpga/test/timing_test.tcl "$out/one-failing-path"
 bash fpga/test/vector_reports_test.sh
 clock() {  # name, script, its arguments

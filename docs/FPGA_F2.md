@@ -237,7 +237,7 @@ Shell PCIS (host loads DDR) ─> PCIS_SLC (register slice) ─> SmartConnect "XD
 
 ### Core clock recipe
 
-The core runs on AWS_CLK_GEN **group B, `clk_extra_b1`**. Recipe is a
+By default the core runs on AWS_CLK_GEN **group B, `clk_extra_b1`**. Recipe is a
 build parameter (`fpga/scripts/build_cl_slop.sh --recipe-b`), also
 settable at run time (`slop_host --recipe-b N` →
 `aws_clkgen_set_recipe`):
@@ -248,12 +248,37 @@ settable at run time (`slop_host --recipe-b N` →
 | B4 | 75 MHz | after partial #53 progress |
 | **B5** | **100 MHz** | #53: the reference core closes 10 ns (core +0.133 ns); the public AFI ([below](#flash-slopcore-on-your-own-f2)) |
 
-Groups A/C/HBM are instantiated (the SDK's clkgen calls program and
-poll every MMCM) but unused, left at the HDK defaults A1/C0/H2. The
-OCL `CLK_KHZ` register reports the build recipe's nominal frequency;
-the host prints it as the core clock (`slop_host --info`:
-`core_clk_khz`), checks a Linux DTB's `timebase-frequency` against it
-and compares it with the measured one.
+All four groups remain available to the SDK. A and C use A1 and C0.
+HBM uses H0 (250 MHz) by default. The host reports the nominal clock
+from OCL `CLK_KHZ` and compares it with the measured rate.
+
+#### Experimental 322.265625 MHz core clock (#149)
+
+`fpga/scripts/build_cl_slop.sh --mmcm-322 --no-vector` requests a fixed
+core clock. Use `--vector` for the vector build. This profile has no routed
+timing result or published AFI. Keep the two-lane core and inspect the
+[standalone timing reports](../fpga/f0/README.md) before paying for a CL build.
+
+The [F2 clock guide](https://awsdocs-fpga-f2.readthedocs-hosted.com/latest/hdk/docs/Clock-Recipes-User-Guide.html)
+allows an additional MMCM. The 250 MHz Shell input divided by 4, multiplied
+by 20.625 and divided by 4 gives 322.265625 MHz. A BUFG distributes the
+clock. The SDK still controls reset and group B stays at B1. Lock loss
+asserts reset on both sides of the converters and restarts the MMCM.
+Each domain releases reset on its own clock.
+
+The fixed profile rejects `--recipe-b` at build time and in the host.
+Use a fresh tag and run synthesis with the build. The script checks the
+derived clock period after synthesis and refuses to package the fixed
+profile after a Vivado error or a timing violation. Verify setup, hold
+and all clock crossings on the routed CL before using the image.
+
+`slop_host --info` reports `core_clk_khz=322266` for the rounded OCL
+register and `core_clk_hz=322265625` for the exact nominal rate. The RTC
+and Linux timer use the exact rate. A 32-bit encoded link carrying
+10.3125 Gb/s has this word rate. A 32-bit 10 Gb/s payload interface runs
+at 312.5 MHz. See [AMD PG157](https://docs.amd.com/api/khub/documents/RxRADz7rWG0_0scZyMHuzg/content#page=91).
+A separate transceiver clock still needs a safe crossing. This build
+does not add a MAC or PCS.
 
 ### OCL register map (AppPF BAR0, 32-bit accesses)
 
@@ -527,12 +552,45 @@ next to the build recipe, trap count / last trap, and hold the SoC
 again (unless `--keep-running`). Exit status 0 pass, 1 fail, 2
 timeout, 3 setup error or the FPGA does not answer.
 
-### Left for #55
+### Verify a candidate on F2
 
-Upload the DCP tarball to S3 and `create-fpga-image` (owner sign-off on
-region/budget), make the AFI/AGFI public, load it on an `f2.6xlarge`
-and run the F5 sequence with `slop_host`; nothing here has run on F2
-hardware yet. The 100 MHz build uses `--recipe-b B5`.
+Use a dedicated F2 slot. Running the platform script reloads the FPGA,
+resets the SoC and overwrites DDR4 and HBM. Build `slop_host` from the
+same revision as the image. Prepare the firmware, examples and Linux
+payload listed in [the session script](../fpga/scripts/f2_platform_tests.sh).
+Leave 12 GiB free in `TMPDIR` for the transfer tests.
+
+For a release, supply the device tree filename as the fourth argument.
+The script requires the SDK examples, a Linux kernel, a boot marker and a device tree
+whose timer rate already agrees with the hardware. Without that argument,
+the script chooses the tree from the host report and skips Linux if the
+kernel is absent.
+
+```sh
+fpga/scripts/f2_platform_tests.sh "$AGFI" "$payload" "$fresh_output" "$dtb_filename"
+```
+
+Check the exit status and retain the entire output directory. Compare the
+nominal clock in `image.txt` with the measured clock and its uncertainty in
+`clock.host`. A host with an unsynchronized clock cannot establish a tight
+frequency bound. Keep the Vivado setup, hold and clock crossing reports
+for the same build.
+
+To run other programs against a candidate, export `SLOP_AGFI` in the shell
+that runs `slop-run` or `slop-linux`. Running `f2_playground_setup.sh` with
+this variable set also installs that image as the default for both helpers.
+A later explicit selection overrides it. Running setup with the variable
+unset restores the public default. The setup script itself can reload slot 0.
+
+A scalar image needs a Linux payload with a non-vector DTB. The trees in
+`slop-linux-f2-2026-12-26` require vectors, including the unsuffixed trees.
+Use a matching release with its own `SHA256SUMS` and `SLOP_LINUX_TAG`
+(and `SLOP_LINUX_URL` if hosted elsewhere), or supply a locally built
+DTB directly to `slop_host --linux`. Linux requires the MMU.
+
+The tests in `fpga/test/platform_test.sh` and `fpga/test/playground_test.sh`
+use simulated SDK and host commands. They exercise both successful and
+failed sessions on a development machine.
 
 ## Linux platform: 64 GiB DDR4 + 16 GiB HBM, devices, console (#65 #66 #67 #62 #63)
 

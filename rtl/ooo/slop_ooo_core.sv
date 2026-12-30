@@ -225,7 +225,7 @@ module slop_ooo_core
   logic [2:0]  pmp_ready;
   logic        pmp_fetch, pmp_fetch_page, pmp_data, pmp_data_page, pmp_data_big, pmp_walk;
   logic [63:0] fetch_pa, data_pa, walk_addr, walk_wdata;
-  logic [63:0] side_data;                      // what head or walker have read
+  logic [63:0] side_data, walk_rdata;          // words read by the head and the walker
   logic        fetch_xlate, data_xlate, walk_req, data_on, data_write;
   logic [1:0]  walk_acc;
   // What the head reads here comes from registers. It has its CSR number two cycles before it
@@ -343,7 +343,7 @@ module slop_ooo_core
         .dl_mem_i(head_asks ? head_access : page_ahead.waits), .dl_ld_i(1'b1), .dl_vld_i(1'b1),
         .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
         .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
-        .walk_guess_o(walk_guess), .walk_later_i(walk_later), .walk_grant_i(walk_grant), .walk_rdata_i(side_data),
+        .walk_guess_o(walk_guess), .walk_later_i(walk_later), .walk_grant_i(walk_grant), .walk_rdata_i(walk_rdata),
         // A read that comes back was allowed when it was sent.
         .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
 `ifndef SYNTHESIS
@@ -351,7 +351,7 @@ module slop_ooo_core
     assign walk_va = u_mmu.req_va_q;
 `endif
   end else begin : g_bare
-    wire unused_mmu = &{1'b0, satp, page_ahead, sfence_one, sfence_va, walk_grant, walk_later, data_must, data_va};
+    wire unused_mmu = &{1'b0, satp, page_ahead, sfence_one, sfence_va, walk_grant, walk_later, walk_rdata, data_must, data_va};
     // Pass full physical addresses to PMP. The FPGA data port still samples
     // the lookahead address so the access and its protection check line up.
     assign fetch_pa = fetch_va;
@@ -645,7 +645,7 @@ module slop_ooo_core
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
       .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
       .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_guess_i(walk_guess), .walk_grant_o(walk_grant),
-      .walk_later_o(walk_later), .side_data_o(side_data),
+      .walk_later_o(walk_later), .walk_rdata_o(walk_rdata), .side_data_o(side_data),
       .load_o(ev_load), .store_o, .store_addr_o, .store_bytes_o, .store_data_o, .miss_o(ev_dmiss),
       .bus_req_valid_o(dbus_req_valid_o), .bus_req_ready_i(dbus_req_ready_i),
       .bus_req_addr_o(dbus_req_addr_o), .bus_req_write_o(dbus_req_write_o),

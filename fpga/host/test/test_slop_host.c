@@ -12,8 +12,9 @@
 //      reach SoC memory, the guest's disk write comes back with --save
 //   2. relative paths, the saved disk reloaded, DDR4 already scrubbed
 //      (trial run 2) -> the guest finds its stamp
-//   3. ../ paths from a subdirectory, a 62.5 MHz DTB on 100 and 300 MHz AFIs
-//      -> loaded, timebase-frequency rewritten to the core clock
+//   3. ../ paths from a subdirectory, a 62.5 MHz DTB at higher clocks
+//      -> timebase-frequency rewritten to the exact core clock. A fixed
+//      322.265625 MHz MMCM does not accept a recipe change.
 //   4. absolute paths from another directory (the trial's workaround)
 //   5. relative paths from the wrong directory -- what the trial driver
 //      did after sourcing aws-fpga's sdk_setup.sh from outside the
@@ -439,38 +440,69 @@ static void saved_disk(void) {
   end(&r);
 }
 
-static void other_clock(unsigned mhz) {
-  begin(str("3 ../ paths from a subdirectory, 62.5 MHz DTB on the %u MHz AFI", mhz));
+static void other_clock(unsigned khz, unsigned hz, const char *dtb) {
+  begin(str("3 ../ paths from a subdirectory, 62.5 MHz DTB on the %u Hz AFI", hz));
   struct args a = {{"slop_host"}, 1}, env = expect(DISK, "0");
-  add(&env, "MOCK_CLK_KHZ=%u", mhz * 1000);
-  const char *saved = str("dtb-in-memory3-%u.bin", mhz);
+  add(&env, "MOCK_CLK_KHZ=%u", khz);
+  const char *saved = str("dtb-in-memory3-%u.bin", khz);
   linux_args(&a, "../", "slop-f2.dtb", DISK, "slop-disk-saved3.ext4", saved);
-  const struct run r = run(str("3-%u", mhz), sub, a, env);
+  const struct run r = run(str("3-%u", khz), sub, a, env);
   check(r.rc == 0, "exit 0 (got %d, %.1f s)", r.rc, r.s);
   check(has(r.out.p, "MOCK SOC: images ok"), "images intact");
   const struct fdt t = saved_dtb(saved);
   const uint32_t cpus = get32(t.p + t.tb_cpus), cpu0 = get32(t.p + t.tb_cpu0);
-  check(cpus == mhz * 1000000 && cpu0 == mhz * 1000000,
-        "timebase-frequency rewritten to %u MHz in memory (got [%" PRIu32 ", %" PRIu32 "])", mhz, cpus, cpu0);
-  check(has(r.err.p, "the DTB for this clock is slop-f2-%u.dtb", mhz), "warning names the correct DTB");
+  check(cpus == hz && cpu0 == hz,
+        "timebase-frequency rewritten to %u Hz in memory (got [%" PRIu32 ", %" PRIu32 "])", hz, cpus, cpu0);
+  check(has(r.err.p, "the DTB for this clock is %s", dtb), "warning names the correct DTB");
+  if (khz == 322266)
+    check(has(r.err.p, "expected 322.265625 MHz"), "the clock report gives the exact nominal frequency");
   check(same(read_file(str("%s/slop-f2.dtb", dir)), (struct data){dtb62.p, dtb62.n}), "the DTB file is unchanged");
   end(&r);
 }
 
-static void calibrate(void) {
-  begin("3b --calibrate on a clock that runs 50 ppm slow");
+static void calibrate(unsigned khz, unsigned hz) {
+  begin(str("3b --calibrate on a %u Hz clock that runs 50 ppm slow", hz));
   struct args a = {{"slop_host", "--calibrate", "2"}, 3}, env = expect(DISK, "1");
-  linux_args(&a, "", "slop-f2-100.dtb", DISK, "slop-disk-saved3b.ext4", "dtb-in-memory3b.bin");
+  const char *saved = str("dtb-in-memory3b-%u.bin", khz);
+  linux_args(&a, "", "slop-f2-100.dtb", DISK, "slop-disk-saved3b.ext4", saved);
+  add(&env, "MOCK_CLK_KHZ=%u", khz);
   add(&env, "MOCK_PPM=-50");
-  const struct run r = run("3b", dir, a, env);
+  const struct run r = run(str("3b-%u", khz), dir, a, env);
   check(r.rc == 0, "exit 0 (got %d, %.1f s)", r.rc, r.s);
-  const struct fdt t = saved_dtb("dtb-in-memory3b.bin");
+  const struct fdt t = saved_dtb(saved);
   const int64_t cpus = get32(t.p + t.tb_cpus), cpu0 = get32(t.p + t.tb_cpu0);
-  check(llabs(cpus - 99995000) < 1000 && llabs(cpu0 - 99995000) < 1000,
+  check(cpus == cpu0 && llabs((cpus - hz) * 1000000 + 50ll * hz) < 10ll * hz,
         "Linux gets the measured clock, 50 +- 10 ppm slow (got [%" PRId64 ", %" PRId64 "])", cpus, cpu0);
-  check(has(r.err.p, "calibrated core clock") && has(r.err.p, "core clock during the run"),
-        "both measurements printed");
+  const char *line = strstr(r.err.p, "calibrated core clock:");
+  double measured, ppm;
+  const bool reported = line && sscanf(line, "calibrated core clock: %lf Hz over %*f s (%lf ppm", &measured, &ppm) == 2;
+  check(reported && has(r.err.p, "core clock during the run"), "both measurements printed");
+  if (reported) {
+    // Use the observed rate to check the reference, independent of host scheduling.
+    const double error = ppm - (measured / hz - 1.0) * 1e6;
+    check(error > -0.002 && error < 0.002, "ppm uses the exact nominal rate");
+  }
   end(&r);
+}
+
+static void recipe_b(void) {
+  begin("3c --recipe-b respects the AFI's clock source");
+  struct args a = {{"slop_host", "--info", "--recipe-b", "5"}, 4};
+  const struct run fixed = run("3c-fixed", dir, a, (struct args){{"MOCK_CLK_KHZ=322266"}, 1});
+  check(fixed.rc == 3 && has(fixed.err.p, "--recipe-b") && has(fixed.err.p, "322.265625 MHz") &&
+            !count_lines(fixed.ev, "clkgen recipe") && !count_lines(fixed.ev, "release"),
+        "fixed clock rejects the override before programming");
+  end(&fixed);
+  const struct run old = run("3c-b1", dir, a, (struct args){{"MOCK_CLK_KHZ=62500"}, 1});
+  check(old.rc == 0 && count_lines(old.ev, "clkgen recipe A1 B5 C0 H0") == 1 &&
+            has(old.out.p, "\nbuild_clk_khz=62500\n") && has(old.out.p, "\ncore_clk_hz=100000000\n") &&
+            has(old.out.p, "\ndtb=slop-f2-100.dtb\n"), "B1 accepts B5 and keeps its HBM clock");
+  end(&old);
+  const struct args legacy = {{"MOCK_VERSION=0x00030000", "MOCK_CLK_KHZ=0"}, 2};
+  const struct run v3 = run("3c-v3", dir, a, legacy);
+  check(v3.rc == 0 && count_lines(v3.ev, "clkgen recipe A1 B5 C0 H2") == 1 &&
+            has(v3.out.p, "\ncore_clk_hz=100000000\n"), "v3 accepts B5 and uses the legacy H2 fallback");
+  end(&v3);
 }
 
 static void absolute_paths(void) {
@@ -715,13 +747,17 @@ static void vector_info(void) {
       {100000, "MOCK_VLENB=16", 128, "slop-f2-100-v.dtb", false},
       {100000, "MOCK_VERSION=0x00040001", 512, "slop-f2-100-v.dtb", true},
       {300000, "MOCK_VLENB=0", 0, "slop-f2-300.dtb", false},
-      {300000, "MOCK_VLENB=16", 128, "slop-f2-300-v.dtb", false}};
+      {300000, "MOCK_VLENB=16", 128, "slop-f2-300-v.dtb", false},
+      {322266, "MOCK_VLENB=0", 0, "slop-f2-322.dtb", false},
+      {322266, "MOCK_VLENB=16", 128, "slop-f2-322-v.dtb", false}};
   for (size_t k = 0; k < sizeof want / sizeof *want; k++) {
     struct args a = {{"slop_host", "--info"}, 2}, env = {0};
     add(&env, "MOCK_CLK_KHZ=%u", want[k].khz);
     add(&env, "%s", want[k].caps);
     const struct run r = run(str("16-info-%zu", k), dir, a, env);
+    const unsigned hz = want[k].khz == 322266 ? 322265625 : want[k].khz * 1000;
     check(r.rc == 0 && has(r.out.p, "\ncore_clk_khz=%u\n", want[k].khz) &&
+              has(r.out.p, "\ncore_clk_hz=%u\n", hz) && has(r.err.p, "timebase-frequency must be %u Hz", hz) &&
               has(r.out.p, "\nvector_bits=%u\n", want[k].bits) && has(r.out.p, "\ndtb=%s\n", want[k].dtb) &&
               has(r.err.p, "WARNING") == want[k].legacy && !count_lines(r.ev, "clkgen recipe"),
           "%u kHz, %s gives %s (got %d)", want[k].khz, want[k].caps, want[k].dtb, r.rc);
@@ -766,9 +802,12 @@ int main(int argc, char **argv) {
   printf("slop_host host test: %s (%s)\n", bin, LINUX ? "Linux host build" : "SV_TEST seam");
   fresh_afi(disk);
   saved_disk();
-  other_clock(100);
-  other_clock(300);
-  calibrate();
+  other_clock(100000, 100000000, "slop-f2-100.dtb");
+  other_clock(300000, 300000000, "slop-f2-300.dtb");
+  other_clock(322266, 322265625, "slop-f2-322.dtb");
+  calibrate(100000, 100000000);
+  calibrate(322266, 322265625);
+  recipe_b();
   absolute_paths();
   wrong_directory();
   missing_save_directory();

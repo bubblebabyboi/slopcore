@@ -28,7 +28,9 @@ jobs:
   directed:
     name: Directed core tests (${{ matrix.suite }}, VECTOR=${{ matrix.vector }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The full uncached vector run can take 45 minutes even when all tests pass.
+    # Leave time for the test summary and cache upload on slower runners.
+    timeout-minutes: ${{ matrix.suite == 'core-par-fpga-nocache' && matrix.vector == 1 && 60 || 45 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.suites == 'all' && 1 || 2 }}

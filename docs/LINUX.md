@@ -39,7 +39,7 @@ FPGA, and how to use it. To boot it on your own F2, go to
 |---|---|---|
 | Firmware | OpenSBI generic `fw_jump` at `0x8000_0000` | v1.9 (`cbf9f673`) |
 | Kernel | Linux 6.12 LTS, `sw/linux/kernel/slop_defconfig`, `Image` at `0x8020_0000` | 6.12.114 |
-| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-f2-300.dtb` (300 MHz target) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`; each also as `slop-...-v.dtb` for a core with the vector unit | this repo |
+| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-f2-300.dtb` (300 MHz intermediate) / `slop-f2-322.dtb` (322.265625 MHz target) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`; each also as `slop-...-v.dtb` for a core with the vector unit | this repo |
 | Root file system | Debian 13 trixie riscv64, ext4, 8 GiB file system on the 16 GiB pmem disk | snapshot.debian.org `20261020T000000Z` (Debian 13.7) |
 
 **Hardware view from Linux** (F2 build): one RV64 hart
@@ -101,7 +101,8 @@ sudo bash scripts/build_debian_rootfs.sh # Debian 13 ext4 image + .zst + manifes
 ```
 
 Outputs: `build/linux/{fw_jump.bin,Image,Image-initramfs,slop-f2.dtb,
-slop-f2-100.dtb,slop-f2-300.dtb,slop-qemu.dtb,slop-sim.dtb}`, the five `slop-...-v.dtb`, and `build/debian/slop-debian-13-riscv64.ext4`
+slop-f2-100.dtb,slop-f2-300.dtb,slop-f2-322.dtb,slop-qemu.dtb,slop-sim.dtb}`,
+the six `slop-...-v.dtb`, and `build/debian/slop-debian-13-riscv64.ext4`
 (+ `.ext4.zst`, `manifest.txt`, `rootfs.sha256`). The kernel takes about a
 minute on 16 cores; the root file system about six minutes (package
 maintainer scripts run under qemu-user). Versions, checksums and the
@@ -288,10 +289,16 @@ per core clock, so `/cpus/timebase-frequency` is the core clock:
 |---|---|---|
 | 62.5 MHz (AWS_CLK_GEN recipe B1; the public Linux AFIs before 2026-12-26) | `slop-f2.dtb` | `62500000` |
 | 100 MHz (recipe B5, #53; the current public AFI) | `slop-f2-100.dtb` | `100000000` |
-| 300 MHz (target for #162) | `slop-f2-300.dtb` | `300000000` |
+| 300 MHz (intermediate, #162) | `slop-f2-300.dtb` | `300000000` |
+| 322.265625 MHz (target) | `slop-f2-322.dtb` | `322265625` |
 
-Build the 300 MHz files locally with `bash scripts/build_dtbs.sh`. They prepare
-for a future image and leave the FPGA clock unchanged.
+Build these trees locally with `bash scripts/build_dtbs.sh`. The faster trees
+prepare for future images and leave the FPGA clock unchanged. At the
+322.265625 MHz target, OCL rounds the clock to `CLK_KHZ=322266`.
+Both `slop-f2-322.dtb` and `slop-f2-322-v.dtb` use the exact nominal rate
+of 322,265,625 Hz for `mtime`, shown by `slop_host --info` as
+`core_clk_hz=322265625`. The [clock profile](LINUX_PLATFORM.md#timer) is
+selected at build time with `--mmcm-322`.
 
 **It must also match the vector unit.** Every tree exists twice, and the two differ only in the
 five names `zve32x` to `zve64d`: `slop-f2-100.dtb` names no vectors and boots on every AFI, but
@@ -703,9 +710,8 @@ shows where the time goes.
   starts at the image build date.
 - Early boot entropy comes from timer jitter (there is no hardware RNG
   yet); a host-provided `/chosen/rng-seed` would make it instant.
-- The system clock of the F2 build is the core clock: `slop-f2.dtb`
-  for 62.5 MHz AFIs, `slop-f2-100.dtb` for 100 MHz AFIs (#53) and
-  `slop-f2-300.dtb` for the 300 MHz target (#162, §4.2).
+- The system clock of the F2 build is the core clock. Match the device tree
+  to the [core clock and vector support](LINUX_PLATFORM.md#timer).
 - F2 platform quirk (#75, open): a `slop_host` killed by a signal
   (e.g. Ctrl-C outside `--console`, or `pkill`) leaves the SoC running,
   and after that the console lost bytes until the AFI was reloaded:
@@ -718,7 +724,7 @@ shows where the time goes.
 | Path | What |
 |---|---|
 | `sw/linux/kernel/slop.config`, `slop_defconfig` | kernel configuration (fragment and full defconfig) |
-| `sw/linux/dts/slop.dtsi` + `slop-{f2,f2-100,f2-300,qemu,sim}.dts` | device trees with one shared source. `build_dtbs.sh` also makes the `-v` files |
+| `sw/linux/dts/slop.dtsi` + `slop-{f2,f2-100,f2-300,f2-322,qemu,sim}.dts` | device trees with one shared source. `build_dtbs.sh` also makes the `-v` files |
 | `sw/linux/slop.dts` | historic name, = `slop-sim.dts` (Verilator gate) |
 | `sw/linux/opensbi/*.patch` | applied to OpenSBI v1.9 by `build_opensbi.sh` (D$ write-back before a system reset) |
 | `sw/linux/debian/overlay/` | files the image adds to Debian (fstab, issue, motd, systemd tuning, boot marker, helpers) |

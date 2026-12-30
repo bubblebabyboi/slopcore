@@ -661,7 +661,7 @@ void CheckAnswers() {
     left = Access();                       // one at a time: that one is over
     Check("an answer that the walker waits for", 0, walk.on, 1);
     const bool again = walk.op == LOAD && !walk.refused && Percent(40), guess = walk.guess;
-    const u64 data = dut->side_data_o;
+    const u64 data = dut->walk_rdata_o;
     if (walk.refused) {
       Check("the PMP's no comes when the head does not ask, or cannot", 0, dut->head_req_i && !walk.lock, 0);
       (walk.lock ? n.refused_writes : n.refused)++;

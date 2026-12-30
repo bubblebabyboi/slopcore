@@ -6,7 +6,8 @@
  *   dts/slop-f2.dts    AWS F2 (48 GiB DDR4 node 0, 16 GiB pmem disk,
  *                       16 GiB HBM node 1, 62.5 MHz timebase)
  *   dts/slop-f2-100.dts  the same with the 100 MHz timebase (#53)
- *   dts/slop-f2-300.dts  the same for the 300 MHz target (#162)
+ *   dts/slop-f2-300.dts  the same at the intermediate 300 MHz (#162)
+ *   dts/slop-f2-322.dts  the same for the 322.265625 MHz target
  *   dts/slop-qemu.dts  QEMU virt reference of the F2 map
  * Build all of them with scripts/build_dtbs.sh, which also makes the trees for
  * a core with the vector unit (slop-*-v.dtb).
