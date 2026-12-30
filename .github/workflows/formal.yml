@@ -10,6 +10,7 @@ name: Formal proofs
     paths:
       - ".github/workflows/formal.yml"
       - "scripts/install_formal.sh"
+      - "sim/Makefile"
       - "fpga/test/ram.ys"
       - "tb/formal/**"
       - "rtl/ooo/**"
