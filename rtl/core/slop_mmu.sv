@@ -673,11 +673,12 @@ module slop_mmu #(
 
   // A page comes in: from the second level, or at the end of a walk (walk_fills). It
   // takes the place of an existing (A/D-stale) entry for this VA, if there is one.
-  logic       walk_fills, fills;
+  logic       walk_allowed, walk_fills, fills;
   logic [63:0] walk_pte;
   tlb_entry_t new_entry;
   assign walk_pte = walk_we_o ? walk_wdata_o : walk_rdata_i;
-  assign walk_fills = (PMP_INCLUDES_GRANT || walk_grant_i) && walk_pmp_allow_i &&
+  assign walk_allowed = (PMP_INCLUDES_GRANT || walk_grant_i) && walk_pmp_allow_i;
+  assign walk_fills = walk_allowed &&
                       ((state_q == W_UPD) || ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
                                               !pte_fault && !pte_needs_upd));
   assign new_entry = looking ? leaf_entry(l2_pte, l2_level) : leaf_entry(walk_pte, level_q);
@@ -857,13 +858,11 @@ module slop_mmu #(
             pte_addr_q <= pte_addr(satp_i[43:0], d_va_i, 2'd2);
           end else if (walk_later_i) begin
             state_q <= W_IDLE;
-          end else if (walk_grant_i) begin
-            if (!walk_pmp_allow_i || pte_fault) begin
-              // Implicit-access PMP denial, or a page fault.
-              state_q <= W_IDLE;
-              wf_valid_q <= 1'b1;
-              wf_page_q <= walk_pmp_allow_i;
-            end else if (!pte_leaf) begin
+          end else if (walk_allowed && !pte_fault) begin
+            // The granted reply alone can load a PTE or advance to
+            // another level. Keep the immediate PMP denial off both
+            // register enables, as for a TLB fill.
+            if (!pte_leaf) begin
               level_q <= level_q - 2'd1;
               pte_addr_q <= pte_addr(walk_rdata_i[53:10], req_va_q,
                                      level_q - 2'd1);
@@ -873,6 +872,11 @@ module slop_mmu #(
             end else begin
               state_q <= W_IDLE;
             end
+          end else if (walk_grant_i) begin
+            // Implicit-access PMP denial, or a page fault.
+            state_q <= W_IDLE;
+            wf_valid_q <= 1'b1;
+            wf_page_q <= walk_pmp_allow_i;
           end
         end
         W_UPD: begin
