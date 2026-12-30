@@ -17,7 +17,7 @@ if grep -q '/tmp/slop-' "$work/scripts/f2_platform_tests.sh"; then
   exit 1
 fi
 for f in fw/{cpu_soc_test,fpga_smoke_test,f2_platform_test,f2_memtest,ram_range_test}.bin \
-         fw/fpga_smoke_uart_in.txt examples/{hello,vector_dot}.bin \
+         fw/fpga_smoke_uart_in.txt examples/{hello,vector_dot,timer_irq,sha256,aes,crypto_instr,fp_math,block_timer,event_counters,hbm_touch}.bin \
          linux/{fw_jump.bin,s_hello.bin,slop-f2.dtb,"$tree",slop-f2-100-v.dtb}; do
   echo "mock $f" > "$payload/$f"
 done
@@ -118,6 +118,17 @@ case " $* " in
     if [[ $MOCK_FAULT == ecc ]]; then inject ecc; fail timeout; fi
     echo '[slop_host] first memory error: read of SoC PA 0x80000000: SLVERR' >&2
     fail 'memory error (STATUS.mem_err)' ;;
+  *" --ignore-mem-err "*)
+    addr=0x0000001480000000
+    if [[ $MOCK_FAULT == missing-capture && $* == *f2_platform_test.bin* ]]; then
+      inject missing-capture
+    else
+      if [[ $MOCK_FAULT == wrong-address && $* == *ram_range_test.bin* ]]; then
+        inject wrong-address
+        addr=0x0000001480000040
+      fi
+      echo "[slop_host] first memory error: read of SoC PA $addr (len 0): outside the RAM window (no AXI transaction)" >&2
+    fi ;;
   *" --mailbox 0x100 "*)
     if [[ $MOCK_FAULT == code ]]; then inject code; fail 'finisher: fail'; fi
     echo '[slop_host] finisher fail code 42 (0x002a3333)' >&2
@@ -155,6 +166,8 @@ check() {  # fault or good, vector width, optional required Linux DTB
   rm -f "$work"/{loaded,source,calls,injected}
   if [[ $fault == missing || $# == 0 ]]; then rm -f "$payload/linux/Image"
   else echo kernel > "$payload/linux/Image"; fi
+  echo 'mock HBM' > "$payload/examples/hbm_touch.bin"
+  if [[ $fault == missing-hbm ]]; then rm "$payload/examples/hbm_touch.bin"; fi
   if [[ $fault == existing ]]; then mkdir "$out"; echo old > "$out/results.txt"; fi
   local rc=0
   PATH=$work/bin MOCK_DIR=$work MOCK_OUT=$out MOCK_FAULT=$fault MOCK_BITS=$bits \
@@ -163,7 +176,7 @@ check() {  # fault or good, vector width, optional required Linux DTB
   if [[ $fault == good ]]; then
     [[ $rc == 0 ]] || { cat "$work/log" >&2; exit 1; }
     for step in ecc62-noscrub cpu-scrub memtest-engine platform platform-oob platform-failcode platform-reboot \
-                memtest-core ram-range ram-range-outside smoke s_hello ex-hello ex-vector_dot console bulk-t1 bulk-t8; do
+                memtest-core ram-range ram-range-outside smoke s_hello ex-hello ex-vector_dot ex-hbm_touch console bulk-t1 bulk-t8; do
       grep -q "^$step " "$out/results.txt" || { echo "missed $step" >&2; exit 1; }
     done
     if [[ $# != 0 ]]; then
@@ -175,7 +188,7 @@ check() {  # fault or good, vector width, optional required Linux DTB
     fi
   else
     [[ $rc != 0 ]] || { echo "accepted $fault" >&2; exit 1; }
-    if [[ $fault == missing || $fault == existing ]]; then
+    if [[ $fault == missing || $fault == missing-hbm || $fault == existing ]]; then
       [[ ! -e $work/loaded ]] || { echo "loaded despite $fault" >&2; exit 1; }
     else
       grep -qx "$fault" "$work/injected" || { echo "did not reach $fault" >&2; cat "$work/log" >&2; exit 1; }
@@ -187,8 +200,8 @@ check good 0
 check good 0 "$tree"
 check good 512 "$tree"
 check good 512 slop-f2-100-v.dtb
-for bad in load wrong-image host-image host ecc code vector pmem short ddr hbm stale existing \
-           console-exit console-marker missing linux-marker timebase; do
+for bad in load wrong-image host-image host ecc code vector pmem missing-capture wrong-address short ddr hbm stale existing \
+           console-exit console-marker missing missing-hbm linux-marker timebase; do
   check "$bad" 0 "$tree"
 done
 echo 'platform_test: mock F2 sessions and failure checks passed'

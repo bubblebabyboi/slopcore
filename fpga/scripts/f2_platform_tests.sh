@@ -32,6 +32,10 @@ done
 if [[ $# == 4 ]]; then
   [[ $4 =~ ^slop-f2(-[0-9]+)?(-v)?[.]dtb$ && -s $P/linux/$4 && -s $P/linux/Image ]] ||
     die "release tests require the requested F2 DTB and Linux Image"
+  # EXAMPLES and F2_EXAMPLES from sim/Makefile, common to both builds.
+  for program in hello timer_irq sha256 aes crypto_instr fp_math block_timer event_counters hbm_touch; do
+    [[ -s $P/examples/$program.bin ]] || die "missing release example $program"
+  done
 fi
 OUT=$(mkdir -p "$3" && cd "$3" && pwd)
 [[ -z $(ls -A "$OUT") ]] || die "output directory must be empty"
@@ -50,6 +54,11 @@ step() {  # step NAME EXPECTED_RC slop_host args...
     ecc62-noscrub)
       grep -Eq 'first memory error: read of SoC PA .*SLVERR' "$host" &&
         grep -Fq 'result: FAIL (memory error (STATUS.mem_err))' "$host" || verdict=MISMATCH ;;
+    platform-oob|ram-range-outside)
+      # --ignore-mem-err lets the program finish. The bridge must still
+      # record the first byte above RAM and the right kind of error.
+      grep -Eq 'first memory error: read of SoC PA 0x0000001480000000 .*outside the RAM window' "$host" ||
+        verdict=MISMATCH ;;
     platform-failcode)
       grep -Fq 'finisher fail code 42 (0x002a3333)' "$host" &&
         grep -Fq 'result: FAIL (finisher: fail)' "$host" || verdict=MISMATCH ;;
@@ -85,6 +94,9 @@ done
 grep -F 'calibrated core clock:' "$OUT/clock.host" | tee -a "$R"
 vector_bits=$(sed -n 's/^vector_bits=//p' "$OUT/image.txt")
 [[ $vector_bits =~ ^[0-9]+$ ]] || die "invalid vector width"
+if [[ $# == 4 && $vector_bits != 0 ]]; then
+  [[ -s $P/examples/vector_dot.bin ]] || die "missing release example vector_dot"
+fi
 # Raw --load for s_hello bypasses Linux's automatic timebase adjustment.
 dtb=$(sed -n 's/^dtb=//p' "$OUT/image.txt")
 [[ $dtb =~ ^slop-f2(-[0-9]+)?(-v)?[.]dtb$ ]] || die "host did not identify an F2 device tree"

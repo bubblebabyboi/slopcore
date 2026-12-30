@@ -536,7 +536,7 @@ payload listed in [the session script](../fpga/scripts/f2_platform_tests.sh).
 Leave 12 GiB free in `TMPDIR` for the transfer tests.
 
 For a release, supply the device tree filename as the fourth argument.
-The script requires a Linux kernel, a boot marker and a device tree
+The script requires the SDK examples, a Linux kernel, a boot marker and a device tree
 whose timer rate already agrees with the hardware. Without that argument,
 the script chooses the tree from the host report and skips Linux if the
 kernel is absent.
@@ -556,6 +556,12 @@ that runs `slop-run` or `slop-linux`. Running `f2_playground_setup.sh` with
 this variable set also installs that image as the default for both helpers.
 A later explicit selection overrides it. Running setup with the variable
 unset restores the public default. The setup script itself can reload slot 0.
+
+A scalar image needs a Linux payload with a non-vector DTB. The trees in
+`slop-linux-f2-2026-12-26` require vectors, including the unsuffixed trees.
+Use a matching release with its own `SHA256SUMS` and `SLOP_LINUX_TAG`
+(and `SLOP_LINUX_URL` if hosted elsewhere), or supply a locally built
+DTB directly to `slop_host --linux`. Linux requires the MMU.
 
 The tests in `fpga/test/platform_test.sh` and `fpga/test/playground_test.sh`
 use simulated SDK and host commands. They exercise both successful and
