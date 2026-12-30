@@ -2,7 +2,7 @@
 # Run from a fresh checkout on a disposable Ubuntu 24.04 CodeBuild worker.
 # No GitHub Actions context, credentials, simulator cache or helper checkout.
 #   bash /tmp/run.sh rtl                 # regression.yml
-#   bash /tmp/run.sh vector              # first vector shard including #505
+#   bash /tmp/run.sh vector              # all PR vector cases including #505
 #   bash /tmp/run.sh ooo 1 vector2       # one other core-regression.yml shard
 set -euo pipefail
 
@@ -51,7 +51,7 @@ main() {
   export COV=0 BJOBS=4 VJOBS=1 DEBIAN_FRONTEND=noninteractive
   case "$lane:$#" in
     rtl:1) packages+=(yosys jq libssl-dev zlib1g-dev) ;;
-    vector:1) export VECTOR=1; shard=vector1 ;;
+    vector:1) export VECTOR=1; shard=vector-all ;;
     ooo:3) [[ $2 == 0 || $2 == 1 ]] || fail "VECTOR must be 0 or 1"
            export VECTOR="$2"; shard=$3 ;;
     *) fail "expected rtl | vector | ooo VECTOR SHARD" ;;
@@ -60,6 +60,9 @@ main() {
     packages+=(clang gcc-riscv64-unknown-elf)
     export COMPILER=clang
     case "$VECTOR:$shard" in
+      # Run all three parts together. The compiled cores are reused, and
+      # run_ooo.sh assigns seeds before splitting so the workloads match.
+      1:vector-all) targets=(ooo-vector vec ooo-random SEEDS=1-4) ;;
       1:vector1) targets=(ooo-vector PART=1/3) ;;
       1:vector2) targets=(ooo-vector PART=2/3 vec) ;;
       1:vector3) targets=(ooo-vector PART=3/3 ooo-random SEEDS=1-4) ;;
@@ -100,8 +103,12 @@ main() {
   else
     make -C sim -j4 "${targets[@]}" JOBS=4 2>&1 | tee build-ci-ooo.log
     grep -E '^(directed tests of|riscv-tests|random programs|VEC TB PASS|Bare core tests passed)' build-ci-ooo.log
-    if [[ $shard == vector1 ]]; then
+    if [[ $shard == vector1 || $shard == vector-all ]]; then
       check_vector build-ci-ooo.log || fail "missing or inconsistent seed 197 trace and vector results"
+    fi
+    if [[ $shard == vector-all ]]; then
+      grep -q '^VEC TB PASS' build-ci-ooo.log
+      grep -Eq '^random programs: [1-9][0-9]* on 5 builds, 0 failed$' build-ci-ooo.log
     fi
   fi
   echo "slop-ci: PASS $*"

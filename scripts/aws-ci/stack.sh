@@ -43,7 +43,7 @@ def project($id;$lane):
     ($id+"Build"):{
       Type:"AWS::CodeBuild::Project",
       Properties:{
-        Name:$name,Description:("Slopcore "+$lane+" checks, no deployment access"),
+        Name:$name,Description:("Slopcore "+$lane+" checks, no deployment access"),BadgeEnabled:true,
         ServiceRole:{"Fn::GetAtt":[($id+"Role"),"Arn"]},
         Artifacts:{Type:"NO_ARTIFACTS"},Cache:{Type:"NO_CACHE"},
         Source:{Type:"GITHUB",Location:"https://github.com/bubblebabyboi/slopcore.git",
