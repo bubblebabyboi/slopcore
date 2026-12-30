@@ -31,6 +31,7 @@ enum : uint32_t {
   R_MEM_SEED_LO = 0x0B4, R_MEM_SEED_HI = 0x0B8, R_MEM_MISM = 0x0BC,
   R_MEM_FADDR_LO = 0x0C0, R_MEM_FADDR_HI = 0x0C4, R_MEM_CYC_LO = 0x0C8,
   R_MEM_RERR = 0x0D0, R_L2_HITS_LO = 0x0D8, R_L2_WBACK_LO = 0x0E8,
+  R_L2_PREF_LO = 0x0F0, R_L2_USED_LO = 0x0F8, R_L2_LATE_LO = 0x100,
 };
 
 inline std::vector<uint8_t> ReadFile(const char* path, bool* ok) {

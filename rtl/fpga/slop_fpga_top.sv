@@ -121,6 +121,9 @@ module slop_fpga_top #(
     output logic [63:0] l2_hits_o,        // since rst_ni, see slop_l2cache
     output logic [63:0] l2_misses_o,
     output logic [63:0] l2_wbacks_o,
+    output logic [63:0] l2_prefetched_o,
+    output logic [63:0] l2_used_o,
+    output logic [63:0] l2_late_o,
     output logic       soc_in_reset_o,
     output logic [63:0] cycle_count_o,    // clk_i cycles since rst_ni release
     output logic       mem_err_o,         // sticky AXI error (SLVERR/DECERR/ID/window)
@@ -376,6 +379,9 @@ module slop_fpga_top #(
   logic [7:0]  br_req_len, br_req_be;
   if (L2_KIB != 0) begin : g_l2
     slop_l2cache #(
+`ifdef SLOP_L2_PREFETCH
+        .PREFETCH(1'b1),
+`endif
         .SIZE_KIB(L2_KIB), .WAYS(L2_WAYS),
         .MEM_BASE(RAM_BASE), .MEM_SIZE(RAM_SIZE)
     ) u_l2 (
@@ -387,6 +393,9 @@ module slop_fpga_top #(
         .hits_o        (l2_hits_o),
         .misses_o      (l2_misses_o),
         .wbacks_o      (l2_wbacks_o),
+        .prefetched_o  (l2_prefetched_o),
+        .used_o        (l2_used_o),
+        .late_o        (l2_late_o),
         .s_req_valid_i (mem_req_valid),
         .s_req_ready_o (mem_req_ready),
         .s_req_addr_i  (mem_req_addr),
@@ -417,6 +426,9 @@ module slop_fpga_top #(
     assign l2_hits_o = 64'd0;
     assign l2_misses_o = 64'd0;
     assign l2_wbacks_o = 64'd0;
+    assign l2_prefetched_o = 64'd0;
+    assign l2_used_o = 64'd0;
+    assign l2_late_o = 64'd0;
     assign br_req_valid = mem_req_valid;
     assign mem_req_ready = br_req_ready;
     assign br_req_addr = mem_req_addr;

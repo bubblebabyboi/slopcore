@@ -23,7 +23,8 @@ module test_slop_regs();
     slop_ocl_wr(`SLOP_BOOT_PC_LO, 32'h8000_0000);
     slop_ocl_rd(`SLOP_BOOT_PC_LO, d); slop_check("BOOT_PC_LO rw", d, 32'h8000_0000);
     slop_ocl_wr(`SLOP_BOOT_PC_LO, 32'h1000);
-    slop_ocl_rd(32'h0F0, d);         slop_check("unmapped", d, 32'hBAAD_DEC0);
+    slop_ocl_rd(32'h0F0, d);         slop_check("no L2 prefetches", d, 0);
+    slop_ocl_rd(32'h108, d);         slop_check("unmapped", d, 32'hBAAD_DEC0);
     slop_ocl_rd(`SLOP_TX_DATA, d);  slop_check("TX_DATA empty", d, 32'h0);
     slop_ocl_rd(`SLOP_TRAP_COUNT, d); slop_check("TRAP_COUNT", d, 32'h0);
     // Cycle counter: monotonic, snapshot hi/lo, and the measured clock.

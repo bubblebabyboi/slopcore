@@ -11,7 +11,8 @@
 module fv_l2cache #(
     parameter int unsigned KIB = 1,
     parameter int unsigned WAYS = 4,
-    parameter int unsigned LAT = 2
+    parameter int unsigned LAT = 2,
+    parameter bit PREFETCH = 1'b1
 ) (
     input wire        clk_i,
     input wire        rst_ni,
@@ -42,9 +43,10 @@ module fv_l2cache #(
   assign push = req && ready_i && !write && !dut.vdirty_q;
   assign beat = answer_i && count_q != 0;
   assign pop = beat && beat_q == 7;
-  slop_l2cache #(.SIZE_KIB(KIB), .WAYS(WAYS), .DATA_LAT(LAT)) dut (
+  slop_l2cache #(.SIZE_KIB(KIB), .WAYS(WAYS), .DATA_LAT(LAT), .PREFETCH(PREFETCH)) dut (
       .clk_i, .rst_ni, .flush_i, .en_i(1'b1), .flushed_o(closed),
       .hits_o(), .misses_o(), .wbacks_o(),
+      .prefetched_o(), .used_o(), .late_o(),
       .s_req_valid_i(valid_i), .s_req_ready_o(ready), .s_req_write_i(1'b0),
       .s_req_addr_i(64'h8000_0000 | {37'b0, addr_i, 6'b0}), .s_req_len_i(8'd7),
       .s_req_be_i('1), .s_req_wdata_i('0), .s_req_last_i(1'b1), .s_req_inst_i(inst_i),
@@ -57,6 +59,8 @@ module fv_l2cache #(
   logic started = 1'b0, install_q;
   logic [AW-1:0] places_q [4], target_q;
   logic [63:0] words_q [8];
+  logic [3:0] ahead_q;
+  logic [63:0] origin_q;
   always_ff @(posedge clk_i) begin
     started <= started || !rst_ni;
     if (!rst_ni) begin
@@ -68,7 +72,11 @@ module fv_l2cache #(
       if (pop) begin
         target_q <= places_q[0];
         for (int i = 0; i < 3; i++) places_q[i] <= places_q[i+1];
+        ahead_q <= ahead_q >> 1;
       end
+      if (push) ahead_q[2'(count_q - 3'(pop))] <= dut.r_ahead_q;
+      if (state == S_ACT && !dut.flush_q && dut.act && !dut.r_ahead_q &&
+          (!dut.hit_q || dut.used)) origin_q <= dut.r_addr_q;
       if (push) places_q[2'(count_q - 3'(pop))] <= {dut.way_q, addr[6+:IDX]};
       if (beat) begin
         words_q[beat_q] <= word_i;
@@ -83,7 +91,19 @@ module fv_l2cache #(
     h_free: assert (dut.free_q == dut.first_q + count_q[1:0]);
     h_enabled: assert (state != S_OFF);
     h_no_write: assert (dut.wleft_q == 0);
-    if (state == S_TAG) h_window: assert (dut.r_addr_q[63:27] == 37'd16);
+    if (state inside {S_TAG, S_CMP} || (state == S_ACT && !dut.flush_q))
+      h_window: assert (dut.r_addr_q[63:27] == 37'd16 && dut.r_addr_q[5:0] == 0);
+    if (dut.wish_q)
+      a_wish: assert (PREFETCH && !dut.flush_q && origin_q[63:27] == 37'd16 && origin_q[5:0] == 0 &&
+                      dut.wish_addr_q == origin_q + 64 && origin_q[11:6] != 63);
+    if (dut.r_ahead_q) begin
+      h_hint: assert (PREFETCH && (state inside {S_IDLE, S_TAG, S_CMP, S_ACT, S_REQ}) &&
+                      !dut.flush_q && dut.r_addr_q == origin_q + 64 && origin_q[11:6] != 63);
+      if (state == S_REQ)
+        a_safe: assert (dut.clean_read && addr[63:12] == origin_q[63:12] && addr == origin_q + 64);
+      if (state == S_ACT && (flush_i || valid_i || dut.hit_q || dut.vdirty_q || !dut.act))
+        a_drop: assert (!dut.tag_en && !dut.plru_en && !dut.data_en);
+    end
     if (state inside {S_FL_TAG, S_FL_WAY}) h_flush: assert (dut.flush_q);
     if (state inside {S_TAG, S_CMP} || (state == S_ACT && !dut.flush_q))
       h_line: assert (dut.r_line_q && !dut.r_write_q);
@@ -99,7 +119,7 @@ module fv_l2cache #(
       h_read: assert (state == S_IDLE || !dut.wb_q);
       h_state: assert (state inside {S_IDLE, S_TAG, S_CMP, S_ACT, S_REQ, S_RD});
       h_serial: assert (!dut.flush_q && (state != S_REQ || dut.clean_read));
-      a_forward: assert (rsp == beat && (!beat || (last == pop && data == word_i)));
+      a_forward: assert (rsp == (beat && !ahead_q[0]) && (!rsp || (last == pop && data == word_i)));
     end
     if (state == S_REQ && dut.clean_read) h_room: assert (count_q < 4);
     if (flush_i) a_stop: assert (!ready);
@@ -117,12 +137,17 @@ module fv_l2cache #(
     c_hold: cover (state == S_ACT && dut.same_set && !dut.act);
     c_hit: cover (state == S_RD && count_q != 0);
   end
+  if (PREFETCH) always_comb if (started && rst_ni) begin
+    c_ahead: cover (push && dut.r_ahead_q && count_q != 0);
+    c_hide: cover (pop && ahead_q[0] && flush_i && !rsp);
+  end
 
   for (genvar i = 0; i < 4; i++) begin : g_entry
     wire [1:0] at = dut.first_q + 2'(i);
     always_comb if (started && rst_ni) begin
       h_slot: assert (dut.valid_q[at] == (i < count_q));
       if (i < count_q) begin
+        h_ahead: assert (dut.ahead_q[at] == ahead_q[i] && (PREFETCH || !ahead_q[i]));
         h_place: assert (dut.places_q[at] == places_q[i]);
         if (dut.r_idx == places_q[i][IDX-1:0]) begin
           h_set: assert (state != S_ACT || dut.same_set_q);

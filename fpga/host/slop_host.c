@@ -84,7 +84,7 @@ enum {
   R_MEM_SEED_HI = 0x0B8, R_MEM_MISM = 0x0BC, R_MEM_FADDR_LO = 0x0C0,
   R_MEM_FADDR_HI = 0x0C4, R_MEM_CYC_LO = 0x0C8, R_MEM_CYC_HI = 0x0CC,
   R_MEM_RERR = 0x0D0,
-  R_L2_HITS_LO = 0x0D8,  // then misses and write-backs, 64 bits each
+  R_L2_HITS_LO = 0x0D8,  // six 64-bit counters: hits, misses, write-backs, prefetched, used, late
 };
 enum {
   CTRL_RESET_REQ = 1u << 0, CTRL_CACHE_EN = 1u << 1, CTRL_TX_DROP = 1u << 2,
@@ -94,7 +94,8 @@ enum {
   ST_DDR_READY = 1u << 6, ST_HBM_READY = 1u << 7, ST_MEM_BUSY = 1u << 8,
   ST_MEM_DONE = 1u << 9, ST_MEM_FAIL = 1u << 10, ST_FIN = 1u << 11,
   HF_DDR_SCRUBBED = 1u << 0, HF_HBM_SCRUBBED = 1u << 1,
-  CAPS_HBM = 1u << 0, CAPS_L2 = 1u << 1,  // 7:4 HBM recipe + 1, 15:8 vlenb, 31:16 KiB of the L2
+  // CAPS also has 7:4 HBM recipe + 1, 15:8 vlenb, 31:16 KiB of the L2.
+  CAPS_HBM = 1u << 0, CAPS_L2 = 1u << 1, CAPS_L2_PREFETCH = 1u << 2,
 };
 #define SLOP_ID 0x534C4F50u       // "SLOP"
 #define SLOP_ID_SIGL 0x5349474Cu  // pre-rename AFIs, e.g. agfi-0c8aa56fde1a48495
@@ -220,8 +221,8 @@ static double hold_soc(uint32_t ctrl) {
       die(1, "the SoC is not in reset after %d s, so its memory is not valid: nothing saved", HOLD_LIMIT_S);
   }
 }
-static void l2_counters(uint64_t n[3]) {
-  for (int k = 0; k < 3; k++) n[k] = rd64(R_L2_HITS_LO + 8 * k);
+static void l2_counters(uint64_t n[6], bool prefetch) {
+  for (int k = 0; k < (prefetch ? 6 : 3); k++) n[k] = rd64(R_L2_HITS_LO + 8 * k);
 }
 
 // ---- console (raw terminal) -------------------------------------------
@@ -1108,6 +1109,7 @@ int main(int argc, char **argv) {
   const uint32_t caps = v4 ? rd(R_CAPS) : 0;
   const bool has_hbm = caps & CAPS_HBM;
   const uint32_t l2_kib = caps & CAPS_L2 ? caps >> 16 : 0;
+  const bool l2_prefetch = caps & CAPS_L2_PREFETCH;
   info("Slopcore CL version 0x%08x, RAM window %" PRIu64 " MiB at 0x80000000%s", version,
        ram_size >> 20, has_hbm ? " (DDR4 64 GiB + HBM 16 GiB)" : "");
   if (has_hbm && (caps >> 4) & 0xF) info("HBM AXI clock: AWS_CLK_GEN recipe H%u", ((caps >> 4) & 0xF) - 1);
@@ -1224,7 +1226,7 @@ int main(int argc, char **argv) {
   int rc = 2;
   const char *why = "timeout";
   int reboots = 0;
-  uint64_t c0 = 0, l2_n0[3] = {0};
+  uint64_t c0 = 0, l2_n0[6] = {0};
   struct clk_point p0 = {0};
   double t0 = 0;
 
@@ -1267,7 +1269,7 @@ run_again:
   if (reboots == 0) {
     p0 = clk_point();
     c0 = cycles();
-    if (l2) l2_counters(l2_n0);
+    if (l2) l2_counters(l2_n0, l2_prefetch);
     t0 = now_s();
   }
   wr(R_CTRL, ctrl_run);  // release (UART back-pressure on: no tx_drop)
@@ -1471,10 +1473,13 @@ run_again:
     if (l2) info("second-level cache written back and SoC held in %.3f ms", t * 1e3);
   }
   if (l2) {
-    uint64_t n[3];
-    l2_counters(n);
+    uint64_t n[6];
+    l2_counters(n, l2_prefetch);
     fprintf(stderr, "[slop_host] second-level cache: %" PRIu64 " hits, %" PRIu64 " misses, %" PRIu64
             " lines written back\n", n[0] - l2_n0[0], n[1] - l2_n0[1], n[2] - l2_n0[2]);
+    if (l2_prefetch)
+      fprintf(stderr, "[slop_host] second-level cache: %" PRIu64 " prefetches, %" PRIu64 " used, %" PRIu64
+              " of them late\n", n[3] - l2_n0[3], n[4] - l2_n0[4], n[5] - l2_n0[5]);
   }
   if (rc > 128 && nsaves) info("interrupted: nothing saved");
   // Lines are written back during the run and by the hold: any of them may

@@ -529,7 +529,7 @@ the tags one set per cycle; until then no request is taken.
 sets and wait for memory together when the victim ways are clean or empty.
 Each miss reserves its tag and way before asking memory. A four-entry FIFO
 holds the set and way of each outstanding read. The bridge returns the lines
-in order. Each beat goes straight to the L1 and into a shared line buffer.
+in order. Each demand beat goes straight to the L1 and into a shared line buffer.
 On the cycle after the last beat, that buffer writes the data array, even
 if the next answer has already started.
 
@@ -541,6 +541,25 @@ beat only when no answer is owed. Another access to a reserved set waits
 through the fill, so it cannot read stale data or fetch the same line twice.
 Writes, dirty replacements and uncached read misses wait for pending reads.
 The data array still has one port. A fill has priority over a read.
+
+**Optional next-line prefetch (#178).** The default is off. Defining
+`SLOP_L2_PREFETCH` in a build of `slop_fpga_top` with an L2 enables the
+experiment. A demand read of a whole line that misses, or first uses a
+prefetched line, suggests reading the following 64 bytes. The entire new
+line must lie in RAM and in the same 4 KiB page. Single-beat requests and
+writes never start a stream.
+
+Only an idle cache starts the tag lookup. A demand arriving through the
+decision cycle takes priority. A hit, a full queue, a reserved set, a dirty
+victim or a flush cancels the hint. Once the read is offered, it stays on
+the bus until accepted. Its data follows the normal fill path, with no
+reply to L1. A demand for that line waits for installation and hits.
+
+`prefetched_o` counts reads accepted by memory. `used_o` counts the first
+demand line read of each prefetched line. `late_o` counts the subset that
+had to wait for that line to finish filling. An unrelated fill of the same
+set can add a delay without counting as a late prefetch. The usual hit and
+miss counters count demand accesses only.
 
 `flush_i` drains the reads, writes dirty lines back and empties the cache.
 `flushed_o` means the cache is empty. The bridge may still have writes in

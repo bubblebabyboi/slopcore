@@ -110,6 +110,7 @@ module slop_fpga_ocl #(
 
   logic        l2_en;
   logic [63:0] l2_hits, l2_misses, l2_wbacks;
+  logic [63:0] l2_prefetched, l2_used, l2_late;
 
   assign soc_in_reset_o = soc_in_reset;
 
@@ -131,6 +132,9 @@ module slop_fpga_ocl #(
       .l2_hits_i         (l2_hits),
       .l2_misses_i       (l2_misses),
       .l2_wbacks_i       (l2_wbacks),
+      .l2_prefetched_i   (l2_prefetched),
+      .l2_used_i         (l2_used),
+      .l2_late_i         (l2_late),
       .soc_in_reset_i    (soc_in_reset),
       .cycle_count_i     (cycle_count),
       .mem_err_i         (mem_err_o),
@@ -188,6 +192,9 @@ module slop_fpga_ocl #(
       .l2_hits_o         (l2_hits),
       .l2_misses_o       (l2_misses),
       .l2_wbacks_o       (l2_wbacks),
+      .l2_prefetched_o   (l2_prefetched),
+      .l2_used_o         (l2_used),
+      .l2_late_o         (l2_late),
       .soc_in_reset_o    (soc_in_reset),
       .cycle_count_o     (cycle_count),
       .mem_err_o,

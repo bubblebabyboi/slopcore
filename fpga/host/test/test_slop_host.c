@@ -586,7 +586,19 @@ static void slow_write_back(const char *disk) {
   const struct run r = run("9", dir, a, env);
   check(r.rc == 0, "exit 0 (got %d, %.1f s)", r.rc, r.s);
   check(has(r.err.p, "second-level cache: 1024 KiB, on") && has(r.ev, "l2 on"), "the cache is switched on");
+  check(!has(r.ev, "prefetch register read") && !has(r.err.p, "prefetches"), "old AFI skips prefetch counters");
   check(has_text(disk, stamp), "--save has what was still in the cache");
+  end(&r);
+}
+
+static void prefetch_counters(const char *disk) {
+  begin("9b --l2, prefetch counters");
+  struct args a = save_args(disk), env = save_env();
+  add(&a, "--l2");
+  add(&env, "MOCK_L2_KIB=1024");
+  add(&env, "MOCK_L2_PREFETCH=1");
+  const struct run r = run("9b", dir, a, env);
+  check(r.rc == 0 && has(r.err.p, "4294967303 prefetches, 73 used, 11 of them late"), "64-bit run deltas");
   end(&r);
 }
 
@@ -754,6 +766,7 @@ int main(int argc, char **argv) {
   second_slop_host();
   const char *l2_disk = str("%s/l2-disk.save", dir);
   slow_write_back(l2_disk);
+  prefetch_counters(l2_disk);
   endless_write_back(l2_disk);
   no_l2(l2_disk);
   save_keep_running(l2_disk);

@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
   h.Check("BOOT_PC_LO", h.Rd(R_BOOT_PC_LO), 0x1000u);
   h.Check("BOOT_PC_HI", h.Rd(R_BOOT_PC_HI), 0u);
   h.Check("TX_DATA empty", h.Rd(R_TX_DATA), 0u);
-  h.Check("unmapped", h.Rd(0x0F0), 0xBAADDEC0u);
+  h.Check("unmapped", h.Rd(0x108), 0xBAADDEC0u);
   h.Wr(R_SCRATCH, 0xA5C30F96u);
   h.Check("SCRATCH", h.Rd(R_SCRATCH), 0xA5C30F96u);
   h.Wr(R_BOOT_PC_HI, 0x12345678u);
@@ -109,6 +109,8 @@ int main(int argc, char** argv) {
   h.Check("CTRL tx_drop rw", (h.Wr(R_CTRL, 0x7), h.Rd(R_CTRL)), 0x7u);
   h.Check("CTRL l2_en without the cache", (h.Wr(R_CTRL, 0x13), h.Rd(R_CTRL)), 0x3u);
   h.Check("L2_HITS without the cache", h.Rd(R_L2_HITS_LO), 0u);
+  for (uint32_t r = R_L2_PREF_LO; r <= R_L2_LATE_LO + 4; r += 4)
+    h.Check("prefetch counters without the cache", h.Rd(r), 0u);
   h.Wr(R_CTRL, 0x3);
   // RTC: default increment one clock period in ns (Q8.24), host set, advance.
   h.Check("RTC_INC default", h.Rd(R_RTC_INC), kRtcInc);

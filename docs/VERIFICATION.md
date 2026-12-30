@@ -151,7 +151,7 @@ make -C sim formal LARGE=1           # also the sizes that take many minutes (CI
 | `slop_icache`, both cores | A cached fetch returns the watched word from a read since the last FENCE.I, even across a refill interrupted by a fence. Each completed uncached fetch made exactly one read of the requested 32-bit half of the bus. Speculative requests cannot reach a device. |
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | the beats of a written line stay together, also if the cache pauses; every answer goes to the cache that asked, with up to 4 line reads open; a single beat is alone on the bus |
-| `slop_l2cache`, clean read misses | up to four fills reserve different sets. Every beat passes to the L1 in order. The cycle after the last beat, all eight words go to the reserved way and set. No other access uses a reserved set early. A flush waits until the last write to the data array. |
+| `slop_l2cache`, clean read misses | Up to four fills reserve different sets. Demand beats pass to L1 in order. Prefetch beats stay inside L2. The cycle after the last beat, all eight words go to the reserved way and set. No other access uses a reserved set early. A flush waits until the last write to the data array. |
 | `slop_mbus_axi4`, the bridge to DDR4 | every request becomes the right AXI transaction, once; a read gets nothing older than what the last write before it wrote, although the next request does not wait until DDR4 has a written line; up to 4 line reads are open and answered in the order of the requests; `idle_o` comes exactly when nothing is open on either side; every error is counted, and the first one is reported with its address, also if two come in one cycle |
 | `slop_dcache`, of the reference core | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` in the reference core | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch, and of the counters the one for the directions of the two branches before it |
@@ -207,7 +207,11 @@ and leaves eventual completion open.
 The L2 proof uses 1 KiB with four ways, 1 MiB and 4 MiB with eight ways,
 and 8 MiB with sixteen ways. It keeps the cache on and asks only for aligned
 lines in RAM. Memory answers in order, with arbitrary stalls and data.
-The proof checks the fill queue from the memory request to the data RAM port.
+Each size runs with next-line prefetch off and on. The proof checks the
+fill queue from the memory request to the data RAM port, the page boundary
+and the priority of demand over a hint. `make -C sim l2-prefetch` also
+checks a RAM window ending partway through a line, dirty victims, the
+ordering of reads and writes during a fill, and all three counters.
 Hit detection, victim selection, write-back and progress are outside its scope.
 
 What the proofs do not say: they hold for the sizes in `run.cpp` (the L1 data cache

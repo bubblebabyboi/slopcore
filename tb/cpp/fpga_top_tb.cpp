@@ -688,9 +688,12 @@ int main(int argc, char** argv) {
     std::fclose(f);
     std::fprintf(stderr, "saved %llu bytes, SoC held after %llu cycles\n", U(save_size), U(n));
   }
-  if (dut->l2_hits_o != 0) {
+  if (dut->l2_hits_o != 0 || dut->l2_misses_o != 0) {
     std::fprintf(stderr, "L2: %llu hits, %llu misses, %llu write-backs\n", U(dut->l2_hits_o),
                  U(dut->l2_misses_o), U(dut->l2_wbacks_o));
+    if (dut->l2_prefetched_o)
+      std::fprintf(stderr, "L2 prefetch: %llu sent, %llu used, %llu late\n",
+                   U(dut->l2_prefetched_o), U(dut->l2_used_o), U(dut->l2_late_o));
   }
   std::fprintf(stderr, "%s\n", axi.Stats().c_str());
   if (uart_log) std::fclose(uart_log);
