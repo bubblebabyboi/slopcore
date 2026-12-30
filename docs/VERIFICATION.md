@@ -9,14 +9,14 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | Flow | What it checks | Entry point |
 |---|---|---|
 | Unit and directed core tests | each RTL unit, then directed asm (`sw/core-tests`) on the [reference core](#the-tests-of-the-out-of-order-core), with coverage | `make core-test` |
-| **The core against the reference core** | riscv-tests, directed asm and random programs: both must retire the same instructions | `make -C sim ooo-core` ([below](#the-tests-of-the-out-of-order-core)); every pull request |
+| **The core against the reference core** | riscv-tests, directed asm and random programs: both must retire the same instructions | `make -C sim ooo-core` ([below](#the-tests-of-the-out-of-order-core)). See [PR selection](#what-runs-when) |
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-`, on the reference core with random bus timing, and on the core | `make riscv-tests`; `make -C sim ooo-riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
-| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | every night and on demand: `.github/workflows/full-regression.yml` (this page) |
-| **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml`: in a pull request those that it changes, every night all |
+| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | [Nightly, on demand or with the `full-regression` label](#full-regression) |
+| **Formal proofs** | single units, for every input and any length of time | `make -C sim formal`. [CI](#formal-proofs) includes `LARGE=1` on every selected PR and every night |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
-| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core (this page); `ooo-random` in every pull request, and nightly with Spike: `.github/workflows/random-programs.yml` |
+| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core. [Nightly comparison with Spike](#our-own-random-programs) |
 
 ## With and without the vector unit
 
@@ -56,86 +56,78 @@ default changes no test.
 
 ## What runs when
 
-**A pull request** runs what finds most bugs in about ten minutes: lint and synthesis, the
-unit tests, all programs of the core but those with every instruction alone, also on its FPGA
-version, random programs, the directed programs on the reference core, and a riscv-tests
-subset. The job `Plan` in
-[`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
-change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. All this runs without the vector unit. Three more jobs run the programs
-that use vectors, the test of the unit and a few random programs with it. The proofs of a
-unit run when it changes, and all of them when the proof flow does. What a change cannot
-concern is left out: no core is built for documents or the files of Linux, and no program
-runs on the core for the bridge to the FPGA's memory. Changes to the bridge, its tests
-or their build run `make -C sim axibridge` in the unit job at all four AXI widths.
-The rules, with their reasons, are in
-[`scripts/ci_plan.sh`](../scripts/ci_plan.sh). A file without a rule starts the tests, and
-each of these jobs looks at the end if it has read a file that the rules leave out, and
-fails then. When the installation script or `make test` changes, both run on
-an Ubuntu 24.04 with nothing installed, as the README says
-([`clean-install.yml`](../.github/workflows/clean-install.yml)). When the
-Linux files change, the released Debian boots in QEMU with the new device trees and
-examples, as on a core without vectors and on one with them
-([`debian-qemu.yml`](../.github/workflows/debian-qemu.yml)).
+**[AWS CodeBuild](../scripts/aws-ci/README.md) runs the automatic PR checks.**
+Every three minutes the AWS controller looks for open, ready-for-review PRs
+from the repository owner with both branches in this repository. Mark a draft
+ready to enter the queue. Forks and other authors' PRs are outside this
+automatic path. GitHub supplies the source, proposed merge and changed files.
+PR tests run independently of the GitHub Actions runner queue.
+
+The controller tests GitHub's proposed merge commit. It reads the complete
+PR file list, including both names of a renamed file. `scripts/aws-ci/native/pr_plan.hpp`
+combines the tests required by all those paths. An isolated AWS reporter
+posts **`AWS CodeBuild / PR`** on that merge commit after checking the current
+base, head and label. A branch build cannot satisfy the merge check. A missing
+build or an incomplete file list cannot produce a pass.
+
+| Selection | Checks |
+|---|---|
+| Every eligible PR, including documentation | RTL and host tests, lint, synthesis and the vector unit. The vector worker runs all three parts of `ooo-vector`, including the FPGA trap replay with memory seed 197, and random programs. |
+| CPU and test changes | The unit worker includes the bridge at four AXI widths. The scalar worker runs `ooo-open`, `ooo-fpga`, random programs, riscv-tests and its smoke subset. The reference worker runs both quick directed suites, MMU-off tests and random programs. Unknown paths select all three workers. |
+| SDK, crypto, platform and related RTL | The relevant examples, crypto library and timing tests, FPGA image harness, second-level cache, F2 memory map and host tests. |
+| CI scripts | Changes to non-Markdown files under `scripts/aws-ci/`, the core test planner or `sim/Makefile` select every standard PR group above. |
+| Installer, proof or Linux inputs | A clean install and `make test`, the complete [formal run](#formal-proofs), or a [Debian boot in QEMU](../scripts/aws-ci/debian.sh) in both vector settings with updated examples and device trees, as applicable. |
+
+The unit and CPU workers also use [`scripts/ci_plan.sh --check`](../scripts/ci_plan.sh)
+to detect dependencies missing from the file rules. The FPGA testbenches
+exercise the RTL in simulation. Physical F2 results are separate release evidence.
 
 CI builds the simulators of whole cores with clang (`COMPILER=clang`), the testbenches of single
 modules with GCC, both without coverage (`COV=0`), and `make -j4` shares its four processes among
 all simulators of a job. The coverage report is only in `make core-test`, which CI does not run.
 
-**Every night** everything runs on `main`, without the vector unit and with it: all of the
-above, the large sizes of the proofs, random programs against Spike, and the full
-regression. The schedule says 1:47 UTC, but GitHub starts such runs six to ten hours late.
+**Every night at 01:47 UTC**, AWS selects one `main` commit for the full
+regression, clean install, large proofs, release evidence and Spike comparisons.
+The CPU suites run with vectors both off and on. GitHub Actions remains
+available for scheduled and manual fallback runs. Pushes and PRs do not start
+Actions. The `pr_matrix` option in [core-regression.yml](../.github/workflows/core-regression.yml)
+selects the shorter Actions matrix, including the seed 197 replay. It does
+not shorten the [AWS builds requested by a manual dispatch](../scripts/aws-ci/README.md#triggers).
 
-GitHub gives us 20 machines at a time. The night uses 14 of them at most, a run by hand 7,
-so that a pull request does not wait for them: each long list of jobs has a `max-parallel`, and
-the short jobs of all workflows run one after the other, in the group `one-by-one`. With the
-times of 2026-12-29 the night takes 2 hours and 20 minutes (1,310 minutes of machine time).
-A new long list needs a `max-parallel`, too.
-
-A branch need not be up to date to be merged. So `main` can have a bug until the next
-morning, either one that only a long test finds, or two changes that do not fit together.
 **Look at the runs of the night before the first merge of the day.** If one is red, repair or
 revert the change that broke it before anything else is merged.
 
 ### What CI keeps between runs
 
-GitHub's cache has 10 GB for this repository. A pull request reads what runs on `main` have
-saved, and what it has saved itself.
-
-- **Tools**: the action [`tools`](../.github/actions/tools/action.yml) keeps the packages, one
-  entry per list. After a change of the list or of the runner's image the first job loads them
-  from Ubuntu's servers and makes a new entry.
-- **Compiled simulators**: [`build-cache.yml`](../.github/workflows/build-cache.yml) compiles them
-  after each merge, without a test, and the action
-  [`build-cache`](../.github/actions/build-cache/action.yml) gives that to every job. `ccache`
-  takes a file from there if the C++ that Verilator writes for it is the same, whatever has
-  changed in the RTL. A pull request also keeps what it compiles, for its next push. A simulator
-  that is new in a job of a pull request belongs into
-  [`ci_fill_cache.sh`](../scripts/ci_fill_cache.sh).
+Each AWS build starts on a fresh Ubuntu 24.04 worker. Tests within one build
+can share compiled simulators and firmware. Workers have no shared writable
+cache. GitHub Actions keeps its separate [package](../.github/actions/tools/action.yml)
+and [compiler](../.github/actions/build-cache/action.yml) caches.
+[`build-cache.yml`](../.github/workflows/build-cache.yml) can warm the latter
+manually with [`ci_fill_cache.sh`](../scripts/ci_fill_cache.sh).
 
 ## Full regression
 
-The Linux boots, all of ACT and the whole directed suites. They run every night on `main`,
-and on any branch when asked for:
+Add the `full-regression` label to an eligible PR to request the full AWS
+matrix for its current and subsequent proposed merges. This includes both
+vector settings of the core suites, `ooo-alone`, eight Linux boots, all ACT
+shards and the full directed suites. The planner retains any additional
+clean install, formal and Debian checks selected by the changed files.
+A pass from the shorter plan cannot satisfy the labelled request.
 
-- on a pull request: set the label `full-regression`. It runs then, and
-  again on every push while the label is there;
-- on a branch: `gh workflow run full-regression.yml --ref <branch>`.
-
-The last job, `Full regression`, is green only if every other job is.
-Its summary page lists the jobs with their times.
+For a branch, use `gh workflow run full-regression.yml --ref <branch>`.
+The Actions fallback lists its job times in the final `Full regression`
+job and requires all of them to pass.
 
 | Job | Fails when |
 |---|---|
-| `Linux boot` (four builds, each without and with the vector unit. default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the reference core with them) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
-| `ACT` (two jobs per shard, `scalar` without and with the vector unit, the others with it) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the core and its FPGA version, and on the reference core and its FPGA version |
-| `directed` | a directed test fails. Five jobs for each form of the core: caches on with random bus timing and caches off, each on the reference core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
+| [Linux boot](../scripts/aws-ci/linux.sh) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK` or the console shows an unexpected kernel, driver or initcall failure. [The boot checker](../sim/run_linux_boot.sh) lists the exact patterns and five expected initcall failures. Each core and its FPGA version boots the pinned kernel with the tested commit's device tree. |
+| [ACT](../scripts/aws-ci/act.sh) | A test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on both cores and their FPGA versions. The scalar shard runs in both vector settings. The vector shards require `VECTOR=1`. |
+| [Directed](../scripts/aws-ci/directed.sh) | A directed test fails. Each vector setting covers five suites, with caches on and random bus timing and with caches off on both reference builds, plus `core-xinit` with two initialization seeds. |
 
-`sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
-one more extension, add it there. The ELFs are cached until the list, the
-core's ACT configuration, `tools/act-tests`, `tools/act-generator` or a tool
-version changes. A cache made on `main` serves every branch, so after such a
-change run the workflow once on `main`. 2,155 of the 2,729 tests are not files
+`sw/act4-core/suites.txt` lists the ACT suites and their shards. Each AWS
+worker builds its shard's ELFs once for all four simulators. The Actions
+fallback caches the ELFs across runs. 2,155 of the 2,729 tests are not files
 in riscv-arch-test: our own program writes them, without Python
 ([`sw/act4-core`](../sw/act4-core/README.md#generated-tests)).
 
@@ -156,8 +148,15 @@ make -C sim formal-pick              # OOO load pipe and D$ data selection
 make -C sim formal-interfaces        # OOO events, optional vector unit, fetch and decode
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
-make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
+make -C sim formal LARGE=1           # include the large configurations used in CI
 ```
+
+On selected PRs and every night the [CodeBuild worker](../scripts/aws-ci/formal.sh)
+checks FPGA memory inference, runs `formal-interfaces`, then runs all unit
+proofs with `LARGE=1`. `CHANGED` remains a local shortcut. The runner checks
+its input files against the manifest in
+[`formal.yml`](../.github/workflows/formal.yml), which also provides the
+manual and scheduled fallback.
 
 The separate `formal-walk` target uses the same pinned Yosys and Bitwuzla to
 prove that every live page walk passed PMP at launch and retains the same
@@ -238,7 +237,7 @@ registers in question are written every cycle. The checks include the full
 all key bits are in the page offset, and the fallback for wider keys. Each
 of seven deliberate errors must produce a counterexample.
 
-Before running the unit proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
+Before running the unit proofs, CI checks FPGA
 memory inference with the same pinned Yosys. Run it from the repository root after
 `scripts/install_formal.sh`.
 
@@ -333,14 +332,14 @@ The proofs cover the sizes in `run.cpp`. Both L1 data caches use 2 sets, 2 ways 
 The FIFO has up to 1,024 entries. The small TLB in the memory queue has just 2 pages
 and its table for 2 MiB pages has 2 blocks.
 
-- **Rename.** Pull requests use an 8-place window and 40 registers of each kind.
-  Nightly runs also check the real sizes of 32 and 64.
+- **Rename.** The default proof uses an 8-place window and 40 registers of each
+  kind. `LARGE=1` also checks the real sizes of 32 and 64.
 - **Operand selection.** `ooo_exec` uses the two ALUs and all four register
   banks. A bet names a register other than x0, with a valid bank for that port.
   If a matching load misses, the proof checks that the bet fails. The unused
   operand bits in that case are unspecified.
-- **Direction predictor.** For `slop_bpred` with 16 branches, pull requests use four
-  tables of 32 entries and histories of 3 to 24 branches. The nightly proofs add two
+- **Direction predictor.** For `slop_bpred` with 16 branches, the default proof uses four
+  tables of 32 entries and histories of 3 to 24 branches. `LARGE=1` adds two
   cases, one with two 32-entry tables and one with full-size tables.
 
 All other units use their real sizes. Only simulation checks that the neighbours
@@ -378,7 +377,7 @@ program runs on both, and the commit traces are compared record by record:
 program counter, instruction bits, privilege, every integer, FP and vector
 register write, CSR writes, stores, and every trap. That is how [our own random
 programs](#our-own-random-programs) and the twelve [programs written by
-hand](#programs-written-by-hand) are checked, every night on GitHub:
+hand](#programs-written-by-hand) are checked [nightly on AWS](../scripts/aws-ci/spike.sh).
 
 ```sh
 scripts/build_spike.sh ~/opt/spike      # the pinned Spike, once
@@ -684,9 +683,9 @@ the build scripts make it now. Resets in the middle of AES
 (`make -C sim fpgatop-aes-reset`) run on the F2 build of both cores.
 
 ```sh
-make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request, ooo-alone at night
+make -C sim ooo-core          # all four parts, including ooo-alone in full runs
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
-make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as one job of CI runs it
+make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as in the Actions fallback
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
@@ -696,7 +695,7 @@ make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as one job of CI 
   interrupted from outside; those only have to pass. The log has a line for every run, with
   its options, seed and cycles, so two runs of CI can be compared.
 - **Parts**: with `PART=2/4` a job runs a quarter of the list, with the same seeds. Every run is
-  in exactly one part (`sim/test_run_ooo.sh` checks this in each pull request), and the parts are
+  in exactly one part (`sim/test_run_ooo.sh` checks this in `ooo-open`), and the parts are
   equally long, because [`sim/ooo_cycles.txt`](../sim/ooo_cycles.txt) knows the long programs. A
   new program need not be there: it counts as a short one.
 - **Atomics and CSR instructions close to loads and stores**: `amo_window_directed` and
@@ -839,13 +838,13 @@ are counted, and a run of 20 seeds or more fails if something never happened:
   encodings that do not exist. All counts are in
   `build/random-programs/counts.txt`.
 
-Every pull request runs seeds 1-10 on the out-of-order core (`ooo-random`), and seeds
-1-20 on these three builds if it changes the reference core or the generator, both
-without Spike. The nightly run
-(`random-programs.yml`) takes seeds 1-100 and 100 new ones, and the twelve
-[programs written by hand](#programs-written-by-hand) with three seeds, on these
-three builds, on the out-of-order core and its FPGA version, and on Spike. So
-after a change of the generator, run
+Every eligible PR runs `ooo-random` with vectors and seeds 1–4. The scalar
+worker runs seeds 1–10 and the reference worker runs seeds 1–20 on three
+builds when selected. These checks run without Spike. The [nightly Spike
+run](../scripts/aws-ci/spike.sh) takes seeds 1–100 and 100 more selected by
+UTC date. It also runs the [programs written by hand](#programs-written-by-hand)
+with three seeds on the reference builds, the out-of-order core and its FPGA
+version. After a change of the generator, run
 `make -C sim random-programs SEEDS=1-100 BUILDS=core_tb` once: a program that
 ends on no core would fail every night.
 
