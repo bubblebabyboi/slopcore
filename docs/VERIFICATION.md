@@ -383,6 +383,8 @@ hand](#programs-written-by-hand) are checked [nightly on AWS](../scripts/aws-ci/
 scripts/build_spike.sh ~/opt/spike      # the pinned Spike, once
 make -C sim random-programs SPIKE=~/opt/spike/bin/spike    # SEEDS=1-20
 make -C sim random-directed SPIKE=~/opt/spike/bin/spike    # SEEDS=1
+make -C sim spike-directed VECTOR=0 SPIKE=~/opt/spike/bin/spike
+make -C sim spike-directed VECTOR=1 SPIKE=~/opt/spike/bin/spike
 ```
 
 Spike is riscv-isa-sim `2c300cd90eb74bb79f3fcdd58596a6f8d842d01c` (1.1.1-dev,
@@ -495,6 +497,33 @@ difference is reported:
   trap, so that line is dropped and the partial contents are compared
   when the program next logs the register (`01995ef`);
 - both traces must contain exactly the same records up to the end.
+
+### Directed core tests against Spike (#193)
+
+`spike-directed` runs the [core tests](../sw/core-tests) with an existing
+`SPIKE_HTIF` exit. It assembles each source once at `0x80000000` and runs
+that ELF on Spike, the reference core and both out-of-order builds. Set
+`BUILDS="core_tb core_tb_ooo_fpga"`, for example, to select a subset.
+The original device-exit tests in `sim/run_directed.sh` still run separately.
+With `SPIKE` set and explicit `SEEDS=1`, `random-directed` runs these
+fixed cases first. That covers all six nightly AWS configurations once
+and preserves the existing generated and hand-written seed ranges.
+
+| Build | Cases |
+|---|---|
+| Both | `pmp_modes_directed` (partial PMP matches, including page walks and fetches) |
+| Additional with `VECTOR=1` | `pmp_whole64_directed`, `fpvec_nanbox_directed`, `vfcvt_sew16_directed`, `viota_cases_directed`, `vstart_illegal_directed` |
+
+Each build must match Spike under the comparison rules above, and the
+builds must agree with each other. The trace must start at the entry
+point, include a trap, and end with an eight-byte store of 1 to the ELF's
+`tohost` symbol followed immediately by a jump to itself with no writes.
+The counts include that first jump and list traps separately. The bus uses
+seed 1. With explicit `VECTOR`,
+the ELFs, logs and traces stay in `build/spike-directed-v0` or
+`build/spike-directed-v1`. Run `make -C sim test-spike-directed` for the
+host-only trace fixtures. Other directed cases and Linux still need
+instruction-by-instruction coverage.
 
 ### Programs written by hand
 
