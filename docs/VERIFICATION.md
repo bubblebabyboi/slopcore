@@ -150,13 +150,24 @@ formulas for a solver (no SymbiYosys, no Python):
 ```sh
 scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
                                      # ABC, Bitwuzla; 0.7 GB download
-make -C sim formal                   # everything
+make -C sim formal                   # all unit proofs
+make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
 ```
 
-Before running the proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
+The separate `formal-walk` target uses the same pinned Yosys and Bitwuzla to
+prove that every live page walk passed PMP at launch and retains the same
+request, address, operation and permission through the reply. It checks the
+MMU input against the original grant and PMP decision, including immediate
+denials and PMP writes that abort a walk. It runs locally on both F2 core
+configurations with unrestricted bus and interrupt inputs. Registers outside
+the logic read by the assertions can take arbitrary values. The solver also
+finds a transition between states satisfying the invariants that ends in a
+permitted TLB fill.
+
+Before running the unit proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
 memory inference with the same pinned Yosys. Run it from the repository root after
 `scripts/install_formal.sh`.
 

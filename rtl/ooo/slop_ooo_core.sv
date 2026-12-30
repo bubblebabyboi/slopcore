@@ -634,6 +634,7 @@ module slop_ooo_core
   logic ev_load, ev_dmiss;
   slop_ooo_dcache #(
       .SETS(DC_SETS), .WAYS(DC_WAYS),
+      .WALK_PMP_STABLE(FPGA_TIMING && slop_pkg::HAS_MMU),
       .C0_BASE(C0_BASE), .C0_SIZE(C0_SIZE), .C1_BASE(C1_BASE), .C1_SIZE(C1_SIZE)
   ) u_dcache (
       .clk_i, .rst_ni, .cache_en_i,

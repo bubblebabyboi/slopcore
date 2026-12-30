@@ -102,7 +102,8 @@ module slop_ooo_dcache
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
-    parameter logic [63:0] C1_SIZE = 64'h0
+    parameter logic [63:0] C1_SIZE = 64'h0,
+    parameter bit WALK_PMP_STABLE = 1'b0
 ) (
     input  wire                clk_i,
     input  wire                rst_ni,
@@ -618,7 +619,11 @@ module slop_ooo_dcache
   wire walk_reply = (side_q == DONE) && walker_q && !dropped_q;
   // A grant in FREE always has walk_ok_i && !walk_allow_i. Exclude it
   // from TLB fills here so the late head request cannot gate the TLB.
-  assign walk_allowed_o = walk_reply && (!walk_ok_i || walk_allow_i);
+  // In the FPGA core the walker holds its request until reply or drop.
+  // walk_goes checked the PMP at launch. Its matching entry cannot be
+  // replaced while in use, and a PMP write drops the walk. Keep this
+  // second lookup off the TLB enables (tb/formal/fv_ooo_walk.sv).
+  assign walk_allowed_o = walk_reply && (WALK_PMP_STABLE || !walk_ok_i || walk_allow_i);
   assign walk_grant_o = walk_reply ||
                         ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i &&
                          (walk_lock_i || !head_req_i));
