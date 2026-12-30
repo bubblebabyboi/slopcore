@@ -153,6 +153,7 @@ scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
 make -C sim formal                   # all unit proofs
 make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
 make -C sim formal-pick              # OOO load pipe and D$ data selection
+make -C sim formal-interfaces        # OOO event and optional vector interfaces
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
@@ -167,6 +168,23 @@ configurations with unrestricted bus and interrupt inputs. Registers outside
 the logic read by the assertions can take arbitrary values. The solver also
 finds a transition between states satisfying the invariants that ends in a
 permitted TLB fill.
+
+The `formal-interfaces` target checks the two-lane performance event logic with
+vectors off and on. It replaces the other units with arbitrary signals and
+starts from any register state, including a retiring pair across slots 31
+and 0. One transition checks all 25 event bits and the extra counts for a
+pair of the same kind. Cache misses arrive directly. Other events take one
+cycle. An instruction translation wait counts only at the start. Each of
+13 planted faults must yield a counterexample. The check assumes the current
+classification table as input. It leaves the original classification and
+the CSR counter selection and accumulation to other checks.
+
+The same command checks the optional vector interface with arbitrary unit
+replies. It checks scalar NaN boxing, vector length control, the delayed
+register write from a load, index hazards, translation requests and status
+updates under backpressure. It must detect 13 more faults in the wrapper.
+It does not verify the arithmetic or memory engines inside the wrapper.
+The formal workflow runs both interface checks before the unit proofs.
 
 The local `formal-pick` target connects the load pipe to the data cache with
 `EARLY_PICK` enabled. It uses Yosys SAT to check the low page bits and every
@@ -208,12 +226,16 @@ register bank and a slice of the L2 tags. A slice of the L2 data array must use 
 | `slop_ooo_iq` | every instruction that goes in leaves once, started or removed by a flush; the ALUs get what has started and nothing else; not before its operands are there; in each queue the oldest ready one first; whoever waits for what the queues name is ready exactly when the register is there. An instruction that starts on a bet leaves only if its operands came, and starts again if not |
 | `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the reference core |
 | `slop_ooo_decode_one` | With vectors off and on, every expanded instruction goes to the unit required by the shared decoder's control signals, FS, VS and the fetch fault inputs. The proof checks which instructions stop rename, hold younger loads or stores, are safe at decode or must run alone under the test settings. It ends before the queues. |
+| `slop_ooo_head`, start | The queue keeps the instruction's ordering fields. A stop waits to be oldest and for stores to drain. Other starts obey the reorder buffer's safety signal, older load and store checks, status and operand interlocks. An atomic passing older stores needs an answer for the same eight-byte word. The proof checks when the next instruction may overlap a finishing one. |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
 | `slop_ooo_pages` | The head requests a translation on a page miss and stops on an answer or a fault, with the page comparison on either side of the register. |
 | `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; such a result comes out once, under its name, but not if the head did not have it in time; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; no load or store while a CSR instruction before it may still change how it is translated; each try gets one answer; who has to wait can start again after 16 cycles at the latest, one that waits for a page also after every event that may help, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove may start a page walk or, with `LINES_EARLY = 0`, ask for a line, and nobody asks for a line of a page that it may not read; a store starts a walk only when all older stores are written and all older loads have their data; such a one gets its question for a page through, and nobody takes its page out of the small TLB before it was there; one whose walk wrote an A or D bit goes to the head, behind a flush |
+| `slop_ooo_dcache_ram` | A read samples the old 64-bit word at one edge and delivers it at the following edge, including a simultaneous write to that address. Only enabled bytes change. The proof checks both the four-word test bank and the 512-word hardware bank with arbitrary initial contents. |
 | `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write, nor between the two halves of an AMO, also while older stores wait; an answer that the head asked for ahead of time is the newest; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it, and never by a walk that may be for a wrong guess; a line comes only for an access that asks for one, and for a load only with a page that it may read; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a flush; a new register is used by nobody else, so none is ever lost; nobody gets a place that is not free, and nothing goes in behind a wrong branch or a stop instruction that is not over; each of the two lanes goes in as soon as it has all it needs and the one before it goes, too; a load or store goes to the head instead of its queue only if it is done again |
+| `slop_ooo_fetch_look` | A scan of the 16-bit parcels agrees on instruction boundaries and the first branch or jump, even across a fetch boundary. The prediction check matches its kind, position and width and, for a branch, whether more control flow follows. This covers one step before target checking and queue recovery. |
 | `slop_ooo_rob` | instructions retire in program order, each once, as soon as they are done and cannot fail, and none with or behind one that failed; one cycle after a failed one was the oldest, all that is left is removed; whoever is told that nothing older can fail can rely on it; a place is free only after the cycle in which its instruction retired |
+| `slop_ooo_exec` | Given the source tags, banks and bets, checks bank reads and writes and the operands that reach both ALUs, slow units, memory and head. Checks x0, constants, forwarding from either ALU or M2, and that a failed bet or flush keeps an ALU operation out of X. |
 | `slop_ooo_sq` | a load gets each byte from the youngest older store that writes it, else from the cache, or it is told to wait, and that only if this store cannot help yet or an older atomic of the same 8 bytes is not over; "no older store of these 8 bytes" is said to an atomic only if it is so; every store is reported once, when it has its page and its data; it reaches the cache once, after it retired, in program order, and its offset is named one cycle before; a flush removes exactly the stores that have not retired |
 | `slop_ooo_slow` | every instruction that goes in starts once, not before its operands are there and its unit is free, the oldest of these first and at once; it books one slot, never that of another one, and four cycles later its own result is there; after a flush nothing is heard of those before it. The units are replaced by simple ones with the same timing, their arithmetic is left to the testbenches |
 
@@ -270,6 +292,10 @@ and its table for 2 MiB pages has 2 blocks.
 
 - **Rename.** Pull requests use an 8-place window and 40 registers of each kind.
   Nightly runs also check the real sizes of 32 and 64.
+- **Operand selection.** `ooo_exec` uses the two ALUs and all four register
+  banks. A bet names a register other than x0, with a valid bank for that port.
+  If a matching load misses, the proof checks that the bet fails. The unused
+  operand bits in that case are unspecified.
 - **Direction predictor.** For `slop_bpred` with 16 branches, pull requests use four
   tables of 32 entries and histories of 3 to 24 branches. The nightly proofs add two
   cases, one with two 32-entry tables and one with full-size tables.
@@ -796,15 +822,16 @@ queue have theirs already, the rest comes with each ticket.
 | Fetch asks only for words that translation and PMP allow, and never has more on its way than it has places for | front end (#155): done, `slop_ooo_fetch.sv`, `ooo_fetch_tb.cpp` | no |
 | Rename gets the instructions of one path of the program, in order and each once. After a wrong guess the next one is from the right path | decode (#188) | no |
 | Decode sends invalid instructions, fetch faults, AMOs, LR/SC, system instructions, FP arithmetic and vector instructions to the head. Scalar FP loads and stores normally use the memory queues. | decode (#192) | routing of a single instruction, `fv_ooo_decode.sv`. The head checks privilege and dynamic legality later. |
+| The first instruction in the head queue starts exactly when its operands, ordering and the previous instruction permit it. A flush blocks the start. | head (#192) | `fv_ooo_head.sv`, with vectors off and on. This checks the decision given the registered waits, booking state and answers from other units. Allocation of free places, correctness of those answers and effects after the handoff are separate checks. |
 | Instructions retire in program order, each once, and none that a wrong guess or a trap has removed | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
 | An instruction retires only when it is done, and nothing younger than a trap retires with it | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
 | Nobody is told too early that nothing older can fail any more | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
 | A place in the reorder buffer is given out again only after the cycle in which its instruction retired | reorder buffer, rename (#188, #189) | done, `fv_ooo_rob.sv` and `fv_ooo_rename.sv` |
 | Every physical register is in exactly one place: it belongs to a name since the last commit, or it is in the ring of the others. Also in the cycle of a flush | rename (#189) | done, `fv_ooo_rename.sv` |
 | Each name stands for the register of its last writer in the window, and after a flush for that of the last one that retired | rename (#189) | done, `fv_ooo_rename.sv` |
-| No register is written twice before it is given out again, and none is read before it is written, or from the wrong bank | registers and ALUs (#189): done, `slop_ooo_exec.sv` | no |
+| No register is written twice before it is given out again, and none is read before it is written, or from the wrong bank | registers and ALUs (#189): done, `slop_ooo_exec.sv` | `fv_ooo_exec.sv` checks selection of the named bank. Ownership, readiness and single writes across the window remain simulation checks. |
 | An instruction in a queue leaves it once: started or removed, never both, never neither | each issue queue (#190, #191) | yes; ALU queues done, `fv_ooo_iq.sv`; slow queue done, `fv_ooo_slow.sv`; memory queue done, `fv_ooo_mem.sv` |
-| An instruction that has started without its operands does nothing: no result, report, redirect or request, and it starts again when they are there | registers and ALUs, every queue (#190) | yes; ALU queues, memory queue and slow queue done. That what is said about the operands is right: checked in every cycle, `slop_ooo_exec.sv` |
+| An instruction that has started without its operands does nothing: no result, report, redirect or request, and it starts again when they are there | registers and ALUs, every queue (#190) | ALU, memory and slow queues done. `fv_ooo_exec.sv` checks `came_o` for bets on actual registers, including the two-cycle load announcement and its cancellation on a flush. The load pipe must supply the right data on success. |
 | Only instructions with all operands start, the oldest first where the queue says so | each issue queue (#190, #191) | yes; ALU queues, slow queue and memory queue done |
 | An instruction that was removed announces no result: its register number may belong to another one by now, and the queues believe every announcement | load pipe, slow units (#190, #191) | slow units done, `fv_ooo_slow.sv`; load pipe done, `fv_ooo_mem.sv` |
 | No queue takes an instruction when it is full | each queue (#188, #190, #191), rename (#189) | yes; ALU queues and slow queue done: a new one never gets a place in use, if rename counts right; that it does is done too, `fv_ooo_rename.sv` |

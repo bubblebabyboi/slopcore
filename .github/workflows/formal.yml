@@ -10,10 +10,12 @@ name: Formal proofs
     paths:
       - ".github/workflows/formal.yml"
       - "scripts/install_formal.sh"
+      - "sim/Makefile"
       - "fpga/test/ram.ys"
       - "tb/formal/**"
       - "rtl/ooo/**"
       - "rtl/core/slop_alu.sv"
+      - "rtl/core/slop_amo.sv"
       - "rtl/core/slop_bext.sv"
       - "rtl/core/slop_bext_pkg.sv"
       - "rtl/core/slop_bpred.sv"
@@ -26,6 +28,8 @@ name: Formal proofs
       - "rtl/core/slop_pkg.sv"
       - "rtl/core/slop_sram_sp.sv"
       - "rtl/core/slop_tlb2.sv"
+      - "rtl/core/slop_vec_pkg.sv"
+      - "rtl/core/slop_vlegal.sv"
       - "rtl/core/slop_vregfile.sv"
       - "rtl/fpga/slop_fifo.sv"
       - "rtl/fpga/slop_l2_ram.sv"
@@ -73,6 +77,9 @@ jobs:
 
       - name: Check UltraRAM and block RAM inference with the pinned Yosys
         run: deps/oss-cad-suite/bin/yosys -Q fpga/test/ram.ys
+
+      - name: Prove the OOO event and vector interfaces
+        run: make -C sim formal-interfaces
 
       - name: Prove
         run: |
