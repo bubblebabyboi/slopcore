@@ -11,7 +11,7 @@ const shards = ['act-scalar', 'act-scalar-v1', 'act-vector-int-a-v1', 'act-vecto
   'act-vector-fp-v1', 'act-vector-mem-a-v1', 'act-vector-mem-b-v1'];
 const all = ['rtl', ...core, ...boots, ...shards];
 const spike = ['inorder', 'ooo', 'fpga'].flatMap(cpu => ['spike-' + cpu, 'spike-' + cpu + '-v1']);
-const scheduled = [...all, 'clean', 'formal', ...spike];
+const scheduled = [...all, 'clean', 'formal', ...spike, 'evidence'];
 const allowed = new Set([...scheduled, 'debian', 'debian-v1', 'compliance']);
 const workflows = new Map([
   [382655838, ['regression', ['rtl']]],
@@ -78,6 +78,9 @@ async function nightly(day, client, request, weekly = false) {
   const sha = saved ?? (await request('/commits/main')).sha;
   if (!isSha(sha)) throw Error('Invalid nightly source');
   if (saved == null) await client.pin(key, sha);
+  if (!weekly && client.track) {
+    await client.track(['rtl', 'core', 'act', 'evidence'], prefix, sha, Date.parse(day + 'T01:47:00Z'));
+  }
   return (weekly ? ['compliance'] : scheduled).map(lane => ({key: prefix + lane, lane, sha}));
 }
 
@@ -104,7 +107,20 @@ async function poll(now, since, client, request) {
     weekly && dispatch('weekly', () => nightly(today, client, request, true)),
     dispatch('manual', async () => {
       const result = await request('/actions/runs?event=workflow_dispatch&actor=bubblebabyboi&per_page=100');
-      return jobs(result.workflow_runs, now, since);
+      const approved = jobs(result.workflow_runs, now, since);
+      if (client.track) {
+        const keys = new Set(approved.map(job => job.key));
+        for (const run of result.workflow_runs) {
+          if (run.head_branch !== 'main') continue;
+          const prefix = 'manual-' + run.id + '-';
+          const groups = [];
+          if (keys.has(prefix + 'rtl')) groups.push('rtl');
+          if (keys.has(prefix + 'scalar')) groups.push('core');
+          if (keys.has(prefix + 'act-scalar')) groups.push('act');
+          if (groups.length) await client.track(groups, prefix, run.head_sha, Date.parse(run.created_at));
+        }
+      }
+      return approved;
     }),
   ]);
   if (failed) throw Error('Trigger failures: ' + failed);
@@ -135,6 +151,7 @@ function buildRequest(key, lane, sha) {
     environmentVariablesOverride: env};
 }
 exports.buildRequest = buildRequest;
+exports.groups = {rtl: ['rtl'], core, act: shards, evidence: ['evidence']};
 
 exports.handler = async () => {
   const {CodeBuildClient, StartBuildCommand} = require('@aws-sdk/client-codebuild');
@@ -152,6 +169,22 @@ exports.handler = async () => {
   }
   const client = {
     done: item,
+    async track(groups, prefix, sha, at) {
+      for (const group of groups) {
+        try {
+          await db.send(new PutItemCommand({TableName,
+            ConditionExpression: 'attribute_not_exists(id) OR started < :at',
+            ExpressionAttributeValues: {':at': {N: String(at)}},
+            Item: {id: {S: 'latest-' + group}, prefix: {S: prefix}, sha: {S: sha},
+              started: {N: String(at)}, expires},
+          }));
+        } catch (e) {
+          if (e.name === 'ConditionalCheckFailedException') continue;
+          // A reporting error must never suppress a regression.
+          console.error('Cannot update badge index', group, e.name);
+        }
+      }
+    },
     async source(key) { return (await item(key))?.sha?.S; },
     async pin(key, sha) {
       await db.send(new PutItemCommand({

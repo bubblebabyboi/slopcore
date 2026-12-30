@@ -108,7 +108,7 @@ function fakeClient(t, failAt) {
 }
 
 const scheduledOnly = ['clean', 'formal', 'spike-inorder', 'spike-inorder-v1',
-  'spike-ooo', 'spike-ooo-v1', 'spike-fpga', 'spike-fpga-v1'].map(lane => ({lane, sha}));
+  'spike-ooo', 'spike-ooo-v1', 'spike-fpga', 'spike-fpga-v1','evidence'].map(lane => ({lane, sha}));
 const nightly = [rtl, vector, ...matrix, ...fullOnly, ...scheduledOnly].map(job =>
   ({...job, key: 'night-2026-12-30-' + job.lane}));
 
@@ -169,4 +169,16 @@ test('a failed source write prevents unpinned nightly starts', async t => {
   await assert.rejects(poll(now, now, client,
     path => path === '/commits/main' ? {sha} : {workflow_runs: []}), /Trigger failures: 1/);
   assert.deepEqual(client.starts, []);
+});
+
+test('only authorized main runs and the pinned night update the public index', async t => {
+  const client = fakeClient(t), records = [];
+  client.track = (...entry) => records.push(entry);
+  const workflow_runs = [{...run, head_branch:'main'}, {...run, id:102, head_branch:'feature'},
+    {...run, id:103, head_branch:'main', actor:{id:1}}];
+  await poll(now, now, client, path => path === '/commits/main' ? {sha} : {workflow_runs});
+  assert.deepEqual(records.sort((a,b) => a[1].localeCompare(b[1])), [
+    [['rtl','core','act'],'manual-101-',sha,now],
+    [['rtl','core','act','evidence'],'night-2026-12-30-',sha,now],
+  ]);
 });

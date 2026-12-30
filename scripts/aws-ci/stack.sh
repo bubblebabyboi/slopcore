@@ -9,7 +9,7 @@ group=${1:-core}
 pack() { gzip -9nc <"$here/$1.sh" | base64 | tr -d '\n'; }
 jq -cn --arg group "$group" --arg worker "$(pack run)" --arg suites "$(pack suites)" \
   --arg formal "$(pack formal)" --arg spike "$(pack spike)" --arg debian "$(pack debian)" \
-  --arg clean "$(pack clean)" --arg compliance "$(pack compliance)" \
+  --arg clean "$(pack clean)" --arg compliance "$(pack compliance)" --arg evidence "$(pack evidence)" \
   --arg soc "$(pack soc)" --arg directed "$(pack directed)" --arg act "$(pack act)" \
   --arg linux "$(pack linux)" '
 def sub($text): {"Fn::Sub": $text};
@@ -45,9 +45,9 @@ def extra:
      "echo \"Testing $CODEBUILD_RESOLVED_SOURCE_VERSION\"\n" +
      install("ci";$worker) + install("act";$act) + install("formal";$formal) +
      install("clean";$clean) + install("compliance";$compliance) +
-     install("debian";$debian) + install("spike";$spike) +
+     install("debian";$debian) + install("spike";$spike) + install("evidence";$evidence) +
      "case \"$CI_SUITE\" in\n" +
-     " clean|formal|compliance) bash \"/tmp/slopcore-$CI_SUITE.sh\" ;;\n" +
+     " clean|formal|compliance|evidence) bash \"/tmp/slopcore-$CI_SUITE.sh\" ;;\n" +
      " debian) if [[ $CI_VECTOR == both ]]; then\n" +
      "   rc=0; for v in 0 1; do bash /tmp/slopcore-debian.sh \"$v\" || rc=1; done; exit $rc\n" +
      "   else bash /tmp/slopcore-debian.sh \"$CI_VECTOR\"; fi ;;\n" +
@@ -109,7 +109,7 @@ def project($id;$lane;$minutes):
  Resources:(if $group == "extra" then
             project("Clean";"clean";40) + project("Formal";"formal";90) +
             project("Debian";"debian";90) + project("Compliance";"compliance";90) +
-            project("Spike";"spike";150)
+            project("Spike";"spike";150) + project("Evidence";"evidence";10)
             else project("Vector";"vector";30) + project("Rtl";"rtl";30) +
             project("Scalar";"scalar";90) + project("Unit";"unit";45) +
             project("Reference";"reference";75) + project("Sdk";"sdk";45) +

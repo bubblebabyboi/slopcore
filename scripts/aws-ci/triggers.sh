@@ -25,7 +25,7 @@ def project($lane): sub("arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::A
     Policies:[{PolicyName:"Dispatch",PolicyDocument:{Version:"2012-10-17",Statement:[
       {Effect:"Allow",Action:"codebuild:StartBuild",Resource:(
         ["rtl","vector","scalar","unit","reference","sdk","crypto","soc","directed","act","linux",
-         "clean","formal","compliance","spike","debian"]|map(project(.)))},
+         "clean","formal","compliance","spike","debian","evidence"]|map(project(.)))},
       {Effect:"Allow",Action:["dynamodb:GetItem","dynamodb:PutItem"],Resource:attr("Ledger")},
       {Effect:"Allow",Action:["logs:CreateLogStream","logs:PutLogEvents"],Resource:attr("Logs")}
     ]}}]

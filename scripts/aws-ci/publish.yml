@@ -1,0 +1,89 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Publish verified Slopcore results every three minutes
+Parameters:
+  Ledger: {Type: String}
+  Bucket: {Type: String}
+  Digest: {Type: String, AllowedPattern: "[a-f0-9]{64}"}
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/slopcore-ci-publish
+      RetentionInDays: 14
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PublishResults
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Ledger}"
+              - Effect: Allow
+                Action: codebuild:ListBuildsForProject
+                Resource: !Sub "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/slopcore-ci-rtl"
+              - Effect: Allow
+                Action: codebuild:BatchGetBuilds
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:build/slopcore-ci-*"
+                  - !Sub "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/slopcore-ci-*"
+              - Effect: Allow
+                Action: logs:GetLogEvents
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/slopcore-ci-act:log-stream:*"
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/slopcore-ci-scalar:log-stream:*"
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/slopcore-ci-evidence:log-stream:*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/index.html"
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/rtl.svg"
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/core.svg"
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/isa.svg"
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/act.svg"
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/f2.svg"
+                  - !Sub "arn:${AWS::Partition}:s3:::${Bucket}/license.svg"
+  Publisher:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: slopcore-ci-publish
+      Runtime: nodejs22.x
+      Handler: publish.handler
+      Code:
+        S3Bucket: !Ref Bucket
+        S3Key: !Sub "private/${Digest}.zip"
+      Role: !GetAtt Role.Arn
+      Timeout: 120
+      MemorySize: 512
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          LEDGER: !Ref Ledger
+          BUCKET: !Ref Bucket
+  Timer:
+    Type: AWS::Events::Rule
+    Properties:
+      State: ENABLED
+      ScheduleExpression: rate(3 minutes)
+      Targets:
+        - Id: publish
+          Arn: !GetAtt Publisher.Arn
+          RetryPolicy: {MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 180}
+  Permission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Publisher
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Timer.Arn

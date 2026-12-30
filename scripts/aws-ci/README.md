@@ -6,7 +6,7 @@ The filters accept branch pushes by the repository owner. Tags, fork pushes
 and pull request events do not start builds. A push to a PR branch in the
 repository tests the branch commit. A merge to main tests the merged commit.
 
-Main branch on AWS · RTL ![RTL build](https://codebuild.us-east-1.amazonaws.com/badges?uuid=eyJlbmNyeXB0ZWREYXRhIjoiS2ZRVE5xM1d1bndnbG9sdWRKcEw2RkR5eVpzSnNCL3JjeVp6bmkwV0oyNUtYVk1YODVEcmZsanl3Vmc4OEN2MXlFVW02ZDFvMUovTFRhTnl1RjV4aFVJPSIsIml2UGFyYW1ldGVyU3BlYyI6Ik5Ia0pSOUlVUi8xMGl3SWciLCJtYXRlcmlhbFNldFNlcmlhbCI6MX0%3D&branch=main) · Vector ![Vector build](https://codebuild.us-east-1.amazonaws.com/badges?uuid=eyJlbmNyeXB0ZWREYXRhIjoiTHZYV29hcHE3djh1ZWVIb0VOUkNtdkQ0SnBCQmxxYzZnVmJsczg5Y2xxVkRBUmp5WWlVdFgrS29oTm5xL0hiMWpyb0VKRzJPbEY4UVMyQUp0dUNhcjBFPSIsIml2UGFyYW1ldGVyU3BlYyI6InExZURyeFE5QzVoRlNOZXciLCJtYXRlcmlhbFNldFNlcmlhbCI6MX0%3D&branch=main)
+[![RTL regression](https://d2d52grn2tqbsv.cloudfront.net/rtl.svg)](https://d2d52grn2tqbsv.cloudfront.net/#rtl) [![In-house core regression](https://d2d52grn2tqbsv.cloudfront.net/core.svg)](https://d2d52grn2tqbsv.cloudfront.net/#core) [![RISC-V ISA tests](https://d2d52grn2tqbsv.cloudfront.net/isa.svg)](https://d2d52grn2tqbsv.cloudfront.net/#isa) [![Architecture tests and waivers](https://d2d52grn2tqbsv.cloudfront.net/act.svg)](https://d2d52grn2tqbsv.cloudfront.net/#act) [![Debian on the AWS F2 release](https://d2d52grn2tqbsv.cloudfront.net/f2.svg)](https://d2d52grn2tqbsv.cloudfront.net/#f2) [![Project licence](https://d2d52grn2tqbsv.cloudfront.net/license.svg)](https://d2d52grn2tqbsv.cloudfront.net/#license)
 
 | Project in us-east-1 | Work |
 | --- | --- |
@@ -26,6 +26,7 @@ Main branch on AWS · RTL ![RTL build](https://codebuild.us-east-1.amazonaws.com
 | slopcore-ci-clean | The documented installer and `make test` on the Ubuntu 24.04 base image |
 | slopcore-ci-spike | Retirement trace comparisons for three core configurations in both vector settings, including the hand-written programs |
 | slopcore-ci-compliance | Weekly RV64I test of the ACT harness on Sail |
+| slopcore-ci-evidence | Check the F2 release records, the project licence and its notice |
 
 ## Triggers
 
@@ -61,9 +62,9 @@ already launched AWS job in CodeBuild.
 | Formal proofs | 1 full proof run |
 | Debian in QEMU | 2 builds, one for each vector setting |
 
-AWS requests 41 builds nightly from 01:47 UTC, independently of GitHub's
-scheduler. These cover the 33 full builds plus clean install, formal and
-six Spike builds. Spike uses seeds 1 to 100, then 100 rotating seeds based
+AWS requests 42 builds nightly from 01:47 UTC, independently of GitHub's
+scheduler. These cover the 33 full builds plus clean install, formal,
+release evidence and six Spike builds. Spike uses seeds 1 to 100, then 100 rotating seeds based
 on the UTC date. GitHub rotates with the workflow run number. On Mondays
 at 07:17 UTC AWS requests a separate Sail compliance run for RV64I.
 
@@ -82,6 +83,35 @@ alone does not trigger AWS. AWS results are in
 CodeBuild and CloudWatch Logs. GitHub commit statuses for AWS, when present,
 are snapshots. The workers have no GitHub write token. The FPGA checks run
 testbenches. They cannot flash an FPGA, create an AFI or publish a release.
+
+## Live badges
+
+[Verification status](https://d2d52grn2tqbsv.cloudfront.net/) lists the commit, UTC
+run time, individual builds and evidence behind each badge. A private
+Lambda refreshes the page and six SVGs every three minutes. The CDN caches
+each for one minute. GitHub may cache the images longer.
+
+The RTL badge checks the latest CodeBuild run at the current main commit.
+When that lookup is unavailable it can use the last indexed RTL run.
+The other badges use the latest applicable nightly or approved manual
+regression on main. A push on a feature branch cannot change those results.
+New runs supersede old ones even when still running. Missing jobs or
+unverified output give an unknown result. The status page always identifies
+the specific revision tested.
+
+- Core requires all 17 CodeBuild runs. ISA counts require matching full
+  test names and smoke results with vectors both off and on.
+- ACT compares four harnesses for each of seven shards. It shows unique
+  tests with vectors enabled and the number of observed waivers.
+- F2 verifies the real hardware release record, including its manifest,
+  clock and 23 Debian checks. To adopt another release, review and update
+  the pins in `evidence.sh`. The licence check verifies the project notice
+  and licence text.
+
+CloudFront can retrieve only the public page and six SVGs from the private
+S3 bucket. Build workers cannot write the results page. The publisher
+can read the build ledger, CodeBuild metadata and selected logs, and
+write only the seven public objects. It cannot launch jobs.
 
 ## Limits and access
 
@@ -105,7 +135,7 @@ in the stack template, so a push cannot replace the deployed build commands.
 export AWS_DEFAULT_REGION=us-east-1
 bash scripts/aws-ci/test.sh
 bash scripts/aws-ci/act_test.sh
-node --test scripts/aws-ci/dispatch.test.js
+node --test scripts/aws-ci/*.test.js
 mkdir -p build/aws
 bash scripts/aws-ci/stack.sh > build/aws/template.json
 aws cloudformation validate-template --template-body file://build/aws/template.json
@@ -130,6 +160,17 @@ Keep the worker stack up to date before expanding the trigger list. When
 the ACT shard list changes, update `dispatch.js` and run the offline tests
 against `sw/act4-core/suites.txt`.
 
+After deploying the workers and triggers, provision or update the results
+site. The script packages just the publisher and its local modules. It
+needs the AWS CLI, Node.js, zip and shasum. For a new installation obtain
+the public domain from the site stack output before linking the badges.
+
+```sh
+aws cloudformation deploy --stack-name slopcore-ci-site \
+  --template-file scripts/aws-ci/site.yml --no-fail-on-empty-changeset
+bash scripts/aws-ci/publish.sh
+```
+
 The hook installer passes the project-specific webhook secret directly to
 GitHub. Never log that payload. If registration fails midway, inspect both
 sides. Only remove an unattached AWS webhook before retrying the installer.
@@ -138,4 +179,6 @@ and the EventBridge rule in the `slopcore-ci-triggers` stack.
 To retire the installation, remove those hooks in GitHub, delete the manual
 webhook on each project with `aws codebuild delete-webhook`, then delete
 the trigger stack followed by `slopcore-ci-extra` and `slopcore-ci`.
-Preserve any needed logs first.
+Preserve any needed logs first. Remove the publisher stack before removing
+the trigger ledger. To retire the site, archive any needed records and
+empty the dedicated results bucket before deleting the site stack.
