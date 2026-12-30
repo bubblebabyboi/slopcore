@@ -74,8 +74,8 @@ jobs:
       - name: Check UltraRAM and block RAM inference with the pinned Yosys
         run: deps/oss-cad-suite/bin/yosys -Q fpga/test/ram.ys
 
-      - name: Prove the OOO performance event signals
-        run: make -C sim formal-events
+      - name: Prove the OOO event and vector interfaces
+        run: make -C sim formal-interfaces
 
       - name: Prove
         run: |

@@ -207,9 +207,9 @@ $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs
 # take many minutes, CHANGED=/path/to/list only what reads a file of that list;
 # docs/VERIFICATION.md.
 FORMAL_TOOLS ?= $(ROOT)/deps/oss-cad-suite
-.PHONY: formal-events
-formal-events:
-	cd $(ROOT) && bash tb/formal/prove_events.sh $(abspath $(FORMAL_TOOLS)) \
+.PHONY: formal-interfaces
+formal-interfaces:
+	cd $(ROOT) && bash tb/formal/prove_interfaces.sh $(abspath $(FORMAL_TOOLS)) \
 	  $(patsubst $(ROOT)/%,%,$(filter $(ROOT)/rtl/%,$(CPU_RTL)))
 
 .PHONY: formal-pick

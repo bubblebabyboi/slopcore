@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
-# Prove the 25 hardware event outputs and the double-count bits at the
-# boundary between the OOO core and its units. See fv_ooo_events.sv.
+# Prove the performance events and the optional vector interface (#193).
+# Each output must be correct after one edge from arbitrary state.
 set -euo pipefail
 yosys=$1/bin/yosys
 shift
-out=build/formal/ooo_events
+out=build/formal/ooo_interfaces
 mkdir -p "$out"
+all=("$@")
 src=rtl/ooo/slop_ooo_core.sv
-files=()
-for file in "$@"; do
-  if [[ $file != "$src" ]]; then files+=("$file"); fi
-done
+top=fv_ooo_events
+count=15
 blocks=()
 for unit in csr mmu fpu ooo_{pages,fetch,decode,rename,iq,exec,slow,mem,sq,head,vec,dcache,rob}; do
   blocks+=(--blackboxed-module "slop_$unit")
 done
 
 check() {
+  local files=() file n=$count
+  for file in "${all[@]}"; do
+    if [[ $file != "$src" ]]; then files+=("$file"); fi
+  done
   local name=$1 vector=$2 core=$src verdict=-verify expect='no model found: SUCCESS'
   if [[ $# == 3 ]]; then
     core=$out/$name.sv
@@ -25,14 +28,14 @@ check() {
     verdict=-falsify
     expect='model found: FAIL'
   fi
-  # Keep the real event logic. Free the other units' outputs.
-  # Starting with arbitrary state includes every ROB position and type.
+  # Disconnect the subunits and let their outputs take arbitrary values.
+  if [[ $top == fv_ooo_events ]]; then n=$((count + vector)); fi
   cat >"$out/$name.ys" <<YS
-read_slang --allow-use-before-declare -Wno-unconnected-input-port -Wno-unconnected-output-port ${blocks[*]} -D SLOP_VECTOR=$vector -D SLOP_FPGA_TIMING -D FORMAL -D SYNTHESIS -Irtl/core --top fv_ooo_events ${files[*]} $core tb/formal/fv_ooo_events.sv
-select -assert-count $((15 + vector)) t:slop_*
+read_slang --allow-use-before-declare -Wno-unconnected-input-port -Wno-unconnected-output-port ${blocks[*]} -D SLOP_VECTOR=$vector -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D FORMAL -D SYNTHESIS -Irtl/core --top $top ${files[*]} $core tb/formal/${top}.sv
+select -assert-count $n t:slop_*
 delete t:slop_*
 setundef -undriven -anyseq
-prep -top fv_ooo_events
+prep -top $top
 async2sync
 opt -full
 check -assert
@@ -62,3 +65,25 @@ check dcache 0 '/assign events/s/<< 20/<< 19/'
 check waits 0 '/ev\[21\] =/s/ \&\& !fetch_waits_q//'
 check interrupt 0 '/ev\[24\] =/s/trap_cause/!trap_cause/'
 check tlb 0 '/ev\[25\] =/s/tlb2_hit/data_miss/'
+
+src=rtl/ooo/slop_ooo_vec.sv
+top=fv_ooo_vec
+count=4
+blocks=()
+for unit in vjudge vregfile vec vls; do
+  blocks+=(--blackboxed-module "slop_$unit")
+done
+check interface 1
+check box 1 's/7FC0_0000/7F80_0000/'
+check held_scalar 1 '/assign scalar =/s/held_i/!held_i/'
+check avl 1 '/assign has_x0/s/.* = .* \&\& (/  assign has_x0 = (/'
+check vmax 1 '/assign vset_max_o/s/!=/==/'
+check delayed 1 '/assign vrf_we/s/ls_we_q/ls_we/'
+check mask 1 '/assign vrf_wbe/s/ls_wbe_q/ls_wbe/'
+check index 1 '/assign ls_hold/s/==/!=/'
+check stall 1 '/assign done_o/s/ \&\& !wait_i//'
+check flags 1 '/assign fflags_we_o/s/done_o/vec_done/'
+check restart 1 '/assign dirty_o/s/ || (vstart_i != 64.d0)//'
+check align 1 '/assign xlate =/s/ \&\& !misalign//'
+check permission 1 '/assign refused/s/!pa_allow_i || //'
+check unpack 1 '/assign access_req_o/s/ \&\& !unpack//'

@@ -153,7 +153,7 @@ scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
 make -C sim formal                   # all unit proofs
 make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
 make -C sim formal-pick              # OOO load pipe and D$ data selection
-make -C sim formal-events            # event timing and double counts on the two-lane core
+make -C sim formal-interfaces        # OOO event and optional vector interfaces
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
@@ -169,7 +169,7 @@ the logic read by the assertions can take arbitrary values. The solver also
 finds a transition between states satisfying the invariants that ends in a
 permitted TLB fill.
 
-The `formal-events` target checks the two-lane performance event logic with
+The `formal-interfaces` target checks the two-lane performance event logic with
 vectors off and on. It replaces the other units with arbitrary signals and
 starts from any register state, including a retiring pair across slots 31
 and 0. One transition checks all 25 event bits and the extra counts for a
@@ -178,6 +178,13 @@ cycle. An instruction translation wait counts only at the start. Each of
 13 planted faults must yield a counterexample. The check assumes the current
 classification table as input. It leaves the original classification and
 the CSR counter selection and accumulation to other checks.
+
+The same command checks the optional vector interface with arbitrary unit
+replies. It checks scalar NaN boxing, vector length control, the delayed
+register write from a load, index hazards, translation requests and status
+updates under backpressure. It must detect 13 more faults in the wrapper.
+It does not verify the arithmetic or memory engines inside the wrapper.
+The formal workflow runs both interface checks before the unit proofs.
 
 The local `formal-pick` target connects the load pipe to the data cache with
 `EARLY_PICK` enabled. It uses Yosys SAT to check the low page bits and every
