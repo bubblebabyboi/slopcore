@@ -1,0 +1,50 @@
+name: Publish the 2026-12-30 Slopcore source candidate
+on:
+  push:
+    branches: [codex/publish-ooo-2026-12-30]
+permissions:
+  contents: write
+concurrency:
+  group: publish-slop-ooo-2026-12-30
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'bubblebabyboi/slopcore' && github.ref == 'refs/heads/codex/publish-ooo-2026-12-30'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TARGET: '22bfb82d5cbc6ad2ecfa921d4ae2a03468fa98ed'
+      TREE: '92a9a0f1c96d636cbc1303b2e3e0ac50d8cf9fca'
+      TAG: slop-ooo-2026-12-30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact candidate and assemble the source
+        run: |
+          test "$(git rev-parse HEAD^)" = "$TARGET"
+          set -euo pipefail
+          test "$(git rev-parse "$TARGET^{tree}")" = "$TREE"
+          cd release-files
+          test "$(cat .git-rev)" = "$TARGET"
+          echo "229f8345024aa0b059854fb258524bb811e917c91a04be9ccf901183e4c52404  $TAG-examples-dtbs.tar.gz" | sha256sum -c -
+          cd ..
+          git archive --format=tar --mtime=2026-12-30T00:00:00Z --prefix="$TAG-source/" --add-file=release-files/.git-rev "$TREE" | gzip -n > "release-files/$TAG-source.tar.gz"
+          cd release-files
+          test "$(tar -xOzf "$TAG-source.tar.gz" "$TAG-source/.git-rev")" = "$TARGET"
+          tar -tzf "$TAG-source.tar.gz" | grep -Fx "$TAG-source/LICENSE"
+          sha256sum "$TAG-source.tar.gz" "$TAG-examples-dtbs.tar.gz" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish the candidate once
+        working-directory: release-files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$TARGET" \
+            --title 'Slopcore FPGA source candidate · 5.71 CoreMark/MHz in simulation' \
+            --notes-file NOTES.md --prerelease \
+            "$TAG-source.tar.gz" "$TAG-examples-dtbs.tar.gz" SHA256SUMS
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isPrerelease
