@@ -393,7 +393,7 @@ module slop_ooo_core
 `endif
   end
 
-  slop_ooo_pages #(.HAS_MMU(slop_pkg::HAS_MMU)) u_pages (
+  slop_ooo_pages #(.HAS_MMU(slop_pkg::HAS_MMU), .REGISTER_ASK(FPGA_TIMING && !HAS_V)) u_pages (
       .clk_i, .rst_ni, .empty_i(sfence || context_changes), .mode_i({data_priv, sum, mxr}),
       .soon_i(head_soon), .access_i(head_access), .va_i(head_va), .write_i(head_write),
       .ok_o(head_pa_ok), .pa_o(head_pa), .allow_o(head_allow), .fault_o(head_fault), .fault_page_o(head_fault_page),
