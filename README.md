@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bubblebabyboi/slopcore/actions/workflows/regression.yml"><img alt="RTL regression" src="https://github.com/bubblebabyboi/slopcore/actions/workflows/regression.yml/badge.svg"></a>
-  <a href="https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml"><img alt="Core regression" src="https://github.com/bubblebabyboi/slopcore/actions/workflows/core-regression.yml/badge.svg"></a>
-  <img alt="riscv-tests: 123/123" src="https://img.shields.io/badge/riscv--tests-123%2F123-brightgreen">
-  <img alt="ACT: 2720/2729, nine waivers" src="https://img.shields.io/badge/ACT-2720%2F2729%20(9%20waivers)-yellowgreen">
-  <img alt="AWS F2: Debian boots" src="https://img.shields.io/badge/AWS%20F2-Debian%20boots-brightgreen">
-  <a href="LICENSE"><img alt="Licence: GPLv3" src="https://img.shields.io/badge/licence-GPLv3-57D0B8"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#rtl"><img alt="RTL regression" src="https://d2d52grn2tqbsv.cloudfront.net/rtl.svg"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#core"><img alt="In-house core regression" src="https://d2d52grn2tqbsv.cloudfront.net/core.svg"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#isa"><img alt="RISC-V ISA tests" src="https://d2d52grn2tqbsv.cloudfront.net/isa.svg"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#act"><img alt="Architecture tests and waivers" src="https://d2d52grn2tqbsv.cloudfront.net/act.svg"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#f2"><img alt="Debian on the AWS F2 release" src="https://d2d52grn2tqbsv.cloudfront.net/f2.svg"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#license"><img alt="Project licence" src="https://d2d52grn2tqbsv.cloudfront.net/license.svg"></a>
 </p>
 
 # Slopcore
