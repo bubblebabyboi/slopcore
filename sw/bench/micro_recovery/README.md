@@ -1,8 +1,11 @@
 # Branch recovery on the two-lane core (#189)
 
 This standalone, scalar benchmark measures extra cycles per additional
-committed direction miss on a warm, register-only loop. Build from the
-repository root with the bare-metal SDK.
+committed direction miss on a warm, register-only loop. The [250 MHz F2
+results and raw UART](../../../docs/evidence/f2-branch-recovery-2026-12-30.md)
+show exactly 11 extra cycles per additional miss in all six sparse comparisons.
+
+Build from the repository root with the bare-metal SDK.
 
 ```sh
 make -C sw/bench/micro_recovery
