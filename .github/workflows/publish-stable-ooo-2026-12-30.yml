@@ -1,0 +1,52 @@
+name: Publish the 2026-12-30 Slopcore source release
+on:
+  push:
+    branches: [codex/publish-stable-ooo-2026-12-30]
+permissions:
+  contents: write
+concurrency:
+  group: publish-slop-ooo-2026-12-30-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'bubblebabyboi/slopcore' && github.ref == 'refs/heads/codex/publish-stable-ooo-2026-12-30'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TARGET: 'b8b6066909116ada156b32681098d1a31980eab7'
+      TREE: '27d1d09ccf2d4d5f4b0605fc437bd2f4e68d3828'
+      TAG: slop-ooo-2026-12-30-main
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact release and assemble the source
+        run: |
+          test "$(git rev-parse HEAD^)" = "$TARGET"
+          set -euo pipefail
+          test "$(git rev-parse "$TARGET^{tree}")" = "$TREE"
+          cd release-files
+          test "$(cat .git-rev)" = "$TARGET"
+          echo "48ab6f2b545449ff2cf564d4a4d4cc20787f5306a0d106f673a13ee8e7f14d94  $TAG-examples-dtbs.tar.gz" | sha256sum -c -
+          cd ..
+          git archive --format=tar --mtime=2026-12-30T00:00:00Z --prefix="$TAG-source/" --add-file=release-files/.git-rev "$TREE" | gzip -n > "release-files/$TAG-source.tar.gz"
+          cd release-files
+          test "$(tar -xOzf "$TAG-source.tar.gz" "$TAG-source/.git-rev")" = "$TARGET"
+          tar -tzf "$TAG-source.tar.gz" | grep -Fx "$TAG-source/LICENSE"
+          sha256sum "$TAG-source.tar.gz" "$TAG-examples-dtbs.tar.gz" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish the release once
+        working-directory: release-files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>/dev/null; then echo "Stable tag already exists"; exit 1; fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$TARGET" \
+            --title 'Slopcore 2026-12-30 · Two-lane RISC-V core · 5.71 CoreMark/MHz' \
+            --notes-file NOTES.md --latest \
+            "$TAG-source.tar.gz" "$TAG-examples-dtbs.tar.gz" SHA256SUMS
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isPrerelease,isDraft,assets | jq -e '(.isPrerelease | not) and (.isDraft | not) and (.assets | length == 3)'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET"
