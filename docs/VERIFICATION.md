@@ -153,7 +153,7 @@ scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
 make -C sim formal                   # all unit proofs
 make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
 make -C sim formal-pick              # OOO load pipe and D$ data selection
-make -C sim formal-interfaces        # OOO event and optional vector interfaces
+make -C sim formal-interfaces        # OOO events, optional vector unit, fetch and decode
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
 make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
@@ -190,7 +190,44 @@ replies. It checks scalar NaN boxing, vector length control, the delayed
 register write from a load, index hazards, translation requests and status
 updates under backpressure. It must detect 13 more faults in the wrapper.
 It does not verify the arithmetic or memory engines inside the wrapper.
-The formal workflow runs both interface checks before the unit proofs.
+
+The front-end checks add four boundaries. Each starts with arbitrary state
+and checks one transition. Each mutation must produce a counterexample.
+
+| Boundary | What the solver checks | Faults |
+|---|---|---:|
+| [Instruction requests](../tb/formal/fv_ooo_fetch_req.sv) | Block, steer, redirect and address selection. A cancelled reply cannot advance the byte queue. Predictor tables and subunit replies are arbitrary. | 11 |
+| [Instruction pages and targets](../tb/formal/fv_ooo_fetch_pages.sv) | The two read ports and a free choice of any of the 16 rows. Split permissions, invalidation, faults, Sv39 and Bare. Signed target addition and comparison. | 20 |
+| [Fetch queue](../tb/formal/fv_ooo_fetch_queue.sv) | All 32 slots, writes and preservation, direct and stored delivery, faults, partial instructions and rollback. | 15 |
+| [Decode to rename](../tb/formal/fv_ooo_dec_extra.sv) | Two rows and a pending group with prefix transfers, cancellation, handoff across rows and operation selection. Both vector settings. | 28 |
+
+The queue check uses Bitwuzla with the actual RAMs. Each queue fault has a
+witness from reset. The wrap check starts with an aligned empty queue at the
+last slot. The decode check takes the two single-instruction decoder outputs
+as inputs. The separate unit proof checks routing for one instruction.
+None of these checks establishes the correctness of all earlier queue
+contents, a full MMU walk or the instruction history through retirement.
+The formal workflow runs these checks before the unit proofs.
+
+**Out-of-order fault inventory (#193, December 30).** Count the site
+changed in the production source, once per deliberate fault. Names below omit
+`slop_ooo_`. The stand-alone timing wrappers are excluded. Each of the 27
+modules has at least one direct test. This measures where the tests inject
+faults. It does not measure the fraction of all possible bugs detected.
+
+| Runner | Modules and number of faults |
+|---|---|
+| [Units](../tb/formal/run.cpp), front end | fetch_look 10, decode_one 15 |
+| Units, rename and retirement | map_ram 1, map 3, rename 11, regfile 6, rob 13 |
+| Units, issue and execution | iq 17, exec 16, alu 5, branch 5, slow 15, head 17 |
+| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 58, dcache_ram 9 |
+| [Interfaces](../tb/formal/prove_interfaces.sh), fetch | fetch 11, fetch_pages 17, fetch_target 3, fetch_queue 15 |
+| Interfaces, decode and control | decode 20, decode_op 8, core 13, vec 13 |
+
+The unit runner also changes the fetch package helper that recognizes x5
+as a link register. This gives 266 module faults and one package fault in
+the unit runner, plus 100 interface faults. Keep the local `formal-pick`
+experiment separate.
 
 The local `formal-pick` target connects the load pipe to the data cache with
 `EARLY_PICK` enabled. It uses Yosys SAT to check the low page bits and every
