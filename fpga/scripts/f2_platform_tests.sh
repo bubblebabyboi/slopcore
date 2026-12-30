@@ -15,7 +15,9 @@
 # fw/fpga_smoke_uart_in.txt, examples/*.bin (SDK examples), linux/
 # (fw_jump.bin, Image, *.dtb, s_hello.bin). The examples come from make -C sim
 # examples-bins, with VECTOR=1 for an image with the vector unit and VECTOR=0
-# for one without. Every step writes
+# for one without. Match the timer to the image. For 250 MHz use
+# make -C sim examples-bins VECTOR=0 SLOP_CORE_HZ=250000000
+# Every step writes
 # OUT_DIR/<step>.host (slop_host stderr) and OUT_DIR/<step>.uart, and
 # a line to OUT_DIR/results.txt.
 set -euo pipefail
@@ -82,6 +84,11 @@ step() {  # step NAME EXPECTED_RC slop_host args...
     platform-failcode)
       grep -Fq 'finisher fail code 42 (0x002a3333)' "$host" &&
         grep -Fq 'result: FAIL (finisher: fail)' "$host" || verdict=MISMATCH ;;
+    ex-block_timer)
+      # A test can pass every cycle check and still print the wrong time.
+      # Use the nominal image rate, not the separate five-second estimate.
+      grep -Eq "^block timer clock: $image_hz Hz[[:space:]]*$" "$uart" &&
+        grep -Eq '^SLOP TEST PASS block_timer[[:space:]]*$' "$uart" || verdict=MISMATCH ;;
     ex-vector_dot)
       if [[ $want == 1 ]]; then
         grep -Fq 'built for vectors (VECTOR=1), but this core has no vector unit' "$uart" &&
@@ -112,6 +119,8 @@ for info in "$OUT/image.txt" "$OUT/calibrated.txt"; do
   grep -Fxq "afi=$AGFI" "$info" || die "host reports a different image"
 done
 grep -F 'calibrated core clock:' "$OUT/clock.host" | tee -a "$R"
+image_hz=$(sed -n 's/^core_clk_hz=//p' "$OUT/image.txt")
+[[ $image_hz =~ ^[1-9][0-9]*$ ]] || die "invalid nominal core frequency"
 vector_bits=$(sed -n 's/^vector_bits=//p' "$OUT/image.txt")
 [[ $vector_bits =~ ^[0-9]+$ ]] || die "invalid vector width"
 if [[ $# == 4 && $vector_bits != 0 ]]; then
