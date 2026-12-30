@@ -14,6 +14,40 @@ static void check_info(struct clk_measurement m, const char *text) {
   assert(!fclose(out));
 }
 
+static void stamps(void) {
+  // The error increases then drops during the sampling loop. The narrow
+  // middle reading must keep its own bound even when the last one is lower.
+  struct clk_stamp a, b;
+  struct clk_point best = {.half = INT64_MAX};
+  assert(clk_stamp_from_timex(&a, 2, 123456, false, 5, 1));
+  assert(clk_stamp_from_timex(&b, 2, 123458, false, 6, 1));
+  clk_consider(&best, a, 1, b);
+  assert(best.ns == 2123457000 && best.half == 2000 && best.maxerror_us == 7);
+  assert(clk_stamp_from_timex(&a, 2, 123459000, true, 4000, 1));
+  assert(clk_stamp_from_timex(&b, 2, 123459031, true, 3000, 1));
+  clk_consider(&best, a, 2, b);
+  assert(clk_stamp_from_timex(&a, 2, 123460, false, 1, 1));
+  assert(clk_stamp_from_timex(&b, 2, 123460, false, 1, 1));
+  clk_consider(&best, a, 3, b);
+  assert(best.cyc == 2 && best.ns == 2123459015 && best.half == 17 && best.maxerror_us == 4001);
+
+  best.half = INT64_MAX;
+  assert(clk_stamp_from_timex(&b, 2, 123460011, true, 100, 0));
+  clk_consider(&best, b, 4, a);  // backwards time
+  assert(best.half == INT64_MAX);
+  clk_consider(&best, a, 5, b);
+  assert(best.half == 1006 && best.maxerror_us == 100);  // microseconds on the first side
+  b.maxerror_us = -1;
+  best.half = INT64_MAX;
+  clk_consider(&best, a, 6, b);
+  assert(best.maxerror_us < 0);
+  assert(!clk_stamp_from_timex(&a, 2, 1000000, false, 0, 1));
+  assert(!clk_stamp_from_timex(&a, 2, 1000000000, true, 0, 1));
+  assert(!clk_stamp_from_timex(&a, 2, 1, true, -1, 1));
+  assert(!clk_stamp_from_timex(&a, 2, 1, true, INT64_MAX, 1));
+  assert(!clk_stamp_from_timex(&a, INT64_MAX, 1, true, 0, 1));
+}
+
 // Check all corners of the uncertainty interval directly in both units.
 // No division or floating-point rounding in the reference comparison.
 static void corners(uint64_t cycles, int64_t ns, int64_t error) {
@@ -30,6 +64,7 @@ static void corners(uint64_t cycles, int64_t ns, int64_t error) {
 }
 
 int main(void) {
+  stamps();
   // Synthetic counts at the two reported rates in the 250 MHz clock
   // record. The actual endpoint uncertainties were not saved. Use unequal
   // ones here so doubling the last endpoint would fail.

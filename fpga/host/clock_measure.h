@@ -3,13 +3,46 @@
 #define SLOP_CLOCK_MEASURE_H
 
 #include <inttypes.h>
+#include <stdbool.h>
 #include <stdio.h>
+
+struct clk_stamp {
+  int64_t ns, maxerror_us, unit_ns;
+};
+
+// adjtimex supplies the timestamp and time-service error in one response.
+// STA_NANO affects only the timestamp fraction here. Both error fields
+// are always in microseconds.
+static inline bool clk_stamp_from_timex(struct clk_stamp *stamp, int64_t sec, int64_t fraction,
+                                        bool nano, int64_t maxerror_us, int64_t precision_us) {
+  const int unit = nano ? 1 : 1000;
+  const __int128 ns = (__int128)sec * 1000000000 + (__int128)fraction * unit;
+  if (fraction < 0 || fraction >= 1000000000 / unit || ns < 0 || ns > INT64_MAX ||
+      maxerror_us < 0 || precision_us < 0 || maxerror_us > INT64_MAX - precision_us)
+    return false;
+  *stamp = (struct clk_stamp){.ns = (int64_t)ns, .maxerror_us = maxerror_us + precision_us, .unit_ns = unit};
+  return true;
+}
 
 struct clk_point {
   uint64_t cyc;
   int64_t ns, half;     // midpoint and uncertainty of the counter read, in ns
-  int64_t maxerror_us;  // reported by the host time service, negative if unknown
+  int64_t maxerror_us;  // host error plus clock precision, negative if unknown
 };
+
+// Choose the tightest counter read, keeping the uncertainty from that
+// read's own timestamps. Each side must fit within the reported radius.
+static inline void clk_consider(struct clk_point *best, struct clk_stamp a, uint64_t cycles,
+                                struct clk_stamp b) {
+  if (b.ns < a.ns) return;
+  const __int128 span = (__int128)b.ns - a.ns;
+  const __int128 half = (span + 1) / 2 + (a.unit_ns > b.unit_ns ? a.unit_ns : b.unit_ns);
+  if (half >= best->half) return;
+  const int64_t error = a.maxerror_us < 0 || b.maxerror_us < 0 ? -1 :
+                        a.maxerror_us > b.maxerror_us ? a.maxerror_us : b.maxerror_us;
+  *best = (struct clk_point){.cyc = cycles, .ns = (int64_t)(a.ns + span / 2),
+                             .half = (int64_t)half, .maxerror_us = error};
+}
 
 struct clk_measurement {
   uint64_t cycles, ns;

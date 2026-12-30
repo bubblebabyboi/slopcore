@@ -592,33 +592,32 @@ static void fdt_check_timebase(const char *path, uint8_t *fdt, size_t len) {
 }
 // ---- Core clock measurement (#119) ----------------------------------------
 #ifndef SV_TEST
-static int64_t host_maxerror_us(void) {
+static struct clk_stamp host_clock_stamp(void) {
 #ifdef __linux__
   struct timex tx = {.modes = 0};
-  if (adjtimex(&tx) == TIME_OK && !(tx.status & STA_UNSYNC)) return tx.maxerror;
+  struct clk_stamp stamp;
+  if (adjtimex(&tx) == TIME_OK && !(tx.status & (STA_UNSYNC | STA_CLOCKERR)) &&
+      clk_stamp_from_timex(&stamp, tx.time.tv_sec, tx.time.tv_usec, tx.status & STA_NANO,
+                           tx.maxerror, tx.precision))
+    return stamp;
 #endif
-  return -1;
+  return (struct clk_stamp){.ns = wall_ns(), .maxerror_us = -1, .unit_ns = 1};
 }
 #endif
 
 // Use the tightest pair of host timestamps around an FPGA counter read.
-// Keep the larger host error on either side of this group of samples.
 static struct clk_point clk_point(void) {
-  struct clk_point best = {.half = INT64_MAX / 2};  // (doubled below)
+  struct clk_point best = {.half = INT64_MAX, .maxerror_us = -1};
 #ifdef SV_TEST
   best = (struct clk_point){.cyc = cycles(), .ns = (int64_t)(now_s() * 1e9), .maxerror_us = -1};
 #else
-  const int64_t before = host_maxerror_us();
   for (int i = 0; i < 200; i++) {
-    const int64_t a = wall_ns();
+    const struct clk_stamp a = host_clock_stamp();
     const uint32_t lo = rd(R_CYCLE_LO);  // captures the high half too
-    const int64_t b = wall_ns();
+    const struct clk_stamp b = host_clock_stamp();
     const uint64_t c = (uint64_t)rd(R_CYCLE_HI) << 32 | lo;
-    if (b >= a && b - a < 2 * best.half)
-      best = (struct clk_point){.cyc = c, .ns = a + (b - a) / 2, .half = (b - a + 1) / 2 + 1};
+    clk_consider(&best, a, c, b);
   }
-  const int64_t after = host_maxerror_us();
-  best.maxerror_us = before < 0 || after < 0 ? -1 : before > after ? before : after;
 #endif
   return best;
 }
@@ -922,7 +921,9 @@ static void usage(const char *p) {
 "                     clock for S seconds and give Linux that value as its\n"
 "                     timebase-frequency. With --info, also print the measured\n"
 "                     core_clk_cycles, core_clk_interval_ns and the uncertainty\n"
-"                     core_clk_error_ppb (parts per billion or unknown)\n"
+"                     core_clk_error_ppb (parts per billion or unknown). Avoid\n"
+"                     other host readers of the slot's cycle counter during\n"
+"                     calibration. The guest can keep running\n"
 "  --keep-timebase    load the --dtb timebase-frequency unchanged\n"
 "  --bin F            baremetal image at 0x80000000 (boot ROM jumps there)\n"
 "  --load 0xADDR=F    image at SoC address ADDR (repeatable; DDR4 0x80000000..\n"

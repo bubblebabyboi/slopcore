@@ -1002,8 +1002,11 @@ On bare metal, use the same rate with `-DSLOP_CORE_HZ=<Hz>` or
 `slop_time_set_hz()`.
 
 To save a calibration for programs on the host, use the current host tool
-with the image already loaded. This command leaves the guest running and
-does not change its timebase.
+with the image already loaded. The guest can keep running with its current
+timebase. Give this command exclusive access to the slot's host-side cycle
+registers during calibration. `--info` takes no slot lock. Reading the low
+word snapshots the high word, so a second host reader crossing a rollover
+can introduce an error of 2³² ticks. Guest reads of the timer CSR are safe.
 
 ```sh
 sudo ./fpga/host/slop_host --info --calibrate 600 > clock.txt
@@ -1013,12 +1016,19 @@ In the key-value output, `core_clk_hz` is the rounded rate.
 `core_clk_cycles` and `core_clk_interval_ns` give the measured interval.
 `core_clk_error_ppb` is an upper bound in parts per billion for that
 rate and for time converted with it. It includes both counter read windows,
-the host time service's maximum error at each endpoint, one tick of counter
-quantization and rounding to whole hertz. Treat `unknown` as no bound.
-The calculation assumes a continuous, synchronized host clock without
-time steps and an uninterrupted FPGA counter. It covers the calibration
-interval only. Recalibrate after a clock change or reload. Later drift
-and the cost of timing a block need separate allowances.
+one tick of counter quantization and rounding to whole hertz.
+
+At each endpoint the host keeps the tightest of 200 counter reads.
+Each timestamp bracketing that read comes with its own maximum error,
+precision and timestamp resolution from Linux
+[`adjtimex`](https://man7.org/linux/man-pages/man2/adjtimex.2.html).
+The calculation allows the larger error on either side. If the selected
+read needs a wall-clock fallback, the result is `unknown`, with no bound.
+The bound assumes the time service covers each returned timestamp,
+a synchronized clock without steps, and an uninterrupted FPGA counter.
+It covers the calibration interval only. Recalibrate after a clock change
+or reload. Later drift and the cost of timing a block need separate
+allowances.
 
 The [250 MHz measurements](evidence/f2-250mhz-timer-2026-12-30/) used an
 earlier host tool. Its 600 s reading reported 11.958 ppm of uncertainty.
