@@ -11,7 +11,8 @@
 `default_nettype none
 module slop_ooo_pages #(
     parameter int unsigned PAGES = 16,  // for loads, and as many for stores
-    parameter bit HAS_MMU = 1'b1
+    parameter bit HAS_MMU = 1'b1,
+    parameter bit REGISTER_ASK = 1'b0
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -47,8 +48,9 @@ module slop_ooo_pages #(
   logic [2*PAGES-1:0] valid_q;
   logic [AW:0]        at, at_q;         // {write, page}
   entry_t             e;
-  // A page is in the table if all parts of its entry are the same. They meet only behind
-  // the register: the address itself comes late.
+  // A page is in the table if all parts of its entry match. A vector address can come
+  // late, so the parts meet after the register. With the scalar address already in a
+  // register, REGISTER_ASK lets the MMU port select start directly from ask_q.
   localparam int unsigned TW = $bits(e.mode) + $bits(e.tag), PW = (TW + 2) / 3;
   logic [TW-1:0]      differ;
   logic [2:0][PW-1:0] part;
@@ -63,7 +65,7 @@ module slop_ooo_pages #(
   assign part = (3*PW)'(differ);
   assign same = {valid_q[at], part[2] == '0, part[1] == '0, part[0] == '0};
   assign hit = &same_q;
-  assign ask = ask_q && !hit;
+  assign ask = ask_q && (REGISTER_ASK || !hit);
   assign ok_o = known_q || hit;
   // In Bare the table still caches PMP decisions, but needs no physical page.
   assign pa_o = HAS_MMU ? {8'd0, pa_q} : va_q;
@@ -85,7 +87,7 @@ module slop_ooo_pages #(
         same_q  <= same;
         known_q <= 1'b0;
         fault_q <= 1'b0;
-        ask_q   <= soon_i;
+        ask_q   <= soon_i && !(REGISTER_ASK && (&same));
       end else if (ask) begin
         known_q <= pa_ok_i;
         fault_q <= fault_i;
