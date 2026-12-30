@@ -104,7 +104,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     logic [7:0] sees;                      // the watched byte, when it was in X
   } load_t;
   load_t x, m1_q, m2_q;
-  logic  put_ready, head_rsp, walk_grant, walk_later;
+  logic  put_ready, head_rsp, walk_grant, walk_allowed, walk_later;
   store_put_t  put_q, put_n;
   cache_ask_t  ask;
   cache_page_t page;
@@ -248,7 +248,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
       .walk_we_i(walk_q.op == DOP_STORE), .walk_data_i(walk_q.data), .walk_guess_i(walk_q.guess),
-      .walk_grant_o(walk_grant), .walk_later_o(walk_later), .walk_rdata_o(walk_rdata),
+      .walk_grant_o(walk_grant), .walk_allowed_o(walk_allowed), .walk_later_o(walk_later), .walk_rdata_o(walk_rdata),
       .side_data_o(side_data), .load_o(load), .store_o(store), .store_addr_o(store_addr),
       .store_bytes_o(store_bytes), .store_data_o(store_data), .miss_o(miss),
       .bus_req_valid_o(bus_valid), .bus_req_ready_i(bus_ready), .bus_req_addr_o(bus_addr),
@@ -327,6 +327,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       else a_head_done: assert (head_q.done || does || ((head_q.op == DOP_LOAD) && cache_en && head_q.addr[8]));
     end
     if (busy && !walks) a_head_stays: assert (head_req || ((dut.side_q == 3'd1) && dut.early_q && !dut.cached_q));  // LOOK
+    a_walk_allowed: assert (walk_allowed == (walk_grant && (!walk_ok_i || walk_q.allow)));
     if (walk_grant && !walk_drop_i) begin
       a_walk: assert (walk_q.on);
       if (walk_q.allow) begin

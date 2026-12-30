@@ -142,6 +142,7 @@ module slop_ooo_dcache
     input  wire                walk_we_i,
     input  wire         [63:0] walk_data_i,
     output wire                walk_grant_o,      // the answer, or the PMP says no
+    output wire                walk_allowed_o,    // grant with a successful PMP verdict
     output wire                walk_later_o,      // no answer: walk_guess_i, and it is not cached
     output wire         [63:0] walk_rdata_o,      // the walker's word, with an allowed read grant
     output wire         [63:0] side_data_o,       // the head's word, with its answer
@@ -614,7 +615,11 @@ module slop_ooo_dcache
   // A walk that the PMP forbids is answered at once, but not in a cycle in which the
   // head asks: with FPGA_TIMING every answer to the walker takes the data translation
   // away for a cycle, and the head would give up a request that is already taken.
-  assign walk_grant_o = ((side_q == DONE) && walker_q && !dropped_q) ||
+  wire walk_reply = (side_q == DONE) && walker_q && !dropped_q;
+  // A grant in FREE always has walk_ok_i && !walk_allow_i. Exclude it
+  // from TLB fills here so the late head request cannot gate the TLB.
+  assign walk_allowed_o = walk_reply && (!walk_ok_i || walk_allow_i);
+  assign walk_grant_o = walk_reply ||
                         ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i &&
                          (walk_lock_i || !head_req_i));
   assign walk_later_o = (side_q == LOOK) && walker_q && !dropped_q && early_q && !cached_q;
@@ -968,6 +973,8 @@ module slop_ooo_dcache
       if ((side_q != FREE) && walker_q && !dropped_q &&
           !(walk_req_i && (walk_addr_i == side_addr_q) && (walk_we_i == (side_op_q == DOP_STORE))))
         $error("slop_ooo_dcache: the walker has given up its request, or asks for something else");
+      if (walk_allowed_o != (walk_grant_o && (!walk_ok_i || walk_allow_i)))
+        $error("slop_ooo_dcache: allowed walk differs from grant and PMP verdict");
       if (walk_grant_o && (!walk_ok_i || walk_allow_i) && !walk_we_i &&
           ((side_q != DONE) || (walk_rdata_o != side_data_o)))
         $error("slop_ooo_dcache: the walker read without the registered word");
