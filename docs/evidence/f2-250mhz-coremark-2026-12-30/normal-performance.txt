@@ -1,0 +1,30 @@
+SLOP PERF region=0 cycles=4334848159 instret=6557729359
+2K performance run parameters for coremark.
+CoreMark Size    : 666
+Total ticks      : 4334848159
+Total time (secs): 17.339393
+Iterations/Sec   : 1441.803674
+Iterations       : 25000
+Compiler version : GCC16.2.0
+Compiler flags   : -march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh -mabi=lp64d -mcmodel=medany -mstrict-align -O2 -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno
+Memory location  : STACK
+seedcrc          : 0xe9f5
+[0]crclist       : 0xe714
+[0]crcmatrix     : 0x1fd7
+[0]crcstate      : 0x8e3a
+[0]crcfinal      : 0xcc42
+Correct operation validated. See README.md for run and reporting rules.
+CoreMark 1.0 : 1441.803674 / GCC16.2.0 -march=rv64gc_zba_zbb_zbc_zbs_zcb_zicond_zbkb_zbkx_zkne_zknd_zknh -mabi=lp64d -mcmodel=medany -mstrict-align -O2 -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno / STACK
+COREMARK performance run: iterations=25000 cycles=4334848159 instret=6557729359 cycles/iteration=173393 CoreMark/MHz=5.767
+COREMARK CRC seedcrc=0xe9f5 crclist=0xe714 crcmatrix=0x1fd7 crcstate=0x8e3a crcfinal=0xcc42 (crcfinal matches the host reference)
+COREMARK CHECK OK iterations=25000
+SLOP TEST PASS coremark
+
+[slop_host] no vector unit: a vector instruction is an illegal instruction
+[slop_host] core clock 250.000000 MHz (fixed MMCM, OCL CLK_KHZ=250000)
+[slop_host] loaded normal-performance.bin: 13416 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.10 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS coremark) after 17.340 s, 4335090887 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000149.5 Hz over 17.3 s (+0.598 ppm from nominal; error below 969.449 ppm)
+[slop_host] traps: 0, last cause 0x000000000000000d pc 0x0000000080004228, STATUS 0x000002c0
