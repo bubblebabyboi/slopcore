@@ -3,13 +3,20 @@
 set -euo pipefail
 set +x
 repo=bubblebabyboi/slopcore
-case ${1:-} in rtl|vector) project=slopcore-ci-$1 ;; *) echo "usage: $0 rtl|vector" >&2; exit 2 ;; esac
+case ${1:-} in
+  rtl|vector|scalar|unit|reference|sdk|crypto) project=slopcore-ci-$1 ;;
+  *) echo "usage: $0 rtl|vector|scalar|unit|reference|sdk|crypto" >&2; exit 2 ;;
+esac
 region=us-east-1
 owner=$(gh api "repos/$repo" --jq '.owner.id')
 [[ $owner == 29047827 && $(gh api user --jq '.id') == "$owner" ]] || exit 1
 filters=$(jq -cn --arg owner "$owner" '[[{type:"EVENT",pattern:"PUSH"},
   {type:"HEAD_REF",pattern:"^refs/heads/.+$"},
   {type:"ACTOR_ACCOUNT_ID",pattern:("^"+$owner+"$")}]]')
+if [[ $1 != rtl && $1 != vector ]]; then
+  # Keep the two unconditional checks for documentation and other small pushes.
+  filters=$(jq -c '.[0] += [{type:"FILE_PATH",pattern:"^((rtl|sim|tb|sw|fpga|tools|regs|scripts|[.]github)/|Makefile$)"}]' <<<"$filters")
+fi
 build() { aws codebuild "$@" --region "$region" --output json; }
 info=$(build batch-get-projects --names "$project" | jq -e '
   .projects[0] | select(.source.location=="https://github.com/bubblebabyboi/slopcore.git")

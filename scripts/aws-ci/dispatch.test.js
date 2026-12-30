@@ -15,14 +15,17 @@ const run = {
 };
 const rtl = {key: 'manual-101-rtl', lane: 'rtl', sha};
 const vector = {key: 'manual-101-vector', lane: 'vector', sha};
+const matrix = ['scalar', 'unit', 'reference', 'sdk', 'crypto',
+  'scalar-v1', 'unit-v1', 'reference-v1', 'sdk-v1', 'crypto-v1']
+  .map(lane => ({key: 'manual-101-' + lane, lane, sha}));
 
 test('each approved button requests exactly its projects at the dispatched commit', () => {
-  assert.deepEqual(jobs([run], now, now), [rtl, vector]);
+  assert.deepEqual(jobs([run], now, now), [rtl, vector, ...matrix]);
   const one = (workflow_id, file) => jobs([{
     ...run, workflow_id, path: '.github/workflows/' + file + '.yml',
   }], now, now);
   assert.deepEqual(one(382655838, 'regression'), [rtl]);
-  assert.deepEqual(one(385010449, 'core-regression'), [vector]);
+  assert.deepEqual(one(385010449, 'core-regression'), [vector, ...matrix]);
   assert.deepEqual(one(385010449, 'regression'), []);
 });
 
@@ -37,7 +40,7 @@ test('ignore unauthorized, malformed, cancelled or replayed dispatches', () => {
   ]) assert.deepEqual(jobs([{...run, ...bad}], now, now), [], JSON.stringify(bad));
   assert.deepEqual(jobs([run], now + 1, now + 1), []); // Before installation.
   assert.deepEqual(jobs([run], now - 1, now - hour), []); // Future timestamp.
-  assert.deepEqual(jobs([run], now + hour - 1, now), [rtl, vector]);
+  assert.deepEqual(jobs([run], now + hour - 1, now), [rtl, vector, ...matrix]);
   assert.deepEqual(jobs([run], now + hour, now), []);
 });
 
@@ -66,8 +69,8 @@ test('retry only failed projects and allow a fresh request at the same SHA', asy
   await assert.rejects(submit(vector, client), /busy/);
   assert.deepEqual([...ledger], [[rtl.key, 'build-1']]);
   for (const job of jobs([run, run, {...run, id: 102}], now, now)) await submit(job, client);
-  assert.deepEqual(starts, [rtl, vector, vector,
-    {...rtl, key: 'manual-102-rtl'}, {...vector, key: 'manual-102-vector'}]);
+  assert.deepEqual(starts, [rtl, vector, vector, ...matrix,
+    ...[rtl, vector, ...matrix].map(job => ({...job, key: job.key.replace('101', '102')}))]);
   assert.equal(ledger.get(vector.key), 'build-3');
 });
 
