@@ -28,7 +28,7 @@
 // Clock domains: clk_main_a0 (250 MHz: Shell interfaces, SmartConnect,
 // DDR controller AXI), the core clock and the HBM clocks (clk_hbm_axi,
 // clk_hbm_ref). The core uses AWS_CLK_GEN group B (clk_extra_b1)
-// unless SLOP_MMCM_254 or SLOP_MMCM_322 selects a local MMCM. The
+// unless SLOP_MMCM_250, SLOP_MMCM_254 or SLOP_MMCM_322 selects a local MMCM. The
 // only crossings are the Xilinx AXI clock converters (incl. the one in
 // the HBM SmartConnect), the HBM wrapper's own XPM cells and XPM CDC
 // cells.
@@ -44,13 +44,17 @@
 // OCL CTRL.soc_reset_req bit (resets to 1) until the host has
 // loaded DDR.
 `undef SLOP_LOCAL_MMCM_HZ
-`ifdef SLOP_MMCM_254
+`ifdef SLOP_MMCM_250
+  `define SLOP_LOCAL_MMCM_HZ 32'd250000000
+`elsif SLOP_MMCM_254
   `define SLOP_LOCAL_MMCM_HZ 32'd254605263
 `elsif SLOP_MMCM_322
   `define SLOP_LOCAL_MMCM_HZ 32'd322265625
 `endif
 `ifndef SLOP_CORE_CLK_KHZ
-  `ifdef SLOP_MMCM_254
+  `ifdef SLOP_MMCM_250
+    `define SLOP_CORE_CLK_KHZ 250000
+  `elsif SLOP_MMCM_254
     `define SLOP_CORE_CLK_KHZ 254605
   `elsif SLOP_MMCM_322
     `define SLOP_CORE_CLK_KHZ 322266
@@ -159,7 +163,13 @@ module cl_slop
   );
 
 `ifdef SLOP_LOCAL_MMCM_HZ
-  `ifdef SLOP_MMCM_254
+  `ifdef SLOP_MMCM_250
+    `ifdef SLOP_MMCM_254
+      $error("Select only one F2 MMCM clock profile");
+    `elsif SLOP_MMCM_322
+      $error("Select only one F2 MMCM clock profile");
+    `endif
+  `elsif SLOP_MMCM_254
     `ifdef SLOP_MMCM_322
       $error("Select only one F2 MMCM clock profile");
     `endif

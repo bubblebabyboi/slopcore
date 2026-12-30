@@ -2,7 +2,7 @@
 # Build the Slopcore AWS F2 CL design checkpoint (issue #54) with the
 # aws-fpga HDK (v2.3.5, Small Shell) on an F2 Developer AMI.
 #
-#   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-254 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
+#   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-250 | --mmcm-254 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
 #                                  [--flow BuildAll|SynthCL|ImplCL]
 #                                  [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core]
 #                                  [--define NAME[=VALUE]]...
@@ -20,6 +20,7 @@
 # --vector puts the vector unit into the image, --no-vector leaves it out. With
 # neither, the line in rtl/core/slop_pkg.sv decides.
 # --define adds any other Verilog define.
+# --mmcm-250 selects the 250 MHz fixed core clock.
 # --mmcm-254 selects the nominal 254.605263 MHz fixed core clock.
 # --mmcm-322 selects the experimental fixed 322.265625 MHz core clock.
 # Otherwise core clock = AWS_CLK_GEN clk_extra_b1, frequency by group-B recipe:
@@ -49,7 +50,7 @@ DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
 while [ $# -gt 0 ]; do
   case "$1" in
     --recipe-b) RECIPE_B="$2"; EXPLICIT_B=1; shift 2 ;;
-    --mmcm-254|--mmcm-322)
+    --mmcm-250|--mmcm-254|--mmcm-322)
       [ "$MMCM" = 0 ] || { echo "fixed clock options are mutually exclusive" >&2; exit 2; }
       MMCM=${1#--mmcm-}; shift ;;
     --recipe-hbm) RECIPE_HBM="$2"; shift 2 ;;
@@ -70,7 +71,7 @@ while [ $# -gt 0 ]; do
       [[ "$2" != SLOP_VECTOR* ]] || { echo "use --vector or --no-vector" >&2; exit 2; }
       case "${2%%=*}" in
         SLOP_MMCM_*|SLOP_LOCAL_MMCM_HZ|SLOP_CORE_CLK_KHZ|SLOP_CORE_CLK_HZ)
-          echo "use --mmcm-254, --mmcm-322 or --recipe-b to select the core clock" >&2; exit 2 ;;
+          echo "use --mmcm-250, --mmcm-254, --mmcm-322 or --recipe-b to select the core clock" >&2; exit 2 ;;
       esac
       DEFINES+=("$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;

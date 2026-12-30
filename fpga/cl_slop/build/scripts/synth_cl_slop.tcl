@@ -39,7 +39,7 @@ if {[info exists ::env(SLOP_CL_DEFINES)]} {
 }
 source ${repo_root}/fpga/scripts/fixed_clock.tcl
 set local_mmcm 0
-foreach profile {254 322} {
+foreach profile {250 254 322} {
   if {"SLOP_MMCM_$profile" in $slop_defines} {
     if {$local_mmcm} { error "fixed clock options are mutually exclusive" }
     set local_mmcm $profile
