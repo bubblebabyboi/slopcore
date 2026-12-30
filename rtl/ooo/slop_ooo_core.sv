@@ -294,7 +294,7 @@ module slop_ooo_core
   logic        head_asks, head_ask_write, head_pa_ok, head_allow, head_fault, head_fault_page;
   logic [63:0] head_ask_va, head_pa;
   logic [63:0] sfence_va;
-  logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant;
+  logic        sfence, sfence_one, context_changes, walk_abandon, walk_lock, walk_we, walk_grant, walk_allowed;
   logic        walk_guess, walk_later, nothing_older, page_first;    // see ireq_spec_o
   logic        tlb2_hit, data_miss;
   // With FPGA_TIMING the translation comes from a register, which has what the port of the
@@ -326,7 +326,7 @@ module slop_ooo_core
     $error("SLOP_MMU must be 0 or 1");
   end
   if (slop_pkg::HAS_MMU) begin : g_mmu
-    slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS)) u_mmu (
+    slop_mmu #(.FPGA_TIMING(FPGA_TIMING), .TLB2_SETS(TLB2_SETS), .PMP_INCLUDES_GRANT(1'b1)) u_mmu (
         .clk_i, .rst_ni, .satp_i(satp), .sum_i(sum), .mxr_i(mxr), .tlb2_hit_o(tlb2_hit), .d_miss_o(data_miss),
         .flush_i(sfence), .flush_one_i(sfence_one), .flush_va_i(sfence_va), .abort_i(trap || context_changes),
         .if_va_i(fetch_va), .if_priv_i(priv), .if_pa_o(fetch_pa), .if_ok_o(fetch_xlate),
@@ -344,14 +344,14 @@ module slop_ooo_core
         .walk_req_o(walk_req), .walk_abandon_o(walk_abandon), .walk_lock_o(walk_lock),
         .walk_addr_o(walk_addr), .walk_we_o(walk_we), .walk_wdata_o(walk_wdata), .walk_acc_o(walk_acc),
         .walk_guess_o(walk_guess), .walk_later_i(walk_later), .walk_grant_i(walk_grant), .walk_rdata_i(walk_rdata),
-        // A read that comes back was allowed when it was sent.
-        .walk_pmp_allow_i(pmp_walk || !pmp_ready[2]));
+        .walk_pmp_allow_i(walk_allowed));
 `ifndef SYNTHESIS
     assign walk_for_data = u_mmu.req_is_data_q;
     assign walk_va = u_mmu.req_va_q;
 `endif
   end else begin : g_bare
-    wire unused_mmu = &{1'b0, satp, page_ahead, sfence_one, sfence_va, walk_grant, walk_later, walk_rdata, data_must, data_va};
+    wire unused_mmu = &{1'b0, satp, page_ahead, sfence_one, sfence_va, walk_grant, walk_allowed,
+                         walk_later, walk_rdata, data_must, data_va};
     // Pass full physical addresses to PMP. The FPGA data port still samples
     // the lookahead address so the access and its protection check line up.
     assign fetch_pa = fetch_va;
@@ -645,7 +645,7 @@ module slop_ooo_core
       .walk_req_i(walk_req), .walk_ok_i(pmp_ready[2]), .walk_allow_i(pmp_walk), .walk_lock_i(walk_lock),
       .walk_drop_i(sfence || trap || context_changes || walk_abandon), .walk_addr_i(walk_addr),
       .walk_we_i(walk_we), .walk_data_i(walk_wdata), .walk_guess_i(walk_guess), .walk_grant_o(walk_grant),
-      .walk_later_o(walk_later), .walk_rdata_o(walk_rdata), .side_data_o(side_data),
+      .walk_allowed_o(walk_allowed), .walk_later_o(walk_later), .walk_rdata_o(walk_rdata), .side_data_o(side_data),
       .load_o(ev_load), .store_o, .store_addr_o, .store_bytes_o, .store_data_o, .miss_o(ev_dmiss),
       .bus_req_valid_o(dbus_req_valid_o), .bus_req_ready_i(dbus_req_ready_i),
       .bus_req_addr_o(dbus_req_addr_o), .bus_req_write_o(dbus_req_write_o),

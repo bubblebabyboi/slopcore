@@ -34,7 +34,10 @@ module slop_mmu #(
     // lookup port below); fetch page register (g_ireg).
     parameter bit FPGA_TIMING = 1'b0,
     // Sets of 4 pages in the second level, 0: there is none.
-    parameter int unsigned TLB2_SETS = 0
+    parameter int unsigned TLB2_SETS = 0,
+    // The OOO cache can report a granted, allowed reply separately from
+    // an immediate denial. Other users provide the PMP verdict alone.
+    parameter bit PMP_INCLUDES_GRANT = 1'b0
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,
@@ -674,7 +677,7 @@ module slop_mmu #(
   logic [63:0] walk_pte;
   tlb_entry_t new_entry;
   assign walk_pte = walk_we_o ? walk_wdata_o : walk_rdata_i;
-  assign walk_fills = walk_grant_i && walk_pmp_allow_i &&
+  assign walk_fills = (PMP_INCLUDES_GRANT || walk_grant_i) && walk_pmp_allow_i &&
                       ((state_q == W_UPD) || ((state_q == W_READ) && !walk_abandon_o && pte_leaf &&
                                               !pte_fault && !pte_needs_upd));
   assign new_entry = looking ? leaf_entry(l2_pte, l2_level) : leaf_entry(walk_pte, level_q);
@@ -724,6 +727,9 @@ module slop_mmu #(
     assign near = near_d;
   end
 `ifndef SYNTHESIS
+  always @(posedge clk_i)
+    if (chk_live_q && PMP_INCLUDES_GRANT && walk_pmp_allow_i && !walk_grant_i)
+      $error("slop_mmu: allowed reply without a walker grant");
   // The registers say what the entries say in the cycle in which the page comes in.
   logic [5:0] exist_f;
   assign exist_f = find_entry(req_va_q, req_asid_q);

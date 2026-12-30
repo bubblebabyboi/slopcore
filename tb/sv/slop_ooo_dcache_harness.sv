@@ -57,6 +57,7 @@ module slop_ooo_dcache_harness
     input  wire         walk_we_i,
     input  wire  [63:0] walk_data_i,
     output wire         walk_grant_o,
+    output wire         walk_allowed_o,
     output wire         walk_later_o,
     output wire  [63:0] walk_rdata_o,
     output wire  [63:0] side_data_o,
