@@ -197,10 +197,11 @@ module slop_mbus_axi4 #(
   logic [AXI_ADDR_W-1:0] araddr_q, awaddr_q;
   logic                  rd_line_q, wr_line_q;
   logic                  inst_q;
-  // W holding register + gather of 64-bit beats into a wide beat.
+  // Each lane gathers its word in the W holding register itself.
   logic          wvalid_q, wlast_q;
-  logic [DW-1:0] wdata_q, gdata_q, gdata_n;
-  logic [SW-1:0] wstrb_q, gstrb_q, gstrb_n;
+  logic [DW-1:0] gdata_q;
+  logic [SW-1:0] gstrb_q;
+  logic [RATIO-1:0] filled_q;
   logic          w_complete;
   // Read unpacking.
   logic [LANE_W-1:0] rd_lane_q;
@@ -262,11 +263,6 @@ module slop_mbus_axi4 #(
     rsp_rdata_o = rbuf_q[63:0];
     rsp_last_o = ack_q || ((rcnt_q == (RSH + 1)'(1)) && rlast_q) ||
                  (zeros_q && (ocnt_q == 4'd1));
-    // Gather the accepted write beat into its 64-bit lane.
-    gdata_n = gdata_q;
-    gstrb_n = gstrb_q;
-    gdata_n[64*req_lane +: 64] = req_wdata_i;
-    gstrb_n[8*req_lane +: 8] = req_be_i;
     // A wide W beat is complete on a single-beat write, on the
     // top lane, or on the last beat of the burst.
     w_complete = (req_lane == LANE_W'(RATIO - 1)) || req_last_i;
@@ -316,8 +312,8 @@ module slop_mbus_axi4 #(
     m_axi_awprot = 3'b000;      // unprivileged, secure, data
     m_axi_awqos = 4'd0;
     m_axi_awvalid = awvalid_q;
-    m_axi_wdata = wdata_q;
-    m_axi_wstrb = wstrb_q;
+    m_axi_wdata = gdata_q;
+    m_axi_wstrb = gstrb_q;
     m_axi_wlast = wlast_q;
     m_axi_wvalid = wvalid_q;
     m_axi_bready = 1'b1;
@@ -353,8 +349,7 @@ module slop_mbus_axi4 #(
       inst_q <= 1'b0;
       wvalid_q <= 1'b0;
       wlast_q <= 1'b0;
-      wdata_q <= '0;
-      wstrb_q <= '0;
+      filled_q <= '0;
       gdata_q <= '0;
       gstrb_q <= '0;
       rd_lane_q <= '0;
@@ -405,6 +400,17 @@ module slop_mbus_axi4 #(
       if (b_fire) oldest_q <= oldest_q + 1'b1;
       wait_q <= wait_q & left;
 
+      // Sample free lanes without waiting for request acceptance. Only
+      // an accepted word locks its lane. A narrow write needs zeros in
+      // the other lanes. WVALID holds the entire beat through stalls,
+      // and req_ready_o prevents another write while WVALID is high.
+      for (int unsigned i = 0; i < RATIO; i++) begin
+        if (!wvalid_q && !filled_q[i]) begin
+          gdata_q[64*i +: 64] <= (req_lane == LANE_W'(i)) ? req_wdata_i : '0;
+          gstrb_q[8*i +: 8] <= (req_lane == LANE_W'(i)) ? req_be_i : '0;
+        end
+      end
+
       // Request beats (IDLE: first beat of any request; WR: the
       // remaining beats of a written line).
       if (req_fire && req_first) begin
@@ -437,14 +443,10 @@ module slop_mbus_axi4 #(
         if (req_first) awvalid_q <= 1'b1;
         if (w_complete) begin
           wvalid_q <= 1'b1;
-          wdata_q <= gdata_n;
-          wstrb_q <= gstrb_n;
           wlast_q <= req_last_i;
-          gdata_q <= '0;
-          gstrb_q <= '0;
+          filled_q <= '0;
         end else begin
-          gdata_q <= gdata_n;
-          gstrb_q <= gstrb_n;
+          filled_q[req_lane] <= 1'b1;
         end
         st_q <= S_WR;
         if (req_last_i) begin
