@@ -143,7 +143,8 @@ module slop_ooo_dcache
     input  wire         [63:0] walk_data_i,
     output wire                walk_grant_o,      // the answer, or the PMP says no
     output wire                walk_later_o,      // no answer: walk_guess_i, and it is not cached
-    output wire         [63:0] side_data_o,       // what head or walker have read, with the answer
+    output wire         [63:0] walk_rdata_o,      // the walker's word, with an allowed read grant
+    output wire         [63:0] side_data_o,       // the head's word, with its answer
     // Events
     output wire                load_o,            // a load, the head or the walker has read,
     output wire                store_o,           // a store was taken:
@@ -618,6 +619,10 @@ module slop_ooo_dcache
                          (walk_lock_i || !head_req_i));
   assign walk_later_o = (side_q == LOOK) && walker_q && !dropped_q && early_q && !cached_q;
   assign side_data_o = (side_q == DONE) ? side_rdata_q : side_word;
+  // Only the head needs the live word in DATA. The walker always reads in
+  // DONE (the grant in FREE is a PMP denial). Keep the RAM way selection
+  // off the path through PTE checks to the TLB write enables.
+  assign walk_rdata_o = side_rdata_q;
 
   // For the counters. Two loads in one cycle, one of them of head or walker, are one.
   assign load_o = (tell_o.hit && page_i.ok && !page_i.other) || (side_q == DATA) || (quick && at_once) ||
@@ -963,6 +968,9 @@ module slop_ooo_dcache
       if ((side_q != FREE) && walker_q && !dropped_q &&
           !(walk_req_i && (walk_addr_i == side_addr_q) && (walk_we_i == (side_op_q == DOP_STORE))))
         $error("slop_ooo_dcache: the walker has given up its request, or asks for something else");
+      if (walk_grant_o && (!walk_ok_i || walk_allow_i) && !walk_we_i &&
+          ((side_q != DONE) || (walk_rdata_o != side_data_o)))
+        $error("slop_ooo_dcache: the walker read without the registered word");
       if (page_i.fetch && !page_i.ok) $error("slop_ooo_dcache: a load without a page");
     end
 `endif

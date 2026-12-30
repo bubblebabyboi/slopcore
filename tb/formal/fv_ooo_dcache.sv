@@ -232,7 +232,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     end
 
   logic        bus_valid, bus_ready, bus_write, bus_last, bus_rsp, bus_rsp_last, bus_rsp_read;
-  logic [63:0] bus_addr, bus_wdata, bus_rdata, side_data, store_addr, store_data;
+  logic [63:0] bus_addr, bus_wdata, bus_rdata, walk_rdata, side_data, store_addr, store_data;
   logic [7:0]  bus_len, bus_be, store_bytes;
   logic [8:0]  bus_rsp_addr;
   logic        store, load, miss;
@@ -248,7 +248,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       .walk_req_i(walk_q.on), .walk_ok_i, .walk_allow_i(walk_q.allow),
       .walk_lock_i(walk_q.on && (walk_q.op == DOP_STORE)), .walk_drop_i, .walk_addr_i({55'd0, walk_q.addr}),
       .walk_we_i(walk_q.op == DOP_STORE), .walk_data_i(walk_q.data), .walk_guess_i(walk_q.guess),
-      .walk_grant_o(walk_grant), .walk_later_o(walk_later),
+      .walk_grant_o(walk_grant), .walk_later_o(walk_later), .walk_rdata_o(walk_rdata),
       .side_data_o(side_data), .load_o(load), .store_o(store), .store_addr_o(store_addr),
       .store_bytes_o(store_bytes), .store_data_o(store_data), .miss_o(miss),
       .bus_req_valid_o(bus_valid), .bus_req_ready_i(bus_ready), .bus_req_addr_o(bus_addr),
@@ -331,8 +331,11 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       a_walk: assert (walk_q.on);
       if (walk_q.allow) begin
         a_walk_done: assert (walk_q.done || ((walk_q.op == DOP_LOAD) && cache_en && walk_q.addr[8]));
-        if ((walk_q.op == DOP_LOAD) && (walk_q.addr[8:3] == watch))
-          a_walk_load: assert (side_data[LANE*8+:8] == arch_q);
+        if (walk_q.op == DOP_LOAD) begin
+          a_walk_tap: assert (walk_rdata == side_data);
+          if (walk_q.addr[8:3] == watch)
+            a_walk_load: assert (walk_rdata[LANE*8+:8] == arch_q);
+        end
       end
     end
     // Only a guess has to come again, and only for a table that is not cached. (It may have
