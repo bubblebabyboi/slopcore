@@ -320,6 +320,34 @@ const vector<Proof> kProofs = {
       {"FENCE.I leaves rename open", "((opcode == MISC_MEM) && (funct3 == 3'b001))", "1'b0"},
       {"every vector instruction is safe", "(opcode == OP_V) && (funct3 == 3'b111);", "(opcode == OP_V);"},
       {"a head instruction ignores the request to run alone", "alone = slower_i.head;", "alone = 1'b0;"}}},
+    {"ooo_head",
+     {"rtl/core/slop_pkg.sv", "rtl/core/slop_vec_pkg.sv", "rtl/ooo/slop_ooo_pkg.sv",
+      "rtl/core/slop_cache_pkg.sv", "rtl/core/slop_amo.sv", "rtl/core/slop_vlegal.sv",
+      "rtl/ooo/slop_ooo_head.sv"},
+     {},
+     {"--allow-use-before-declare -D SLOP_VECTOR=1", "--allow-use-before-declare -D SLOP_VECTOR=0"},
+     10,
+     true,
+     {{"a fence loses its ordering flag on entry", "in[l].orders = !in[l].stop &&", "in[l].orders = 1'b0 &&"},
+      {"a stop starts behind older work", "first.stop ? alone && drained", "first.stop ? drained"},
+      {"a stop passes an older store", "first.stop ? alone && drained", "first.stop ? alone"},
+      {"a start while an older instruction can fail",
+       "certain(progress_i.any_other, progress_i.other, first.rob)", "1'b1"},
+      {"an access passes an older load", "left_i.load && rob_before(left_i.load_rob, first.rob)", "1'b0"},
+      {"an atomic accepts a stale store queue answer", "&& asked_q && none_before_i", "&& none_before_i"},
+      {"an atomic ignores a conflicting store", "asked_q && none_before_i", "asked_q"},
+      {"the store queue looks at the next word", "store: first.store, offset: ahead_opnd_q[0][11:3]",
+       "store: first.store, offset: ahead_opnd_q[0][11:3] + 9'd1"},
+      {"status does not wait for a possible Dirty bit", "first.status && gets_dirty", "1'b0"},
+      {"a change of SUM passes older loads", "MODE = 64'h000E_1800", "MODE = 64'h000A_1800"},
+      {"a CSR passes an outstanding FPU result", "(first.c.csr || first.c.sc) && fpu_left_q",
+       "first.c.sc && fpu_left_q"},
+      {"the next instruction overlaps a busy FPU", "(state_q == FPU) && fpu_waits[2]", "(state_q == FPU)"},
+      {"a scalar starts in the last cycle of vset", "(vset_last && first.c.vec)", "vset_last"},
+      {"a lost booking leaves the head free", "(state_q == BOOK) && !book_taken_i &&", "(state_q == BOOK) &&"},
+      {"a flush still lets work start", "(ready[take_q] || whole) && !flush_i.valid", "(ready[take_q] || whole)"},
+      {"the queue skips a place", "take_q + at_t'(start);", "take_q + at_t'(1);"},
+      {"the following instruction runs instead", "if (start) run_q <= first;", "if (start) run_q <= item_q[second];"}}},
     {"ooo_alu",
      {"rtl/core/slop_pkg.sv", "rtl/core/slop_bext_pkg.sv", "rtl/core/slop_alu.sv",
       "rtl/core/slop_bext.sv", "rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_alu.sv"},
@@ -1076,7 +1104,7 @@ int main(int argc, char** argv) {
   check_workflow(proofs);
 
   // Only the proofs that read a file of this list (git diff --name-only). Half of them
-  // read the OOO package. Count it for both decoders and register bank sizes.
+  // read the OOO package. Count it for the decoders, register bank sizes and head arbitration.
   if (const char* list = std::getenv("CHANGED"); list && *list) {
     const string changed = "\n" + read(list) + "\n";
     auto in_list = [&](const string& f) { return changed.find("\n" + f + "\n") != string::npos; };
@@ -1084,7 +1112,7 @@ int main(int argc, char** argv) {
     auto same = [&](const Proof* p) {
       for (const string& f : files_of(*p))
         if (in_list(f) && (f != "rtl/ooo/slop_ooo_pkg.sv" || p->name == "ooo_alu" ||
-                           p->name == "ooo_decode" || p->name == "ooo_regfile"))
+                           p->name == "ooo_decode" || p->name == "ooo_regfile" || p->name == "ooo_head"))
           return false;
       return !flow;
     };
