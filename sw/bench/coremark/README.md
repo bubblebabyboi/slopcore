@@ -190,7 +190,7 @@ sha256sum -c SHA256SUMS
 mkdir logs
 for name in normal-validation normal-performance frost-validation frost-performance; do
     sudo -n "$HOST" --info >"logs/$name.info" 2>"logs/$name.info.host"
-    for field in slot=0 "afi=$AGFI" vector_bits=0 core_clk_hz=250000000 build_clk_khz=250000; do
+    for field in slot=0 "afi=$AGFI" vector_bits=0 l2_kib=0 core_clk_hz=250000000 build_clk_khz=250000; do
         grep -Fxq "$field" "logs/$name.info"
     done
     sudo -n "$HOST" --bin "$name.bin" --verify --on-reboot exit --timeout 120 \

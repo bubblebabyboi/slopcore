@@ -1,0 +1,4 @@
+normal-validation mcycle=4347651288 minstret=6567479849 measured_Hz=250000069.5 bound_ppm=679.921
+normal-performance mcycle=4334848159 minstret=6557729359 measured_Hz=250000149.5 bound_ppm=969.450 CoreMark/MHz=5.767215 CoreMark/s=1441.804536
+frost-validation mcycle=4008132338 minstret=5691969485 measured_Hz=250000141.3 bound_ppm=237.564
+frost-performance mcycle=3988001431 minstret=5669620712 measured_Hz=250000133.1 bound_ppm=364.623 CoreMark/MHz=6.268804 CoreMark/s=1567.201877

@@ -8,8 +8,11 @@ sha256sum -c SHA256SUMS
 check_run() {
     local name=$1 mode=$2 base=$3
     local field
-    for field in slot=0 "afi=$agfi" vector_bits=0 build_clk_khz=250000 core_clk_hz=250000000 core_clk_khz=250000; do
-        grep -Fxq "$field" "$base.info" || { echo "$name: wrong board configuration" >&2; return 1; }
+    for field in slot=0 "afi=$agfi" vector_bits=0 l2_kib=0 build_clk_khz=250000 core_clk_hz=250000000 core_clk_khz=250000; do
+        if [[ $(grep -c "^${field%%=*}=" "$base.info") != 1 ]] || ! grep -Fxq "$field" "$base.info"; then
+            echo "$name: missing, ambiguous or wrong ${field%%=*}" >&2
+            return 1
+        fi
     done
     awk -v name="$name" -v mode="$mode" -v agfi="$agfi" -v flags="$(cat "$name.flags")" \
         -v bytes="$(wc -c <"$name.bin")" '

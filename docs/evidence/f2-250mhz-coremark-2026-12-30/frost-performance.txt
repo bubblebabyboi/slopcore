@@ -1,0 +1,29 @@
+SLOP PERF region=0 cycles=3988001431 instret=5669620712
+2K performance run parameters for coremark.
+CoreMark Size    : 666
+Total ticks      : 3988001431
+Total time (secs): 15.952006
+Iterations/Sec   : 1567.201042
+Iterations       : 25000
+Compiler version : GCC16.2.0
+Compiler flags   : -march=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpause -mabi=lp64d -mcmodel=medany -mstrict-align -O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling -fbranch-probabilities -fprofile-correction -mtune=generic-ooo -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno
+Memory location  : STACK
+seedcrc          : 0xe9f5
+[0]crclist       : 0xe714
+[0]crcmatrix     : 0x1fd7
+[0]crcstate      : 0x8e3a
+[0]crcfinal      : 0xcc42
+Correct operation validated. See README.md for run and reporting rules.
+CoreMark 1.0 : 1567.201042 / GCC16.2.0 -march=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpause -mabi=lp64d -mcmodel=medany -mstrict-align -O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling -fbranch-probabilities -fprofile-correction -mtune=generic-ooo -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno / STACK
+COREMARK performance run: iterations=25000 cycles=3988001431 instret=5669620712 cycles/iteration=159520 CoreMark/MHz=6.268
+COREMARK CRC seedcrc=0xe9f5 crclist=0xe714 crcmatrix=0x1fd7 crcstate=0x8e3a crcfinal=0xcc42 (crcfinal matches the host reference)
+COREMARK CHECK OK iterations=25000
+SLOP TEST PASS coremark
+[slop_host] no vector unit: a vector instruction is an illegal instruction
+[slop_host] core clock 250.000000 MHz (fixed MMCM, OCL CLK_KHZ=250000)
+[slop_host] loaded frost-performance.bin: 28072 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.68 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS coremark) after 15.953 s, 3988329669 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000133.1 Hz over 16.0 s (+0.532 ppm from nominal; error below 364.622 ppm)
+[slop_host] traps: 0, last cause 0x000000000000000d pc 0x0000000080004228, STATUS 0x000002e0
