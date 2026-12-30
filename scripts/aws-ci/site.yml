@@ -1,0 +1,82 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Read-only public Slopcore CI badges and result page
+Resources:
+  Reports:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+  Access:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: slopcore-ci-results
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  Site:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: Slopcore public build results
+        Enabled: true
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: Results
+            DomainName: !GetAtt Reports.RegionalDomainName
+            OriginAccessControlId: !GetAtt Access.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: Results
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          MinTTL: 0
+          DefaultTTL: 60
+          MaxTTL: 120
+          ForwardedValues:
+            QueryString: false
+            Cookies:
+              Forward: none
+  ReadReports:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Reports
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              - !Sub "${Reports.Arn}/index.html"
+              - !Sub "${Reports.Arn}/rtl.svg"
+              - !Sub "${Reports.Arn}/core.svg"
+              - !Sub "${Reports.Arn}/isa.svg"
+              - !Sub "${Reports.Arn}/act.svg"
+              - !Sub "${Reports.Arn}/f2.svg"
+              - !Sub "${Reports.Arn}/license.svg"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Site}"
+Outputs:
+  Domain:
+    Value: !GetAtt Site.DomainName
+  Bucket:
+    Value: !Ref Reports

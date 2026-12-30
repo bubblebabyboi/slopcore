@@ -8,9 +8,10 @@ is built and what it changes in these circuits. Where this page compares it with
 something, that is the
 [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests.
 
-**The clock is not measured yet.** [`ooo_clock.tcl`](../fpga/scripts/ooo_clock.tcl)
-places and routes every circuit on the F2's FPGA, but has not been run. Until
-then the logic levels below are the only hint.
+[All four original two-lane circuits](evidence/f2-ooo-units-2026-12-30/README.md)
+met a 3.333 ns setup constraint in separate Vivado routes on the F2 part.
+The execution unit had the smallest margin at +0.248 ns. The complete
+[processor on F2](evidence/f2-250mhz-release-2026-12-30/README.md) runs at 250 MHz.
 
 - [Results](#results)
 - [Wake and pick](#wake-and-pick)
@@ -424,6 +425,14 @@ core, that question took 12 levels.
 
 - **Eight bits of the tag pick the way,** and the whole tag, compared beside it, says
   whether it is a hit. For that a set never holds two lines with the same eight bits.
+  In M1 the core compares each RAM tag and the tag of the forwarded word with two
+  possible keys. One comes from the small TLB. The other comes from a page already
+  known on a retry, or from the address for a large page or a bare build. M2 chooses
+  between the two sets of matches and still checks the full tag and permissions.
+  This moves the short comparisons off the path from the registered page number
+  to the next instruction's operands. It adds work in M1 after the tags have been
+  put in RAM order. The [connected proof](VERIFICATION.md#formal-proofs) checks
+  that the same words are selected in the same cycle.
 - **A whole line goes in or out in one cycle.** There are as many ways as words in a
   line, and word w of way k is in RAM k ^ w. So a load finds its word of every way at one
   place of all RAMs, and the words of one line are in different RAMs. In the RAMs a line

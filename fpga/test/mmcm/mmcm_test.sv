@@ -9,9 +9,6 @@ module MMCME4_BASE #(
     output wire CLKFBOUTB, CLKOUT0B, CLKOUT1, CLKOUT1B, CLKOUT2, CLKOUT2B,
                 CLKOUT3, CLKOUT3B, CLKOUT4, CLKOUT5, CLKOUT6
 );
-  if (CLKIN1_PERIOD != 4.0 || DIVCLK_DIVIDE != 4 ||
-      CLKFBOUT_MULT_F != 20.625 || CLKOUT0_DIVIDE_F != 4.0)
-    $error("wrong 322 MHz profile");
   wire grant;
   assign LOCKED = grant && !RST && !PWRDWN;
   assign CLKOUT0 = !CLKIN1;
@@ -32,20 +29,33 @@ endmodule
 
 module mmcm_test (
     input wire clk, shell_n, sdk_n, grant,
-    output wire core_n, reset, wired,
-    output wire [31:0] rtc_inc
+    output wire [2:0] core_n, reset, wired,
+    output wire [31:0] rtc_250, rtc_254, rtc_322
 );
-  // The hardware timer resets to the Q8.24 increment for the exact rate.
-  /* verilator lint_off PINMISSING */
-  slop_ocl_regs #(.CORE_CLK_KHZ(322266), .CORE_CLK_HZ(322265625)) regs (
-    .clk_i(clk), .rst_ni(shell_n), .s_axil_awvalid(1'b0), .s_axil_wvalid(1'b0),
-    .s_axil_arvalid(1'b0), .rtc_inc_o(rtc_inc)
-  );
-  /* verilator lint_on PINMISSING */
-  wire core_clk;
-  slop_mmcm_322 dut (clk, shell_n, sdk_n, core_clk, core_n);
-  assign dut.u_mmcm.grant = grant;
-  assign reset = dut.u_mmcm.RST;
-  assign wired = dut.u_mmcm.CLKIN1 == clk && !dut.u_mmcm.PWRDWN &&
-                 dut.u_mmcm.CLKFBIN == grant && dut.u_bufg.I == !clk && core_clk == !clk;
+  for (genvar p = 0; p < 3; ++p) begin : g_profile
+    localparam int HZ = p == 0 ? 250000000 : p == 1 ? 254605263 : 322265625;
+    localparam int KHZ = p == 0 ? 250000 : p == 1 ? 254605 : 322266;
+    wire core_clk;
+    slop_mmcm #(.CORE_HZ(HZ)) dut (clk, shell_n, sdk_n, core_clk, core_n[p]);
+    assign dut.u_mmcm.grant = grant;
+    assign reset[p] = dut.u_mmcm.RST;
+    assign wired[p] = dut.u_mmcm.CLKIN1 == clk && !dut.u_mmcm.PWRDWN &&
+                      dut.u_mmcm.CLKFBIN == grant && dut.u_bufg.I == !clk && core_clk == !clk &&
+                      dut.u_mmcm.CLKIN1_PERIOD == 4.0 &&
+                      dut.u_mmcm.DIVCLK_DIVIDE == (p == 0 ? 1 : p == 1 ? 19 : 4) &&
+                      dut.u_mmcm.CLKFBOUT_MULT_F == (p == 0 ? 5.000 : p == 1 ? 96.750 : 20.625) &&
+                      dut.u_mmcm.CLKOUT0_DIVIDE_F == (p == 2 ? 4.0 : 5.0);
+
+    // The hardware timer resets to the Q8.24 increment for the nominal Hz.
+    wire [31:0] inc;
+    /* verilator lint_off PINMISSING */
+    slop_ocl_regs #(.CORE_CLK_KHZ(KHZ), .CORE_CLK_HZ(HZ)) regs (
+      .clk_i(clk), .rst_ni(shell_n), .s_axil_awvalid(1'b0), .s_axil_wvalid(1'b0),
+      .s_axil_arvalid(1'b0), .rtc_inc_o(inc)
+    );
+    /* verilator lint_on PINMISSING */
+    if (p == 0) assign rtc_250 = inc;
+    else if (p == 1) assign rtc_254 = inc;
+    else assign rtc_322 = inc;
+  end
 endmodule

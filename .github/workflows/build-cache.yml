@@ -1,24 +1,8 @@
 name: Build cache
 
-# Compiles for main what the jobs of a pull request compile, because they can only read
-# what a run on main has saved (.github/actions/build-cache). No test runs here: if it is
-# red, pull requests only take longer. One machine: 2 minutes if little is new, 23 if
-# everything is.
-
+# Optional warm-up for manual and scheduled Actions runs. CodeBuild uses
+# fresh workers. No tests run here.
 "on":
-  push:
-    branches: [main]
-    paths:
-      - "rtl/**"
-      - "tb/**"
-      - "sim/**"
-      - "fpga/**"
-      - "tools/core-model/**"
-      - "scripts/ci_*"
-      - ".github/actions/**"
-      - ".github/workflows/build-cache.yml"
-      - ".github/workflows/core-regression.yml"
-      - ".github/workflows/regression.yml"
   workflow_dispatch:
 
 permissions:

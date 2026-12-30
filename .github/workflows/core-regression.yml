@@ -1,28 +1,16 @@
 name: In-house core regression
 
-# Issue #28: exercise the in-house core in CI.
-#   Pull requests: unit tests; on the out-of-order core and
-#     its FPGA version all that it passes (make -C sim ooo-core) but the runs with
-#     every instruction alone; the directed programs on the reference core
-#     (interrupt sweeps thinned to six offsets); a riscv-tests subset. The job
-#     "Plan" (scripts/ci_plan.sh) adds the SDK examples, the crypto library, the
-#     second-level cache or more of the reference core if the change concerns them, and
-#     leaves out what it cannot concern. The ooo-vector tests use the core with
-#     the vector unit. The other tests use the core without it.
-#   Every night on main, and by hand: all of it, without the vector unit and with it.
-#     A bug that a pull request did not see is on main until then: look at the night's
-#     runs before the next merge.
-#     The whole directed suites run in full-regression.yml, also every night.
-# Full ACT and the Linux boot (full-regression.yml), random programs against Spike
-# (random-programs.yml) and the large proofs (formal.yml) run every night, too.
-#
-# GitHub gives us 20 machines. So that pull requests do not wait for the night, it uses 14 at
-# most, and a run by hand 7: `max-parallel` limits the long lists, and the short jobs of all
-# workflows are in one group, `one-by-one`, where one runs at a time.
-
+# Issue #28. The default manual and nightly matrices test both VECTOR settings.
+# At night full-regression.yml runs the directed suites. A manual run can
+# also select the shorter PR matrix, including all three ooo-vector shards
+# and the seed 197 trap replay. Both modes cover every group of files.
 "on":
-  pull_request:
   workflow_dispatch:
+    inputs:
+      pr_matrix:
+        description: "Use the short PR matrix including the vector-only replays"
+        type: boolean
+        default: false
   # GitHub starts these six to ten hours late, so in the morning they are done.
   schedule:
     - cron: "47 1 * * *"
@@ -44,10 +32,7 @@ env:
   VECTOR: "0"
 
 concurrency:
-  # One group per branch: a push to a pull request replaces its run. On main one
-  # per commit.
-  group: core-regression-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: core-regression-${{ github.sha }}-${{ inputs.pr_matrix && 'short' || 'all' }}
 
 jobs:
   plan:
@@ -63,27 +48,23 @@ jobs:
       crypto: ${{ steps.changed.outputs.crypto }}
       l2: ${{ steps.changed.outputs.l2 }}
       image: ${{ steps.changed.outputs.image }}
-      vector: ${{ github.event_name == 'pull_request' && '[0]' || '[0, 1]' }}
+      vector: ${{ inputs.pr_matrix && '[0]' || '[0, 1]' }}
     steps:
       - name: Check out Slopcore
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2  # a pull request is tested as a merge into main
 
-      # The rules are in scripts/ci_plan.sh.
-      - name: What does this change concern?
+      - name: Include every test group
         id: changed
         run: |
           set -o pipefail
-          scripts/ci_plan.sh ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'all' }} |
-            tee -a "$GITHUB_OUTPUT"
+          scripts/ci_plan.sh all | tee -a "$GITHUB_OUTPUT"
 
   unit-tbs:
     name: Unit TBs (VECTOR=${{ matrix.vector }})
     needs: plan
     if: needs.plan.outputs.unit == 'true'
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('unit-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      group: ${{ inputs.pr_matrix && format('unit-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -148,7 +129,7 @@ jobs:
     if: needs.plan.outputs.code == 'true' && github.event_name != 'schedule'
     uses: ./.github/workflows/directed.yml
     with:
-      suites: ${{ github.event_name != 'pull_request' && 'all' || needs.plan.outputs.reference == 'true' && 'quick with FPGA version' || 'quick' }}
+      suites: ${{ inputs.pr_matrix && 'quick with FPGA version' || 'all' }}
       vector: ${{ needs.plan.outputs.vector }}
 
   random-programs:
@@ -156,7 +137,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.reference == 'true'
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('random-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      group: ${{ inputs.pr_matrix && format('random-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -207,17 +188,16 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 20 || 2 }}
+      max-parallel: ${{ inputs.pr_matrix && 20 || 2 }}
       matrix:
-        # Make targets; PART splits the longest lists. ooo-vector is what a pull request
-        # runs with the vector unit; at night the whole lists run with it, too.
+        # PART splits the longest lists. The short matrix includes ooo-vector.
         part: >-
-          ${{ fromJSON(github.event_name == 'pull_request' &&
+          ${{ fromJSON(inputs.pr_matrix &&
           '["ooo-open ooo-random", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4"]' ||
           '["ooo-open ooo-random", "ooo-fpga PART=1/4", "ooo-fpga PART=2/4", "ooo-fpga PART=3/4", "ooo-fpga PART=4/4", "ooo-alone"]') }}
         vector: ${{ fromJSON(needs.plan.outputs.vector) }}
         include: >-
-          ${{ fromJSON(github.event_name == 'pull_request' &&
+          ${{ fromJSON(inputs.pr_matrix &&
           '[{"part": "ooo-vector PART=1/3", "vector": 1}, {"part": "ooo-vector PART=2/3 vec", "vector": 1}, {"part": "ooo-vector PART=3/3 ooo-random SEEDS=1-4", "vector": 1}, {"part": "MMU=0 nommu", "vector": 0}]' || '[{"part": "MMU=0 nommu", "vector": 0}, {"part": "MMU=0 nommu", "vector": 1}]') }}
     env:
       VECTOR: ${{ matrix.vector }}
@@ -272,7 +252,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.examples == 'true'
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('sdk-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      group: ${{ inputs.pr_matrix && format('sdk-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -306,6 +286,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          if [[ $VECTOR == 0 ]]; then bash sw/sdk/tests/timer_build.sh; fi
           make -C sim -j4 --output-sync=target examples socrtl socrtl-ram-range crypto-header \
             2>&1 | tee build-ci-sdk.log
           grep -E "EXAMPLE|SOC RTL TB PASS" build-ci-sdk.log >> "$GITHUB_STEP_SUMMARY"
@@ -351,7 +332,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.crypto == 'true'
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('crypto-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
+      group: ${{ inputs.pr_matrix && format('crypto-{0}-{1}', github.run_id, strategy.job-index) || 'one-by-one' }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -430,7 +411,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 20 || 1 }}
+      max-parallel: ${{ inputs.pr_matrix && 20 || 1 }}
       matrix:
         # Those with the second-level cache only if the change concerns it.
         target: >-
@@ -472,8 +453,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # The check branch protection requires on main. It keeps this name and passes
-  # only if every job above passed, or was left out because the plan says so.
+  # Require every planned job to pass.
   core-tbs:
     name: Verilator unit + directed core TBs
     if: always()
@@ -565,7 +545,7 @@ jobs:
 
   act-smoke:
     name: ACT I+M generation + run on the core (nightly, VECTOR=${{ matrix.vector }})
-    if: github.event_name != 'pull_request'
+    if: ${{ !inputs.pr_matrix }}
     concurrency:
       group: one-by-one
       queue: max

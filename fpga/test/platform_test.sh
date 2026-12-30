@@ -94,6 +94,8 @@ case " $* " in
       MOCK_IMAGE=agfi-00000000000000000
     fi
     printf 'slot=0\nafi=%s\ncore_clk_khz=100000\nvector_bits=%s\n' "$MOCK_IMAGE" "$MOCK_BITS"
+    if [[ $* == *"--calibrate 5"* ]]; then echo core_clk_hz=100000137
+    else echo core_clk_hz=100000000; fi
     if [[ $MOCK_BITS == 0 ]]; then echo "dtb=$MOCK_TREE"; else echo dtb=slop-f2-100-v.dtb; fi
     if [[ $* == *"--calibrate 5"* ]]; then
       echo '[slop_host] calibrated core clock: 100000000.0 Hz over 5.0 s' >&2
@@ -116,8 +118,23 @@ case " $* " in
   *" --memtest "*) if [[ $MOCK_FAULT == host ]]; then inject host; exit 2; fi ;;
   *cpu_soc_test.bin*" --scrub never "*|*" --scrub never "*cpu_soc_test.bin*)
     if [[ $MOCK_FAULT == ecc ]]; then inject ecc; fail timeout; fi
+    case "$MOCK_FAULT" in
+      clean|missing-pass|masked-error|unexpected-scrub)
+        inject "$MOCK_FAULT"
+        if [[ $MOCK_FAULT != missing-pass ]]; then echo 'SOC CPU PASS'; fi
+        if [[ $MOCK_FAULT == masked-error ]]; then echo '[slop_host] first memory error: SLVERR' >&2; fi
+        if [[ $MOCK_FAULT == unexpected-scrub ]]; then echo '[slop_host] scrubbed DDR4 (64 GiB)' >&2; fi
+        echo '[slop_host] result: PASS (SOC CPU PASS)' >&2
+        exit 0 ;;
+    esac
     echo '[slop_host] first memory error: read of SoC PA 0x80000000: SLVERR' >&2
     fail 'memory error (STATUS.mem_err)' ;;
+  *cpu_soc_test.bin*)
+    if [[ $MOCK_FAULT == no-scrub ]]; then inject no-scrub
+    else echo '[slop_host] scrubbed DDR4 (64 GiB)' >&2; fi
+    echo 'SOC CPU PASS'
+    echo '[slop_host] result: PASS (SOC CPU PASS)' >&2
+    exit 0 ;;
   *" --ignore-mem-err "*)
     addr=0x0000001480000000
     if [[ $MOCK_FAULT == missing-capture && $* == *f2_platform_test.bin* ]]; then
@@ -137,6 +154,15 @@ case " $* " in
     [[ $* == *"--save 0xC80000000=$MOCK_OUT/pmem-after.bin:4K"* ]]
     if [[ $MOCK_FAULT == pmem ]]; then inject pmem; echo PMEMDISK
     else echo REBOOTED; fi > "$MOCK_OUT/pmem-after.bin" ;;
+  *block_timer.bin*)
+    [[ $* == *"--exit SLOP TEST PASS block_timer" ]]
+    case "$MOCK_FAULT" in
+      timer-clock) inject timer-clock; echo 'block timer clock: 250000000 Hz' ;;
+      timer-missing) inject timer-missing ;;
+      *) printf 'block timer clock: 100000000 Hz\r\n' ;;
+    esac
+    if [[ $MOCK_FAULT == timer-failed ]]; then inject timer-failed
+    else printf 'SLOP TEST PASS block_timer'; fi ;;
   *vector_dot.bin*)
     if [[ $MOCK_BITS == 0 ]]; then
       if [[ $MOCK_FAULT == vector ]]; then inject vector; fail FAIL; fi
@@ -173,8 +199,11 @@ check() {  # fault or good, vector width, optional required Linux DTB
   PATH=$work/bin MOCK_DIR=$work MOCK_OUT=$out MOCK_FAULT=$fault MOCK_BITS=$bits \
     MOCK_IMAGE=$image MOCK_TREE=$tree bash "$work/scripts/f2_platform_tests.sh" "$image" "$payload" "$out" "$@" \
     > "$work/log" 2>&1 || rc=$?
-  if [[ $fault == good ]]; then
+  if [[ $fault == good || $fault == clean ]]; then
     [[ $rc == 0 ]] || { cat "$work/log" >&2; exit 1; }
+    if [[ $fault == clean ]]; then
+      grep -Fq '#62 not reproduced' "$out/results.txt"
+    fi
     for step in ecc62-noscrub cpu-scrub memtest-engine platform platform-oob platform-failcode platform-reboot \
                 memtest-core ram-range ram-range-outside smoke s_hello ex-hello ex-vector_dot ex-hbm_touch console bulk-t1 bulk-t8; do
       grep -q "^$step " "$out/results.txt" || { echo "missed $step" >&2; exit 1; }
@@ -197,11 +226,14 @@ check() {  # fault or good, vector width, optional required Linux DTB
   [[ -z $(ls -A "$TMPDIR") ]] || { echo "bulk files left after $fault" >&2; exit 1; }
 }
 check good 0
+check clean 0 "$tree"
 check good 0 "$tree"
 check good 512 "$tree"
 check good 512 slop-f2-100-v.dtb
-for bad in load wrong-image host-image host ecc code vector pmem missing-capture wrong-address short ddr hbm stale existing \
-           console-exit console-marker missing missing-hbm linux-marker timebase; do
+for bad in load wrong-image host-image host ecc missing-pass masked-error unexpected-scrub no-scrub \
+           code vector pmem missing-capture wrong-address short ddr hbm stale existing \
+           console-exit console-marker missing missing-hbm linux-marker timebase \
+           timer-clock timer-missing timer-failed; do
   check "$bad" 0 "$tree"
 done
 echo 'platform_test: mock F2 sessions and failure checks passed'

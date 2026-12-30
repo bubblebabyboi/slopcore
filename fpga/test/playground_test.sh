@@ -6,8 +6,9 @@ scripts=$(cd "$(dirname "$0")/../scripts" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp/home PATH=$tmp/bin:/usr/bin:/bin
-unset SLOP_AGFI
-public=agfi-001832f8948ac0d11
+unset SLOP_AGFI SLOP_LINUX_TAG
+public=agfi-0137d4febc74b170c
+vector=agfi-001832f8948ac0d11
 candidate=agfi-0123456789abcdef0
 other=agfi-0abcdef0123456789
 src=$HOME/slopcore/fpga/scripts
@@ -20,7 +21,17 @@ cat > "$tmp/bin/sudo" <<'FAKE'
 set -eu
 echo "${0##*/} $*" >> "$HOME/log"
 case "${0##*/}:$1" in
-  git:*|make:*|sudo:DEBIAN_FRONTEND=noninteractive|sudo:*/slop_host) ;;
+  git:*|make:*|sudo:DEBIAN_FRONTEND=noninteractive|sudo:sh|flock:-n) ;;
+  sudo:*/slop_host)
+    if [[ $2 == --info ]]; then
+      echo "core_clk_khz=$MOCK_KHZ"
+      echo "vector_bits=$MOCK_BITS"
+    fi ;;
+  slop_host:--help) echo --info ;;
+  sha256sum:-c) cat > "$HOME/checked" ;;
+  stat:-c) echo 1 ;;
+  od:-An)
+    case "$*" in *-j1080*) echo ef53 ;; *"-j 1028"*) echo 1 ;; *) echo 0 ;; esac ;;
   sudo:fpga-describe-local-image) cat "$HOME/slot" ;;
   sudo:fpga-load-local-image) [[ ! -e $HOME/no-load ]] || exit 0; echo "AFI 0 $5 loaded 0 ok 0" > "$HOME/slot" ;;
   *) exit 99 ;;
@@ -46,6 +57,14 @@ echo "AFI 0 $public loaded 0 ok 0" > "$HOME/slot"
 for s in slop-run slop-linux; do cmp "$HOME/bin/$s" "$src/$s"; done
 "$run" hello.bin
 if grep -q 'fpga-load-' "$HOME/log"; then exit 1; fi
+# Compiling for V must never switch images implicitly or reset the slot.
+: > "$HOME/log"
+if "$run" --vector hello.c 2>"$tmp/error"; then exit 1; else [[ $? == 2 ]]; fi
+grep -Fq "SLOP_AGFI=$vector" "$tmp/error"
+[[ ! -s $HOME/log ]]
+SLOP_AGFI=$vector "$run" --vector vector.bin
+grep -Fxq "sudo fpga-load-local-image -S 0 -I $vector -H" "$HOME/log"
+: > "$HOME/log"
 cat > "$HOME/slot" <<END
 AFI 1 $candidate loaded 0 ok 0
 AFI 0 ${candidate}a loaded 0 ok 0
@@ -88,4 +107,49 @@ echo "AGFI=$public" > "$src/slop-run"
 if SLOP_AGFI=$other "$setup" 2>/dev/null; then exit 1; fi
 "$run" hello.bin
 [[ $(cat "$HOME/slot") == "AFI 0 $candidate loaded 0 ok 0" ]]
+
+# Run the installed Linux wrapper against a tiny cached release. A stale
+# device tree in that directory must not override the manifest.
+export SLOP=$HOME/slopcore SLOP_LINUX_CACHE=$HOME/cache SLOP_LINUX_TMP=$tmp SLOP_DISK=$HOME/disk
+dl=$SLOP_LINUX_CACHE/test
+mkdir -p "$dl" "$SLOP/fpga/host"
+ln -s "$tmp/bin/sudo" "$SLOP/fpga/host/slop_host"
+for cmd in curl zstd truncate flock stat od sha256sum; do ln -s sudo "$tmp/bin/$cmd"; done
+echo disk > "$SLOP_DISK"
+for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-250,-254,-322}{,-v}.dtb; do
+  echo mock > "$dl/$f"
+  echo "mock  $f" >> "$dl/SHA256SUMS"
+done
+# Check the two public image and Linux release pairs before testing overrides.
+tag=slop-linux-f2-250-2026-12-30
+old=slop-linux-f2-2026-12-26
+ln -s "$dl" "$SLOP_LINUX_CACHE/$tag"
+MOCK_KHZ=250000 MOCK_BITS=0 "$scripts/slop-linux" -- --timeout 60
+[[ $(cat "$HOME/slot") == "AFI 0 $public loaded 0 ok 0" ]]
+grep -Fq -- "--dtb $SLOP_LINUX_CACHE/$tag/slop-f2-250.dtb " "$HOME/log"
+legacy=$SLOP_LINUX_CACHE/$old
+mkdir "$legacy"
+for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-100}.dtb; do
+  echo mock > "$legacy/$f"
+  echo "mock  $f" >> "$legacy/SHA256SUMS"
+done
+SLOP_AGFI=$vector MOCK_KHZ=100000 MOCK_BITS=512 "$scripts/slop-linux" --tag "$old" -- --timeout 60
+[[ $(cat "$HOME/slot") == "AFI 0 $vector loaded 0 ok 0" ]]
+grep -Fq -- "--dtb $legacy/slop-f2-100.dtb " "$HOME/log"
+check_tree() {
+  : > "$HOME/log"
+  MOCK_KHZ=$1 MOCK_BITS=$2 "$HOME/bin/slop-linux" --tag test -- --timeout 60
+  grep -Fxq "mock  $3" "$HOME/checked"
+  grep -Fq -- "--dtb $dl/$3 " "$HOME/log"
+}
+check_tree 250000 0 slop-f2-250.dtb
+check_tree 250000 512 slop-f2-250-v.dtb
+check_tree 254605 0 slop-f2-254.dtb
+check_tree 254605 512 slop-f2-254-v.dtb
+check_tree 322266 512 slop-f2-322-v.dtb
+grep -Ev -- '-(250|254)' "$dl/SHA256SUMS" > "$dl/old"
+mv "$dl/old" "$dl/SHA256SUMS"
+check_tree 250000 0 slop-f2.dtb
+check_tree 250000 512 slop-f2-v.dtb
+check_tree 254605 512 slop-f2-v.dtb
 echo 'playground_test: safe image selection and installation passed'

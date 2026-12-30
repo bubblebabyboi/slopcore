@@ -1,0 +1,4 @@
+clock.txt 250000182.1 Hz over 120.0 s (+0.729 ppm from nominal; error below 115.590 ppm)
+login1.clock 250000226.2 Hz over 53.5 s (+0.905 ppm from nominal; error below 53.861 ppm)
+login2.clock 250000215.1 Hz over 53.6 s (+0.860 ppm from nominal; error below 259.086 ppm)
+programs.clock 250000142.9 Hz over 258.2 s (+0.572 ppm from nominal; error below 7.386 ppm)

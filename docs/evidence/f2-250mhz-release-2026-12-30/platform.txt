@@ -1,0 +1,32 @@
+[slop_host] calibrated core clock: 249993665.9 Hz over 5.0 s (-25.337 ppm from nominal; error below 3382.518 ppm)
+No ECC error observed before scrub (#62 not reproduced)
+ecc62-noscrub          rc=0 (want 0) OK  [2 s]  PASS (SOC CPU PASS) after 0.002 s, 528148 core cycles
+cpu-scrub              rc=0 (want 0) OK  [6 s]  PASS (SOC CPU PASS) after 0.002 s, 541871 core cycles
+memtest-engine         rc=0 (want 0) OK  [30 s]
+platform               rc=0 (want 0) OK  [1 s]  PASS (finisher: power off) after 0.005 s, 1372706 core cycles
+platform-oob           rc=0 (want 0) OK  [2 s]  PASS (finisher: power off) after 0.006 s, 1378499 core cycles
+platform-failcode      rc=1 (want 1) OK  [1 s]  FAIL (finisher: fail) after 0.006 s, 1380077 core cycles
+platform-reboot        rc=0 (want 0) OK  [2 s]  PASS (finisher: power off) after 0.011 s, 2813904 core cycles
+memtest-core           rc=0 (want 0) OK  [2 s]  PASS (finisher: power off) after 1.059 s, 264774735 core cycles
+ram-range              rc=0 (want 0) OK  [2 s]  PASS (RAM RANGE PASS) after 0.000 s, 60958 core cycles
+ram-range-outside      rc=0 (want 0) OK  [1 s]  PASS (RAM RANGE PASS) after 0.000 s, 79389 core cycles
+smoke                  rc=0 (want 0) OK  [1 s]  PASS (FPGA SMOKE PASS) after 0.021 s, 5363371 core cycles
+s_hello                rc=0 (want 0) OK  [2 s]  PASS (HELLO FROM S-MODE) after 0.018 s, 4415474 core cycles
+ex-aes                 rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.000 s, 60487 core cycles
+ex-block_timer         rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.000 s, 83781 core cycles
+ex-crypto_instr        rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.013 s, 3143155 core cycles
+ex-event_counters      rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.001 s, 152551 core cycles
+ex-fp_math             rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.000 s, 49846 core cycles
+ex-hbm_touch           rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.011 s, 2674534 core cycles
+ex-hello               rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.000 s, 61862 core cycles
+ex-sha256              rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.001 s, 159572 core cycles
+ex-timer_irq           rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.000 s, 65031 core cycles
+console                rc=4 (want 4: detached)
+bulk-t1                rc=0 (want 0) OK  [126 s]  PASS (SOC CPU PASS) after 0.002 s, 535086 core cycles
+bulk-t8                rc=0 (want 0) OK  [93 s]  PASS (SOC CPU PASS) after 0.002 s, 538834 core cycles
+linux                  rc=0 (want 0) OK  [28 s]  PASS (LINUX_BOOT_OK) after 26.136 s, 6533993804 core cycles
+done Wed Dec 30 13:00:42 UTC 2026
+[slop_host] memtest ddr: PASS, 0 errors, 19.5 s (14.08 GB/s over 4 passes)
+[slop_host] memtest hbm: PASS, 0 errors, 8.6 s (8.00 GB/s over 4 passes)
+MEMTEST ddr points 1048576 stride 65536 errors 0 write_cycles 48670515 verify_cycles 145168134
+MEMTEST hbm points 262144 stride 65536 errors 0 write_cycles 11907528 verify_cycles 42938438

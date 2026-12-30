@@ -28,7 +28,7 @@
 // Clock domains: clk_main_a0 (250 MHz: Shell interfaces, SmartConnect,
 // DDR controller AXI), the core clock and the HBM clocks (clk_hbm_axi,
 // clk_hbm_ref). The core uses AWS_CLK_GEN group B (clk_extra_b1)
-// unless SLOP_MMCM_322 selects a local MMCM fed by clk_main_a0. The
+// unless SLOP_MMCM_250, SLOP_MMCM_254 or SLOP_MMCM_322 selects a local MMCM. The
 // only crossings are the Xilinx AXI clock converters (incl. the one in
 // the HBM SmartConnect), the HBM wrapper's own XPM cells and XPM CDC
 // cells.
@@ -43,8 +43,20 @@
 // two resets until it locks as well. The SoC itself is held by the
 // OCL CTRL.soc_reset_req bit (resets to 1) until the host has
 // loaded DDR.
+`undef SLOP_LOCAL_MMCM_HZ
+`ifdef SLOP_MMCM_250
+  `define SLOP_LOCAL_MMCM_HZ 32'd250000000
+`elsif SLOP_MMCM_254
+  `define SLOP_LOCAL_MMCM_HZ 32'd254605263
+`elsif SLOP_MMCM_322
+  `define SLOP_LOCAL_MMCM_HZ 32'd322265625
+`endif
 `ifndef SLOP_CORE_CLK_KHZ
-  `ifdef SLOP_MMCM_322
+  `ifdef SLOP_MMCM_250
+    `define SLOP_CORE_CLK_KHZ 250000
+  `elsif SLOP_MMCM_254
+    `define SLOP_CORE_CLK_KHZ 254605
+  `elsif SLOP_MMCM_322
     `define SLOP_CORE_CLK_KHZ 322266
   `else
     `define SLOP_CORE_CLK_KHZ 62500
@@ -138,9 +150,6 @@ module cl_slop
   );
 
   logic clk_core;
-`ifndef SLOP_MMCM_322
-  assign clk_core = gen_clk_extra_b1;
-`endif
 
   logic main_rst_n;        // main-domain fabric (PCIS slice, SmartConnect)
   logic core_rst_n;        // core domain + converter core-side
@@ -153,11 +162,22 @@ module cl_slop
     .dest_arst (main_rst_n)
   );
 
-`ifdef SLOP_MMCM_322
-  if (`SLOP_CORE_CLK_KHZ != 322266) begin : g_bad_core_clock
-    $error("SLOP_MMCM_322 requires SLOP_CORE_CLK_KHZ=322266");
+`ifdef SLOP_LOCAL_MMCM_HZ
+  `ifdef SLOP_MMCM_250
+    `ifdef SLOP_MMCM_254
+      $error("Select only one F2 MMCM clock profile");
+    `elsif SLOP_MMCM_322
+      $error("Select only one F2 MMCM clock profile");
+    `endif
+  `elsif SLOP_MMCM_254
+    `ifdef SLOP_MMCM_322
+      $error("Select only one F2 MMCM clock profile");
+    `endif
+  `endif
+  if (`SLOP_CORE_CLK_KHZ != (`SLOP_LOCAL_MMCM_HZ + 500) / 1000) begin : g_bad_core_clock
+    $error("SLOP_CORE_CLK_KHZ must match the F2 MMCM clock profile");
   end
-  slop_mmcm_322 CORE_MMCM (
+  slop_mmcm #(.CORE_HZ(`SLOP_LOCAL_MMCM_HZ)) CORE_MMCM (
     .clk_main_i  (clk_main_a0),
     .rst_main_ni (rst_main_sync_n),
     .sdk_rst_ni  (gen_rst_b1_n & gen_rst_main_n),
@@ -165,6 +185,7 @@ module cl_slop
     .rst_src_no  (core_rst_src_n)
   );
 `else
+  assign clk_core = gen_clk_extra_b1;
   assign core_rst_src_n = gen_rst_b1_n & gen_rst_main_n;
 `endif
 
@@ -318,8 +339,8 @@ module cl_slop
     .RAM_SIZE     (RAM_SIZE),                 // docs/LINUX_PLATFORM.md
     .DDR_BASE     (64'h0),                    // SoC 0x8000_0000 -> AXI 0x0
     .CORE_CLK_KHZ (32'(`SLOP_CORE_CLK_KHZ)),
-`ifdef SLOP_MMCM_322
-    .CORE_CLK_HZ  (32'd322265625),
+`ifdef SLOP_LOCAL_MMCM_HZ
+    .CORE_CLK_HZ  (`SLOP_LOCAL_MMCM_HZ),
 `endif
     .HBM_PRESENT  (EN_HBM != 0),
     .HBM_RECIPE   (4'(`SLOP_HBM_RECIPE))
@@ -1414,3 +1435,4 @@ module cl_slop
   end
 
 endmodule // cl_slop
+`undef SLOP_LOCAL_MMCM_HZ

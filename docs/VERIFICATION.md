@@ -9,14 +9,14 @@ the gates are listed in [`../AGENTS.md`](../AGENTS.md) (`make test`,
 | Flow | What it checks | Entry point |
 |---|---|---|
 | Unit and directed core tests | each RTL unit, then directed asm (`sw/core-tests`) on the [reference core](#the-tests-of-the-out-of-order-core), with coverage | `make core-test` |
-| **The core against the reference core** | riscv-tests, directed asm and random programs: both must retire the same instructions | `make -C sim ooo-core` ([below](#the-tests-of-the-out-of-order-core)); every pull request |
+| **The core against the reference core** | riscv-tests, directed asm and random programs: both must retire the same instructions | `make -C sim ooo-core` ([below](#the-tests-of-the-out-of-order-core)). See [PR selection](#what-runs-when) |
 | riscv-tests | upstream rv64ui/um/ua/uf/ud/uc/mi/si `-p-`, on the reference core with random bus timing, and on the core | `make riscv-tests`; `make -C sim ooo-riscv-tests` |
 | ACT (riscv-arch-test) | signatures vs the Sail reference, per extension | `scripts/build_act4_core.sh`, `sim/run_act_core_par.sh` ([`sw/act4-core`](../sw/act4-core/README.md)) |
 | Linux boot | OpenSBI and Linux 6.12 to user space on the RTL SoC, no kernel error or warning and no failed driver in the log | `sim/run_linux_boot.sh` |
-| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | every night and on demand: `.github/workflows/full-regression.yml` (this page) |
-| **Formal proofs** | single units, for every input and any length of time | `make -C sim formal` (this page); CI `.github/workflows/formal.yml`: in a pull request those that it changes, every night all |
+| **Full regression** | Linux boot and all of ACT, each on the core and on the [reference core](#the-tests-of-the-out-of-order-core), and on the FPGA version of each; the whole directed suites with the caches on and off, on the reference core and its FPGA version | [Nightly, on demand or with the `full-regression` label](#full-regression) |
+| **Formal proofs** | single units, for every input and any length of time | `make -C sim formal`. [CI](#formal-proofs) includes `LARGE=1` on every selected PR and every night |
 | TestFloat | the FPU against SoftFloat | `scripts/testfloat_fpu_vectors.sh` |
-| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core (this page); `ooo-random` in every pull request, and nightly with Spike: `.github/workflows/random-programs.yml` |
+| **Our own random programs** | every instruction in every mode, and what is hard for an out-of-order core: the same instructions retire on the core, on three builds of the reference core and on Spike | `make -C sim random-programs` for the reference core, `ooo-random` for the core. [Nightly comparison with Spike](#our-own-random-programs) |
 
 ## With and without the vector unit
 
@@ -56,86 +56,78 @@ default changes no test.
 
 ## What runs when
 
-**A pull request** runs what finds most bugs in about ten minutes: lint and synthesis, the
-unit tests, all programs of the core but those with every instruction alone, also on its FPGA
-version, random programs, the directed programs on the reference core, and a riscv-tests
-subset. The job `Plan` in
-[`core-regression.yml`](../.github/workflows/core-regression.yml) looks at the files that
-change and adds the SDK examples, the crypto library, the second-level cache or more of
-the reference core. All this runs without the vector unit. Three more jobs run the programs
-that use vectors, the test of the unit and a few random programs with it. The proofs of a
-unit run when it changes, and all of them when the proof flow does. What a change cannot
-concern is left out: no core is built for documents or the files of Linux, and no program
-runs on the core for the bridge to the FPGA's memory. Changes to the bridge, its tests
-or their build run `make -C sim axibridge` in the unit job at all four AXI widths.
-The rules, with their reasons, are in
-[`scripts/ci_plan.sh`](../scripts/ci_plan.sh). A file without a rule starts the tests, and
-each of these jobs looks at the end if it has read a file that the rules leave out, and
-fails then. When the installation script or `make test` changes, both run on
-an Ubuntu 24.04 with nothing installed, as the README says
-([`clean-install.yml`](../.github/workflows/clean-install.yml)). When the
-Linux files change, the released Debian boots in QEMU with the new device trees and
-examples, as on a core without vectors and on one with them
-([`debian-qemu.yml`](../.github/workflows/debian-qemu.yml)).
+**[AWS CodeBuild](../scripts/aws-ci/README.md) runs the automatic PR checks.**
+Every three minutes the AWS controller looks for open, ready-for-review PRs
+from the repository owner with both branches in this repository. Mark a draft
+ready to enter the queue. Forks and other authors' PRs are outside this
+automatic path. GitHub supplies the source, proposed merge and changed files.
+PR tests run independently of the GitHub Actions runner queue.
+
+The controller tests GitHub's proposed merge commit. It reads the complete
+PR file list, including both names of a renamed file. `scripts/aws-ci/native/pr_plan.hpp`
+combines the tests required by all those paths. An isolated AWS reporter
+posts **`AWS CodeBuild / PR`** on that merge commit after checking the current
+base, head and label. A branch build cannot satisfy the merge check. A missing
+build or an incomplete file list cannot produce a pass.
+
+| Selection | Checks |
+|---|---|
+| Every eligible PR, including documentation | RTL and host tests, lint, synthesis and the vector unit. The vector worker runs all three parts of `ooo-vector`, including the FPGA trap replay with memory seed 197, and random programs. |
+| CPU and test changes | The unit worker includes the bridge at four AXI widths. The scalar worker runs `ooo-open`, `ooo-fpga`, random programs, riscv-tests and its smoke subset. The reference worker runs both quick directed suites, MMU-off tests and random programs. Unknown paths select all three workers. |
+| SDK, crypto, platform and related RTL | The relevant examples, crypto library and timing tests, FPGA image harness, second-level cache, F2 memory map and host tests. |
+| CI scripts | Changes to non-Markdown files under `scripts/aws-ci/`, the core test planner or `sim/Makefile` select every standard PR group above. |
+| Installer, proof or Linux inputs | A clean install and `make test`, the complete [formal run](#formal-proofs), or a [Debian boot in QEMU](../scripts/aws-ci/debian.sh) in both vector settings with updated examples and device trees, as applicable. |
+
+The unit and CPU workers also use [`scripts/ci_plan.sh --check`](../scripts/ci_plan.sh)
+to detect dependencies missing from the file rules. The FPGA testbenches
+exercise the RTL in simulation. Physical F2 results are separate release evidence.
 
 CI builds the simulators of whole cores with clang (`COMPILER=clang`), the testbenches of single
 modules with GCC, both without coverage (`COV=0`), and `make -j4` shares its four processes among
 all simulators of a job. The coverage report is only in `make core-test`, which CI does not run.
 
-**Every night** everything runs on `main`, without the vector unit and with it: all of the
-above, the large sizes of the proofs, random programs against Spike, and the full
-regression. The schedule says 1:47 UTC, but GitHub starts such runs six to ten hours late.
+**Every night at 01:47 UTC**, AWS selects one `main` commit for the full
+regression, clean install, large proofs, release evidence and Spike comparisons.
+The CPU suites run with vectors both off and on. GitHub Actions remains
+available for scheduled and manual fallback runs. Pushes and PRs do not start
+Actions. The `pr_matrix` option in [core-regression.yml](../.github/workflows/core-regression.yml)
+selects the shorter Actions matrix, including the seed 197 replay. It does
+not shorten the [AWS builds requested by a manual dispatch](../scripts/aws-ci/README.md#triggers).
 
-GitHub gives us 20 machines at a time. The night uses 14 of them at most, a run by hand 7,
-so that a pull request does not wait for them: each long list of jobs has a `max-parallel`, and
-the short jobs of all workflows run one after the other, in the group `one-by-one`. With the
-times of 2026-12-29 the night takes 2 hours and 20 minutes (1,310 minutes of machine time).
-A new long list needs a `max-parallel`, too.
-
-A branch need not be up to date to be merged. So `main` can have a bug until the next
-morning, either one that only a long test finds, or two changes that do not fit together.
 **Look at the runs of the night before the first merge of the day.** If one is red, repair or
 revert the change that broke it before anything else is merged.
 
 ### What CI keeps between runs
 
-GitHub's cache has 10 GB for this repository. A pull request reads what runs on `main` have
-saved, and what it has saved itself.
-
-- **Tools**: the action [`tools`](../.github/actions/tools/action.yml) keeps the packages, one
-  entry per list. After a change of the list or of the runner's image the first job loads them
-  from Ubuntu's servers and makes a new entry.
-- **Compiled simulators**: [`build-cache.yml`](../.github/workflows/build-cache.yml) compiles them
-  after each merge, without a test, and the action
-  [`build-cache`](../.github/actions/build-cache/action.yml) gives that to every job. `ccache`
-  takes a file from there if the C++ that Verilator writes for it is the same, whatever has
-  changed in the RTL. A pull request also keeps what it compiles, for its next push. A simulator
-  that is new in a job of a pull request belongs into
-  [`ci_fill_cache.sh`](../scripts/ci_fill_cache.sh).
+Each AWS build starts on a fresh Ubuntu 24.04 worker. Tests within one build
+can share compiled simulators and firmware. Workers have no shared writable
+cache. GitHub Actions keeps its separate [package](../.github/actions/tools/action.yml)
+and [compiler](../.github/actions/build-cache/action.yml) caches.
+[`build-cache.yml`](../.github/workflows/build-cache.yml) can warm the latter
+manually with [`ci_fill_cache.sh`](../scripts/ci_fill_cache.sh).
 
 ## Full regression
 
-The Linux boots, all of ACT and the whole directed suites. They run every night on `main`,
-and on any branch when asked for:
+Add the `full-regression` label to an eligible PR to request the full AWS
+matrix for its current and subsequent proposed merges. This includes both
+vector settings of the core suites, `ooo-alone`, eight Linux boots, all ACT
+shards and the full directed suites. The planner retains any additional
+clean install, formal and Debian checks selected by the changed files.
+A pass from the shorter plan cannot satisfy the labelled request.
 
-- on a pull request: set the label `full-regression`. It runs then, and
-  again on every push while the label is there;
-- on a branch: `gh workflow run full-regression.yml --ref <branch>`.
-
-The last job, `Full regression`, is green only if every other job is.
-Its summary page lists the jobs with their times.
+For a branch, use `gh workflow run full-regression.yml --ref <branch>`.
+The Actions fallback lists its job times in the final `Full regression`
+job and requires all of them to pass.
 
 | Job | Fails when |
 |---|---|
-| `Linux boot` (four builds, each without and with the vector unit. default: the core; ooo-fpga: with the structures of the F2 build; inorder: the reference core; fpga: the reference core with them) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK`, or the console shows an oops, a warning, or a driver or initcall that failed (`BAD` in `sim/run_linux_boot.sh` has the exact patterns; four initcalls for hardware the SoC does not have are expected to fail). The kernel comes from the release named in the workflow, the device tree from the branch |
-| `ACT` (two jobs per shard, `scalar` without and with the vector unit, the others with it) | a test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on the core and its FPGA version, and on the reference core and its FPGA version |
-| `directed` | a directed test fails. Five jobs for each form of the core: caches on with random bus timing and caches off, each on the reference core and on its FPGA version; and `core-xinit`, where every register and input that nobody sets starts with a random value |
+| [Linux boot](../scripts/aws-ci/linux.sh) | Linux 6.12 does not reach `SLOP_LINUX_BOOT_OK` or the console shows an unexpected kernel, driver or initcall failure. [The boot checker](../sim/run_linux_boot.sh) lists the exact patterns and five expected initcall failures. Each core and its FPGA version boots the pinned kernel with the tested commit's device tree. |
+| [ACT](../scripts/aws-ci/act.sh) | A test outside `waivers.txt` fails, a test did not run, or a listed suite has no test. Each shard runs on both cores and their FPGA versions. The scalar shard runs in both vector settings. The vector shards require `VECTOR=1`. |
+| [Directed](../scripts/aws-ci/directed.sh) | A directed test fails. Each vector setting covers five suites, with caches on and random bus timing and with caches off on both reference builds, plus `core-xinit` with two initialization seeds. |
 
-`sw/act4-core/suites.txt` lists the ACT suites and their shards; to test
-one more extension, add it there. The ELFs are cached until the list, the
-core's ACT configuration, `tools/act-tests`, `tools/act-generator` or a tool
-version changes. A cache made on `main` serves every branch, so after such a
-change run the workflow once on `main`. 2,155 of the 2,729 tests are not files
+`sw/act4-core/suites.txt` lists the ACT suites and their shards. Each AWS
+worker builds its shard's ELFs once for all four simulators. The Actions
+fallback caches the ELFs across runs. 2,155 of the 2,729 tests are not files
 in riscv-arch-test: our own program writes them, without Python
 ([`sw/act4-core`](../sw/act4-core/README.md#generated-tests)).
 
@@ -150,13 +142,102 @@ formulas for a solver (no SymbiYosys, no Python):
 ```sh
 scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
                                      # ABC, Bitwuzla; 0.7 GB download
-make -C sim formal                   # everything
+make -C sim formal                   # all unit proofs
+make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
+make -C sim formal-pick              # OOO load pipe and D$ data selection
+make -C sim formal-interfaces        # OOO events, optional vector unit, fetch and decode
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
 make -C sim formal CHANGED=/a/list   # only what reads a file listed there
-make -C sim formal LARGE=1           # also the sizes that take many minutes (CI: every night)
+make -C sim formal LARGE=1           # include the large configurations used in CI
 ```
 
-Before running the proofs, [`formal.yml`](../.github/workflows/formal.yml) checks FPGA
+On selected PRs and every night the [CodeBuild worker](../scripts/aws-ci/formal.sh)
+checks FPGA memory inference, runs `formal-interfaces`, then runs all unit
+proofs with `LARGE=1`. `CHANGED` remains a local shortcut. The runner checks
+its input files against the manifest in
+[`formal.yml`](../.github/workflows/formal.yml), which also provides the
+manual and scheduled fallback.
+
+The separate `formal-walk` target uses the same pinned Yosys and Bitwuzla to
+prove that every live page walk passed PMP at launch and retains the same
+request, address, operation and permission through the reply. It checks the
+MMU input against the original grant and PMP decision, including immediate
+denials and PMP writes that abort a walk. It runs locally on both F2 core
+configurations with unrestricted bus and interrupt inputs. Registers outside
+the logic read by the assertions can take arbitrary values. The solver also
+finds a transition between states satisfying the invariants that ends in a
+permitted TLB fill.
+
+The `formal-interfaces` target checks the two-lane performance event logic with
+vectors off and on. It replaces the other units with arbitrary signals and
+starts from any register state, including a retiring pair across slots 31
+and 0. One transition checks all 25 event bits and the extra counts for a
+pair of the same kind. Cache misses arrive directly. Other events take one
+cycle. An instruction translation wait counts only at the start. Each of
+13 planted faults must yield a counterexample. The check assumes the current
+classification table as input. It leaves the original classification and
+the CSR counter selection and accumulation to other checks.
+
+The [head effect checks](OOO_DESIGN.md#commit) run with vectors disabled
+and enabled. In each configuration the solver must find four paths from
+reset through a delayed flush. Each of 13 scalar mutations must also have
+a counterexample from reset. These 13 completion checks are counted
+separately from the out-of-order unit and interface fault inventory.
+
+The same command checks the optional vector interface with arbitrary unit
+replies. It checks scalar NaN boxing, vector length control, the delayed
+register write from a load, index hazards, translation requests and status
+updates under backpressure. It must detect 13 more faults in the wrapper.
+It does not verify the arithmetic or memory engines inside the wrapper.
+
+The front-end checks add four boundaries. Each starts with arbitrary state
+and checks one transition. Each mutation must produce a counterexample.
+
+| Boundary | What the solver checks | Faults |
+|---|---|---:|
+| [Instruction requests](../tb/formal/fv_ooo_fetch_req.sv) | Block, steer, redirect and address selection. A cancelled reply cannot advance the byte queue. Predictor tables and subunit replies are arbitrary. | 11 |
+| [Instruction pages and targets](../tb/formal/fv_ooo_fetch_pages.sv) | The two read ports and a free choice of any of the 16 rows. Split permissions, invalidation, faults, Sv39 and Bare. Signed target addition and comparison. | 20 |
+| [Fetch queue](../tb/formal/fv_ooo_fetch_queue.sv) | All 32 slots, writes and preservation, direct and stored delivery, faults, partial instructions and rollback. | 15 |
+| [Decode to rename](../tb/formal/fv_ooo_dec_extra.sv) | Two rows and a pending group with prefix transfers, cancellation, handoff across rows and operation selection. Both vector settings. | 28 |
+
+The queue check uses Bitwuzla with the actual RAMs. Each queue fault has a
+witness from reset. The wrap check starts with an aligned empty queue at the
+last slot. The decode check takes the two single-instruction decoder outputs
+as inputs. The separate unit proof checks routing for one instruction.
+None of these checks establishes the correctness of all earlier queue
+contents, a full MMU walk or the instruction history through retirement.
+The formal workflow runs these checks before the unit proofs.
+
+**Out-of-order fault inventory (#193, December 30).** Count the site
+changed in the production source, once per deliberate fault. Names below omit
+`slop_ooo_`. The stand-alone timing wrappers are excluded. Each of the 27
+modules has at least one direct test. This measures where the tests inject
+faults. It does not measure the fraction of all possible bugs detected.
+
+| Runner | Modules and number of faults |
+|---|---|
+| [Units](../tb/formal/run.cpp), front end | fetch_look 10, decode_one 15 |
+| Units, rename and retirement | map_ram 1, map 3, rename 11, regfile 6, rob 13 |
+| Units, issue and execution | iq 17, exec 16, alu 5, branch 5, slow 15, head 17 |
+| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 58, dcache_ram 9 |
+| [Interfaces](../tb/formal/prove_interfaces.sh), fetch | fetch 11, fetch_pages 17, fetch_target 3, fetch_queue 15 |
+| Interfaces, decode and control | decode 20, decode_op 8, core 13, vec 13 |
+
+The unit runner also changes the fetch package helper that recognizes x5
+as a link register. This gives 266 module faults and one package fault in
+the unit runner, plus 100 interface faults. Keep the local `formal-pick`
+experiment separate.
+
+The local `formal-pick` target connects the load pipe to the data cache with
+`EARLY_PICK` enabled. It uses Yosys SAT to check the low page bits and every
+word selection, including store and refill forwarding, against the original
+M2 comparisons. An arbitrary M1 state and one clock edge suffice because the
+registers in question are written every cycle. The checks include the full
+64-set, eight-way cache with and without the MMU, smaller caches where some or
+all key bits are in the page offset, and the fallback for wider keys. Each
+of seven deliberate errors must produce a counterexample.
+
+Before running the unit proofs, CI checks FPGA
 memory inference with the same pinned Yosys. Run it from the repository root after
 `scripts/install_formal.sh`.
 
@@ -176,19 +257,27 @@ register bank and a slice of the L2 tags. A slice of the L2 data array must use 
 | `slop_fifo` | every byte comes out once, in order; count and flags are right |
 | `slop_bus_arb` | the beats of a written line stay together, also if the cache pauses; every answer goes to the cache that asked, with up to 4 line reads open; a single beat is alone on the bus |
 | `slop_l2cache`, clean read misses | Up to four fills reserve different sets. Demand beats pass to L1 in order. Prefetch beats stay inside L2. The cycle after the last beat, all eight words go to the reserved way and set. No other access uses a reserved set early. A flush waits until the last write to the data array. |
+| `slop_axi_memeng`, the AXI memory test engine | Checks the word pattern, mismatch count and first failing address on 64, 128, 256 and 512-bit buses, including back-to-back reads. |
 | `slop_mbus_axi4`, the bridge to DDR4 | every request becomes the right AXI transaction, once; a read gets nothing older than what the last write before it wrote, although the next request does not wait until DDR4 has a written line; up to 4 line reads are open and answered in the order of the requests; `idle_o` comes exactly when nothing is open on either side; every error is counted, and the first one is reported with its address, also if two come in one cycle |
 | `slop_dcache`, of the reference core | a load gets what the last store before it wrote, through store buffer, look-ahead, misses and the write-back buffer; FENCE.I leaves memory up to date; a device access reaches the bus exactly once, in order, and behind every write-back before it |
 | `slop_bpred` in the reference core | a branch keeps its number from IF to MEM; every lookup uses exactly the directions before it, also after a wrong guess or a trap; training changes only what was read for that branch, and of the counters the one for the directions of the two branches before it |
 | `slop_bpred` in the core, with 16 branches | the same when they turn out wrong in any order, one inside the other; a branch that commits trains with its real direction and its own address ([what is assumed](#the-direction-predictor-with-16-branches)) |
 | `slop_jpred` in the core | no return and no indirect jump is guessed to go to an address that the same privilege level has not used itself since `satp` was written, whatever other levels do with this address and whatever the RAMs hold at the reset |
 | `slop_tlb2` | a hit is what the last walk of this page found, and no SFENCE.VMA for the page came since, whatever comes in between in whatever cycle; a store never gets a page without D; an answer takes at most 4 cycles |
+| `slop_ooo_regfile` | After any enabled write, every port reading that address sees the last value written to it. Disabled writes and writes elsewhere preserve it. Covers the six-port integer and three-port floating-point banks. Reads of unwritten registers are unconstrained. |
 | `slop_ooo_iq` | every instruction that goes in leaves once, started or removed by a flush; the ALUs get what has started and nothing else; not before its operands are there; in each queue the oldest ready one first; whoever waits for what the queues name is ready exactly when the register is there. An instruction that starts on a bet leaves only if its operands came, and starts again if not |
 | `slop_ooo_alu` | each of the 49 one-cycle operations gives the same result as `slop_alu` or `slop_bext` of the reference core |
+| `slop_ooo_decode_one` | With vectors off and on, every expanded instruction goes to the unit required by the shared decoder's control signals, FS, VS and the fetch fault inputs. The proof checks which instructions stop rename, hold younger loads or stores, are safe at decode or must run alone under the test settings. It ends before the queues. |
+| `slop_ooo_head`, start | The queue keeps the instruction's ordering fields. A stop waits to be oldest and for stores to drain. Other starts obey the reorder buffer's safety signal, older load and store checks, status and operand interlocks. An atomic passing older stores needs an answer for the same eight-byte word. The proof checks when the next instruction may overlap a finishing one. |
 | `slop_ooo_branch` | a branch is taken as the instruction set says; a JALR goes to the right address; a wrong guess is always noticed, and a right one never called wrong |
+| `slop_ooo_pages` | The head requests a translation on a page miss and stops on an answer or a fault, with the page comparison on either side of the register. |
 | `slop_ooo_mem` | every load and store that goes in leaves the queue once, unless a flush removes it, and then nothing of it comes out, nor of a result of another unit that was booked before; such a result comes out once, under its name, but not if the head did not have it in time; it starts only when its operand is there or announced, and a start whose operand has not come is no try; a load only after the first try of every older store, the oldest one first, and not while an access of the head before it holds it; no load or store while a CSR instruction before it may still change how it is translated; each try gets one answer; who has to wait can start again after 16 cycles at the latest, one that waits for a page also after every event that may help, and does so only if something has happened since; the data of stores leave in program order; only one that nothing older can remove may start a page walk or, with `LINES_EARLY = 0`, ask for a line, and nobody asks for a line of a page that it may not read; a store starts a walk only when all older stores are written and all older loads have their data; such a one gets its question for a page through, and nobody takes its page out of the small TLB before it was there; one whose walk wrote an A or D bit goes to the head, behind a flush |
+| `slop_ooo_dcache_ram` | A read samples the old 64-bit word at one edge and delivers it at the following edge, including a simultaneous write to that address. Only enabled bytes change. The proof checks both the four-word test bank and the 512-word hardware bank with arbitrary initial contents. |
 | `slop_ooo_dcache` | a load gets what the last store before it wrote, or no hit, also in the cycles in which a store is written, a line comes or an old one goes; the head the same, also a word that was read before it asked; a store is taken once, and memory has it when CLEAN is over; no store comes between the walker's look at an entry and its write, nor between the two halves of an AMO, also while older stores wait; an answer that the head asked for ahead of time is the newest; no two lines of a set have the same bits that pick the way; a device is asked exactly once, behind every write-back before it, and never by a walk that may be for a wrong guess; a line comes only for an access that asks for one, and for a load only with a page that it may read; the events for the counters come when a word is read, a store is written or a line is fetched, and at no other time |
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a flush; a new register is used by nobody else, so none is ever lost; nobody gets a place that is not free, and nothing goes in behind a wrong branch or a stop instruction that is not over; each of the two lanes goes in as soon as it has all it needs and the one before it goes, too; a load or store goes to the head instead of its queue only if it is done again |
+| `slop_ooo_fetch_look` | A scan of the 16-bit parcels agrees on instruction boundaries and the first branch or jump, even across a fetch boundary. The prediction check matches its kind, position and width and, for a branch, whether more control flow follows. This covers one step before target checking and queue recovery. |
 | `slop_ooo_rob` | instructions retire in program order, each once, as soon as they are done and cannot fail, and none with or behind one that failed; one cycle after a failed one was the oldest, all that is left is removed; whoever is told that nothing older can fail can rely on it; a place is free only after the cycle in which its instruction retired |
+| `slop_ooo_exec` | Given the source tags, banks and bets, checks bank reads and writes and the operands that reach both ALUs, slow units, memory and head. Checks x0, constants, forwarding from either ALU or M2, and that a failed bet or flush keeps an ALU operation out of X. |
 | `slop_ooo_sq` | a load gets each byte from the youngest older store that writes it, else from the cache, or it is told to wait, and that only if this store cannot help yet or an older atomic of the same 8 bytes is not over; "no older store of these 8 bytes" is said to an atomic only if it is so; every store is reported once, when it has its page and its data; it reaches the cache once, after it retired, in program order, and its offset is named one cycle before; a flush removes exactly the stores that have not retired |
 | `slop_ooo_slow` | every instruction that goes in starts once, not before its operands are there and its unit is free, the oldest of these first and at once; it books one slot, never that of another one, and four cycles later its own result is there; after a flush nothing is heard of those before it. The units are replaced by simple ones with the same timing, their arithmetic is left to the testbenches |
 
@@ -243,10 +332,14 @@ The proofs cover the sizes in `run.cpp`. Both L1 data caches use 2 sets, 2 ways 
 The FIFO has up to 1,024 entries. The small TLB in the memory queue has just 2 pages
 and its table for 2 MiB pages has 2 blocks.
 
-- **Rename.** Pull requests use an 8-place window and 40 registers of each kind.
-  Nightly runs also check the real sizes of 32 and 64.
-- **Direction predictor.** For `slop_bpred` with 16 branches, pull requests use four
-  tables of 32 entries and histories of 3 to 24 branches. The nightly proofs add two
+- **Rename.** The default proof uses an 8-place window and 40 registers of each
+  kind. `LARGE=1` also checks the real sizes of 32 and 64.
+- **Operand selection.** `ooo_exec` uses the two ALUs and all four register
+  banks. A bet names a register other than x0, with a valid bank for that port.
+  If a matching load misses, the proof checks that the bet fails. The unused
+  operand bits in that case are unspecified.
+- **Direction predictor.** For `slop_bpred` with 16 branches, the default proof uses four
+  tables of 32 entries and histories of 3 to 24 branches. `LARGE=1` adds two
   cases, one with two 32-entry tables and one with full-size tables.
 
 All other units use their real sizes. Only simulation checks that the neighbours
@@ -284,7 +377,7 @@ program runs on both, and the commit traces are compared record by record:
 program counter, instruction bits, privilege, every integer, FP and vector
 register write, CSR writes, stores, and every trap. That is how [our own random
 programs](#our-own-random-programs) and the twelve [programs written by
-hand](#programs-written-by-hand) are checked, every night on GitHub:
+hand](#programs-written-by-hand) are checked [nightly on AWS](../scripts/aws-ci/spike.sh).
 
 ```sh
 scripts/build_spike.sh ~/opt/spike      # the pinned Spike, once
@@ -590,9 +683,9 @@ the build scripts make it now. Resets in the middle of AES
 (`make -C sim fpgatop-aes-reset`) run on the F2 build of both cores.
 
 ```sh
-make -C sim ooo-core          # all that it passes so far: CI runs this for every pull request, ooo-alone at night
+make -C sim ooo-core          # all four parts, including ooo-alone in full runs
 make -C sim ooo-open          # one of its four parts; the others: ooo-alone, ooo-fpga, ooo-random
-make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as one job of CI runs it
+make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as in the Actions fallback
 ```
 
 - **[`sim/ooo_tests.txt`](../sim/ooo_tests.txt)** lists the riscv-tests and directed
@@ -602,7 +695,7 @@ make -C sim ooo-fpga PART=2/4 # a quarter of the longest part, as one job of CI 
   interrupted from outside; those only have to pass. The log has a line for every run, with
   its options, seed and cycles, so two runs of CI can be compared.
 - **Parts**: with `PART=2/4` a job runs a quarter of the list, with the same seeds. Every run is
-  in exactly one part (`sim/test_run_ooo.sh` checks this in each pull request), and the parts are
+  in exactly one part (`sim/test_run_ooo.sh` checks this in `ooo-open`), and the parts are
   equally long, because [`sim/ooo_cycles.txt`](../sim/ooo_cycles.txt) knows the long programs. A
   new program need not be there: it counts as a short one.
 - **Atomics and CSR instructions close to loads and stores**: `amo_window_directed` and
@@ -745,13 +838,13 @@ are counted, and a run of 20 seeds or more fails if something never happened:
   encodings that do not exist. All counts are in
   `build/random-programs/counts.txt`.
 
-Every pull request runs seeds 1-10 on the out-of-order core (`ooo-random`), and seeds
-1-20 on these three builds if it changes the reference core or the generator, both
-without Spike. The nightly run
-(`random-programs.yml`) takes seeds 1-100 and 100 new ones, and the twelve
-[programs written by hand](#programs-written-by-hand) with three seeds, on these
-three builds, on the out-of-order core and its FPGA version, and on Spike. So
-after a change of the generator, run
+Every eligible PR runs `ooo-random` with vectors and seeds 1–4. The scalar
+worker runs seeds 1–10 and the reference worker runs seeds 1–20 on three
+builds when selected. These checks run without Spike. The [nightly Spike
+run](../scripts/aws-ci/spike.sh) takes seeds 1–100 and 100 more selected by
+UTC date. It also runs the [programs written by hand](#programs-written-by-hand)
+with three seeds on the reference builds, the out-of-order core and its FPGA
+version. After a change of the generator, run
 `make -C sim random-programs SEEDS=1-100 BUILDS=core_tb` once: a program that
 ends on no core would fail every night.
 
@@ -770,16 +863,17 @@ queue have theirs already, the rest comes with each ticket.
 | Whatever the tables and predictors of fetch say, decode gets the instructions of the path that the program takes from the last redirect on, up to the first wrong guess, each with its own address and number | front end (#155): done, `slop_ooo_fetch.sv`, `ooo_fetch_tb.cpp` | no |
 | Fetch asks only for words that translation and PMP allow, and never has more on its way than it has places for | front end (#155): done, `slop_ooo_fetch.sv`, `ooo_fetch_tb.cpp` | no |
 | Rename gets the instructions of one path of the program, in order and each once. After a wrong guess the next one is from the right path | decode (#188) | no |
-| No instruction that is illegal, an AMO, LR or SC, or needs a CSR, the FPU or the vector unit goes into the window: the head does it | decode (#192) | no |
+| Decode sends invalid instructions, fetch faults, AMOs, LR/SC, system instructions, FP arithmetic and vector instructions to the head. Scalar FP loads and stores normally use the memory queues. | decode (#192) | routing of a single instruction, `fv_ooo_decode.sv`. The head checks privilege and dynamic legality later. |
+| The first instruction in the head queue starts exactly when its operands, ordering and the previous instruction permit it. A flush blocks the start. | head (#192) | `fv_ooo_head.sv`, with vectors off and on. This checks the decision given the registered waits, booking state and answers from other units. Allocation of free places, correctness of those answers and effects after the handoff are separate checks. |
 | Instructions retire in program order, each once, and none that a wrong guess or a trap has removed | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
 | An instruction retires only when it is done, and nothing younger than a trap retires with it | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
 | Nobody is told too early that nothing older can fail any more | reorder buffer (#188) | done, `fv_ooo_rob.sv` |
 | A place in the reorder buffer is given out again only after the cycle in which its instruction retired | reorder buffer, rename (#188, #189) | done, `fv_ooo_rob.sv` and `fv_ooo_rename.sv` |
 | Every physical register is in exactly one place: it belongs to a name since the last commit, or it is in the ring of the others. Also in the cycle of a flush | rename (#189) | done, `fv_ooo_rename.sv` |
 | Each name stands for the register of its last writer in the window, and after a flush for that of the last one that retired | rename (#189) | done, `fv_ooo_rename.sv` |
-| No register is written twice before it is given out again, and none is read before it is written, or from the wrong bank | registers and ALUs (#189): done, `slop_ooo_exec.sv` | no |
+| No register is written twice before it is given out again, and none is read before it is written, or from the wrong bank | registers and ALUs (#189): done, `slop_ooo_exec.sv` | `fv_ooo_exec.sv` checks selection of the named bank. Ownership, readiness and single writes across the window remain simulation checks. |
 | An instruction in a queue leaves it once: started or removed, never both, never neither | each issue queue (#190, #191) | yes; ALU queues done, `fv_ooo_iq.sv`; slow queue done, `fv_ooo_slow.sv`; memory queue done, `fv_ooo_mem.sv` |
-| An instruction that has started without its operands does nothing: no result, report, redirect or request, and it starts again when they are there | registers and ALUs, every queue (#190) | yes; ALU queues, memory queue and slow queue done. That what is said about the operands is right: checked in every cycle, `slop_ooo_exec.sv` |
+| An instruction that has started without its operands does nothing: no result, report, redirect or request, and it starts again when they are there | registers and ALUs, every queue (#190) | ALU, memory and slow queues done. `fv_ooo_exec.sv` checks `came_o` for bets on actual registers, including the two-cycle load announcement and its cancellation on a flush. The load pipe must supply the right data on success. |
 | Only instructions with all operands start, the oldest first where the queue says so | each issue queue (#190, #191) | yes; ALU queues, slow queue and memory queue done |
 | An instruction that was removed announces no result: its register number may belong to another one by now, and the queues believe every announcement | load pipe, slow units (#190, #191) | slow units done, `fv_ooo_slow.sv`; load pipe done, `fv_ooo_mem.sv` |
 | No queue takes an instruction when it is full | each queue (#188, #190, #191), rename (#189) | yes; ALU queues and slow queue done: a new one never gets a place in use, if rename counts right; that it does is done too, `fv_ooo_rename.sv` |

@@ -1,0 +1,86 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Build reviewed native Slopcore CI tools in an isolated Amazon Linux environment
+Parameters:
+  Bucket: {Type: String}
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/slopcore-ci-native
+      RetentionInDays: 14
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codebuild.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/slopcore-ci-native'
+      Policies:
+        - PolicyName: CompileOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: [s3:GetBucketLocation, s3:GetBucketAcl]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${Bucket}'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${Bucket}/private/native/input/*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${Bucket}/private/native/out/*'
+  Build:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: slopcore-ci-native
+      ServiceRole: !GetAtt Role.Arn
+      ConcurrentBuildLimit: 1
+      TimeoutInMinutes: 15
+      Environment:
+        Type: LINUX_CONTAINER
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        PrivilegedMode: false
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref Logs
+      Source:
+        Type: S3
+        Location: !Sub '${Bucket}/private/native/input/reviewed.zip'
+        BuildSpec: |
+          version: 0.2
+          phases:
+            build:
+              commands:
+                - |
+                  set -eu
+                  mkdir -p guard
+                  printf '#!/bin/sh\nexit 1\n' > guard/python3
+                  chmod +x guard/python3
+                  export PATH="$PWD/guard:$PATH"
+                  . /etc/os-release
+                  test "$VERSION_ID" = 2023
+                  g++ --version
+                  make -f scripts/aws-ci/native/Makefile -j3 CPPFLAGS="-Iinclude" check release
+          artifacts:
+            base-directory: build/aws/native
+            files:
+              - '*.zip'
+              - SHA256SUMS
+      Artifacts:
+        Type: S3
+        Location: !Ref Bucket
+        Path: private/native/out
+        NamespaceType: BUILD_ID
+        Name: tools.zip
+        Packaging: ZIP

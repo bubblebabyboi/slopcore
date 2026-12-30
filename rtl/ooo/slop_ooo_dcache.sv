@@ -5,7 +5,7 @@
 //
 // Loads. One can come in every cycle, and none ever waits:
 //   X    ask_i    the data RAMs get its address, straight from the adder
-//   M1            they read into their output registers; tags, from LUT RAM
+//   M1   keys_i   read into output registers. EARLY_PICK compares both possible pages
 //   M2   page_i   tags are compared, the word is picked, shifted and extended
 //        tell_o   the data, or no hit. The load then tries again
 //
@@ -102,13 +102,18 @@ module slop_ooo_dcache
     parameter logic [63:0] C0_BASE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C0_SIZE = 64'h0000_0000_8000_0000,
     parameter logic [63:0] C1_BASE = 64'h0,
-    parameter logic [63:0] C1_SIZE = 64'h0
+    parameter logic [63:0] C1_SIZE = 64'h0,
+    parameter bit WALK_PMP_STABLE = 1'b0,
+    parameter bit EARLY_PICK = 1'b0             // keys_i supplies both page candidates in M1
 ) (
     input  wire                clk_i,
     input  wire                rst_ni,
     input  wire                cache_en_i,        // 0: head and walker go to memory
     // Load pipe
     input  wire cache_ask_t    ask_i,             // X
+    /* verilator lint_off UNUSEDSIGNAL */        // only with EARLY_PICK
+    input  wire cache_keys_t   keys_i,            // M1
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire cache_page_t   page_i,            // M2
     output cache_tell_t        tell_o,
     // Store queue
@@ -142,6 +147,7 @@ module slop_ooo_dcache
     input  wire                walk_we_i,
     input  wire         [63:0] walk_data_i,
     output wire                walk_grant_o,      // the answer, or the PMP says no
+    output wire                walk_allowed_o,    // grant with a successful PMP verdict
     output wire                walk_later_o,      // no answer: walk_guess_i, and it is not cached
     output wire         [63:0] walk_rdata_o,      // the walker's word, with an allowed read grant
     output wire         [63:0] side_data_o,       // the head's word, with its answer
@@ -392,13 +398,42 @@ module slop_ooo_dcache
   logic        can_miss;                          // a line can be asked for in this cycle
   logic [63:0] picked, word;
   assign m2_addr = {page_i.page, m2_offset_q[11:3]};
-  assign pick_new = m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
+  // A tag may start in the page offset. The low eight page bits suffice
+  // for PART <= 8 at any supported geometry. A wider key or a standalone
+  // cache without M1 keys retains the M2 comparison.
+  localparam bit PREPICK = EARLY_PICK && (PART <= 8);
+  logic [WAYS:0] match_early;
+  if (PREPICK) begin : g_pick
+    logic [PART-1:0] direct, tlb, forwarding;
+    ways_t hit_direct, hit_tlb;
+    logic [WAYS:0] direct_q, tlb_q;
+    logic use_direct_q;
+    assign direct = PART'({keys_i.direct, m1_offset_q[11:3]} >> AT_W);
+    assign tlb = PART'({keys_i.tlb, m1_offset_q[11:3]} >> AT_W);
+    assign forwarding = m1_clash ? wrote_part_q : tag_q[PART-1:0];
+    for (genvar k = 0; k < int'(WAYS); k++) begin : g_way
+      assign hit_direct[k] = m1_part[k] == direct;
+      assign hit_tlb[k] = m1_part[k] == tlb;
+    end
+    // Compare the tags in RAM order, in parallel. Keep the choice
+    // of page off both paths until M2. The extra bit is the forwarded word.
+    always_ff @(posedge clk_i) begin
+      direct_q <= {forwarding == direct, hit_direct};
+      tlb_q <= {forwarding == tlb, hit_tlb};
+      use_direct_q <= keys_i.use_direct;
+    end
+    assign match_early = use_direct_q ? direct_q : tlb_q;
+  end else begin : g_late
+    assign match_early = '0;
+  end
+  assign pick_new = PREPICK ? m2_new_q && match_early[WAYS]
+                            : m2_new_q && !(|(m2_new_part_q ^ m2_addr.tag[PART-1:0]));
   always_comb begin
     picked = {64{pick_new}} & m2_new_data_q;
     for (int k = 0; k < int'(WAYS); k++) begin
       m2_match[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag ^ m2_addr.tag));
       m2_same[k] = m2_tags_q[k].valid && !(|(m2_tags_q[k].tag[PART-1:0] ^ m2_addr.tag[PART-1:0]));
-      pick[k] = m2_there_q[k] && !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0]));
+      pick[k] = m2_there_q[k] && (PREPICK ? match_early[k] : !(|(m2_part_q[k] ^ m2_addr.tag[PART-1:0])));
       picked |= {64{pick[k]}} & ram[k];
     end
     m2_line = !(|(tag_q ^ m2_addr.tag));
@@ -467,14 +502,18 @@ module slop_ooo_dcache
   // ago where it goes, so it may be known that the write is for another one.
   assign side_idle = (side_q == FREE) && !(missed_q && (line_q != IDLE));
   assign side_free = side_idle && !w_q;
-  assign head_wants = side_idle && !(w_q && !apart_q) && head_asks && !tries;
+  // An SC's request waits for the reservation check. Decide whether the port
+  // and the load RAMs are free in parallel with that check.
+  wire head_slot = side_idle && !(w_q && !apart_q) && !walk_lock_i && !tries;
+  assign head_wants = head_req_i && head_slot;
   assign side_wants = head_wants || (side_free && walk_goes);
   assign load_reads = ask_i.valid && (waits_q != '1);
   assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
   // Tags and RAMs are read for the walker as soon as it might go: the PMP and the request of the
   // head are late. If it does not go, nothing was read ahead for the head or the next store.
   assign walk_reads = side_free && walk_req_i && (walk_lock_i || !put_i.valid);
-  assign head_goes = head_wants && ((head_op_i != DOP_LOAD) || !load_reads);
+  (* keep = "true" *) wire head_can_go = head_slot && ((head_op_i != DOP_LOAD) || !load_reads);
+  assign head_goes = head_req_i && head_can_go;
 
   // The tags that are compared in the next cycle, or that of the line that goes.
   assign head_set = (near || cleans_q) ? set_q : head_at[WORD_W+:SET_W];
@@ -482,8 +521,11 @@ module slop_ooo_dcache
                   : head_pre_i ? pre_at[WORD_W+:SET_W]
                   : head_then_i ? guess_at[WORD_W+:SET_W]
                   : (put_i.valid && (!put_may || tags_old)) ? put_i.addr[3+WORD_W+:SET_W] : next_i[3+WORD_W+:SET_W];
+  // Keep the late request at the last gate of the enable for all ways.
+  (* keep = "true" *) wire advance_tags = !put_looks || put_ready_o || head_pre_i || head_then_i;
+  (* max_fanout = 48 *) wire read_tags = advance_tags || (head_req_i && head_can_go);
   always_ff @(posedge clk_i)
-    if (!put_looks || put_ready_o || head_goes || head_pre_i || head_then_i)
+    if (read_tags)
       look_tags_q <= (near || cleans_q || head_goes) ? head_tags : side_tags;
 
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -516,34 +558,43 @@ module slop_ooo_dcache
 
   addr_t look;
   ways_t look_match, look_same;
+  ways_t put_match, side_match;
   ways_t head_match;                              // for the quick answers: where the head goes, without a choice
   logic  look_hit, put_hits, side_looks, side_hits;
   // The tags of the next word are compared with those of the last one: only the same page.
   assign look = ((side_q == LOOK) || guess1_q) ? side_addr_q[55:3] : ahead_q ? head_addr_i[55:3] : put_i.addr;
+  // Compare in parallel. Choosing the address before the full tag compare
+  // put the side state in front of all ways on the store queue's enable.
   always_comb
     for (int k = 0; k < int'(WAYS); k++) begin
-      look_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ look.tag));
       head_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ head_addr_i[55-:TAG_W]));
+      put_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ put_i.addr[55-:TAG_W]));
+      side_match[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag ^ side_addr_q[55-:TAG_W]));
       look_same[k] = look_tags_q[k].valid && !(|(look_tags_q[k].tag[PART-1:0] ^ look.tag[PART-1:0]));
     end
-  assign look_hit = |look_match;
+  assign look_match = ((side_q == LOOK) || guess1_q) ? side_match : ahead_q ? head_match : put_match;
+  assign look_hit = ((side_q == LOOK) || guess1_q) ? (|side_match) : ahead_q ? (|head_match) : (|put_match);
   // A store of the queue waits while the head is at work, so also between the two halves of an
   // AMO. In the first cycle of a request it may still go, if the tags are its own.
   assign put_may = put_i.valid && !walked_q && (side_q == FREE) && !walk_lock_i && !ahead_q && !then_q && !asked_q;
   assign put_looks = put_may && !tags_move;
   assign side_looks = (side_q == LOOK) && cached_q && !tags_move;
-  assign put_hits = put_looks && look_hit;
+  // put_looks implies FREE and !ahead_q. Only guess1_q can still select
+  // the side address in the expression for look.
+  assign put_hits = put_looks && (guess1_q ? (|side_match) : (|put_match));
   // Whole words only: they need no word of memory.
   assign joins = collects && put_may && (&put_i.bytes) &&
                  !(|(put_i.addr[55:3+WORD_W] ^ {tag_q, set_q}));
   assign put_ready_o = put_hits || joins;
-  assign side_hits = side_looks && look_hit;
+  assign side_hits = side_looks && (|side_match);
   // Only lines have tags, so what hits is no device. A load must not have read the RAMs
   // before the last store was in them.
   assign stale = (w_q && (w_at_q == ahead_at_q)) || (wrote_q && (wrote_at_q == ahead_at_q));
-  assign quick = (side_q == FREE) && head_asks && tries && !tags_move && (|head_match) &&
-                 (head_addr_i[3+:AT_W] == ahead_at_q) &&
-                 ((head_op_i == DOP_STORE) || at_once || ((head_op_i == DOP_LOAD) && read_q && !stale));
+  wire quick_slot = (side_q == FREE) && !walk_lock_i && tries && !tags_move &&
+                    (head_addr_i[3+:AT_W] == ahead_at_q);
+  wire answer_now = (head_op_i == DOP_STORE) || at_once;
+  assign quick = head_req_i && quick_slot && (|head_match) &&
+                 (answer_now || ((head_op_i == DOP_LOAD) && read_q && !stale));
   // The way that was found one cycle ago has to be the right one now. No line has gone in
   // since the word was read, and no store.
   assign at_once = (head_op_i == DOP_LOAD) && guess2_q && ((head_match & w_way_q) != '0);
@@ -571,7 +622,7 @@ module slop_ooo_dcache
         LOOK: begin
           side_q   <= !cached_q ? (early_q ? FREE : DEVICE)
                     : !side_hits ? FREE : (side_op_q == DOP_STORE) ? DONE : DATA;
-          missed_q <= side_looks && !look_hit;
+          missed_q <= side_looks && !(|side_match);
         end
         DATA:    side_q <= walker_q ? DONE : FREE;
         DEVICE:  if (device_goes) side_q <= ANSWER;
@@ -609,12 +660,26 @@ module slop_ooo_dcache
     w_bytes_q <= (side_q == LOOK) ? side_bytes_q : ahead_q ? head_bytes_i : put_i.bytes;
     w_data_q  <= (side_q == LOOK) ? side_wdata_q : ahead_q ? head_data_i : put_i.data;
   end
-  assign head_rsp_o = ((side_q inside {DATA, DONE}) && !walker_q) ||
-                      (quick && ((head_op_i == DOP_STORE) || at_once));
+  // A load that needs the DATA cycle cannot contribute to this reply.
+  // The reservation check is late. Stores can hit any way. A load
+  // can answer at once only on the way that was read ahead.
+  (* keep = "true" *) wire [WAYS-1:0] reply_ways = {WAYS{quick_slot && (head_op_i == DOP_STORE)}} |
+      (w_way_q & {WAYS{quick_slot && (head_op_i == DOP_LOAD) && guess2_q}});
+  (* keep = "true" *) wire now_ready = |(reply_ways & head_match);
+  (* keep = "true" *) wire later_reply = (side_q inside {DATA, DONE}) && !walker_q;
+  assign head_rsp_o = later_reply || (head_req_i && now_ready);
   // A walk that the PMP forbids is answered at once, but not in a cycle in which the
   // head asks: with FPGA_TIMING every answer to the walker takes the data translation
   // away for a cycle, and the head would give up a request that is already taken.
-  assign walk_grant_o = ((side_q == DONE) && walker_q && !dropped_q) ||
+  wire walk_reply = (side_q == DONE) && walker_q && !dropped_q;
+  // A grant in FREE always has walk_ok_i && !walk_allow_i. Exclude it
+  // from TLB fills here so the late head request cannot gate the TLB.
+  // In the FPGA core the walker holds its request until reply or drop.
+  // walk_goes checked the PMP at launch. Its matching entry cannot be
+  // replaced while in use, and a PMP write drops the walk. Keep this
+  // second lookup off the TLB enables (tb/formal/fv_ooo_walk.sv).
+  assign walk_allowed_o = walk_reply && (WALK_PMP_STABLE || !walk_ok_i || walk_allow_i);
+  assign walk_grant_o = walk_reply ||
                         ((side_q == FREE) && walk_req_i && walk_ok_i && !walk_allow_i &&
                          (walk_lock_i || !head_req_i));
   assign walk_later_o = (side_q == LOOK) && walker_q && !dropped_q && early_q && !cached_q;
@@ -968,6 +1033,8 @@ module slop_ooo_dcache
       if ((side_q != FREE) && walker_q && !dropped_q &&
           !(walk_req_i && (walk_addr_i == side_addr_q) && (walk_we_i == (side_op_q == DOP_STORE))))
         $error("slop_ooo_dcache: the walker has given up its request, or asks for something else");
+      if (walk_allowed_o != (walk_grant_o && (!walk_ok_i || walk_allow_i)))
+        $error("slop_ooo_dcache: allowed walk differs from grant and PMP verdict");
       if (walk_grant_o && (!walk_ok_i || walk_allow_i) && !walk_we_i &&
           ((side_q != DONE) || (walk_rdata_o != side_data_o)))
         $error("slop_ooo_dcache: the walker read without the registered word");

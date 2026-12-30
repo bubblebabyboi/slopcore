@@ -95,7 +95,7 @@ module fv_ooo_mem
   slop_ooo_mem #(.PLACES(PLACES), .STORES(STORES), .PAGES(PAGES), .BIG(BIG), .EARLY(EARLY)) dut (
       .clk_i, .rst_ni, .flush_i, .forget_i, .mode_i, .progress_i, .uop_i, .wait_i, .places_i, .won_i, .pause_i,
       .hold_i, .unlock_i, .book_i, .book_bet_i, .book_ok_i, .no_bets_i, .go_o(go), .data_go_o(data_go), .came_i, .data_came_i, .base_i, .ask_o(ask), .search_o(search), .found_i,
-      .book_data_i, .cache_page_o(cache_page), .cache_tell_i, .leave_o(leave), .gone_o(gone),
+      .book_data_i, .keys_o(), .cache_page_o(cache_page), .cache_tell_i, .leave_o(leave), .gone_o(gone),
       .m2_ok_o(m2_ok), .wake_o(wake), .write_o(write), .report_o(report), .page_ask_o(page_ask),
       .page_ahead_o(page_ahead), .page_end_i, .page_i, .store_left_i, .left_o(left));
 
