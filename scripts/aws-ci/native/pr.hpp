@@ -194,7 +194,7 @@ struct Controller {
       save(record);
       return record;
     }
-    if (state == "success" || state == "failure") return record;
+    if (state == "success") return record;
     const auto lanes = record.at("lanes").get<Names>();
     auto& builds = record.at("builds");
     for (size_t i = 0; i < lanes.size(); ++i) {
@@ -211,6 +211,9 @@ struct Controller {
       }
       save(record);
     }
+    // A failed job fixes the verdict, but a capacity rejection may still
+    // have left other planned jobs to submit on the next poll.
+    if (state == "failure") return record;
     json ids = json::array(), results = json::array();
     for (const auto& receipt : builds) ids.push_back(receipt);
     if (!ids.empty()) results = call("codebuild", "BatchGetBuilds", {{"ids", ids}}).at("builds");

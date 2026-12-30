@@ -39,7 +39,35 @@ static string logs(const json& b) {
       "slop-ci: F2 Debian 23/23\nslop-ci: LICENSE GPLv3\nslop-ci: PASS evidence" : "";
 }
 
+static void rtl_refresh() {
+  const string current(40, 'a');
+  auto check = [&](bool resolve, const json& builds, const string& state) {
+    json data = {{"rtl", fixture().at("rtl")}};
+    auto read = [&](const string& path) -> json {
+      require(path == "/commits/main");
+      if (!resolve) throw std::runtime_error("GitHub unavailable");
+      return {{"sha", current}};
+    };
+    auto fetch = [&]() -> json {
+      if (builds.is_null()) throw std::runtime_error("CodeBuild unavailable");
+      return builds;
+    };
+    try { ci::publisher::refresh_rtl(data, read, fetch); }
+    catch (const std::runtime_error&) { require(!resolve || builds.is_null()); }
+    auto rtl = report(data, logs, now)["badges"][0];
+    require(rtl["sha"] == (resolve ? current : sha) && rtl["state"] == state);
+    if (state == "unknown") require(rtl["time"].is_null());
+  };
+  check(false, nullptr, "passing");
+  check(true, nullptr, "unknown");
+  check(true, json::array({build("rtl")}), "unknown");
+  auto run = build("rtl");
+  run["sourceVersion"] = run["resolvedSourceVersion"] = current;
+  check(true, json::array({run}), "passing");
+}
+
 int main() {
+  rtl_refresh();
   // Every one of the 17 core jobs matters.
   auto data = fixture();
   data["act"]["builds"] = json::object();

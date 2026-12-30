@@ -220,7 +220,7 @@ void receipts() {
   CHECK(evaluate(record, rows).at("state") == "error");
 }
 
-void retries() {
+void retries(bool fail) {
   json ledger = json::object(), rows = json::array();
   size_t starts = 0;
   auto invoke = [&](const string& service, const string& action, const json& args) -> json {
@@ -240,6 +240,7 @@ void retries() {
     if (action == "StartBuild") {
       if (++starts == 1) throw runtime_error("capacity");
       rows.push_back(result(args));
+      if (fail && starts == 2) rows.back()["buildStatus"] = "FAILED";
       return {{"build", rows.back()}};
     }
     CHECK(action == "BatchGetBuilds" && args.at("ids").size() == rows.size());
@@ -250,11 +251,13 @@ void retries() {
     return read(path);
   };
   Controller ctrl{"table", api, invoke, []{ return 1234LL; }, [](const string&){}};
-  CHECK(ctrl.run().at(0).at(1) == "pending");
-  CHECK(ctrl.run().at(0).at(1) == "success");
-  CHECK(ctrl.run().at(0).at(1) == "success");
+  CHECK(ctrl.run().at(0).at(1) == (fail ? "failure" : "pending"));
+  CHECK(ctrl.run().at(0).at(1) == (fail ? "failure" : "success"));
+  CHECK(ctrl.run().at(0).at(1) == (fail ? "failure" : "success"));
   auto stored = json::parse(ledger.at("Item").at("result").at("S").get<string>());
   CHECK(starts == stored.at("lanes").size() + 1 && rows.size() == stored.at("lanes").size());
+  CHECK(ci::valid_plan(stored, true));
+  if (fail) return;
   CHECK(stored.at("updated") == 1234 && stored.at("head") == head && stored.at("base") == base);
   auto missing = stored;
   missing["builds"].erase("rtl");
@@ -270,6 +273,7 @@ int main() {
   paths();
   discovery();
   receipts();
-  retries();
+  retries(false);
+  retries(true);
   std::cout << "PR controller tests passed\n";
 }
