@@ -1,5 +1,9 @@
 # CoreMark on a 250 MHz AWS F2
 
+The [release kit](../../../sw/bench/coremark/RELEASE.md) contains the two `frost-*.bin` programs identified by [these SHA-256 hashes](binaries.sha256). The performance run below is the release score.
+
+SHA-256 for [`coremark-250-o3-frost.tar.gz`](https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30/coremark-250-o3-frost.tar.gz) is `ba7e4bacbe60e600ff7134fb83e3f8c80a1f320fced0562a586ebdb89e5c6adb`.
+
 On 2026-12-30, the same FPGA ran four 25,000-iteration CoreMark 1.0 workloads. The SDK default scored **5.767 CoreMark/MHz**. The build using FROST's compiler settings and branch profiles scored **6.269 CoreMark/MHz**, 8.70% higher. Only the programs changed. Each score comes from a single performance run. This comparison does not isolate the effect of any one flag or measure other workloads.
 
 | Program | Cycles | Instructions retired | Seconds at nominal clock | Measured MHz | Host bound in ppm | CoreMark/s | CoreMark/MHz |
