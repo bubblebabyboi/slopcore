@@ -57,6 +57,23 @@ for suite in 0 1 vector; do
   done
 done
 unset ONLY
+# The three vector FPGA parts keep every vector run and add exactly one
+# comparison of the complete trap traces, with the original nightly flags.
+vector_part() {
+  ONLY=vector bash "$HERE/run_ooo.sh" "$1" --mem-lat 1:6 --mem-gap 2 --mem-ready 70 \
+    +slop_slower_random +verilator+seed+1
+}
+replay="trap_misalign.bin 100000 --expect-trap 4 --mem-lat 1:6 --mem-gap 2 --mem-ready 70"
+replay+=" +slop_slower_random +verilator+seed+1 --mem-seed 197"
+for i in 1 2 3; do
+  LIST=1 PART=$i/3 vector_part vector > "$SIM_BUILD/expected"
+  if [ "$i" = 1 ]; then echo "0 same $replay" >> "$SIM_BUILD/expected"; fi
+  LIST=1 PART=$i/3 vector_part vector-fpga | cmp - "$SIM_BUILD/expected" || fail "vector FPGA part $i/3"
+done
+! PART=1/3 BAD_TRACE=missing vector_part vector-fpga > "$SIM_BUILD/log" || fail "unnoticed empty replay"
+grep -Fxq "FAIL [ooo_vector-fpga] $replay: no trace from the out-of-order core" "$SIM_BUILD/log" || fail "missing trap trace"
+! PART=1/3 BAD_TRACE=short vector_part vector-fpga > "$SIM_BUILD/log" || fail "unnoticed truncated replay"
+grep -Fxq "FAIL [ooo_vector-fpga] $replay: trap traces differ" "$SIM_BUILD/log" || fail "missing trap comparison"
 ! LIST=1 CORE_TB=false run > /dev/null 2> "$SIM_BUILD/log" || fail "interrupt sweep without a cycle count"
 grep -q "No cycle count" "$SIM_BUILD/log" || fail "no reason for the missing cycle count"
 ! PART=2/9 BAD_TRACE=missing run > "$SIM_BUILD/log" || fail "unnoticed missing trace"
