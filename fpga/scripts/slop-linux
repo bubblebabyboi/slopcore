@@ -33,7 +33,8 @@
 set -euo pipefail
 
 TAG=${SLOP_LINUX_TAG:-slop-linux-f2-2026-12-26}
-AGFI=${SLOP_AGFI:-agfi-001832f8948ac0d11}
+AGFI=${SLOP_AGFI-agfi-001832f8948ac0d11}
+[[ $AGFI =~ ^agfi-[0-9a-f]{17}$ ]] || { echo "Invalid SLOP_AGFI" >&2; exit 2; }
 SLOP=${SLOP:-$HOME/slopcore}
 DISK=${SLOP_DISK:-$HOME/slop-disk.ext4}
 CACHE=${SLOP_LINUX_CACHE:-$HOME/.cache/slop-linux}
@@ -191,9 +192,15 @@ if [ -n "$made_from" ] && [ "$made_from" != "$TAG" ]; then
 fi
 
 # ---- 3. the AFI ----------------------------------------------------------
-if ! sudo fpga-describe-local-image -S 0 -H 2> /dev/null | grep -q "$AGFI.*loaded"; then
+loaded() {
+  awk -v id="$AGFI" '$1=="AFI" && $2=="0" && $3==id && $4=="loaded" {ok=1} END {exit !ok}' <<< "$1"
+}
+slot=$(sudo fpga-describe-local-image -S 0 -H)
+if ! loaded "$slot"; then
   say "loading the Slopcore AFI $AGFI"
   sudo fpga-load-local-image -S 0 -I "$AGFI" -H > /dev/null
+  slot=$(sudo fpga-describe-local-image -S 0 -H)
+  loaded "$slot" || { echo "Slot 0 did not load $AGFI" >&2; exit 1; }
   say "(the first boot after an AFI load also zeroes the 64 GiB of DDR4: about 17 s)"
 fi
 # mtime ticks at the core clock, so the device tree's timebase-frequency

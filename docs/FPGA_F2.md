@@ -527,12 +527,45 @@ next to the build recipe, trap count / last trap, and hold the SoC
 again (unless `--keep-running`). Exit status 0 pass, 1 fail, 2
 timeout, 3 setup error or the FPGA does not answer.
 
-### Left for #55
+### Verify a candidate on F2
 
-Upload the DCP tarball to S3 and `create-fpga-image` (owner sign-off on
-region/budget), make the AFI/AGFI public, load it on an `f2.6xlarge`
-and run the F5 sequence with `slop_host`; nothing here has run on F2
-hardware yet. The 100 MHz build uses `--recipe-b B5`.
+Use a dedicated F2 slot. Running the platform script reloads the FPGA,
+resets the SoC and overwrites DDR4 and HBM. Build `slop_host` from the
+same revision as the image. Prepare the firmware, examples and Linux
+payload listed in [the session script](../fpga/scripts/f2_platform_tests.sh).
+Leave 12 GiB free in `TMPDIR` for the transfer tests.
+
+For a release, supply the device tree filename as the fourth argument.
+The script requires the SDK examples, a Linux kernel, a boot marker and a device tree
+whose timer rate already agrees with the hardware. Without that argument,
+the script chooses the tree from the host report and skips Linux if the
+kernel is absent.
+
+```sh
+fpga/scripts/f2_platform_tests.sh "$AGFI" "$payload" "$fresh_output" "$dtb_filename"
+```
+
+Check the exit status and retain the entire output directory. Compare the
+nominal clock in `image.txt` with the measured clock and its uncertainty in
+`clock.host`. A host with an unsynchronized clock cannot establish a tight
+frequency bound. Keep the Vivado setup, hold and clock crossing reports
+for the same build.
+
+To run other programs against a candidate, export `SLOP_AGFI` in the shell
+that runs `slop-run` or `slop-linux`. Running `f2_playground_setup.sh` with
+this variable set also installs that image as the default for both helpers.
+A later explicit selection overrides it. Running setup with the variable
+unset restores the public default. The setup script itself can reload slot 0.
+
+A scalar image needs a Linux payload with a non-vector DTB. The trees in
+`slop-linux-f2-2026-12-26` require vectors, including the unsuffixed trees.
+Use a matching release with its own `SHA256SUMS` and `SLOP_LINUX_TAG`
+(and `SLOP_LINUX_URL` if hosted elsewhere), or supply a locally built
+DTB directly to `slop_host --linux`. Linux requires the MMU.
+
+The tests in `fpga/test/platform_test.sh` and `fpga/test/playground_test.sh`
+use simulated SDK and host commands. They exercise both successful and
+failed sessions on a development machine.
 
 ## Linux platform: 64 GiB DDR4 + 16 GiB HBM, devices, console (#65 #66 #67 #62 #63)
 
