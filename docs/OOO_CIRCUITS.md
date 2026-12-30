@@ -8,9 +8,10 @@ is built and what it changes in these circuits. Where this page compares it with
 something, that is the
 [reference core](VERIFICATION.md#the-tests-of-the-out-of-order-core) of the tests.
 
-**The clock is not measured yet.** [`ooo_clock.tcl`](../fpga/scripts/ooo_clock.tcl)
-places and routes every circuit on the F2's FPGA, but has not been run. Until
-then the logic levels below are the only hint.
+[All four original two-lane circuits](evidence/f2-ooo-units-2026-12-30/README.md)
+met a 3.333 ns setup constraint in separate Vivado routes on the F2 part.
+The execution unit had the smallest margin at +0.248 ns. The complete
+[processor on F2](evidence/f2-250mhz-release-2026-12-30/README.md) runs at 250 MHz.
 
 - [Results](#results)
 - [Wake and pick](#wake-and-pick)
