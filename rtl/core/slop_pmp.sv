@@ -75,7 +75,7 @@ module slop_pmp #(
   end
 
   always_comb begin
-    logic [53:0] diff;
+    logic [53:0] diff, stop;
     logic [54:0] differs, run;
     logic        tor, napot;
     tor = b_cfg_q[4:3] == TOR;
@@ -86,8 +86,11 @@ module slop_pmp #(
     // block) or 1 (NAPOT: its region is at least 2^(n+1) words).
     differs = '0;
     for (int n = 53; n >= 0; n--) differs[n] = differs[n+1] || diff[n];
-    run = 55'd1;
-    for (int n = 0; n < 54; n++) run[n+1] = run[n] && (b_addr_q[n] != tor);
+    // Test each low prefix in parallel. A one ends a TOR run and a
+    // zero ends a NAPOT run. The shift keeps just the low n bits.
+    stop = b_addr_q ^ {54{!tor}};
+    run[0] = 1'b1;
+    for (int n = 1; n < 55; n++) run[n] = ~|(stop << (54-n));
     for (int n = 1; n < 55; n++)
       uncut[n] = differs[n] || (tor ? run[n] : napot && run[n-1]);
     below = a_q < b_addr_q;
