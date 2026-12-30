@@ -39,7 +39,7 @@ FPGA, and how to use it. To boot it on your own F2, go to
 |---|---|---|
 | Firmware | OpenSBI generic `fw_jump` at `0x8000_0000` | v1.9 (`cbf9f673`) |
 | Kernel | Linux 6.12 LTS, `sw/linux/kernel/slop_defconfig`, `Image` at `0x8020_0000` | 6.12.114 |
-| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-f2-254.dtb` (254.6 MHz target) / `slop-f2-300.dtb` (300 MHz intermediate) / `slop-f2-322.dtb` (322.265625 MHz target) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`; each also as `slop-...-v.dtb` for a core with the vector unit | this repo |
+| Device tree | `slop-f2.dtb` (62.5 MHz AFIs) / `slop-f2-100.dtb` (100 MHz AFIs) / `slop-f2-250.dtb` (250 MHz AFIs) / `slop-f2-254.dtb` (254.6 MHz target) / `slop-f2-300.dtb` (300 MHz intermediate) / `slop-f2-322.dtb` (322.265625 MHz target) / `slop-qemu.dtb` / `slop-sim.dtb` from `sw/linux/dts/slop.dtsi`, at `0x8300_0000`. Each also comes as `slop-...-v.dtb` for a core with the vector unit | this repo |
 | Root file system | Debian 13 trixie riscv64, ext4, 8 GiB file system on the 16 GiB pmem disk | snapshot.debian.org `20261020T000000Z` (Debian 13.7) |
 
 **Hardware view from Linux** (F2 build): one RV64 hart
@@ -101,8 +101,8 @@ sudo bash scripts/build_debian_rootfs.sh # Debian 13 ext4 image + .zst + manifes
 ```
 
 Outputs: `build/linux/{fw_jump.bin,Image,Image-initramfs,slop-f2.dtb,
-slop-f2-100.dtb,slop-f2-254.dtb,slop-f2-300.dtb,slop-f2-322.dtb,slop-qemu.dtb,slop-sim.dtb}`,
-the six `slop-...-v.dtb`, and `build/debian/slop-debian-13-riscv64.ext4`
+slop-f2-100.dtb,slop-f2-250.dtb,slop-f2-254.dtb,slop-f2-300.dtb,slop-f2-322.dtb,slop-qemu.dtb,slop-sim.dtb}`,
+the eight `slop-...-v.dtb`, and `build/debian/slop-debian-13-riscv64.ext4`
 (+ `.ext4.zst`, `manifest.txt`, `rootfs.sha256`). The kernel takes about a
 minute on 16 cores; the root file system about six minutes (package
 maintainer scripts run under qemu-user). Versions, checksums and the
@@ -165,14 +165,19 @@ consoles, good and broken ones, and needs no QEMU.
 
 ## 4. Boot Debian on your F2
 
-All you need is an AWS account that can launch F2 instances. The FPGA
-image is Slopcore's **public AFI `agfi-001832f8948ac0d11`** (64 GiB DDR4 +
-16 GiB HBM, 100 MHz core, test finisher, RTC; [`FPGA_F2.md`](FPGA_F2.md#flash-slopcore-on-your-own-f2)),
-and the boot files and the Debian disk come from the GitHub release
-`slop-linux-f2-2026-12-26`. An `f2.6xlarge` (us-east-1, the smallest
-F2) costs about $2/h On-Demand: stop it when you are done.
+Pair the [250 MHz FPGA image](FPGA_F2.md#flash-slopcore-on-your-own-f2)
+`agfi-0137d4febc74b170c` with the GitHub release
+`slop-linux-f2-250-2026-12-30`. It uses the two-lane out-of-order core
+with the Sv39 MMU enabled and no vector unit. Linux needs the scalar
+device tree `slop-f2-250.dtb`. Use an `f2.6xlarge` in us-east-1 and stop
+it when you are done.
 
-> **Status (2026-12-26): works at 100 MHz.** On the public AFI
+On the [physical F2](evidence/f2-250mhz-release-2026-12-30/README.md#debian-13-on-real-hardware),
+the login prompt appeared 67.6 s after launching the host, about 47 s
+after CPU release. All 23 scalar checks passed through power-off.
+Use a fresh disk to get the scalar-aware examples.
+
+> **Earlier 100 MHz vector image (2026-12-26).** On the public AFI
 > `agfi-001832f8948ac0d11`, Debian boots to the login prompt
 > 3 min 58 s after the SoC is released and passes 25 of 25 acceptance
 > checks plus the save/reload persistence check
@@ -191,14 +196,27 @@ On a new `f2.6xlarge` launched from the AWS **FPGA Developer AMI**
 (Ubuntu), logged in as `ubuntu`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | bash
-tmux                 # recommended: if SSH drops, Debian and your work survive inside tmux
-~/bin/slop-linux    # downloads, unpacks your disk, loads the AFI, boots to the login prompt
+curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | SLOP_AGFI=agfi-0137d4febc74b170c bash
+tmux                 # keeps the session alive if SSH drops
+~/bin/slop-linux --tag slop-linux-f2-250-2026-12-30
 ```
 
 (The short names `slop-linux` and `slop-run` work in new shells,
 including the `tmux` one; in the shell that ran the setup, use
 `~/bin/...` or `source ~/.bashrc` first.)
+
+Setup remembers the image for both helpers. `--tag` selects the Linux
+files for this run. If you already have a disk, `slop-linux` reuses it,
+including its examples. To keep the old disk and get the new examples
+that check for vector support, append `--disk "$HOME/slop-disk-250.ext4"`.
+
+To switch back to the **100 MHz vector image** for one session, first
+power off any running guest. Select its matching release and a separate
+disk so that the older examples stay with the vector image.
+
+```sh
+SLOP_AGFI=agfi-001832f8948ac0d11 ~/bin/slop-linux --tag slop-linux-f2-2026-12-26 --disk "$HOME/slop-disk-100.ext4"
+```
 
 The setup script runs once per instance (rerun it to update `~/slopcore`,
 `slop_host` and the helpers; it keeps `~/hello` and does not reload
@@ -210,16 +228,15 @@ AFI, and puts `slop-run` (bare-metal programs,
 
 [`slop-linux`](../fpga/scripts/slop-linux) then:
 
-1. downloads `fw_jump.bin`, `Image`, the F2 device tree (and the
-   100 MHz one if the release has it) and the compressed Debian image
-   (about 240 MB) from the release
+1. downloads `fw_jump.bin`, `Image`, the F2 device trees listed in the
+   manifest and the compressed Debian image (about 240 MB) from the release
    into `~/.cache/slop-linux/<tag>/`, once, and checks them against the
    release's `SHA256SUMS`;
 2. unpacks the Debian image once into **`~/slop-disk.ext4`**: your
    disk, an 8 GiB ext4 file system stored sparse (about 0.9 GiB on the
    volume at first);
-3. loads the Slopcore AFI if the FPGA does not have it; the first boot
-   after a load also zeroes all 64 GiB of DDR4 (about 17 s, #62);
+3. loads the Slopcore AFI if needed. The first boot after a load also
+   zeroes all 64 GiB of DDR4 (#62).
 4. boots OpenSBI + Linux with your disk in the pmem window and your
    terminal as the console (the `slop_host` command of §4.2), with the
    device tree for the AFI's core clock (`slop_host --info`, §4.2);
@@ -227,12 +244,8 @@ AFI, and puts `slop-run` (bare-metal programs,
    `~/slop-disk.ext4`, so the next `slop-linux` continues where you
    left off.
 
-The login prompt appears about **4 minutes** after the start: on the F2
-it came 3 min 58 s after the SoC was released, which follows about 21 s
-of DDR4 zeroing and disk loading (§7; the first run also downloads and
-unpacks the release). Log in as
-`slop` / `slop`
-and go on with §5.
+At the login prompt use `slop` / `slop` and go on with §5. The boot
+times in [§7](#7-boot-time-and-speed) refer to the earlier FPGA images.
 
 | Command | |
 |---|---|
@@ -270,7 +283,7 @@ The boot payloads are the same files as in QEMU, with the F2 device tree:
 |---|---|---|
 | `fw_jump.bin` | `0x8000_0000` | `0x0` |
 | `Image` | `0x8020_0000` | `0x20_0000` |
-| `slop-f2-100.dtb` | `0x8300_0000` (the boot ROM's `a1`) | `0x300_0000` |
+| `slop-f2-250.dtb` | `0x8300_0000` (the boot ROM's `a1`) | `0x300_0000` |
 | `slop-debian-13-riscv64.ext4` | `0xC_8000_0000` (`/dev/pmem0`) | `0xC_0000_0000` |
 
 OpenSBI is built with `FW_JUMP_FDT_ADDR=0x83000000`, so the DTB stays
@@ -288,47 +301,49 @@ per core clock, so `/cpus/timebase-frequency` is the core clock:
 | AFI core clock | Device tree | `timebase-frequency` |
 |---|---|---|
 | 62.5 MHz (AWS_CLK_GEN recipe B1; the public Linux AFIs before 2026-12-26) | `slop-f2.dtb` | `62500000` |
-| 100 MHz (recipe B5, #53; the current public AFI) | `slop-f2-100.dtb` | `100000000` |
+| 100 MHz (recipe B5, #53, 2026-12-26 vector image) | `slop-f2-100.dtb` from that release | `100000000` |
+| 250 MHz (fixed MMCM, scalar) | `slop-f2-250.dtb` | `250000000` |
 | 254.605263 MHz (target) | `slop-f2-254.dtb` | `254605263` |
 | 300 MHz (intermediate, #162) | `slop-f2-300.dtb` | `300000000` |
 | 322.265625 MHz (target) | `slop-f2-322.dtb` | `322265625` |
 
-Build these trees locally with `bash scripts/build_dtbs.sh`. The faster trees
-prepare for future images and leave the FPGA clock unchanged. At the
+Build these trees locally with `bash scripts/build_dtbs.sh`. The device
+tree describes the clock selected when building the FPGA. At the
 322.265625 MHz target, OCL rounds the clock to `CLK_KHZ=322266`.
 Both `slop-f2-322.dtb` and `slop-f2-322-v.dtb` use the exact nominal rate
 of 322,265,625 Hz for `mtime`, shown by `slop_host --info` as
 `core_clk_hz=322265625`. The [clock profile](LINUX_PLATFORM.md#timer) is
 selected at build time with `--mmcm-322`.
 
-**It must also match the vector unit.** Every tree exists twice, and the two differ only in the
-five names `zve32x` to `zve64d`: `slop-f2-100.dtb` names no vectors and boots on every AFI, but
-then Linux does not use a vector unit. `slop-f2-100-v.dtb` is for AFIs that have one. On a core
-without it, that tree would stop the kernel at boot, because it reads the CSR `vlenb` as soon as
-the tree names vectors, so `slop_host` refuses it with exit status 3. Releases up to
-`slop-linux-f2-2026-12-26` have no `-v` files; their trees name the vectors, which their AFIs have.
+**Match the vector unit too.** In the 250 MHz release the trees with
+`-v.dtb` announce `zve32x` through `zve64d`. Use them only on an image
+with a vector unit. On a scalar image the kernel would trap reading
+`vlenb`, so `slop_host` rejects them with exit status 3. Releases through
+`slop-linux-f2-2026-12-26` announce vectors even in the unsuffixed trees.
 
-`slop_host` prints the core clock of the loaded AFI on every run (`core
-clock 100.000 MHz (the AFI's build recipe, OCL CLK_KHZ)`) and, with
-`--linux`, the DTB to use; `sudo slop_host --info` prints it for
-scripts (`core_clk_khz=100000`, `vector_bits=0`, `dtb=slop-f2-100.dtb`) without
-touching the SoC. `slop-linux` uses `--info` to pick the DTB. If the
-`--dtb` you pass has another timebase, `slop_host` loads it with the
-core clock instead and prints a warning naming the right DTB
-(`--keep-timebase` loads it unchanged); so `slop-f2.dtb` from a
-release without `slop-f2-100.dtb` still boots with the right time on
-a 100 MHz AFI. The two DTBs differ only in that value
-(`sw/linux/dts/slop-f2-100.dts` includes `slop-f2.dts`).
+`slop-linux` uses `sudo ~/slopcore/fpga/host/slop_host --info` to select
+the DTB. For the 250 MHz scalar image, check for these fields before boot.
+
+```text
+core_clk_khz=250000
+vector_bits=0
+core_clk_hz=250000000
+dtb=slop-f2-250.dtb
+```
+
+If a DTB has the wrong timebase, `slop_host` warns and corrects it in
+memory unless you specify `--keep-timebase`. This leaves the instruction
+set advertised by the tree unchanged.
 
 What `slop-linux` does, by hand (after the setup script, or steps 1–4
 of [`FPGA_F2.md`](FPGA_F2.md#flash-slopcore-on-your-own-f2)):
 
 ```sh
-R=https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-2026-12-26
-for f in SHA256SUMS fw_jump.bin Image slop-f2-100.dtb slop-debian-13-riscv64.ext4.zst; do curl -fsSLO "$R/$f"; done
+R=https://github.com/bubblebabyboi/slopcore/releases/download/slop-linux-f2-250-2026-12-30
+for f in SHA256SUMS fw_jump.bin Image slop-f2-250.dtb slop-debian-13-riscv64.ext4.zst; do curl -fsSLO "$R/$f"; done
 sha256sum -c --ignore-missing SHA256SUMS
 zstd -d --sparse slop-debian-13-riscv64.ext4.zst     # 8 GiB ext4 image
-sudo ~/slopcore/fpga/host/slop_host --linux --fw fw_jump.bin --image Image --dtb slop-f2-100.dtb \
+sudo ~/slopcore/fpga/host/slop_host --linux --fw fw_jump.bin --image Image --dtb slop-f2-250.dtb \
      --load 0xC80000000=slop-debian-13-riscv64.ext4 \
      --save 0xC80000000=slop-disk-saved.ext4:8G \
      --console
@@ -353,19 +368,17 @@ sudo ~/slopcore/fpga/host/slop_host --linux --fw fw_jump.bin --image Image --dtb
 - `--on-reboot rerun` (the default) handles a guest `reboot` as in
   §4.1; `--on-reboot exit` ends the run instead (exit status 5).
 
-The QEMU acceptance run drives the F2 the same way (timeouts × 40, no
-reboot round; a second run checks the saved disk). It logs in as `slop`, so
-it needs an image built from the current tree (§2), not the pre-rename
-release. Run it from `~/slopcore`
-with `D` set to the directory of the downloads and the unpacked image
-above:
+The same acceptance tool drives the scalar F2 with longer timeouts
+and a second boot to check the saved disk. Start in the directory
+where you unpacked the release image. Omit `--vector` so the test
+checks that Linux and `rvv_vadd` both report no vector unit.
 
 ```sh
 D=$PWD          # the directory you downloaded and unpacked into above
 cd ~/slopcore
 make -C tools/linux-check
-H="sudo fpga/host/slop_host --linux --fw $D/fw_jump.bin --image $D/Image --dtb $D/slop-f2.dtb --console --on-reboot exit"
-build/linux-check/qemu_slop_check --label F2 --vector --scale 40 --no-reboot --stamp 1 --log f2-check.log \
+H="sudo fpga/host/slop_host --linux --fw $D/fw_jump.bin --image $D/Image --dtb $D/slop-f2-250.dtb --console --on-reboot exit"
+build/linux-check/qemu_slop_check --label F2 --scale 40 --no-reboot --stamp 1 --log f2-check.log \
   --cmd "$H --load 0xC80000000=$D/slop-debian-13-riscv64.ext4 --save 0xC80000000=$D/saved.ext4:8G"
 build/linux-check/qemu_slop_check --label F2 --scale 40 --persist-check 1 --log f2-persist.log \
   --cmd "$H --load 0xC80000000=$D/saved.ext4"
@@ -391,11 +404,9 @@ save and second boot from the saved disk passed there.
 
 ### 5.1 Logging in
 
-On the F2 the login prompt comes about 4 minutes after `slop-linux`
-starts (3 min 58 s after the SoC is released, measured, §7). Until then the
-console shows OpenSBI's banner, the kernel log and systemd starting
-services; `SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login
-prompt next` is printed just before the prompt:
+While the system boots, the console shows OpenSBI's banner, the kernel
+log and systemd starting services. Look for `SLOP_LINUX_BOOT_OK Debian
+GNU/Linux 13 (trixie) up, login prompt next` just before the prompt.
 
 ```
 Slopcore RV64 SoC - Debian GNU/Linux 13 slop ttyS0
@@ -451,9 +462,10 @@ CRC-32 functions ([PROGRAMMING.md](PROGRAMMING.md#9-cryptography)).
 gdb, strace and `man 3 printf` work as on any Debian machine.
 Default code generation is Debian's `rv64gc`; add
 `-march=rv64gc_zba_zbb_zbs_zicond` for the bit-manipulation extensions,
-`_zve64d_zvl512b` for vector code. On the F2, `gcc hello.c && ./a.out`
-takes 15.5 s and `make` of the six examples 4 min 24 s (measured, §7): keep programs
-in several small files and let `make` rebuild only what changed.
+`_zve64d_zvl512b` for vector code on a vector image. On the 100 MHz F2,
+`gcc hello.c && ./a.out` took 15.5 s and `make` of the six examples took
+4 min 24 s (§7). Keep programs in several small files and let `make`
+rebuild only what changed.
 
 Cross-compiling from a PC also works (Ubuntu/Debian
 `gcc-riscv64-linux-gnu`): the image's glibc is 2.41, so link statically
@@ -516,7 +528,7 @@ node     0    1
   `numa_alloc_onnode`, verifies the placement page by page
   (`numa_move_pages`) and times a write pass and a dependent-load
   (pointer-chasing) pass on each node.
-  On the F2 it shows the difference. Measured from bare-metal code, a
+  The following measurements are from an earlier F2 image. In bare-metal code a
   cold 64-byte refill takes 729 ns from DDR4 and 813 ns from HBM, and a
   sequential read runs at 77 MB/s from DDR4 and 70 MB/s from HBM: with
   one memory request in flight both are latency-bound, so for this core
@@ -526,8 +538,9 @@ node     0    1
 
 ### 5.5 Vector code (Zve64d, VLEN 512)
 
-Vector programs need a core with the vector unit, which is an
-[option of the build](CORE.md#with-or-without-the-vector-unit). `/proc/cpuinfo` has `zve64d`
+The 250 MHz image is scalar. For vector programs use the [100 MHz
+image](#41-one-command-slop-linux) or a build with the
+[vector unit](CORE.md#with-or-without-the-vector-unit). `/proc/cpuinfo` has `zve64d`
 in its `isa` line if there is one. Without it, `rvv_vadd` says so, any other vector program
 stops with `SIGILL`, and `make run` leaves both examples out. Debian itself needs no vectors: its
 packages are built for `rv64gc`.
@@ -613,16 +626,13 @@ returned; `~/slop-disk.ext4` is on the EBS volume and survives a stop.
 
 ### 5.8 It is slow
 
-Slopcore Linux on the F2 is a complete Debian, but on a slow machine. The core
-runs at **100 MHz** and needs about **5 cycles per instruction** running Debian
-(an estimate from the 62.5 MHz runs: F2 times divided by QEMU instruction
-counts, §7): the image contains an [earlier core](FPGA_F2.md), whose L1 caches
-block on a miss. It has one memory request in flight, and a cold refill from
-DDR4 takes about 540 ns. Booting to the login prompt takes 3 min 58 s, `gcc
-hello.c && ./a.out` 15.5 s and `python3 -c` 6.8 s (measured on the F2, §7). Use
-it to run and measure code on Slopcore, not to build big projects: compile small
-programs, keep `make` incremental, and run long jobs under `nohup`. The
-microarchitecture work (#61) is the planned fix.
+The earlier **100 MHz** reference core used blocking L1 caches and kept
+one memory request in flight. A cold DDR4 refill took about 540 ns.
+The estimate of **5 cycles per instruction** comes from comparing
+62.5 MHz F2 times with QEMU instruction counts (§7). On the 100 MHz F2,
+booting to the login prompt took 3 min 58 s, `gcc hello.c && ./a.out`
+15.5 s and `python3 -c` 6.8 s. These measurements predate the two-lane
+250 MHz core. Keep `make` incremental and run long jobs under `nohup`.
 
 ## 6. The disk: pmem, saving it back, adding packages
 
@@ -717,7 +727,7 @@ shows where the time goes.
   (e.g. Ctrl-C outside `--console`, or `pkill`) leaves the SoC running,
   and after that the console lost bytes until the AFI was reloaded:
   `sudo fpga-clear-local-image -S 0 -H`, then
-  `sudo fpga-load-local-image -S 0 -I agfi-001832f8948ac0d11 -H`. End
+  `sudo fpga-load-local-image -S 0 -I agfi-0137d4febc74b170c -H` for the 250 MHz image. End
   Debian sessions with `sudo poweroff`.
 
 ## 9. Files and versions
