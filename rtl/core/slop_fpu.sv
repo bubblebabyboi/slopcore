@@ -332,6 +332,19 @@ module slop_fpu import slop_fpu_pkg::*; #(
     else         state_q <= state_d;
   end
 
+  // The low partial product uses only bits 26:0. They are zero for
+  // every single, even a bad NaN box. A double subnormal shifts them
+  // all out if the first one is below bit 26. This gives the DSP inputs
+  // their own shift control, independent of the low 26 fraction bits.
+  function automatic unpacked_t unpack_b(input logic [63:0] v, input logic d);
+    unpacked_t u;
+    logic [5:0] shift;
+    u = unpack(v, d);
+    shift = (|v[62:52]) ? 6'd0 : zeros64({1'b0, v[51:26], 37'b0});
+    u.sig[26:0] = d ? v[26:0] << shift : 27'd0;
+    return u;
+  endfunction
+
   // Stage registers (no reset needed: each is written before the
   // stage that reads it). Each stage computes every cycle from the one
   // before it; an FSM op and a stream only read what is theirs.
@@ -342,7 +355,7 @@ module slop_fpu import slop_fpu_pkg::*; #(
       rm_q  <= rm_i;
       aux_q <= aux_i;
       ua_q  <= unpack(a_i, (op_i == FPU_F2F) ? !fmt_d_i : fmt_d_i);
-      ub_q  <= unpack(b_i, fmt_d_i);
+      ub_q  <= unpack_b(b_i, fmt_d_i);
       uc_q  <= unpack(c_i, fmt_d_i);
       order_q <= fp_order(a_i, b_i, fmt_d_i);
     end
