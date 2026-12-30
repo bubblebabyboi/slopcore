@@ -844,7 +844,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   entry_t [3:0] fill;
   logic   [3:0] fill_hit;
   entry_t [3:0]          near_read;
-  logic   [3:0][TAG+1:0] near_read_tag;
+  logic   [3:0]          near_match;
   for (genvar b = 0; b < 4; b++) begin : g_near
     (* ram_style = "distributed" *) logic [TAG+1:0] tag_ram [NEAR/4];
     (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] ram [NEAR/4];
@@ -858,10 +858,11 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
         tag_ram[near_at(put)] <= near_tag(put);
       end
     assign near_read[b] = ram[{hash_q, pc_q[5+:NW-2]}];
-    assign near_read_tag[b] = tag_ram[{hash_q, pc_q[5+:NW-2]}];
+    // Compare each bank in parallel so F1 only selects a single hit bit.
+    assign near_match[b] = tag_ram[{hash_q, pc_q[5+:NW-2]}] == near_tag(row_of(pc_q));
   end
   assign near = near_read[pc_q[4:3]];
-  assign near_hit = near_read_tag[pc_q[4:3]] == near_tag(row_of(pc_q));
+  assign near_hit = near_match[pc_q[4:3]];
   assign stored = redo_q || near_hit;
 
   if (FAR != 0) begin : g_far
