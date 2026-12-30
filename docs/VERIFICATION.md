@@ -506,6 +506,9 @@ difference is reported:
 that ELF on Spike, the reference core and both out-of-order builds. Set
 `BUILDS="core_tb core_tb_ooo_fpga"`, for example, to select a subset.
 The original device-exit tests in `sim/run_directed.sh` still run separately.
+With `SPIKE` set and explicit `SEEDS=1`, `random-directed` runs these
+fixed cases first. That covers all six nightly AWS configurations once
+and preserves the existing generated and hand-written seed ranges.
 
 | Build | Cases |
 |---|---|
@@ -515,8 +518,9 @@ The original device-exit tests in `sim/run_directed.sh` still run separately.
 Each build must match Spike under the comparison rules above, and the
 builds must agree with each other. The trace must start at the entry
 point, include a trap, and end with an eight-byte store of 1 to the ELF's
-`tohost` symbol followed by the exit loop. The counts exclude the loop
-and list traps separately. The bus uses seed 1. With explicit `VECTOR`,
+`tohost` symbol followed immediately by a jump to itself with no writes.
+The counts include that first jump and list traps separately. The bus uses
+seed 1. With explicit `VECTOR`,
 the ELFs, logs and traces stay in `build/spike-directed-v0` or
 `build/spike-directed-v1`. Run `make -C sim test-spike-directed` for the
 host-only trace fixtures. Other directed cases and Linux still need

@@ -112,7 +112,7 @@ bool Same(const Step& a, const Step& b, bool spike, uint64_t mideleg) {
 
 }  // namespace
 
-Run ReadCore(const string& path, bool timer, bool* ended) {
+Run ReadCore(const string& path, bool timer, bool* ended, bool keep_end) {
   std::ifstream in(path);
   Run run;
   *ended = false;
@@ -140,7 +140,7 @@ Run ReadCore(const string& path, bool timer, bool* ended) {
     }
     if (r.insn == kEnd || r.insn == kLongEnd) {
       *ended = true;
-      break;
+      if (!keep_end) break;
     }
     while (words >> word) {
       const size_t equal = word.find('=');
@@ -161,11 +161,12 @@ Run ReadCore(const string& path, bool timer, bool* ended) {
       }
     }
     run.push_back(r);
+    if (*ended) break;
   }
   return run;
 }
 
-Run ReadSpike(const string& path, bool* ended) {
+Run ReadSpike(const string& path, bool* ended, bool keep_end) {
   std::ifstream in(path);
   Run run;
   *ended = false;
@@ -219,7 +220,7 @@ Run ReadSpike(const string& path, bool* ended) {
     if (!started) continue;
     if (r.insn == kEnd || r.insn == kLongEnd) {
       *ended = true;
-      break;
+      if (!keep_end) break;
     }
     while (words >> word) {
       string value;
@@ -240,6 +241,7 @@ Run ReadSpike(const string& path, bool* ended) {
       if (word[0] == 'c') AddCsr(&r, n, n == kMip ? Hex(value) & ~UINT64_C(0x80) : Hex(value));  // Spike's own timer
     }
     run.push_back(r);
+    if (*ended) break;
   }
   return run;
 }
@@ -247,17 +249,22 @@ Run ReadSpike(const string& path, bool* ended) {
 // These cases all take and handle exceptions before writing the HTIF verdict.
 // Two empty or prematurely terminated traces must never count as agreement.
 string CheckDirected(const Run& run, uint64_t tohost) {
-  if (run.empty() || run.front().trap || run.front().priv != 3 || run.front().pc != 0x80000000)
+  if (run.size() < 3 || run.front().trap || run.front().priv != 3 || run.front().pc != 0x80000000)
     return "missing entry at 0x80000000";
+  const Step& last = run[run.size() - 2];
+  const Step& loop = run.back();
+  if (loop.trap || (loop.insn != kEnd && loop.insn != kLongEnd) || loop.pc != last.pc + 4 ||
+      loop.priv != last.priv || !loop.x.empty() || !loop.f.empty() || !loop.csr.empty() ||
+      !loop.v.empty() || !loop.stores.empty())
+    return "missing or invalid exit loop after tohost";
   bool trapped = false;
   for (const Step& step : run) {
     trapped |= step.trap;
-    if (&step != &run.back())
+    if (&step != &last)
       for (const auto& store : step.stores)
         if (store[0] == tohost) return "instruction after tohost store";
   }
   if (!trapped) return "missing expected trap";
-  const Step& last = run.back();
   if (last.trap || (last.insn & 0x707f) != 0x3023 || last.stores.size() != 1 ||
       last.stores[0] != std::array<uint64_t, 3>{tohost, 8, 1})
     return "missing final sd of 1 to tohost";

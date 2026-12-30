@@ -199,6 +199,13 @@ random-programs: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 random-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1) jobs=$(JOBS) out=$(ROOT)/build/random-directed$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) directed=$(ROOT)/tools/random-programs/directed $(filter-out $<,$^)
+# AWS runs three directed seeds per Spike configuration. Run the fixed cases
+# once, on seed 1. Order-only keeps the phony target out of the simulator list.
+ifneq ($(strip $(SPIKE)),)
+ifeq ($(SEEDS),1)
+random-directed: | spike-directed
+endif
+endif
 # Existing sw/core-tests cases with a Spike HTIF exit. Include both OOO builds by default.
 spike-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(SPIKE_DIRECTED_BUILDS)) | test-spike-directed
 	RISCV_GCC=$(RISCV_GCC) $< jobs=$(JOBS) out=$(ROOT)/build/spike-directed$(VDIR) vector=$(VECTOR) \

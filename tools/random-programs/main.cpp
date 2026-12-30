@@ -161,7 +161,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
              ".log 2>&1");
     if (!passed) wrong += "  " + where + ": " + LastLine(file + ".log") + "\n";
     bool ended;
-    Run run = ReadCore(file + ".trace", device, &ended);
+    Run run = ReadCore(file + ".trace", device, &ended, o.core_directed);
     if (&simulator == &o.simulators[0]) {
       first = run;
       if (isa) Cover(run, coverage);
@@ -178,7 +178,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
     if (!Call(o.spike + kSpike + (has_vectors ? kSpikeVector : "") + kSpikeOptions + " --log=" + base + ".spike " + base + ".elf > " + base + ".spike.log 2>&1"))
       wrong += "  Spike: " + LastLine(base + ".spike.log") + "\n";
     bool ended;
-    const Run run = ReadSpike(base + ".spike", &ended);
+    const Run run = ReadSpike(base + ".spike", &ended, o.core_directed);
     check("Spike", run, ended);
     // Also compare each additional directed build directly against Spike.
     for (const auto& [where, other] : others) {
@@ -190,7 +190,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   if (!wrong.empty()) return "FAIL " + name + "\n" + wrong;
   if (o.core_directed) {
     const size_t traps = std::count_if(first.begin(), first.end(), [](const Step& s) { return s.trap; });
-    (*counts)["instructions compared with Spike"] = first.size() - traps;
+    (*counts)["directed instructions compared with Spike"] = first.size() - traps;
     std::printf("PASS %s: %zu retired, %zu traps\n", name.c_str(), first.size() - traps, traps);
     return "";  // Keep the six small ELFs and their traces for inspection.
   }
