@@ -5,14 +5,6 @@ export LC_ALL=C
 report=${1:?expected the full routed timing report}
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "Fixed route rejected: $*" >&2; exit 1; }
-[[ -s $report ]] || die "missing $report"
-grep -Eq '^[|] Design State +: Routed[[:space:]]*$' "$report" || die 'design is not routed'
-if ! grep -Fq 'SL/UC_PCIE4_BRIDGE/' "$report"; then
-  # Fully constrained designs continue to require zero violations and
-  # zero unclocked or unconstrained endpoints.
-  exec awk -f "$here/check_fixed_timing.awk" "$report"
-fi
-
 # Each digest includes every check and its details, including the precise
 # pin names and multiplicities. Unknown IP, added pins and missing or
 # incomplete data must fail. See docs/FPGA_F2.md for provenance.
@@ -36,13 +28,19 @@ scope cl WRAPPER/CL 952e1005848f8fa6e2c8ef2b34a35348ed86e8bb0bd5fbcce1ddebc4b41f
 scope soc WRAPPER/CL/SLOP b22313e39f68701b46a498d16fddb2f067042de645b0bc0ac0920efb5065e2eb
 awk '
   /VIOLATED/ { bad++ }
+  /^Id:/ {
+    if (pending || NF != 2 || $2 != ++details || details > constraints) bad++
+    pending = 1
+  }
   /^Slack / {
+    if (!pending) bad++
+    pending = 0
     if ($2 != "(MET)" || $4 !~ /^[0-9]+([.][0-9]+)?ns$/) bad++
     checked++
   }
   # Vivado lists all 43 constraints before printing the 43 detailed slacks.
   /^[0-9]+ +[0-9]+ +\[get_cells / { if ($1 != ++constraints) bad++ }
-  END { if (bad || constraints != 43 || checked != constraints) exit 1 }
+  END { if (bad || pending || constraints != 43 || details != constraints || checked != constraints) exit 1 }
 ' "$report.skew" || die 'missing or failing bus skew analysis'
 echo "AWS Small Shell diagnostics match the reviewed baseline. Slopcore has zero timing check findings."
-exec awk -v verified_small_shell=1 -f "$here/check_fixed_timing.awk" "$report"
+exec awk -f "$here/check_fixed_timing.awk" "$report"

@@ -43,6 +43,9 @@ proc read_xdc {args} {
   }
 }
 proc get_cells {args} {
+  if {$::check_route && $args in {{-quiet WRAPPER/CL} {-quiet WRAPPER/CL/SLOP}}} {
+    return [lindex $args 1]
+  }
   if {"-quiet" in $args} { return {} }     ;# no error in Vivado, either
   if {[lindex $args 0] eq "-of_objects"} { return {} }     ;# of paths in a report
   if {![standin_ours [info script]]} { return {} }         ;# the HDK asks for its own cells
@@ -102,6 +105,41 @@ proc report_route_status {args} {
     default { error "unexpected route status query: $args" }
   }
 }
+if {$check_route} { source $standin_root/fpga/test/small_shell.tcl }
+proc routed_report {file} {
+  set fh [open $file w]
+  puts $fh "| Tool Version      : Vivado v.2025.2 (lin64) Build 6299465 test"
+  puts $fh "| Device            : xcvu47p-fsvh2892"
+  puts $fh "| Design State      : Routed"
+  return $fh
+}
+proc check_timing {args} {
+  lassign $args verbose cells cell file path
+  if {$verbose ne "-verbose" || $cells ne "-cells" || $file ne "-file"} {error $args}
+  set key [dict get {WRAPPER/CL cl WRAPPER/CL/SLOP soc} $cell]
+  if {$::timing_fault eq "missing_$key"} {return}
+  set fh [routed_report $path]
+  puts $fh "| Command : check_timing -verbose -cells \[get_cells -quiet $cell\] -file $path"
+  puts -nonewline $fh $::reference($key)
+  if {$::timing_fault eq "extra_$key"} {puts $fh "additional finding"}
+  close $fh
+}
+proc report_bus_skew {args} {
+  if {!$::check_route} {return}
+  if {[lindex $args 0] ne "-file"} {error $args}
+  if {$::timing_fault eq "missing_skew"} {return}
+  set fh [routed_report [lindex $args 1]]
+  for {set id 1} {$id <= 43} {incr id} {puts $fh "$id 1 \[get_cells test\]"}
+  for {set id 1} {$id <= 43} {incr id} {
+    puts $fh "Id: [expr {$id == 43 && $::timing_fault eq "duplicate_skew" ? 42 : $id}]"
+    if {$id == 43 && $::timing_fault eq "skew"} {
+      puts $fh "Slack (VIOLATED) : -0.001ns"
+    } else {
+      puts $fh "Slack (MET) : 0.001ns"
+    }
+  }
+  close $fh
+}
 proc report_timing_summary {args} {
   if {!$::check_route} { return }
   lassign $::argv dcp profile report
@@ -122,17 +160,16 @@ proc report_timing_summary {args} {
     failing   { lset row 2 1 }
     unmet     { set result "Timing constraints are not met." }
   }
-  set fh [open $report w]
-  puts $fh "| Design State      : Routed"
-  # Vivado lists each count in the summary and again in the detail.
-  foreach detail {0 1} {
-    if {$::timing_fault ne "missing_clock"} {
-      puts $fh "1. checking no_clock ([expr {$detail && $::timing_fault eq "no_clock"}])"
-    }
-    if {$::timing_fault ne "missing_endpoints"} {
-      puts $fh "4. checking unconstrained_internal_endpoints ([expr {$detail && $::timing_fault eq "unconstrained"}])"
-    }
+  set fh [routed_report $report]
+  set checks $::reference(full)
+  switch $::timing_fault {
+    missing_clock     { regsub {1\. checking no_clock [^\n]+} $checks {} checks }
+    missing_endpoints { regsub {4\. checking unconstrained_internal_endpoints [^\n]+} $checks {} checks }
+    no_clock          { regsub {no_clock \(35\)} $checks {no_clock (36)} checks }
+    unconstrained     { regsub {endpoints \(11\)} $checks {endpoints (12)} checks }
+    missing_pcie      { regsub {SL/UC_PCIE4_BRIDGE/} $checks {} checks }
   }
+  puts -nonewline $fh $checks
   puts $fh "WNS(ns) TNS(ns) TNS Failing Endpoints TNS Total Endpoints WHS(ns) THS(ns) THS Failing Endpoints THS Total Endpoints WPWS(ns) TPWS(ns) TPWS Failing Endpoints TPWS Total Endpoints"
   puts $fh "------- ------- ----- ----- ------- ------- ----- ----- ------- ------- ----- -----"
   puts $fh $row

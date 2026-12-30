@@ -206,6 +206,8 @@ for profile in --mmcm-254 --mmcm-322; do
   STANDIN_ROUTE_ERROR=1 reject_clock "error after checkpoint" "$profile"
   for bad in missing truncated setup hold pulse no_paths failing unmet \
              no_clock unconstrained missing_clock missing_endpoints \
+             missing_pcie missing_cl missing_soc extra_cl extra_soc \
+             missing_skew skew duplicate_skew \
              unrouted route_errors missing_max missing_min negative_max negative_min; do
     STANDIN_BAD_TIMING=$bad reject_clock "refusing to package" "$profile"
   done

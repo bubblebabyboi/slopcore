@@ -290,10 +290,11 @@ compares the complete timing diagnostic sections with SHA-256 digests
 from the released checkpoint. The comparison includes pin names, every
 count, all 12 checks and all detail lines. A difference needs review.
 All 43 bus skew checks and the global setup, hold and pulse width
-checks must pass. No clock or path is excluded from timing analysis.
+checks must pass. Each skew constraint needs its own passing result.
+These checks add no timing exceptions.
 
 To reproduce the reference, verify the release archive against the
-checksum above. Open the extracted `2026_12_26-002337.SH_CL_routed.dcp`
+checksum in the linked release record. Open the extracted `2026_12_26-002337.SH_CL_routed.dcp`
 in Vivado 2025.2 and run
 
 ```tcl
