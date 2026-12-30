@@ -1,0 +1,10 @@
+Summary (F2):
+      40.4 s  SoC released (host: SoC released:)
+      84.4 s  boot marker: SLOP_LINUX_BOOT_OK Debian GNU/Linux 13 (trixie) up, login prompt next (kernel uptime 18.46 s)
+      86.9 s  login prompt
+      89.2 s  logged in as root
+     107.3 s  PASS: guest workloads and counters
+     107.8 s  poweroff requested
+     112.8 s  PASS: poweroff
+2/2 checks passed
+F2 SLOP DEBIAN CHECK PASS

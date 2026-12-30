@@ -1,0 +1,42 @@
+TIMER_LINUX run=1
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+core clock: 250000000 Hz
+empty: 0 ns (0 cycles)
+10000748 ns by clock_gettime, timer says +63660 ns, 2 interrupts: ok
+100000852 ns by clock_gettime, timer says +1376 ns, 20 interrupts: ok
+1000000444 ns by clock_gettime, timer says +404 ns, 200 interrupts: ok
+BLOCK_TIMER_OK
+TIMER_LINUX run=2
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+core clock: 250000000 Hz
+empty: 0 ns (0 cycles)
+10000512 ns by clock_gettime, timer says +62284 ns, 2 interrupts: ok
+100000520 ns by clock_gettime, timer says +700 ns, 20 interrupts: ok
+1000000472 ns by clock_gettime, timer says +664 ns, 200 interrupts: ok
+BLOCK_TIMER_OK
+TIMER_LINUX run=3
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+core clock: 250000000 Hz
+empty: 0 ns (0 cycles)
+10000408 ns by clock_gettime, timer says +59936 ns, 2 interrupts: ok
+100000332 ns by clock_gettime, timer says +524 ns, 20 interrupts: ok
+1000000504 ns by clock_gettime, timer says +692 ns, 200 interrupts: ok
+BLOCK_TIMER_OK
