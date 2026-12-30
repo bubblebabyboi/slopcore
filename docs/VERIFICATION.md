@@ -235,6 +235,7 @@ register bank and a slice of the L2 tags. A slice of the L2 data array must use 
 | `slop_ooo_rename` | every source gets the register of the last instruction before it that writes it, also after a flush; a new register is used by nobody else, so none is ever lost; nobody gets a place that is not free, and nothing goes in behind a wrong branch or a stop instruction that is not over; each of the two lanes goes in as soon as it has all it needs and the one before it goes, too; a load or store goes to the head instead of its queue only if it is done again |
 | `slop_ooo_fetch_look` | A scan of the 16-bit parcels agrees on instruction boundaries and the first branch or jump, even across a fetch boundary. The prediction check matches its kind, position and width and, for a branch, whether more control flow follows. This covers one step before target checking and queue recovery. |
 | `slop_ooo_rob` | instructions retire in program order, each once, as soon as they are done and cannot fail, and none with or behind one that failed; one cycle after a failed one was the oldest, all that is left is removed; whoever is told that nothing older can fail can rely on it; a place is free only after the cycle in which its instruction retired |
+| `slop_ooo_exec` | Given the source tags, banks and bets, checks bank reads and writes and the operands that reach both ALUs, slow units, memory and head. Checks x0, constants, forwarding from either ALU or M2, and that a failed bet or flush keeps an ALU operation out of X. |
 | `slop_ooo_sq` | a load gets each byte from the youngest older store that writes it, else from the cache, or it is told to wait, and that only if this store cannot help yet or an older atomic of the same 8 bytes is not over; "no older store of these 8 bytes" is said to an atomic only if it is so; every store is reported once, when it has its page and its data; it reaches the cache once, after it retired, in program order, and its offset is named one cycle before; a flush removes exactly the stores that have not retired |
 | `slop_ooo_slow` | every instruction that goes in starts once, not before its operands are there and its unit is free, the oldest of these first and at once; it books one slot, never that of another one, and four cycles later its own result is there; after a flush nothing is heard of those before it. The units are replaced by simple ones with the same timing, their arithmetic is left to the testbenches |
 
@@ -291,6 +292,10 @@ and its table for 2 MiB pages has 2 blocks.
 
 - **Rename.** Pull requests use an 8-place window and 40 registers of each kind.
   Nightly runs also check the real sizes of 32 and 64.
+- **Operand selection.** `ooo_exec` uses the two ALUs and all four register
+  banks. A bet names a register other than x0, with a valid bank for that port.
+  If a matching load misses, the proof checks that the bet fails. The unused
+  operand bits in that case are unspecified.
 - **Direction predictor.** For `slop_bpred` with 16 branches, pull requests use four
   tables of 32 entries and histories of 3 to 24 branches. The nightly proofs add two
   cases, one with two 32-entry tables and one with full-size tables.
@@ -824,9 +829,9 @@ queue have theirs already, the rest comes with each ticket.
 | A place in the reorder buffer is given out again only after the cycle in which its instruction retired | reorder buffer, rename (#188, #189) | done, `fv_ooo_rob.sv` and `fv_ooo_rename.sv` |
 | Every physical register is in exactly one place: it belongs to a name since the last commit, or it is in the ring of the others. Also in the cycle of a flush | rename (#189) | done, `fv_ooo_rename.sv` |
 | Each name stands for the register of its last writer in the window, and after a flush for that of the last one that retired | rename (#189) | done, `fv_ooo_rename.sv` |
-| No register is written twice before it is given out again, and none is read before it is written, or from the wrong bank | registers and ALUs (#189): done, `slop_ooo_exec.sv` | no |
+| No register is written twice before it is given out again, and none is read before it is written, or from the wrong bank | registers and ALUs (#189): done, `slop_ooo_exec.sv` | `fv_ooo_exec.sv` checks selection of the named bank. Ownership, readiness and single writes across the window remain simulation checks. |
 | An instruction in a queue leaves it once: started or removed, never both, never neither | each issue queue (#190, #191) | yes; ALU queues done, `fv_ooo_iq.sv`; slow queue done, `fv_ooo_slow.sv`; memory queue done, `fv_ooo_mem.sv` |
-| An instruction that has started without its operands does nothing: no result, report, redirect or request, and it starts again when they are there | registers and ALUs, every queue (#190) | yes; ALU queues, memory queue and slow queue done. That what is said about the operands is right: checked in every cycle, `slop_ooo_exec.sv` |
+| An instruction that has started without its operands does nothing: no result, report, redirect or request, and it starts again when they are there | registers and ALUs, every queue (#190) | ALU, memory and slow queues done. `fv_ooo_exec.sv` checks `came_o` for bets on actual registers, including the two-cycle load announcement and its cancellation on a flush. The load pipe must supply the right data on success. |
 | Only instructions with all operands start, the oldest first where the queue says so | each issue queue (#190, #191) | yes; ALU queues, slow queue and memory queue done |
 | An instruction that was removed announces no result: its register number may belong to another one by now, and the queues believe every announcement | load pipe, slow units (#190, #191) | slow units done, `fv_ooo_slow.sv`; load pipe done, `fv_ooo_mem.sv` |
 | No queue takes an instruction when it is full | each queue (#188, #190, #191), rename (#189) | yes; ALU queues and slow queue done: a new one never gets a place in use, if rename counts right; that it does is done too, `fv_ooo_rename.sv` |

@@ -30,7 +30,6 @@ name: Formal proofs
       - "rtl/core/slop_vec_pkg.sv"
       - "rtl/core/slop_vlegal.sv"
       - "rtl/core/slop_vregfile.sv"
-      - "rtl/core/slop_vec_pkg.sv"
       - "rtl/fpga/slop_fifo.sv"
       - "rtl/fpga/slop_l2_ram.sv"
       - "rtl/fpga/slop_l2cache.sv"

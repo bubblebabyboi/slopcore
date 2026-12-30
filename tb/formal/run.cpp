@@ -700,6 +700,33 @@ const vector<Proof> kProofs = {
        "open_d[i] &= !report_i[k].shut;", "open_d[i] ^= report_i[k].shut;"},
       {"a place is free in the cycle in which its instruction retires",
        "progress_d.oldest = head_q;", "progress_d.oldest = go[0] ? at[1] : head_q;"}}},
+    {"ooo_exec",
+     {"rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_alu.sv", "rtl/ooo/slop_ooo_branch.sv",
+      "rtl/ooo/slop_ooo_regfile.sv", "rtl/ooo/slop_ooo_exec.sv"},
+     {},
+     {""},
+     6,
+     false,
+     {{"a constant is read as a register", "{alu_go_i[l].use_konst, 1'b0}", "2'b00"},
+      {"a bank ignores the read port", "from_x[b][p % PORTS]", "from_x[b][0]"},
+      {"the integer banks use another source's address", "raddr_i(tag[PORTS-1:0]), .rdata_o(from_x[l])",
+       "raddr_i({PORTS{tag[0]}}), .rdata_o(from_x[l])"},
+      {"an FP result overwrites an integer", "load_write_i.valid && !load_write_i.fp", "load_write_i.valid"},
+      {"a load writes the wrong f register", "&& load_write_i.fp), .waddr_i(load_write_i.tag)",
+       "&& load_write_i.fp), .waddr_i(~load_write_i.tag)"},
+      {"the ALUs write each other's results", ".wdata_i(result[l])", ".wdata_i(result[1-l])"},
+      {"a forwarded result comes from the other ALU", "{cache_tell_i.data, result}",
+       "{cache_tell_i.data, result[0], result[1]}"},
+      {"a load miss wins a bet", "(from != BANK_W'(BANK_L)) || ok", "1'b1"},
+      {"the address uses the store data bet", "wins(mem_go_i.bet,", "wins(data_go_i.bet,"},
+      {"store data wait on the address", "data_go_i.bet, now[ADDR+1]", "data_go_i.bet, now[ADDR]"},
+      {"a lost bet still writes a register", "valid && came_o.alu[l] && !flush_i.valid) ?",
+       "valid && !flush_i.valid) ?"},
+      {"the slow unit reads an immediate", "other[SLOW+:2] = '0;", "other[SLOW+:2] = '1;"},
+      {"x0 takes a value from the bank", "if (!other[p] && (tag[p] == '0))", "if (1'b0)"},
+      {"f0 cannot be forwarded", "m2_fp_q && (m2_f_q == tag[p])", "m2_fp_q && |tag[p] && (m2_f_q == tag[p])"},
+      {"a flush keeps a load announcement", "bet_q   <= wake_i.bet && !flush_i.valid;", "bet_q   <= wake_i.bet;"},
+      {"a reset keeps a pending integer load", "m2_x_q  <= '0;", "m2_x_q  <= '1;"}}},
     {"ooo_sq",
      {"rtl/ooo/slop_ooo_pkg.sv", "rtl/ooo/slop_ooo_sq.sv"},
      {},
@@ -1104,7 +1131,7 @@ int main(int argc, char** argv) {
   check_workflow(proofs);
 
   // Only the proofs that read a file of this list (git diff --name-only). Half of them
-  // read the OOO package. Count it for the decoders, register bank sizes and head arbitration.
+  // read the OOO package. Include both decoders, banks, fetch and head arbitration.
   if (const char* list = std::getenv("CHANGED"); list && *list) {
     const string changed = "\n" + read(list) + "\n";
     auto in_list = [&](const string& f) { return changed.find("\n" + f + "\n") != string::npos; };
@@ -1112,7 +1139,8 @@ int main(int argc, char** argv) {
     auto same = [&](const Proof* p) {
       for (const string& f : files_of(*p))
         if (in_list(f) && (f != "rtl/ooo/slop_ooo_pkg.sv" || p->name == "ooo_alu" ||
-                           p->name == "ooo_decode" || p->name == "ooo_regfile" || p->name == "ooo_head"))
+                           p->name == "ooo_decode" || p->name == "ooo_regfile" || p->name == "ooo_exec" ||
+                           p->name == "ooo_head" || p->name == "ooo_fetch_look"))
           return false;
       return !flow;
     };
