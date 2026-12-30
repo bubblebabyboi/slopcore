@@ -1,7 +1,7 @@
 // Runs random programs on builds of the core and on Spike.
 //
 //   random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH]
-//                   [vector=1] [directed=DIR] SIMULATOR...
+//                   [vector=1] [directed=DIR|core-directed=DIR] SIMULATOR...
 //
 // Three programs for each seed:
 // - one that fills the window of an out-of-order core,
@@ -10,6 +10,8 @@
 // - one with every instruction and every kind of trap, in every mode.
 // With directed=DIR instead the programs of that folder (kDirected), which
 // draw their numbers from the seed themselves.
+// With core-directed=DIR, the existing core tests with an HTIF exit. Spike
+// is mandatory for these and each test runs once, with bus seed 1.
 //
 // Each runs on every simulator (builds of core_tb, each with options of its own if
 // they are in one argument: "core_tb +x=1"), and on Spike if there is
@@ -29,6 +31,7 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #include "programs.h"
 
@@ -41,6 +44,7 @@ struct Options {
   uint64_t first = 1, last = 20;
   int jobs = 2;
   string out = "build/random-programs", spike, directed, gcc = "riscv64-unknown-elf-gcc";
+  bool core_directed = false;
   std::vector<string> simulators;
 };
 
@@ -71,6 +75,11 @@ const struct { const char *name, *file, *defines; } kDirected[] = {
     {"viota_overlap", "slop_viota_test.S", " -DVIOTA_OVERLAP=1"},
 };
 constexpr size_t kScalar = 4;     // of kDirected
+// sw/core-tests sources that implement SPIKE_HTIF. Only pmp_modes has
+// both a scalar and a vector variant.
+constexpr const char* kCoreDirected[] = {
+    "pmp_modes_directed", "pmp_whole64_directed", "fpvec_nanbox_directed",
+    "vfcvt_sew16_directed", "viota_cases_directed", "vstart_illegal_directed"};
 constexpr size_t kGenerated = 3;  // programs for a seed, without directed=
 constexpr uint64_t kEnough = 20;  // seeds in which everything must happen
 
@@ -84,16 +93,31 @@ string LastLine(const string& path) {
   return last;
 }
 
+uint64_t ToHost(const string& gcc, const string& base) {
+  const string nm = gcc.substr(0, gcc.rfind("gcc")) + "nm";
+  if (!Call(nm + " --defined-only --extern-only " + base + ".elf > " + base + ".symbols")) return 0;
+  std::ifstream in(base + ".symbols");
+  uint64_t address;
+  string type, symbol;
+  while (in >> std::hex >> address >> type >> symbol)
+    if (symbol == "tohost") return address;
+  return 0;
+}
+
 // Runs program `which` of a seed everywhere; returns what went wrong.
 string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Coverage* coverage) {
   const bool device = o.directed.empty() && which == 1, isa = o.directed.empty() && which == 2;
-  const string name =
-      to_string(seed) + (!o.directed.empty() ? string("-") + kDirected[which].name : device ? "-device" : isa ? "-isa" : "");
+  string name = to_string(seed);
+  if (o.core_directed) name = kCoreDirected[which];
+  else if (!o.directed.empty()) name += string("-") + kDirected[which].name;
+  else if (device) name += "-device";
+  else if (isa) name += "-isa";
   const string base = o.out + "/" + name;
   string source = base + ".S", flags;
   if (!o.directed.empty()) {
-    source = o.directed + "/" + kDirected[which].file;
-    flags = " -Wl,--no-relax -DSEED=" + to_string(seed) + " -DSLOP_VECTOR=" + (has_vectors ? "1" : "0") + kDirected[which].defines;
+    source = o.directed + "/" + (o.core_directed ? name + ".S" : kDirected[which].file);
+    flags = string(" -Wl,--no-relax -DSLOP_VECTOR=") + (has_vectors ? "1" : "0");
+    flags += o.core_directed ? " -DSPIKE_HTIF -Werror=undef" : " -DSEED=" + to_string(seed) + kDirected[which].defines;
   } else {
     std::ofstream(source) << (isa ? GenerateIsa(seed) : GenerateWindow(seed, device));
   }
@@ -102,10 +126,17 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
             " " + source + " -o " + base + ".elf"))
     return "FAIL " + name + "\n  does not assemble\n";
 
+  const uint64_t tohost = o.core_directed ? ToHost(o.gcc, base) : 0;
+  if (o.core_directed && !tohost) return "FAIL " + name + "\n  missing tohost symbol\n";
   string wrong;
   Run first;
+  std::vector<std::pair<string, Run>> others;
   auto check = [&](const string& where, const Run& run, bool ended) {
     if (!ended) wrong += "  " + where + ": did not reach the end\n";
+    if (o.core_directed) {
+      const string error = CheckDirected(run, tohost);
+      if (!error.empty()) wrong += "  " + where + ": " + error + "\n";
+    }
     for (const Step& s : run) {
       if (s.trap || !Reserved(s.insn)) continue;
       char text[80];
@@ -123,13 +154,14 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
     string where = simulator.substr(simulator.rfind('/', space) + 1);
     std::replace(where.begin(), where.end(), ' ', '_');
     const string file = base + "." + where;
+    if (o.core_directed) std::filesystem::remove(file + ".trace");
     const bool passed =
         Call(program + " " + base + ".elf 5000000 --drain 64 +slop_trace=" + file + ".trace" + options + kBus +
              " --mem-seed " + to_string(seed) + (device ? " --irq-timer-every 300" : "") + " > " + file +
              ".log 2>&1");
     if (!passed) wrong += "  " + where + ": " + LastLine(file + ".log") + "\n";
     bool ended;
-    const Run run = ReadCore(file + ".trace", device, &ended);
+    Run run = ReadCore(file + ".trace", device, &ended);
     if (&simulator == &o.simulators[0]) {
       first = run;
       if (isa) Cover(run, coverage);
@@ -139,16 +171,29 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
       }
     }
     check(where, run, ended);
+    if (o.core_directed && &simulator != &o.simulators[0]) others.emplace_back(where, std::move(run));
   }
   if (!o.spike.empty() && !device) {
+    if (o.core_directed) std::filesystem::remove(base + ".spike");
     if (!Call(o.spike + kSpike + (has_vectors ? kSpikeVector : "") + kSpikeOptions + " --log=" + base + ".spike " + base + ".elf > " + base + ".spike.log 2>&1"))
       wrong += "  Spike: " + LastLine(base + ".spike.log") + "\n";
     bool ended;
     const Run run = ReadSpike(base + ".spike", &ended);
     check("Spike", run, ended);
-    (*counts)["instructions compared with Spike"] = run.size();
+    // Also compare each additional directed build directly against Spike.
+    for (const auto& [where, other] : others) {
+      const string difference = Compare(other, run, true);
+      if (!difference.empty()) wrong += "  " + where + " vs Spike: " + difference + "\n";
+    }
+    if (!o.core_directed) (*counts)["instructions compared with Spike"] = run.size();
   }
   if (!wrong.empty()) return "FAIL " + name + "\n" + wrong;
+  if (o.core_directed) {
+    const size_t traps = std::count_if(first.begin(), first.end(), [](const Step& s) { return s.trap; });
+    (*counts)["instructions compared with Spike"] = first.size() - traps;
+    std::printf("PASS %s: %zu retired, %zu traps\n", name.c_str(), first.size() - traps, traps);
+    return "";  // Keep the six small ELFs and their traces for inspection.
+  }
   for (const auto& f : std::filesystem::directory_iterator(o.out))
     if (f.path().string().compare(0, base.size() + 1, base + ".") == 0) std::filesystem::remove(f.path());
   return "";
@@ -158,10 +203,12 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
 
 int main(int argc, char** argv) {
   Options o;
+  bool seeded = false;
   if (const char* gcc = std::getenv("RISCV_GCC")) o.gcc = gcc;
   for (int i = 1; i < argc; i++) {
     const string a = argv[i], value = a.substr(a.find('=') + 1);
     if (a.rfind("seeds=", 0) == 0) {
+      seeded = true;
       o.first = o.last = std::strtoull(value.c_str(), nullptr, 10);
       if (value.find('-') != string::npos)
         o.last = std::strtoull(value.c_str() + value.find('-') + 1, nullptr, 10);
@@ -177,20 +224,37 @@ int main(int argc, char** argv) {
         return 2;
       }
       has_vectors = value == "1";
-    } else if (a.rfind("directed=", 0) == 0) {
+    } else if (a.rfind("directed=", 0) == 0 || a.rfind("core-directed=", 0) == 0) {
+      if (value.empty() || !o.directed.empty()) {
+        std::fprintf(stderr, "expected one directed source directory\n");
+        return 2;
+      }
+      o.core_directed = a.rfind("core-directed=", 0) == 0;
       o.directed = value;
     } else {
       o.simulators.push_back(a);
     }
   }
+  if (o.core_directed) {
+    if (o.spike.empty() || seeded) {
+      std::fprintf(stderr, "core-directed requires spike=PATH and takes no seeds\n");
+      return 2;
+    }
+    o.last = o.first;
+  }
   if (o.simulators.empty() || o.last < o.first) {
-    std::fprintf(stderr, "random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH] [vector=1] [directed=DIR]"
-                         " SIMULATOR...\n");
+    std::fprintf(stderr, "random-programs [seeds=1-20] [jobs=2] [out=DIR] [spike=PATH] [vector=1]"
+                         " [directed=DIR|core-directed=DIR] SIMULATOR...\n");
     return 2;
   }
   std::filesystem::create_directories(o.out);
+  if (o.core_directed && std::filesystem::equivalent(o.out, o.directed)) {
+    std::fprintf(stderr, "core-directed needs a separate output directory\n");
+    return 2;
+  }
 
-  const size_t each = o.directed.empty() ? kGenerated : has_vectors ? std::size(kDirected) : kScalar;
+  const size_t each = o.core_directed ? (has_vectors ? std::size(kCoreDirected) : 1) :
+                      o.directed.empty() ? kGenerated : has_vectors ? std::size(kDirected) : kScalar;
   const size_t programs = each * size_t(o.last - o.first + 1);
   std::atomic<size_t> next{0};
   std::mutex mutex;
@@ -237,7 +301,8 @@ int main(int argc, char** argv) {
     }
     std::printf("%zu of %zu kinds of instructions, CSRs and situations\n", reached, must.size());
   }
-  std::printf("random programs: %zu on %zu builds%s, %d failed\n", programs, o.simulators.size(),
+  std::printf("%s: %zu on %zu builds%s, %d failed\n", o.core_directed ? "spike-directed" : "random programs",
+              programs, o.simulators.size(),
               o.spike.empty() ? "" : " and Spike", failed);
   return failed || !all;
 }

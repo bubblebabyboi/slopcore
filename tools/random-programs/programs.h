@@ -58,6 +58,9 @@ using Run = std::vector<Step>;
 // `ended` whether it was reached. timer: leave out what the timer adds.
 Run ReadCore(const std::string& path, bool timer, bool* ended);   // +slop_trace
 Run ReadSpike(const std::string& path, bool* ended);  // -l --log-commits
+// sw/core-tests built with SPIKE_HTIF: require entry, a handled trap and
+// the final passing store to this ELF's tohost. Empty on success.
+std::string CheckDirected(const Run& run, uint64_t tohost);
 // The first difference in words, empty if there is none. Spike logs CSRs that
 // change on the side too, so with it only those that both log must agree.
 std::string Compare(const Run& want, const Run& got, bool spike);

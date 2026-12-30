@@ -244,12 +244,35 @@ Run ReadSpike(const string& path, bool* ended) {
   return run;
 }
 
+// These cases all take and handle exceptions before writing the HTIF verdict.
+// Two empty or prematurely terminated traces must never count as agreement.
+string CheckDirected(const Run& run, uint64_t tohost) {
+  if (run.empty() || run.front().trap || run.front().priv != 3 || run.front().pc != 0x80000000)
+    return "missing entry at 0x80000000";
+  bool trapped = false;
+  for (const Step& step : run) {
+    trapped |= step.trap;
+    if (&step != &run.back())
+      for (const auto& store : step.stores)
+        if (store[0] == tohost) return "instruction after tohost store";
+  }
+  if (!trapped) return "missing expected trap";
+  const Step& last = run.back();
+  if (last.trap || (last.insn & 0x707f) != 0x3023 || last.stores.size() != 1 ||
+      last.stores[0] != std::array<uint64_t, 3>{tohost, 8, 1})
+    return "missing final sd of 1 to tohost";
+  return "";
+}
+
 string Compare(const Run& want, const Run& got, bool spike) {
   // The vector registers so far. One that only one side logs must hold the
   // same value on the other: a write may leave it as it was.
   std::vector<string> want_v(32, string(128, '0')), got_v = want_v;
   uint64_t mideleg = 0;
   for (size_t i = 0; i < want.size() && i < got.size(); i++) {
+    for (const auto* v : {&want[i].v, &got[i].v})
+      if (!v->empty() && (v->begin()->first < 0 || v->rbegin()->first >= 32))
+        return "invalid vector register at instruction " + std::to_string(i);
     bool same = Same(want[i], got[i], spike, mideleg);
     if (want[i].csr.count(kMideleg)) mideleg = want[i].csr.at(kMideleg);
     for (const auto& [n, value] : want[i].v) want_v[size_t(n)] = value;

@@ -190,14 +190,23 @@ riscv-tests: $(BUILD)/core_tb
 # by hand. docs/VERIFICATION.md.
 RANDOM_SRC := $(wildcard $(ROOT)/tools/random-programs/*.cpp) \
   $(addprefix $(ROOT)/tools/core-model/,trace.cpp predictor.cpp inorder.cpp ooo.cpp)
+SPIKE_DIRECTED_BUILDS := $(if $(filter undefined,$(origin BUILDS)),core_tb core_tb_ooo core_tb_ooo_fpga,$(BUILDS))
 BUILDS ?= core_tb core_tb_single core_tb_fpga
-.PHONY: random-programs random-directed
+.PHONY: random-programs random-directed spike-directed test-spike-directed
 random-programs: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1-20) jobs=$(JOBS) out=$(ROOT)/build/random-programs$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) $(filter-out $<,$^)
 random-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1) jobs=$(JOBS) out=$(ROOT)/build/random-directed$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) directed=$(ROOT)/tools/random-programs/directed $(filter-out $<,$^)
+# Existing sw/core-tests cases with a Spike HTIF exit. Include both OOO builds by default.
+spike-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(SPIKE_DIRECTED_BUILDS)) | test-spike-directed
+	RISCV_GCC=$(RISCV_GCC) $< jobs=$(JOBS) out=$(ROOT)/build/spike-directed$(VDIR) vector=$(VECTOR) \
+	  spike=$(SPIKE) core-directed=$(ROOT)/sw/core-tests $(filter-out $<,$^)
+test-spike-directed: $(BUILD)/test-spike-directed
+	$< $<.trace
+$(BUILD)/test-spike-directed: $(addprefix $(ROOT)/tools/random-programs/,test/directed.cpp compare.cpp programs.h) | $(BUILD)
+	$(CXX) -std=c++17 -Wall -Wextra $(filter %.cpp,$^) -o $@
 $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs/*.h $(ROOT)/tools/core-model/*.h) | $(BUILD)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -pthread $(RANDOM_SRC) -o $@
 
