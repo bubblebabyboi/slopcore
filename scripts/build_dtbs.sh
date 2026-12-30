@@ -6,6 +6,7 @@
 #                               (AFIs with the B1 core clock)
 #   build/linux/slop-f2-100.dtb  the same F2 board with the 100 MHz
 #                               timebase (AFIs with the B5 core clock, #53)
+#   build/linux/slop-f2-300.dtb  the same board for the 300 MHz target (#162)
 #   build/linux/slop-qemu.dtb  QEMU virt reference (same map, 10 MHz)
 #   build/linux/slop-sim.dtb   Verilator: 128 MiB, embedded initramfs
 #   build/linux/slop.dtb       sw/linux/slop.dts = slop-sim (historic name)
@@ -21,7 +22,7 @@ mkdir -p build/linux
 # reads the CSR vlenb.
 vector=(zve32x zve32f zve64x zve64f zve64d)
 sums=()
-for b in f2 f2-100 qemu sim; do  # sw/linux/slop.dts == slop-sim.dts
+for b in f2 f2-100 f2-300 qemu sim; do  # sw/linux/slop.dts == slop-sim.dts
   t=build/linux/slop-$b.dtb v=build/linux/slop-$b-v.dtb
   dtc -q -I dts -O dtb -p 4096 -o "$t" "sw/linux/dts/slop-$b.dts"
   cp "$t" "$v.tmp"
@@ -32,6 +33,13 @@ for b in f2 f2-100 qemu sim; do  # sw/linux/slop.dts == slop-sim.dts
   dtc -q -I dtb -O dtb -p 4096 -o "$v" "$v.tmp"  # fdtput takes the padding away
   rm "$v.tmp"
   sums+=("slop-$b.dtb" "slop-$b-v.dtb")
+done
+for t in build/linux/slop-f2-300{,-v}.dtb; do
+  hz=$(fdtget -t u "$t" /cpus timebase-frequency)
+  if [[ $hz != 300000000 ]]; then
+    echo "$t: expected a 300000000 Hz timebase, got $hz" >&2
+    exit 1
+  fi
 done
 dtc -q -I dts -O dtb -p 4096 -o build/linux/slop.dtb sw/linux/slop.dts
 cmp -s build/linux/slop.dtb build/linux/slop-sim.dtb
