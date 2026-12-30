@@ -3,7 +3,7 @@
 # aws-fpga HDK (v2.3.5, Small Shell) on an F2 Developer AMI.
 #
 #   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-250 | --mmcm-254 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
-#                                  [--flow BuildAll|SynthCL|ImplCL]
+#                                  [--flow BuildAll|SynthCL|ImplCL] [--timing-placement]
 #                                  [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core]
 #                                  [--define NAME[=VALUE]]...
 #
@@ -20,6 +20,7 @@
 # --vector puts the vector unit into the image, --no-vector leaves it out. With
 # neither, the line in rtl/core/slop_pkg.sv decides.
 # --define adds any other Verilog define.
+# --timing-placement selects ExtraTimingOpt in place of SSI_SpreadLogic_high.
 # --mmcm-250 selects the 250 MHz fixed core clock.
 # --mmcm-254 selects the nominal 254.605263 MHz fixed core clock.
 # --mmcm-322 selects the experimental fixed 322.265625 MHz core clock.
@@ -44,6 +45,7 @@ MMCM=0
 RECIPE_HBM=H0
 TAG=""
 FLOW=BuildAll
+PLACE=SSI_SpreadLogic_high
 VECTOR=
 MMU=
 DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
@@ -56,6 +58,7 @@ while [ $# -gt 0 ]; do
     --recipe-hbm) RECIPE_HBM="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --flow) FLOW="$2"; shift 2 ;;
+    --timing-placement) PLACE=ExtraTimingOpt; shift ;;
     --fpga-timing) shift ;;
     --mmu|--no-mmu)
       [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
@@ -83,6 +86,10 @@ if [ "$MMCM" != 0 ]; then
   DEFINES+=("SLOP_MMCM_$MMCM")
 fi
 [[ "$FLOW" =~ ^(BuildAll|SynthCL|ImplCL)$ ]] || { echo "unknown flow $FLOW" >&2; exit 2; }
+if [[ $FLOW == SynthCL && $PLACE == ExtraTimingOpt ]]; then
+  echo "--timing-placement requires a flow that runs placement" >&2
+  exit 2
+fi
 [[ "$RECIPE_B" =~ ^B[0-5]$ ]] || { echo "unknown recipe $RECIPE_B" >&2; exit 2; }
 [[ "$RECIPE_HBM" =~ ^H[0-5]$ ]] || { echo "unknown recipe $RECIPE_HBM" >&2; exit 2; }
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -135,18 +142,21 @@ fi
 echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
   > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 echo "mmu=$MMU" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
+if [[ $FLOW != SynthCL ]]; then
+  echo "place=$PLACE" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
+fi
 echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM mmu=$MMU vector=$VECTOR defines=${SLOP_CL_DEFINES// /,}"
 
 # The rest is what the HDK's aws_build_dcp_from_cl.py does (v2.3.5), without
 # Python (#257). build_all.tcl reads these variables and the arguments behind
-# -tclargs: directives for place, phys_opt and route (the HDK's defaults), then
+# -tclargs: directives for place, phys_opt and route, then
 # the clock recipes of the groups A, B, C and HBM.
 RECIPES=(A1 "$RECIPE_B" C0 "$RECIPE_HBM")
 export CL=cl_slop SHELL_MODE=small_shell BUILD_FLOW="$FLOW" ENCRYPT=0 BUILD_TAG="$TAG"
 SECONDS=0
 status=0
 vivado -mode batch -source build_all.tcl -log "$TAG.vivado.log" \
-  -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore "${RECIPES[@]}" || status=$?
+  -tclargs "$PLACE" AggressiveExplore AggressiveExplore "${RECIPES[@]}" || status=$?
 echo "build_cl_slop: vivado ended with status $status after $((SECONDS / 60)) min"
 
 # Packs the routed design and the manifest that create-fpga-image reads.

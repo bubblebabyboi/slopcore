@@ -111,6 +111,8 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   local core=$1 module=$2 define=$3 vector=$4 dir=$out/$1 list=$out/$1/cl_slop.f checkpoints=$copy/fpga/cl_slop/build/checkpoints
   local recipe=B5 want="$image" opts=(--recipe-b B5) params=$out/parameters.f mmcm='' khz hz
   shift 4
+  local place=SSI_SpreadLogic_high
+  if [[ " $* " == *' --timing-placement '* ]]; then place=ExtraTimingOpt; fi
   mkdir -p "$dir"
   case " $define " in
     *" SLOP_MMCM_250 "*) mmcm=250; khz=250000; hz=250000000 ;;
@@ -128,7 +130,8 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
     "$copy/fpga/scripts/build_cl_slop.sh" "${opts[@]}" --tag $tag "$@" > "$dir/build.log" 2>&1 ||
     { tail -20 "$dir/build.log" >&2; fail "the build $core failed"; }
   same "arguments of Vivado" "$(cat "$dir/arguments")" \
-    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs SSI_SpreadLogic_high AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
+    "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs $place AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
+  grep -Fxq "place=$place" "$checkpoints/$tag.slop_source.txt" || fail "missing placement directive for $core"
   same "defines, $core" "$(defines "$list")" "$(words <<< "$want $define")"
   if [ -n "$mmcm" ]; then
     # Preprocess the real wrapper with the synthesis defines even without
@@ -176,6 +179,7 @@ build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
 build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
 build mmcm-250-scalar slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-250-timing slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1" 0 --no-vector --mmu --timing-placement
 
 reject_clock() { # expected error, build options
   local expected=$1 dir=$out/bad-clock checkpoints=$copy/fpga/cl_slop/build/checkpoints
@@ -193,6 +197,8 @@ for def in SLOP_MMCM_250 SLOP_MMCM_250=0 SLOP_MMCM_254 SLOP_MMCM_254=0 SLOP_MMCM
   reject_clock "select the core clock" --define "$def"
 done
 profiles=(--mmcm-250 --mmcm-254 --mmcm-322)
+reject_clock "requires a flow that runs placement" --timing-placement --flow SynthCL
+STANDIN_VIOLATED=1 reject_clock "refusing to package" --mmcm-250 --timing-placement
 for profile in "${profiles[@]}"; do
   for other in "${profiles[@]}"; do
     reject_clock "mutually exclusive" "$profile" "$other"

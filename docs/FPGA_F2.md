@@ -263,6 +263,12 @@ multiplies by 5 for a 1250 MHz VCO and divides by 5 for a 4 ns core period.
 A BUFG distributes this clock. Both AXI clock converters stay in the
 design even though the nominal core and Shell frequencies match.
 
+Add `--timing-placement` to try Vivado's `ExtraTimingOpt` placement
+directive. The default remains `SSI_SpreadLogic_high`. Both runs use
+`AggressiveExplore` for physical optimization and routing and apply the
+same timing checks before packaging. The build records the placement
+directive in `<TAG>.slop_source.txt`. Use a fresh tag for each run.
+
 `slop_host --info` reports `core_clk_khz=250000` and
 `core_clk_hz=250000000`. The RTC advances by 4 ns per cycle.
 Use `slop-f2-250.dtb` for Linux or `slop-f2-250-v.dtb` for a vector
