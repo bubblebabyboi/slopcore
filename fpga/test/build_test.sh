@@ -105,8 +105,12 @@ ENCRYPT=0
 BUILD_TAG=$tag
 SLOP_CL_DEFINES=SLOP_FPGA_TIMING SLOP_VRF_OREG SLOP_VECTOR=0"
   case "$flow" in
-    SynthCL) [ -s "$dir/cl_slop.f" ] && [ ! -e "$dcp" ] || fail "expected synthesis only" ;;
-    ImplCL)  [ ! -e "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected implementation only" ;;
+    SynthCL)
+      [ -s "$dir/cl_slop.f" ] && [ ! -e "$dcp" ] || fail "expected synthesis only"
+      grep -Fxq 'l2_kib=0' "$checkpoints/$tag.slop_source.txt" || fail "wrong default cache size" ;;
+    ImplCL)
+      [ ! -e "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected implementation only"
+      grep -Fxq 'l2_kib=from-checkpoint' "$checkpoints/$tag.slop_source.txt" || fail "cache size must come from checkpoint" ;;
     BuildAll)
       [ -s "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected synthesis and implementation"
       printf '%s\n' ./to_aws/ "./to_aws/$tag.SH_CL_routed.dcp" "./to_aws/$tag.manifest.txt" > "$dir/members"
@@ -151,14 +155,16 @@ echo "-GRAM_SIZE=64'h1400000000 -GHBM_PRESENT=1'b1 -GCORE_CLK_KHZ=32'd100000" > 
 
 # Check the elaborated design. Source files alone cannot tell which units are present.
 json=--json-only; verilator --help | grep -q -e --json-only || json=--xml-only
-check_modules() {  # top, Verilator file list, log, core, vector, mmu
-  local dir=$3.design module want got
-  verilator $json --Mdir "$dir" -Wno-fatal -Wno-lint -Wno-DECLFILENAME --top-module "$1" -f "$2" > "$3" 2>&1 ||
+check_modules() {  # top, Verilator file list, log, core, vector, mmu, optional L2 size in KiB
+  local dir=$3.design module want got l2arg=''
+  if [ "${7:-0}" != 0 ]; then l2arg="-GL2_KIB=$7"; fi
+  verilator $json --Mdir "$dir" -Wno-fatal -Wno-lint -Wno-DECLFILENAME --top-module "$1" ${l2arg:+"$l2arg"} -f "$2" > "$3" 2>&1 ||
     { tail -20 "$3" >&2; fail "Verilator cannot read $2"; }
-  for module in "$4" slop_mmu slop_tlb2 slop_ooo_vec slop_vec slop_vls slop_vregfile; do
+  for module in "$4" slop_mmu slop_tlb2 slop_l2cache slop_ooo_vec slop_vec slop_vls slop_vregfile; do
     case "$module" in
       "$4") want=1 ;;
       slop_mmu|slop_tlb2) want=$6 ;;
+      slop_l2cache) if [ -n "$l2arg" ]; then want=1; else want=0; fi ;;
       *) # The reference core always has the vector modules but can leave them idle.
         [ "$4" = slop_core ] && continue
         want=$5 ;;
@@ -175,6 +181,8 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   local recipe=B5 want="$image" opts=(--recipe-b B5) params=$out/parameters.f mmcm='' khz hz
   shift 4
   local place=SSI_SpreadLogic_high
+  local l2=0
+  if [[ " $define " =~ [[:space:]]SLOP_L2_KIB=([0-9]+)[[:space:]] ]]; then l2=${BASH_REMATCH[1]}; fi
   if [[ " $* " == *' --timing-placement '* ]]; then place=ExtraTimingOpt; fi
   mkdir -p "$dir"
   case " $define " in
@@ -189,12 +197,17 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
     params=$dir/parameters.f
     sed "s/100000/$khz -GCORE_CLK_HZ=32'd$hz/" "$out/parameters.f" > "$params"
   fi
+  if [ "$l2" != 0 ]; then
+    if [ "$params" != "$dir/parameters.f" ]; then cp "$params" "$dir/parameters.f"; params=$dir/parameters.f; fi
+    echo "-GL2_KIB=$l2" >> "$params"
+  fi
   STANDIN_OUT=$dir STANDIN_ROOT=$copy \
     "$copy/fpga/scripts/build_cl_slop.sh" "${opts[@]}" --tag $tag "$@" > "$dir/build.log" 2>&1 ||
     { tail -20 "$dir/build.log" >&2; fail "the build $core failed"; }
   same "arguments of Vivado" "$(cat "$dir/arguments")" \
     "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs $place AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
   grep -Fxq "place=$place" "$checkpoints/$tag.slop_source.txt" || fail "missing placement directive for $core"
+  grep -Fxq "l2_kib=$l2" "$checkpoints/$tag.slop_source.txt" || fail "wrong L2 size recorded for $core"
   same "defines, $core" "$(defines "$list")" "$(words <<< "$want $define")"
   if [ -n "$mmcm" ]; then
     # Preprocess the real wrapper with the synthesis defines even without
@@ -205,6 +218,11 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
       tr -d '[:blank:]' > "$dir/cl.sv"
     grep -Fq ".CORE_HZ(32'd$hz))CORE_MMCM(" "$dir/cl.sv" || fail "wrong MMCM clock in $core"
     grep -Fq ".CORE_CLK_HZ(32'd$hz)," "$dir/cl.sv" || fail "wrong RTC clock in $core"
+    if [ "$l2" != 0 ]; then
+      grep -Fq ".L2_KIB($l2)," "$dir/cl.sv" || fail "wrong L2 size in $core"
+    elif grep -Fq '.L2_KIB(' "$dir/cl.sv"; then
+      fail "unexpected L2 override in $core"
+    fi
   fi
   tar -xOf "$checkpoints/$tag.Developer_CL.tar" "./to_aws/$tag.manifest.txt" | grep -q "^clock_recipe_b=$recipe$" ||
     fail "the archive has no manifest with the clock recipe"
@@ -217,7 +235,7 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   sed "s|$copy/|$root/|" "$list" > "$list.new" && mv "$list.new" "$list"
   # The right core inside, and no complaint with the parameters of cl_slop.sv.
   same "the core in slop_cpu" "$(core_in "$list")" "$module"
-  check_modules slop_fpga_ocl "$list" "$dir/design.log" "$module" "$vector" "$mmu"
+  check_modules slop_fpga_ocl "$list" "$dir/design.log" "$module" "$vector" "$mmu" "$l2"
   verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --top-module slop_fpga_ocl \
     -f "$params" -f "$list" > "$dir/lint.log"
   # With the HDK also cl_slop.sv around it. Its Xilinx IP counts as empty.
@@ -242,6 +260,12 @@ build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
 build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
 build mmcm-250-scalar slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-250-zero slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector --l2-kib 0
+diff "$out/mmcm-250-scalar/cl_slop.f" "$out/mmcm-250-zero/cl_slop.f" || fail "explicit zero changed the default image"
+for kib in 1024 4096; do
+  build "mmcm-250-l2-$kib" slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1 SLOP_L2_KIB=$kib" 0 \
+    --no-vector --mmu --l2-kib "$kib"
+done
 STANDIN_DESIGN_STATE='Physopt postRoute' \
   build mmcm-250-timing slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1" 0 --no-vector --mmu --timing-placement
 
@@ -305,24 +329,33 @@ build bare slop_ooo_core "SLOP_VECTOR=1 SLOP_MMU=0" 1 --no-mmu --vector
 build reference-bare slop_core "SLOP_INORDER SLOP_MMU=0" "$default" --reference-core --no-mmu
 diff "$out/out-of-order/cl_slop.f" <(grep -v '^+define+SLOP_MMU=1$' "$out/mmu/cl_slop.f") ||
   fail "the default F2 image differs from --mmu"
-reject_mmu() {  # script, expected diagnostic, options
+reject_config() {  # script, expected diagnostic, options
   local script=$1 expected=$2 status=0
   shift 2
-  "$copy/fpga/scripts/$script.sh" "$@" > "$out/bad-mmu.log" 2>&1 || status=$?
-  if [ "$status" != 2 ] || ! grep -qF -- "$expected" "$out/bad-mmu.log"; then
-    cat "$out/bad-mmu.log" >&2
+  "$copy/fpga/scripts/$script.sh" "$@" > "$out/bad-config.log" 2>&1 || status=$?
+  if [ "$status" != 2 ] || ! grep -qF -- "$expected" "$out/bad-config.log"; then
+    cat "$out/bad-config.log" >&2
     fail "$script must reject $* with '$expected'"
   fi
 }
 for script in build_cl_slop sim_cl_slop; do
-  reject_mmu "$script" "only once" --mmu --no-mmu
-  reject_mmu "$script" "only once" --no-mmu --mmu
-  reject_mmu "$script" "unknown option" --mmu=2
+  reject_config "$script" "only once" --mmu --no-mmu
+  reject_config "$script" "only once" --no-mmu --mmu
+  reject_config "$script" "unknown option" --mmu=2
 done
 for def in SLOP_MMU SLOP_MMU=1 SLOP_MMU=0 SLOP_MMU=2; do
-  reject_mmu build_cl_slop "use --mmu or --no-mmu" --define "$def"
+  reject_config build_cl_slop "use --mmu or --no-mmu" --define "$def"
 done
-reject_mmu build_cl_slop "at synthesis" --no-mmu --flow ImplCL
+reject_config build_cl_slop "at synthesis" --no-mmu --flow ImplCL
+reject_config build_cl_slop "expects 0, 1024 or 4096" --l2-kib
+for kib in -1 1 2048 4097 0x1000; do
+  reject_config build_cl_slop "expects 0, 1024 or 4096" --l2-kib "$kib"
+done
+reject_config build_cl_slop "only once" --l2-kib 0 --l2-kib 4096
+reject_config build_cl_slop "use --l2-kib" --define SLOP_L2_KIB
+reject_config build_cl_slop "use --l2-kib" --define SLOP_L2_KIB=4096
+reject_config build_cl_slop "at synthesis" --l2-kib 4096 --flow ImplCL
+reject_config build_cl_slop "at synthesis" --flow ImplCL --l2-kib 0
 
 # The simulation of the CL in XSIM has the same files and settings.
 xsim=$root/fpga/cl_slop/verif/scripts/top.xsim.f
@@ -384,10 +417,10 @@ check_modules slop_soc_top "$out/bare-soc/slop_soc_top.f" "$out/bare-soc/design.
 for def in SLOP_MMU SLOP_MMU=2 "SLOP_MMU=0 SLOP_MMU=1"; do
   read -ra args <<< "$def"
   if STANDIN_OUT=$out STANDIN_ROOT=$root vivado -mode batch -source fpga/f0/f0_ooc.tcl \
-      -tclargs "$out/bad-mmu" 5.0 "${args[@]}" > "$out/bad-mmu.log" 2>&1; then
+      -tclargs "$out/bad-mmu" 5.0 "${args[@]}" > "$out/bad-config.log" 2>&1; then
     fail "F0 accepted $def"
   fi
-  grep -qF "at most one of SLOP_MMU=0 and SLOP_MMU=1" "$out/bad-mmu.log" || fail "unexpected F0 error"
+  grep -qF "at most one of SLOP_MMU=0 and SLOP_MMU=1" "$out/bad-config.log" || fail "unexpected F0 error"
 done
 F0_STRATEGY=closure clock soc fpga/f0/f0_ooc.tcl 5.0 SLOP_INORDER    # with the region of this core
 same "defines of f0_ooc.tcl" "$(defines "$out/soc/slop_soc_top.f")" "SLOP_FPGA_TIMING SLOP_INORDER SLOP_VRF_OREG SYNTHESIS "

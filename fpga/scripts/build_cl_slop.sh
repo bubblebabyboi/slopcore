@@ -5,7 +5,7 @@
 #   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-250 | --mmcm-254 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
 #                                  [--flow BuildAll|SynthCL|ImplCL] [--timing-placement]
 #                                  [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core]
-#                                  [--define NAME[=VALUE]]...
+#                                  [--l2-kib 0|1024|4096] [--define NAME[=VALUE]]...
 #
 # Needs AWS_FPGA_REPO_DIR (an aws-fpga checkout at tag v2.3.5) or
 # ~/src/project_data/aws-fpga, and Vivado on PATH (the Developer AMI's
@@ -17,6 +17,8 @@
 # FPGA needs for its clock (SLOP_FPGA_TIMING, SLOP_VRF_OREG). --fpga-timing,
 # which older commands have, asks for the same and changes nothing.
 # The MMU is on by default. --no-mmu builds for bare physical addresses.
+# --l2-kib reserves UltraRAM at synthesis. Default 0. Use slop_host --l2
+# to enable the cache at runtime on a 1024 or 4096 KiB image.
 # --vector puts the vector unit into the image, --no-vector leaves it out. With
 # neither, the line in rtl/core/slop_pkg.sv decides.
 # --define adds any other Verilog define.
@@ -48,6 +50,7 @@ FLOW=BuildAll
 PLACE=SSI_SpreadLogic_high
 VECTOR=
 MMU=
+L2_KIB=
 DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -64,6 +67,13 @@ while [ $# -gt 0 ]; do
       [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
       if [ "$1" = --mmu ]; then MMU=1; else MMU=0; fi
       shift ;;
+    --l2-kib)
+      [ -z "$L2_KIB" ] || { echo "choose --l2-kib only once" >&2; exit 2; }
+      case "${2:-}" in
+        0|1024|4096) L2_KIB=$2 ;;
+        *) echo "--l2-kib expects 0, 1024 or 4096" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     --vector) VECTOR=1; shift ;;
     --no-vector) VECTOR=0; shift ;;
     --reference-core) DEFINES+=(SLOP_INORDER); shift ;;
@@ -71,6 +81,7 @@ while [ $# -gt 0 ]; do
       [[ "${2:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] ||
         { echo "--define takes NAME or NAME=VALUE" >&2; exit 2; }
       [[ "${2%%=*}" != SLOP_MMU ]] || { echo "use --mmu or --no-mmu" >&2; exit 2; }
+      [[ "${2%%=*}" != SLOP_L2_KIB ]] || { echo "use --l2-kib" >&2; exit 2; }
       [[ "$2" != SLOP_VECTOR* ]] || { echo "use --vector or --no-vector" >&2; exit 2; }
       case "${2%%=*}" in
         SLOP_MMCM_*|SLOP_LOCAL_MMCM_HZ|SLOP_CORE_CLK_KHZ|SLOP_CORE_CLK_HZ)
@@ -108,6 +119,13 @@ else
   MMU=$(sed -n 's/^ *localparam int unsigned MMU = \([01]\);.*/\1/p' "$REPO/rtl/core/slop_pkg.sv")
   [ -n "$MMU" ] || { echo "rtl/core/slop_pkg.sv does not say if there is an MMU" >&2; exit 1; }
 fi
+if [ "$FLOW" = ImplCL ]; then
+  [ -z "$L2_KIB" ] || { echo "select --l2-kib at synthesis" >&2; exit 2; }
+  L2_KIB=from-checkpoint
+else
+  L2_KIB=${L2_KIB:-0}
+  if [ "$L2_KIB" != 0 ]; then DEFINES+=("SLOP_L2_KIB=$L2_KIB"); fi
+fi
 AWS_FPGA_REPO_DIR="${AWS_FPGA_REPO_DIR:-$HOME/src/project_data/aws-fpga}"
 export CL_DIR="$REPO/fpga/cl_slop"
 # Verilog defines for synth_cl_slop.tcl (space separated).
@@ -142,6 +160,7 @@ fi
 echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
   > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 echo "mmu=$MMU" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
+echo "l2_kib=$L2_KIB" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 if [[ $FLOW != SynthCL ]]; then
   echo "place=$PLACE" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 fi
