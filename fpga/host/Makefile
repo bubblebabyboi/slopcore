@@ -19,8 +19,13 @@ TEST_BUILD ?= ../../build/host-test
 # Payload checks for the future packet mailbox. No SDK, TAP or FPGA.
 .PHONY: test-net
 test: test-net
-test-net: $(TEST_BUILD)/test_net_frame
+test-net: $(TEST_BUILD)/test_net_frame $(TEST_BUILD)/test_net_ingress
 	$(TEST_BUILD)/test_net_frame
+	$(TEST_BUILD)/test_net_ingress
+
+$(TEST_BUILD)/test_net_ingress: net_frame.cpp net_frame.h net_ingress.cpp net_ingress.h test/test_net_ingress.cpp
+	mkdir -p $(TEST_BUILD)
+	$(CXX) $(CXXFLAGS) -std=c++17 -Wall -Wextra -Werror -o $@ net_frame.cpp net_ingress.cpp test/test_net_ingress.cpp
 
 $(TEST_BUILD)/test_net_frame: net_frame.cpp net_frame.h test/test_net_frame.cpp
 	mkdir -p $(TEST_BUILD)
