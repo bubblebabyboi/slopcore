@@ -239,12 +239,19 @@ uint64_t Pack(FILE* in, FILE* out, const std::string& names, uint64_t skip, uint
     if (x.cls == kLoad || x.cls == kStore || x.cls == kAmo) r.aux = base + ImmOf(insn);
     if (x.cls == kDiv) r.aux = DivCycles(insn, base, reg[x.rs2]);
     if (x.cls == kCsr) r.aux = base;
+    // Decode leaves system operands unset. Pack the Sv39 VPN and ASID as
+    // in qemu_trace.cpp, before applying this instruction's effects.
+    if (IsSfence(insn)) {
+      const uint64_t va = reg[Bits(insn, 19, 15)], asid = reg[Bits(insn, 24, 20)];
+      r.aux = (va >> 12 & 0x7ffffff) | (asid & 0xffff) << 32;
+    }
     // Effects: " x<n>=<v>", " m<va>:<bytes>=<v>"; others are not needed.
     while ((p = std::strchr(p, ' '))) {
       const char kind = *++p;
       if (kind == 'x') {
-        const int n = std::strtol(p + 1, &p, 10);
-        reg[n & 31] = std::strtoull(p + 1, &p, 16);
+        const int n = std::strtol(p + 1, &p, 10) & 31;
+        const uint64_t value = std::strtoull(p + 1, &p, 16);
+        if (n) reg[n] = value;
       } else if (kind == 'm') {
         const uint64_t va = std::strtoull(p + 1, &p, 16);
         const int size = std::strtol(p + 1, &p, 10);

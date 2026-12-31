@@ -32,7 +32,7 @@ enum Class : uint8_t {
 struct Record {
   uint64_t pc;
   uint64_t aux;   // memory access: address. DIV: cycles in EX. CSR: rs1's value.
-                  // SFENCE.VMA, only from QEMU: [26:0] page number, [47:32] ASID
+                  // SFENCE.VMA: [26:0] page number, [47:32] ASID
   uint32_t insn;  // 16-bit instructions as they are in memory
   uint32_t info;  // [23:0] cycles since the previous record retired in the RTL
                   // [25:24] privilege  [26] a trap was taken before it

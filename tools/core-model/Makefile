@@ -36,6 +36,7 @@ check: $(BUILD)/core-model $(BUILD)/misses
 	diff tests/predictions.tsv $(BUILD)/predictions.tsv
 	bash tests/f2_presets.sh $(BUILD)/core-model
 	bash tests/accuracy.sh $(BUILD)/core-model
+	bash tests/pack_sfence.sh $(BUILD)/core-model
 	@! $(BUILD)/core-model predictions design + today : tests/interp.trc.gz > $(BUILD)/invalid.tsv 2>/dev/null
 	@test ! -s $(BUILD)/invalid.tsv
 	@tail -1 $(BUILD)/check.txt
