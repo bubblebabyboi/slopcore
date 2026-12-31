@@ -8,9 +8,9 @@
 //
 //   cycle   0          1          2          3           4
 //           4 KiB set
-//           is read    register   compare
-//                      2 MiB set  register   compare
-//                                 64 KiB set register    compare
+//           is read    compare    select
+//                      2 MiB set  compare    select
+//                                 64 KiB set compare     select
 //
 // So a 4 KiB page is there in cycle 2, and a miss is known in cycle 4. 1 GiB
 // pages stay in the 32 entries alone. An entry is a leaf PTE as the walker
@@ -78,23 +78,24 @@ module slop_tlb2 #(
   logic [2:0]  step_q;                  // cycle of the lookup, 0: none
   logic        on_q;                    // it started with no sweep going on
   logic        sweep_q;                 // all sets are being cleared
-  size_e       size, size_q;            // compared in this cycle, from cycle 2 on,
-  logic [26:0] page_q;                  // and the page's number
-  set_t        read_set;
+  size_e       size, size_q;            // selected in this cycle, from cycle 2 on
+  logic [26:0] page_d;                  // page to compare with the RAM data
+  set_t        read_set, page_set_q;
   entry_t [3:0] out_q;
+  logic [3:0]  tag_ok_q, asid_ok_q;
   logic [3:0]  match, fits, sel, empty;
   entry_t      found;
   assign read_set = (step_q == 3'd1) ? set_t'(number(vpn_i, P2M)) :
                     (step_q == 3'd2) ? set_t'(number(vpn_i, P64K)) : set_t'(look_vpn_i);
+  assign page_d = number(vpn_i, (step_q == 3'd1) ? P4K : (step_q == 3'd2) ? P2M : P64K);
   always_ff @(posedge clk_i) begin
     size_q <= (step_q == 3'd3) ? P64K : (step_q == 3'd2) ? P2M : P4K;
-    page_q <= number(vpn_i, (step_q == 3'd1) ? P4K : (step_q == 3'd2) ? P2M : P64K);
+    page_set_q <= set_t'(page_d);
   end
   assign size = size_q;
   for (genvar w = 0; w < 4; w++) begin : g_match
     assign match[w] = on_q && (step_q >= 3'd2) && out_q[w].valid && (out_q[w].size == size) &&
-                      (out_q[w].tag == page_q[26:IW]) &&
-                      (out_q[w].g || (out_q[w].asid == asid_i));
+                      tag_ok_q[w] && (out_q[w].g || asid_ok_q[w]);
     assign fits[w] = match[w] && (out_q[w].d || !write_i);
     assign empty[w] = !out_q[w].valid;
   end
@@ -187,7 +188,7 @@ module slop_tlb2 #(
         entry_q.valid <= 1'b1;
       end else if ((|match) && !hit_o) begin
         we_q <= match;
-        set_q <= set_t'(page_q);
+        set_q <= page_set_q;
       end
     end
   end
@@ -202,6 +203,11 @@ module slop_tlb2 #(
       if (we_q[w]) ram[set_q] <= entry_q;
       read_q <= ram[read_set];
       out_q[w] <= read_q;
+      // The MMU holds the request from cycle 1. Compare that request
+      // with the same RAM word as out_q, one cycle before the hit can
+      // enable a write to the first level.
+      tag_ok_q[w] <= (read_q.tag == page_d[26:IW]);
+      asid_ok_q[w] <= (read_q.asid == asid_i);
     end
   end
 
