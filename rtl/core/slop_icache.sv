@@ -208,16 +208,17 @@ module slop_icache import slop_cache_pkg::*; #(
         bus_req_addr_o = {r_addr_q[63:OFF_W], OFF_W'(0)};
         bus_req_len_o = LEN;
         bus_req_be_o = 8'hFF;
+        // The address and victim are already registered. Install the tag
+        // while clearing the valid bit. A stalled request repeats the same
+        // write. The tag port is free until the replay read.
+        tag_en[victim_q] = 1'b1;
+        tag_we[victim_q] = 1'b1;
       end
       S_FILL: begin
         data_addr = {r_idx, cnt_q};
         if (bus_rsp_valid_i) begin
           data_en[victim_q] = 1'b1;
           data_we[victim_q] = 8'hFF;
-          if (cnt_q == BW'(BEATS - 1)) begin
-            tag_en[victim_q] = 1'b1;
-            tag_we[victim_q] = 1'b1;
-          end
         end
       end
       S_REPLAY: begin
@@ -229,14 +230,14 @@ module slop_icache import slop_cache_pkg::*; #(
     endcase
   end
 
-  // A refill clears the bit of its way as it begins, and sets it with the last word. The port is
-  // that of the tags: a refill reads nothing.
+  // S_REPLAY already records receipt of the last beat. Publish the line
+  // during that read, before lookup samples lk_valid_q. This keeps the
+  // bus response off both the tag write enables and the valid row update.
   assign lk_valid = valid_ram[tag_addr] & {WAYS{row_q[f_idx(req_addr_i)]}};
-  assign row_we = (state_q == S_FILL_REQ) ||
-                  ((state_q == S_FILL) && bus_rsp_valid_i && (cnt_q == BW'(BEATS - 1)));
+  assign row_we = (state_q == S_FILL_REQ) || (state_q == S_REPLAY);
   always_comb begin
     row = lk_valid_q;
-    row[victim_q] = (state_q == S_FILL) && !fill_kill_q;
+    row[victim_q] = (state_q == S_REPLAY) && !fill_kill_q;
   end
   always_ff @(posedge clk_i) if (row_we) valid_ram[tag_addr] <= row;
 

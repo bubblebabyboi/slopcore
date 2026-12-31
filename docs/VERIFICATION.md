@@ -313,9 +313,11 @@ for this step; the first one there is the hard one.
 The instruction cache proof checks all 64 bits of one arbitrary word in a
 10-bit address space, with two sets and two ways. It uses 16-byte lines
 with and without registered SRAM outputs, and 64-byte lines with the FPGA
-settings. Memory can change between beats. A fence takes effect on the
-next cycle. Stalls and fences may repeat forever, so this proves safety
-and leaves eventual completion open.
+settings. After the last beat of a refill uninterrupted by a fence, the
+cache must answer two cycles later, or three with registered SRAM outputs.
+Memory can change between beats. A fence takes effect on the next cycle.
+Stalls and fences may repeat forever, so this proves safety and leaves
+eventual completion open.
 
 The L2 proof uses 1 KiB with four ways, 1 MiB and 4 MiB with eight ways,
 and 8 MiB with sixteen ways. It keeps the cache on and asks only for aligned

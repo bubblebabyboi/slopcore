@@ -124,6 +124,8 @@ const vector<Proof> kProofs = {
       {"a line read starts at the wrong word", "OFF_W'(0)};", "OFF_W'(8)};"},
       {"a narrow response is marked wide", "rsp_wide_o = (state_q != S_UNC_DONE)", "rsp_wide_o = 1'b1"},
       {"an uncached fetch gives the wrong data", "unc_rdata_q <= bus_rsp_rdata_i", "unc_rdata_q <= ~bus_rsp_rdata_i"},
+      {"a refill forgets its tag", "tag_we[victim_q] = 1'b1;", "tag_we[victim_q] = 1'b0;"},
+      {"a refill sets the valid bit in the request cycle", "(state_q == S_REPLAY) && !fill_kill_q;", "(state_q == S_FILL_REQ) && !fill_kill_q;"},
       {"a fence lets a partial refill survive", "&& !fill_kill_q;", ";"},
       {"a fence leaves the old valid bits", "if (inval_i) begin", "if (1'b0) begin"},
       {"a hit returns the wrong data", "? unc_rdata_q : hit_rdata", "? unc_rdata_q : ~hit_rdata"},

@@ -372,6 +372,11 @@ mode fits. Read latency is one cycle, or two with registered SRAM outputs
 Hit latency is one cycle after acceptance (two with
 `SRAM_OREG`: an `S_RD` wait state before the lookup); a miss adds a
 line refill (one burst) and a one-cycle replay.
+The cache writes the replacement tag while requesting the line and
+clears the way's valid bit at the same time. Replay reads the completed
+line and sets the valid bit unless a fence interrupted the fill. This
+keeps the bus response off the tag and validity write enables without
+adding a cycle.
 Uncached responses are registered in the cache (one extra
 cycle), so no bus input reaches the core combinationally: the
 core sees only cache state and SRAM outputs.

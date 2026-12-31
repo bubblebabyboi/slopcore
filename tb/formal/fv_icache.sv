@@ -138,7 +138,7 @@ module fv_icache import slop_cache_pkg::*; #(
     wire holds = dut.row_q[watch[O]] && dut.valid_ram[watch[O]][w] && stored == watched[55:O+1];
     always_comb if (started && rst_ni) begin
       if (holds) h_value: assert (fresh_q && words[w] == word_q);
-      if (state inside {S_FILL_REQ, S_FILL})
+      if (state inside {S_FILL_REQ, S_FILL, S_REPLAY})
         h_miss: assert (!row[w] || tags[w] != pa[55:O+1]);
       if (state == S_LOOKUP && row[w]) begin
         h_tag: assert (dut.tag_rdata[w] == tags[w]);
@@ -164,6 +164,16 @@ module fv_icache import slop_cache_pkg::*; #(
   // a different instruction to the original fetch.
   logic retry_q;
   logic [63:0] discarded_q;
+  // A completed, uninterrupted line must answer after the replay read
+  // and the optional SRAM output register. A fence can force a retry.
+  logic interrupted_q;
+  logic [2:0] replay_q;
+  always_ff @(posedge clk_i) begin
+    if (!rst_ni || !(state inside {S_FILL_REQ, S_FILL})) interrupted_q <= 1'b0;
+    else if (inval_i) interrupted_q <= 1'b1;
+    if (!rst_ni || inval_i) replay_q <= '0;
+    else replay_q <= {replay_q[1:0], state == S_FILL && rsp && last && !interrupted_q};
+  end
   always_ff @(posedge clk_i) begin
     if (!rst_ni || valid) retry_q <= 0;
     else if (state == S_FILL && rsp && inval_i && returned[9:3] == fetch_q[9:3]) begin
@@ -182,13 +192,28 @@ module fv_icache import slop_cache_pkg::*; #(
     if (answered_q) h_single: assert (dut.unc_rdata_q == single_q);
     h_bus: assert (!bus.burst_q && bus.owes_q == (state inside {S_UNC_RSP, S_FILL}));
     if (state == S_FILL_REQ) h_start: assert (cnt == 0);
+    if (state inside {S_FILL_REQ, S_FILL, S_REPLAY})
+      h_interrupted: assert (dut.fill_kill_q == interrupted_q);
     if (state == S_FILL) begin
       h_beat: assert (reading && bus.left_q == 8'(BEATS-1) - 8'(cnt) &&
                       returned == {pa[9:O], cnt, 3'b000});
-      h_hidden: assert (!row[dut.victim_q]);
       if (!dut.fill_kill_q && fetch_q[9:O] == watch[9:O] && watch[O-1:3] < cnt)
         h_filled: assert (fresh_q && words[dut.victim_q] == word_q);
     end
+    if (state inside {S_FILL, S_REPLAY}) begin
+      h_hidden: assert (!row[dut.victim_q]);
+      h_staged_tag: assert (tags[dut.victim_q] == pa[55:O+1]);
+    end
+    if (state == S_REPLAY) begin
+      h_publish: assert (dut.row_we && dut.row[dut.victim_q] == !dut.fill_kill_q);
+      if (!dut.fill_kill_q && fetch_q[9:O] == watch[9:O])
+        h_complete: assert (fresh_q && words[dut.victim_q] == word_q);
+    end
+    if (replay_q[0]) h_replay: assert (state == S_REPLAY && !dut.fill_kill_q);
+    if (SRAM_OREG && replay_q[1])
+      h_pipe: assert (state == S_RD && row[dut.victim_q] && tags[dut.victim_q] == pa[55:O+1]);
+    if (replay_q[SRAM_OREG ? 2 : 1]) a_replay_latency: assert (valid && wide);
+    c_replay: cover (replay_q[SRAM_OREG ? 2 : 1] && valid && wide);
     if (issued_q) h_once: assert (reading && last && returned == pa[9:0]);
     c_hit: cover (valid && accept && fetch_q[9:3] == watch && wide);
     c_device: cover (valid && !wide && cache_en && fetch_q[2]);
