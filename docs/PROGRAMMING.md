@@ -156,6 +156,28 @@ Variables you can set: `OUT` (build directory), `OPT` (default `-O2`),
 files, compiled together with your program on every build, so it has
 no separate library to keep up to date.
 
+### Build outside the checkout
+
+Install the bare-metal headers, runtime sources, linker script, template
+and ten examples in a new directory. Use a path without spaces. The SDK
+can move as a unit after installation. The compiler and binutils from
+section 2 must be on `PATH`.
+
+```sh
+bash sw/sdk/install.sh "$HOME/slop-sdk"
+cd "$HOME/slop-sdk"
+sha256sum -c SHA256SUMS             # or shasum -a 256 -c SHA256SUMS
+make -C examples/hello VECTOR=0 SLOP_CORE_HZ=250000000
+cp -R sdk/template myapp
+make -C myapp VECTOR=0 SLOP_CORE_HZ=250000000
+```
+
+This produces `myapp/build/myapp.bin` for the scalar 250 MHz image.
+Adjust the frequency to match your target. For a project elsewhere, pass
+`SLOP_SDK="$HOME/slop-sdk/sdk"` to make. The checksums cover the installed
+sources and licence. Reinstall into another new directory to update them.
+The simulator and `make run` still require a repository checkout.
+
 ## 4. Memory map
 
 The same map is used by the RTL SoC (`rtl/soc/slop_soc_top.sv`),

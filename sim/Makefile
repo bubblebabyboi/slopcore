@@ -1095,7 +1095,13 @@ $(addprefix example-,$(EXAMPLES)): example-%: example-bin-% $(BUILD)/soc_rtl_tb
 	  tail -30 $(EXDIR)/$*.log; echo "EXAMPLE FAIL $* (log: $(EXDIR)/$*.log)"; exit 1; \
 	fi
 
-examples: $(addprefix example-,$(EXAMPLES))
+# Both SDK CI lanes already run examples. Also compile the installed copies
+# outside the source tree, including the F2-only program.
+.PHONY: sdk-install-check
+sdk-install-check:
+	bash $(ROOT)/sw/sdk/tests/install.sh "$(VECTOR)"
+
+examples: sdk-install-check $(addprefix example-,$(EXAMPLES))
 	@echo "ALL $(words $(EXAMPLES)) EXAMPLES PASS on soc_rtl_tb"
 
 # slop_crypto.h: warnings, C++ and the intended compile errors (seconds).
