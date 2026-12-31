@@ -24,4 +24,6 @@ cmp "$bin" "$out/100.bin"
 make -s -C sw/sdk/tests -f ../sdk.mk PROG=timer_pair SRCS=timer_pair.c \
   SLOP_SDK=.. SLOP_CORE_HZ=250000000 VECTOR=0 OUT="$out/pair"
 test -s "$out/pair/timer_pair.bin"
+cc -O2 -std=gnu11 -Wall -Wextra -Werror -Isw/sdk/include sw/sdk/tests/timer_process.c -o "$out/process"
+"$out/process"
 echo 'Timer build checks passed'
