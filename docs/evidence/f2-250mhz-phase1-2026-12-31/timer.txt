@@ -1,0 +1,62 @@
+PHASE1_TIMER f6df7e03640de93f385b5ce9110cf2439f45c704 hz=250000000
+TIMER_LINUX run=1
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+wall=20137384 ns interrupts=6 traps=7 process=115 us voluntary=1 involuntary=0
+PROCESS TIMER PASS
+TIMER_ACTIVE sample=1 adds=131072 cycles=194121 ns=776484 irq=2 traps=2 cpu_us=855 voluntary=0 involuntary=0 disturbed=1
+TIMER_ACTIVE sample=2 adds=131072 cycles=131083 ns=524332 irq=0 traps=0 cpu_us=535 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=3 adds=131072 cycles=131165 ns=524660 irq=0 traps=0 cpu_us=531 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=4 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=5 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=6 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=7 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=8 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=9 adds=4194304 cycles=4307240 ns=17228960 irq=4 traps=4 cpu_us=17128 voluntary=0 involuntary=2 disturbed=1
+TIMER_ACTIVE PASS clean=7
+TIMER_LINUX run=2
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+wall=20162124 ns interrupts=6 traps=7 process=165 us voluntary=1 involuntary=0
+PROCESS TIMER PASS
+TIMER_ACTIVE sample=1 adds=131072 cycles=131146 ns=524584 irq=0 traps=0 cpu_us=550 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=2 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=531 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=3 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=4 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=5 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=6 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=7 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=8 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=9 adds=4194304 cycles=4343551 ns=17374204 irq=4 traps=4 cpu_us=17083 voluntary=0 involuntary=2 disturbed=1
+TIMER_ACTIVE PASS clean=8
+TIMER_LINUX run=3
+TIMER_PAIR hz=250000000 cost=10
+TIMER_PAIR adds=0 best=0 ns=0 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1 best=1 ns=4 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=25 best=25 ns=100 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=100 best=100 ns=400 exact=20 disturbed=0 runs=20
+TIMER_PAIR adds=1000 best=1000 ns=4000 exact=20 disturbed=0 runs=20
+TIMER_PAIR PASS
+wall=20168116 ns interrupts=6 traps=7 process=169 us voluntary=1 involuntary=0
+PROCESS TIMER PASS
+TIMER_ACTIVE sample=1 adds=131072 cycles=131225 ns=524900 irq=0 traps=0 cpu_us=593 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=2 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=3 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=529 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=4 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=529 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=5 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=6 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=7 adds=131072 cycles=131075 ns=524300 irq=0 traps=0 cpu_us=530 voluntary=0 involuntary=0 disturbed=0
+TIMER_ACTIVE sample=8 adds=131072 cycles=214394 ns=857576 irq=2 traps=2 cpu_us=744 voluntary=0 involuntary=1 disturbed=1
+TIMER_ACTIVE sample=9 adds=4194304 cycles=4246812 ns=16987248 irq=2 traps=2 cpu_us=16877 voluntary=0 involuntary=1 disturbed=1
+TIMER_ACTIVE PASS clean=7
+SLOP_WORKLOAD_SUCCESS

@@ -55,7 +55,7 @@ PYTHON
 ./mark5
 
 ./mark3
-gzip < text > text.gz && gunzip < text.gz | cmp - text && echo "REAL PROGRAMS: gzip $(wc -c < text.gz)"
+gzip -n < text > text.gz && gunzip < text.gz | cmp - text && echo "REAL PROGRAMS: gzip $(wc -c < text.gz)"
 ./mark5
 
 /usr/sbin/sshd

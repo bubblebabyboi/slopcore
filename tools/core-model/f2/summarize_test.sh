@@ -121,8 +121,25 @@ reject_boot "$tmp/good" /dev/null "$tmp/third"
 sed '1d' "$tmp/good" >"$tmp/duplicate"
 reject_boot "$tmp/good" "$tmp/third" "$tmp/duplicate"
 for edit in '2d' '27d' '3,4d' '3s/run=1/run=2/' 's/ block_cycles=[0-9]*//' \
-            '/label=gcc .*sha256=/s/sha256=./sha256=a/' 's/250000152/250000153/g'; do
+            '/label=gcc .*sha256=/s/sha256=./sha256=a/' \
+            '/label=gzip .*sha256=/s/sha256=./sha256=b/' 's/250000152/250000153/g'; do
     sed "$edit" "$tmp/good" >"$tmp/bad"
     reject_boot "$tmp/third" "$tmp/bad" "$tmp/second"
 done
+# Run the same compression body that bench.sh extracts. The input bytes
+# match across boots but the newly created regular files have different mtimes.
+sed -n '/^\.\/mark3$/,/^\.\/mark5$/ { /^\.\/mark/d; p; }' "$(dirname "$0")/../guest.sh" >"$tmp/gzip.sh"
+(
+    cd "$tmp"
+    test -s gzip.sh
+    printf 'same text on both boots\n' >text
+    for stamp in 200001010101 202601010101; do
+        touch -t "$stamp" text
+        sh -e gzip.sh | grep -q '^REAL PROGRAMS: gzip '
+        gzip -t text.gz
+        test "$(od -An -tx1 -j4 -N4 text.gz | tr -d '[:space:]')" = 00000000
+        mv text.gz "$stamp.gz"
+    done
+    cmp 200001010101.gz 202601010101.gz
+)
 echo "F2 summary checks passed"

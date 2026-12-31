@@ -109,6 +109,10 @@ the same clock and the same counter set. It rejects identical sets of
 measurements even if the surrounding console text differs. Keep separate
 boot evidence to establish which disk and image each run used.
 
+The [December 31 hardware results](../../../docs/evidence/f2-250mhz-phase1-2026-12-31/)
+include the three guest logs and the full comparison. GCC, Python and gzip
+met the 2% wall-time target in every pass. Loopback SSH varied by 3.22–4.43%.
+
 ## Fixed workload results
 
 The 4,000,000-byte text from the pinned guest has SHA-256
@@ -127,3 +131,9 @@ slop
 The compiler artifact must run its help command. Compression must
 round-trip to the original bytes and pass the gzip integrity test.
 The two generated files must each be identical across all three runs.
+
+Each fresh disk creates `text` at a different time. When standard input
+is a regular file, GNU gzip can store that time in the archive header.
+The timed command uses `gzip -n` to omit the timestamp and file name.
+Keep comparing the full archive digest across boots. Regenerate the
+workload scripts on any disk prepared before this change.
