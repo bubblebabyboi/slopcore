@@ -7,7 +7,7 @@
   <a href="https://d2d52grn2tqbsv.cloudfront.net/#core"><img alt="In-house core regression" src="https://d2d52grn2tqbsv.cloudfront.net/core.svg"></a>
   <a href="https://d2d52grn2tqbsv.cloudfront.net/#isa"><img alt="RISC-V ISA tests" src="https://d2d52grn2tqbsv.cloudfront.net/isa.svg"></a>
   <a href="https://d2d52grn2tqbsv.cloudfront.net/#act"><img alt="Architecture tests and waivers" src="https://d2d52grn2tqbsv.cloudfront.net/act.svg"></a>
-  <a href="https://d2d52grn2tqbsv.cloudfront.net/#f2"><img alt="Debian on the AWS F2 release" src="https://d2d52grn2tqbsv.cloudfront.net/f2.svg"></a>
+  <a href="https://d2d52grn2tqbsv.cloudfront.net/#f2"><img alt="Debian evidence for the December 30 AWS F2 release" src="https://d2d52grn2tqbsv.cloudfront.net/f2.svg"></a>
   <a href="https://d2d52grn2tqbsv.cloudfront.net/#license"><img alt="Project licence" src="https://d2d52grn2tqbsv.cloudfront.net/license.svg"></a>
 </p>
 
@@ -20,21 +20,21 @@ or [boot Debian on an F2](#boot-debian-on-your-own-f2) with the public FPGA imag
 
 ## Results
 
-As of 2026-12-30.
+As of 2026-12-31.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark on AWS F2** | **6.269 per MHz** and **1,567.20 CoreMark/s** at 250 MHz. GCC 16.2.0 `-O3` with profile-guided optimization (PGO), 25,000 iterations on one scalar core. | [Hardware log](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md) · [Release kit and SHA-256](sw/bench/coremark/README.md#250-mhz-f2-release) |
+| **CoreMark on AWS F2** | **6.268744 per MHz** and **1,567.18 CoreMark/s** at 250 MHz. GCC 16.2.0 `-O3` with profile-guided optimization (PGO), 25,000 iterations on one scalar core. | [Measurements](docs/evidence/f2-250mhz-d75fbde8/README.md#coremark) · [Binaries and checksums](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-31) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Directed out-of-order core tests** | 979 of 979 passed with vectors off and 1,026 of 1,026 with vectors on in each configuration (`ooo-open`, `ooo-alone`, `ooo-fpga`). | [CI run](https://github.com/bubblebabyboi/slopcore/actions/runs/52815486865) |
 | **Linux 6.12 in simulation** | With vectors off, the out-of-order core booted in 65.4 million cycles, or 65.7 million with F2 settings. Both boots passed without kernel errors or warnings. | [Default](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060950) · [F2 settings](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060986) |
-| **Debian 13 on AWS F2** | Login prompt after about 47 s. All 23 checks passed. A second run verified reboot, disk save and reload. | [Release log](docs/evidence/f2-250mhz-release-2026-12-30/README.md) · [Persistence and OpenSSL](docs/evidence/f2-250mhz-acceptance-2026-12-30/README.md) |
-| **FPGA image for AWS F2** | **250 MHz** measured. Tested 64 GiB DDR4 and 16 GiB HBM with zero errors. 106,578 LUTs including 51,116 in the CPU. | [Hardware log](docs/evidence/f2-250mhz-release-2026-12-30/README.md) |
+| **Debian 13 on AWS F2** | Login prompt after 68.8 s including host setup. All 23 checks passed through power-off. | [Boot results](docs/evidence/f2-250mhz-d75fbde8/README.md#linux-and-memory) |
+| **FPGA image for AWS F2** | **250 MHz** measured. Both 64 GiB DDR4 and 16 GiB HBM passed with zero errors. 106,562 LUTs including 50,877 in the CPU. | [Timing and area](docs/evidence/f2-250mhz-d75fbde8/placement.md) · [Board tests](docs/evidence/f2-250mhz-d75fbde8/README.md) |
 
-The [release build](sw/bench/coremark/RELEASE.md) scored **8.70% higher** than the SDK default (`-O2`) in paired CoreMark runs on the same FPGA. The compiler flags, target ISA and branch profiles changed together. CoreMark runs bare metal with address translation inactive.
+On the [December 30 image](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md), the [optimized build](sw/bench/coremark/RELEASE.md) scored **8.70% higher** than the SDK default (`-O2`). Compiler flags, target ISA and branch profiles changed together. CoreMark runs bare metal with address translation inactive.
 
-The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-30) runs the two-lane out-of-order core with Sv39, branch prediction, event counters and the block timer. Both translation caches are enabled.
+The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-31) runs the two-lane out-of-order core with Sv39, branch prediction, event counters and the block timer. Both translation caches are enabled.
 It has no vector unit. Rebuild programs that use vector instructions for RV64GC or use the [earlier 100 MHz vector image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-2026-12-26).
 
 ## The design
@@ -137,7 +137,7 @@ git clone -b v2.3.5 https://github.com/aws/aws-fpga ~/aws-fpga
 cd ~/aws-fpga && source sdk_setup.sh
 
 # load Slopcore onto the FPGA
-sudo fpga-load-local-image -S 0 -I agfi-0137d4febc74b170c -H
+sudo fpga-load-local-image -S 0 -I agfi-09bbc3030af35cb71 -H
 
 # build the host tool and run a program
 git clone https://github.com/bubblebabyboi/slopcore ~/slopcore && cd ~/slopcore
@@ -157,23 +157,25 @@ and 16 GiB of HBM. Full walkthrough:
 A real Debian 13 with gcc, on Slopcore, on an FPGA in your own AWS account.
 
 Launch an `f2.6xlarge` in us-east-1 from the AWS **FPGA Developer AMI**,
-log in as `ubuntu`, and:
+log in as `ubuntu` and use the image ID and tag together. On a fresh instance, run
 
 ```sh
+export SLOP_AGFI=agfi-09bbc3030af35cb71
 curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | bash
-tmux                  # recommended: keeps the session alive if SSH drops
-~/bin/slop-linux     # downloads the release, loads the AFI, boots to the login prompt
-# log in as slop / slop; gcc, numactl --membind=1 ./prog (HBM), ...
-# sudo poweroff saves your disk (~/slop-disk.ext4) for the next slop-linux
+tmux
+~/bin/slop-linux --tag slop-linux-f2-250-2026-12-31 --disk "$HOME/slop-disk-d75fbde8.ext4"
 ```
 
-[`slop-linux`](fpga/scripts/slop-linux) boots OpenSBI + Linux 6.12
-with the Debian disk from the release `slop-linux-f2-250-2026-12-30`. The
-login prompt appeared about 47 s after the core started. Allow extra time for
-the host to scrub DDR4 and load the 8 GiB disk. The system has no network.
-If you already have a disk, use `~/bin/slop-linux --disk "$HOME/slop-disk-250.ext4"`
-to keep it and start with the new scalar examples. See [the Linux guide](docs/LINUX.md)
+Log in as `slop` with password `slop`. Use `sudo poweroff` to save your disk.
+The system has no network. The host scrubs DDR4 and loads the 8 GiB disk
+before OpenSBI starts Linux 6.12. See the [Linux guide](docs/LINUX.md)
 for compiling programs, using HBM and moving files.
+
+The [launcher defaults](fpga/scripts/slop-linux) and the AWS F2 badge
+still refer to the [December 30 release](docs/evidence/f2-250mhz-release-2026-12-30/README.md).
+The command above uses a separate disk to preserve earlier installations.
+[Reboot and persistence tests](docs/evidence/f2-250mhz-acceptance-2026-12-30/README.md)
+also refer to the earlier image.
 
 ## Write code for Slopcore
 

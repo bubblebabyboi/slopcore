@@ -1,0 +1,30 @@
+Platform excerpts
+memtest-engine         rc=0 (want 0) OK  [30 s]
+platform-failcode      rc=1 (want 1) OK  [1 s]  FAIL (finisher: fail) after 0.006 s, 1386421 core cycles
+memtest-core           rc=0 (want 0) OK  [3 s]  PASS (finisher: power off) after 1.059 s, 264667553 core cycles
+ex-aes                 rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.000 s, 73022 core cycles
+ex-block_timer         rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS block_timer) after 0.000 s, 91792 core cycles
+ex-crypto_instr        rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.013 s, 3150266 core cycles
+ex-event_counters      rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.001 s, 134215 core cycles
+ex-fp_math             rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.000 s, 52155 core cycles
+ex-hbm_touch           rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.011 s, 2694502 core cycles
+ex-hello               rc=0 (want 0) OK  [2 s]  PASS (SLOP TEST PASS) after 0.000 s, 68983 core cycles
+ex-sha256              rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.001 s, 146898 core cycles
+ex-timer_irq           rc=0 (want 0) OK  [1 s]  PASS (SLOP TEST PASS) after 0.000 s, 67091 core cycles
+bulk-t1                rc=0 (want 0) OK  [125 s]  PASS (SOC CPU PASS) after 0.002 s, 538980 core cycles
+bulk-t8                rc=0 (want 0) OK  [95 s]  PASS (SOC CPU PASS) after 0.002 s, 528071 core cycles
+linux                  rc=0 (want 0) OK  [27 s]  PASS (LINUX_BOOT_OK) after 26.103 s, 6525712121 core cycles
+[slop_host] memtest ddr: PASS, 0 errors, 19.6 s (14.04 GB/s over 4 passes)
+[slop_host] memtest hbm: PASS, 0 errors, 8.6 s (8.00 GB/s over 4 passes)
+
+Initramfs and Debian clocks, calibration then boot
+249999494.3 Hz over 120.0 s (-2.023 ppm from nominal; error below 29.652 ppm)
+249999498.3 Hz over 26.1 s (-2.007 ppm from nominal; error below 269.788 ppm)
+249999476.1 Hz over 120.0 s (-2.096 ppm from nominal; error below 37.842 ppm)
+249999532.2 Hz over 206.8 s (-1.871 ppm from nominal; error below 66.244 ppm)
+
+CoreMark 1.0, 25000 iterations per mode
+validation mcycle=4008059866 minstret=5691969485 measured_Hz=249999490.7 bound_ppm=532.954
+performance mcycle=3988039997 minstret=5669620712 measured_Hz=249999471.9 bound_ppm=817.930 CoreMark/MHz=6.268744 CoreMark/s=1567.182576
+COREMARK CRC seedcrc=0x18f2 crclist=0xe3c1 crcmatrix=0x0747 crcstate=0x8d84 crcfinal=0x80cd (crcfinal matches the host reference)
+COREMARK CRC seedcrc=0xe9f5 crclist=0xe714 crcmatrix=0x1fd7 crcstate=0x8e3a crcfinal=0xcc42 (crcfinal matches the host reference)
