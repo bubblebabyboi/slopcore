@@ -166,11 +166,17 @@ inline void CountEvents(const Trace& t, size_t i, size_t* region, Events now, Re
   if (*region == t.regions.size()) return;
   const Region& g = t.regions[*region];
   if (i != g.first && i != g.last) return;
-  const uint64_t sign = i == g.first ? -1 : 1;
+  const bool end = i == g.last;
+  if (end) {
+    ++*region;
+    // The same sample would be added for the old region and subtracted
+    // for the new one. Their contributions cancel at a shared boundary.
+    if (*region < t.regions.size() && t.regions[*region].first == i) return;
+  }
+  const uint64_t sign = end ? 1 : -1;
   r->imiss += sign * now.imiss;
   r->dmiss += sign * now.dmiss;
   r->walks += sign * now.walks;
-  *region += i == g.last;
 }
 
 // Address space tag: user addresses of different processes are different

@@ -84,7 +84,7 @@ int CheckKnown(const Config& c, bool print) {
     Add(p, Ld(5, 4), kData);
   });
   failed += Expect(c, print, "chain of misses", "icache=0 pred=perfect lat=40 utlb=0",
-                   100 * (o.load + 50),
+                   100 * (o.load + 50 + (o.mem.l2 ? o.mem.l2lat : 0)),
                    [](Program* p, int i) { Add(p, Ld(5, 5), kData + 64 * i); });
   // 400 lines in turn: too many for the L1, all in the L2 after one pass.
   failed += Expect(c, print, "chain of L2 hits",
@@ -161,6 +161,18 @@ Inst JumpToOneOfThree(int i) {
 }
 
 int CheckPredictionCounts() {
+  // Adjacent measured intervals must count the same cache and walk
+  // events as one continuous interval, leaving the warm-up out.
+  Trace adjacent;
+  adjacent.regions = {{"a", 1, 3}, {"b", 3, 5}, {"c", 7, 8}};
+  Result totals;
+  size_t region = 0;
+  for (uint64_t i = 0; i <= 8; i++)
+    CountEvents(adjacent, i, &region, {i, 2 * i, 3 * i}, &totals);
+  if (totals.imiss != 5 || totals.dmiss != 10 || totals.walks != 15 || region != 3) {
+    std::printf("FAIL event counts across shared region boundaries\n");
+    return 1;
+  }
   Program p;
   Add(&p, 0x008000ef);       // jal x1, +8
   p.pc += 4;
@@ -332,7 +344,7 @@ int CheckSteps(const std::vector<Trace>& traces, const Config& start, bool print
 
 int Check(const std::vector<Trace>& traces) {
   int failed = CheckPredictors() + CheckInterruptedDivision() + CheckSteps(traces, FromPreset("today"), true);
-  for (const char* name : {"ooo2", "ooo3", "ooo4", "design"}) {
+  for (const char* name : {"ooo2", "ooo3", "ooo4", "design", "f2-v1", "f2-v1-l2"}) {
     const Config c = FromPreset(name);
     failed += CheckKnown(c, true) + CheckSteps(traces, c, true);
   }
