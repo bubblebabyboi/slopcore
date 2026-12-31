@@ -113,6 +113,32 @@ the target buffers, large pages and speculative traffic. Older packed RTL
 traces lack selective SFENCE.VMA operands. Repack the original text or
 recapture before drawing conclusions about translation behavior.
 
+### Checking the two L2 modes
+
+After recording both `f2-v1-bypass` and `f2-v1-l2` from the same snapshots,
+run the following from the repository root.
+
+```bash
+build/core-model/core-model compare-l2 build/core-model/rtl boot gcc python gzip ssh > l2.tsv
+```
+
+Each row compares the RTL and model cycle counts on the same instructions
+within each capture. It also checks whether the two captures followed the
+same path. The warm-up and measured columns give the number of consecutive
+matching records from the start of each interval, the first difference and
+the two PC/instruction pairs in hex (bypass first). Retirement timestamps may
+differ. Trap flags, PCs, instructions, privilege and recorded operands such
+as memory addresses must match. A length difference or a mismatch in the
+interrupt or exception counts also makes the pair `diverged`.
+
+For a diverged pair the two IPC change columns describe different windows.
+Treat these numbers as diagnostic only. An interrupt can change the path,
+even with identical starting memory. The last two columns isolate the model's
+L2 change by running **each recorded stream** with both settings. Both use
+`100 × (cycles with bypass / cycles with L2 − 1)`. Differences between these
+estimates show how much the chosen stream matters. This check requires tagged
+logs and does not verify the initial snapshot bytes. Retain input hashes.
+
 ### Historical check and replay speed
 
 Five archived no-L2 runs of RTL `2855f893` used the following model settings.

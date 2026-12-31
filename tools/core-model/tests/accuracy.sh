@@ -5,7 +5,7 @@ set -euo pipefail
 export LC_ALL=C
 model=$1
 d=$(mktemp -d)
-trap 'rm -f "$d"/*; rmdir "$d"' EXIT
+trap 'rm -rf "$d"' EXIT
 p=$d/test
 cat >"$d/stream" <<'END'
 I 1 3 80000000 504502b7 x5=50450000
@@ -53,6 +53,60 @@ reject report
 { echo 'core-model preset=f2-v1-l2'; cat "$p.log"; echo 'core-model complete'; } >"$d/l2"
 cp "$d/l2" "$p.log"
 "$model" accuracy f2-v1-l2 : "$p" >/dev/null
+off=$d/f2-v1-bypass
+on=$d/f2-v1-l2
+mkdir "$off" "$on"
+sed '1s/f2-v1/f2-v1-bypass/' "$d/good" >"$off/test.log"
+cp "$d/l2" "$on/test.log"
+cp "$p.trc.gz" "$off/test.trc.gz"
+pair() { "$model" compare-l2 "$d" test; }
+pair_case() {
+  sed "$1" "$d/stream" | pack
+  cp "$p.trc.gz" "$on/test.trc.gz"
+  pair | awk -F '\t' -v state="$2" -v warm="$3" -v work="$4" -v n="$5" '
+    NR==1 {if (NF!=18 || $2!="stream") exit 1}
+    NR==2 {if ($1!="test" || $2!=state || $4!=warm || $7!=work || $6!=n) exit 1}
+    END {if (NR!=2) exit 1}'
+}
+# The streams may have different retirement times. Any mismatch in the
+# instruction, privilege, trap or operand still invalidates a matched pair.
+pair_case '4s/I 5/I 6/' matched same same 4
+pair_case '1s/80000000/81000000/' diverged pc same 4
+pair_case '4s/8000000c/8100000c/' diverged same pc 1
+pair_case '5s/00000013/00100013/' diverged same instruction 2
+pair_case '4s/5 3/5 1/' diverged same context 1
+pair_case '4i\
+E
+' diverged same trap 1
+sed 's/13 3/11 3/' "$d/stream" | pack
+cp "$p.trc.gz" "$on/test.trc.gz"
+sed 's/=10/=8/g' "$d/l2" >"$on/test.log"
+pair | awk -F '\t' 'NR==2 {exit $2!="matched" || $15!=25 || $16!=0 || $17!=0 || $18!=0}'
+# A shorter region and a changed operand must be noticed even when the
+# overlapping PCs match. Check the IPC change with unequal retire counts.
+sed '5d' "$d/stream" | pack
+cp "$p.trc.gz" "$on/test.trc.gz"
+sed 's/instret=4/instret=3/;s/minstret_delta=4/minstret_delta=3/' "$d/l2" >"$on/test.log"
+pair | awk -F '\t' 'NR==2 {exit $2!="diverged" || $15!=-25 || $7!="pc"}'
+sed '6d;5s/$/ x5=50450002/' "$d/stream" | pack
+cp "$p.trc.gz" "$on/test.trc.gz"
+pair | awk -F '\t' 'NR==2 {exit $6!=3 || $7!="length" || $15!=-25}'
+cp "$d/l2" "$on/test.log"
+sed '2s/$/ x6=81000000/;4s/00000013/00033383/;5s/00000013/00138393/' "$d/stream" >"$d/load"
+pack <"$d/load"
+cp "$p.trc.gz" "$off/test.trc.gz"
+cp "$p.trc.gz" "$on/test.trc.gz"
+pair | awk -F '\t' 'NR==2 {exit $2!="matched" || $16>=0 || $16!=$17 || $16!=$18}'
+sed 's/x6=81000000/x6=81000040/' "$d/load" | pack
+cp "$p.trc.gz" "$on/test.trc.gz"
+pair | awk -F '\t' 'NR==2 {exit $2!="diverged" || $7!="operand" || $6!=1}'
+reject "$model" compare-l2 "$d" test test
+reject "$model" compare-l2 "$d" test absent
+reject "$model" compare-l2 "$d" ../test
+sed '1d;$d' "$off/test.log" >"$d/legacy"
+cp "$d/legacy" "$off/test.log"
+reject pair
+pack <"$d/stream"
 for edit in '/^L2:/d' '/^L2:/p' 's/1 hits, 1 misses/0 hits, 0 misses/' 's/ write-backs//';do
   sed "$edit" "$d/l2" >"$p.log"
   reject "$model" accuracy f2-v1-l2 : "$p"

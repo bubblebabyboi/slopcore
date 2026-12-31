@@ -198,6 +198,7 @@ int Usage() {
       "core-model predictions CONFIG [+ CONFIG]... : TRACE...       out-of-order misses by region (TSV)\n"
       "core-model rtl [CONFIG] : TRACE...                          model (today) against RTL\n"
       "core-model accuracy CONFIG : PREFIX...                      compare OOO .trc.gz and .log (TSV)\n"
+      "core-model compare-l2 ROOT NAME...                          align F2 bypass and enabled windows\n"
       "core-model config PRESET                                    print effective model options\n"
       "core-model check : TRACE...                                  self-check\n"
       "core-model restored RTL_TRACE QEMU_TRACE                     does the RTL go on like QEMU?\n"
@@ -220,6 +221,10 @@ int main(int argc, char** argv) {
   const std::vector<std::string> args(argv + 1, argv + argc);
   if (args.empty()) return Usage();
   if (args[0] == "config" && args.size() == 2) return ShowPreset(args[1]);
+  if (args[0] == "compare-l2") {
+    if (args.size() < 3) return Usage();
+    return CompareL2(args[1], {args.begin() + 2, args.end()});
+  }
 
   if (args[0] == "pack") {
     std::string names;

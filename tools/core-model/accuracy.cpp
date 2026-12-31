@@ -88,7 +88,12 @@ std::string Geometry(int kib, int ways) {
   return std::to_string(kib * 16 / ways) + "x" + std::to_string(ways) + "x64";
 }
 
-void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
+struct Window {
+  uint64_t warmup, instructions, rtl, model, interrupts, exceptions, alternate;
+};
+
+Window Compare(const Config& c, const std::string& prefix, std::ostream& out,
+               const Config* alternate = nullptr) {
   const Fields log = ReadLog(prefix + ".log", c.out.mem.l2 != 0);
   const auto get = [&](const std::string& key) -> const std::string& {
     const auto it = log.find(key);
@@ -110,6 +115,7 @@ void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
       counter("ret_vec") != 0 || counter("ret_vls") != 0 || counter("ret_vset") != 0)
     Fail(prefix + ": expected one scalar region with matching L1 caches");
   const bool tagged = log.count("preset");
+  if (alternate && !tagged) Fail(prefix + ": paired runs need tagged logs");
   if (tagged && get("preset") != c.label) Fail(prefix + ": replay preset mismatch");
   if (c.label.rfind("f2-v1", 0) == 0 &&
       (counter("cfg_sram_oreg") != 0 || counter("cfg_vrf_oreg") != 1))
@@ -123,6 +129,10 @@ void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
   const Region& g = t.regions.front();
   if (t.name != g.name || g.last - g.first != n || t.insts[g.last].rtl - t.insts[g.first].rtl != rtl)
     Fail(prefix + ": workload, instruction count or RTL cycles differ from the log");
+  // For a pair, also switch the modeled L2 on this exact retired stream.
+  // Release the alternate result before running the recorded configuration.
+  const uint64_t other = alternate ? Run(t, *alternate).cycles.front() : 0;
+  if (alternate && !other) Fail(prefix + ": empty alternate interval");
   const Result r = Run(t, c);
   const auto& p = r.predictions.front();
   const uint64_t predicted = r.cycles.front();
@@ -130,6 +140,9 @@ void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
   const double error = 100 * (double(predicted) / rtl - 1);
   const auto mpki = [n](uint64_t misses) { return 1000.0 * misses / n; };
   const uint64_t br = counter("br_miss"), ic = counter("ic_miss"), dc = counter("dc_miss");
+  const Window window{g.first, n, rtl, predicted, counter("trap_irq"), counter("trap_exc"), other};
+  const uint64_t tlb2 = counter("tlb2_hit");
+  if (alternate) return window;
   // Only direction misses compare to br_miss. Keep indirect jumps, returns
   // and guesses whose next PC is masked by a trap out of that column.
   out << c.label << '\t' << t.name << '\t' << (tagged ? "tagged" : "legacy") << '\t'
@@ -139,9 +152,45 @@ void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
       << ic << '\t' << r.imiss << '\t' << dc << '\t' << r.dmiss << '\t'
       << mpki(br) << '\t' << mpki(p.direction.misses) << '\t'
       << mpki(ic) << '\t' << mpki(r.imiss) << '\t' << mpki(dc) << '\t' << mpki(r.dmiss) << '\t'
-      << counter("trap_irq") << '\t' << counter("trap_exc") << '\t'
-      << counter("tlb2_hit") << '\t' << r.walks << '\t' << mpki(r.walks)
+      << window.interrupts << '\t' << window.exceptions << '\t'
+      << tlb2 << '\t' << r.walks << '\t' << mpki(r.walks)
       << '\n';
+  return window;
+}
+
+struct Alignment {
+  uint64_t common = 0;
+  std::string reason = "same";
+  std::string detail = "-";
+};
+
+// Read both streams again in constant space, after validating each complete
+// trace and its counters. Keep the warm-up separate so an earlier interrupt
+// cannot conceal the first discrepancy within the measured instructions.
+Alignment Align(TraceFile* a, uint64_t na, TraceFile* b, uint64_t nb) {
+  Alignment match;
+  for (uint64_t i = 0; i < std::max(na, nb); ++i) {
+    Record x{}, y{};
+    if ((i < na && !Read(a, &x)) || (i < nb && !Read(b, &y)))
+      Fail("trace changed during alignment");
+    if (i != match.common) continue;
+    if (i >= na || i >= nb) match.reason = "length";
+    else if ((x.info ^ y.info) & kTrapRecord) match.reason = "trap";
+    else if (x.pc != y.pc) match.reason = "pc";
+    else if (x.insn != y.insn) match.reason = "instruction";
+    else if ((x.info ^ y.info) >> 24) match.reason = "context";
+    else if (x.aux != y.aux) match.reason = "operand";
+    else {
+      ++match.common;
+      continue;
+    }
+    if (match.reason != "length") {
+      std::ostringstream detail;
+      detail << std::hex << x.pc << '/' << x.insn << ',' << y.pc << '/' << y.insn;
+      match.detail = detail.str();
+    }
+  }
+  return match;
 }
 
 }  // namespace
@@ -164,6 +213,47 @@ int Accuracy(const Config& c, const std::vector<std::string>& prefixes) {
         !workloads.insert(name).second)
       Fail("expected unique workload names without extensions");
     Compare(c, prefix, out);
+  }
+  std::fputs(out.str().c_str(), stdout);
+  return 0;
+}
+
+int CompareL2(const std::string& root, const std::vector<std::string>& names) {
+  const Config bypass = FromPreset("f2-v1-bypass"), enabled = FromPreset("f2-v1-l2");
+  std::ostringstream out;
+  out << "workload\tstream\twarmup_common\twarmup_diff\twarmup_pc_insn\tmeasured_common"
+         "\tmeasured_diff\tmeasured_pc_insn\tbypass_inst\tl2_inst\tbypass_irq\tl2_irq"
+         "\tbypass_error_pct\tl2_error_pct\trtl_ipc_change_pct\tmodel_ipc_change_pct"
+         "\tmodel_fixed_bypass_trace_pct\tmodel_fixed_l2_trace_pct\n";
+  out << std::fixed << std::setprecision(6);
+  std::set<std::string> seen;
+  for (const auto& name : names) {
+    if (name.empty() || name.find_first_of("/. \r\n\t") != std::string::npos ||
+        !seen.insert(name).second) Fail("expected unique workload names without paths");
+    const std::string a = root + "/" + bypass.label + "/" + name;
+    const std::string b = root + "/" + enabled.label + "/" + name;
+    const Window off = Compare(bypass, a, out, &enabled);
+    const Window on = Compare(enabled, b, out, &bypass);
+    TraceFile x = OpenTrace(a + ".trc.gz"), y = OpenTrace(b + ".trc.gz");
+    const Alignment warm = Align(&x, off.warmup, &y, on.warmup);
+    const Alignment work = Align(&x, off.instructions, &y, on.instructions);
+    Close(&x);
+    Close(&y);
+    const bool same = warm.reason == "same" && work.reason == "same" &&
+                      off.interrupts == on.interrupts && off.exceptions == on.exceptions;
+    const auto change = [&](uint64_t before, uint64_t after) {
+      return 100 * ((double(on.instructions) / after) / (double(off.instructions) / before) - 1);
+    };
+    out << name << '\t' << (same ? "matched" : "diverged")
+        << '\t' << warm.common << '\t' << warm.reason << '\t' << warm.detail
+        << '\t' << work.common << '\t' << work.reason << '\t' << work.detail
+        << '\t' << off.instructions << '\t' << on.instructions
+        << '\t' << off.interrupts << '\t' << on.interrupts
+        << '\t' << 100 * (double(off.model) / off.rtl - 1)
+        << '\t' << 100 * (double(on.model) / on.rtl - 1)
+        << '\t' << change(off.rtl, on.rtl) << '\t' << change(off.model, on.model)
+        << '\t' << 100 * (double(off.model) / off.alternate - 1)
+        << '\t' << 100 * (double(on.alternate) / on.model - 1) << '\n';
   }
   std::fputs(out.str().c_str(), stdout);
   return 0;
