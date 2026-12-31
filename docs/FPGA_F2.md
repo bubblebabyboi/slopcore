@@ -1,5 +1,7 @@
 # AWS EC2 F2 FPGA bring-up plan
 
+See the [two-lane F2 roadmap](FPGA_ROADMAP.md) for current release milestones and hardware checks.
+
 Goal: run real code on the in-house core on an
 AWS EC2 F2 FPGA at a core clock of **100 MHz or higher**,
 with evidence captured from the host runtime (not just a
