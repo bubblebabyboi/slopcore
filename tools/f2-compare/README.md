@@ -26,6 +26,11 @@ and both flags files. If either manifest lists the tested Ubuntu host
 executable, the other must list the same digest. The source revision and
 routed checkpoint may differ.
 
+The board check requires zero traps. With matching bare-metal binaries,
+the two validation runs must retire the same number of instructions, as
+must the two performance runs. The seed sets differ, so validation and
+performance can have different counts. Cycle counts can vary in both modes.
+
 Both validation and performance must meet the ten-second minimum including
 clock uncertainty. Only performance contributes to the score. The tool
 recomputes CoreMark/MHz as 25,000 × 10⁶ / mcycle and CoreMark/s as
