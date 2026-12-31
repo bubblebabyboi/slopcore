@@ -64,17 +64,24 @@ pair_case() {
   sed "$1" "$d/stream" | pack
   cp "$p.trc.gz" "$on/test.trc.gz"
   pair | awk -F '\t' -v state="$2" -v warm="$3" -v work="$4" -v n="$5" '
-    NR==1 {if (NF!=18 || $2!="stream") exit 1}
+    NR==1 {if (NF!=20 || $2!="stream") exit 1}
     NR==2 {if ($1!="test" || $2!=state || $4!=warm || $7!=work || $6!=n) exit 1}
     END {if (NR!=2) exit 1}'
 }
 # The streams may have different retirement times. Any mismatch in the
 # instruction, privilege, trap or operand still invalidates a matched pair.
 pair_case '4s/I 5/I 6/' matched same same 4
+sed 's/trap_exc=2/trap_exc=3/' "$d/l2" >"$on/test.log"
+pair | awk -F '\t' 'NR==2 {exit $2!="diverged" || $19!=2 || $20!=3}'
+cp "$d/l2" "$on/test.log"
 pair_case '1s/80000000/81000000/' diverged pc same 4
 pair_case '4s/8000000c/8100000c/' diverged same pc 1
 pair_case '5s/00000013/00100013/' diverged same instruction 2
 pair_case '4s/5 3/5 1/' diverged same context 1
+pair_case '7s/80000018/81000018/' diverged same stop-pc 4
+pair_case '7i\
+E
+' diverged same stop-trap 4
 pair_case '4i\
 E
 ' diverged same trap 1

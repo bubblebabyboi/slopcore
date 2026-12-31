@@ -224,7 +224,8 @@ int CompareL2(const std::string& root, const std::vector<std::string>& names) {
   out << "workload\tstream\twarmup_common\twarmup_diff\twarmup_pc_insn\tmeasured_common"
          "\tmeasured_diff\tmeasured_pc_insn\tbypass_inst\tl2_inst\tbypass_irq\tl2_irq"
          "\tbypass_error_pct\tl2_error_pct\trtl_ipc_change_pct\tmodel_ipc_change_pct"
-         "\tmodel_fixed_bypass_trace_pct\tmodel_fixed_l2_trace_pct\n";
+         "\tmodel_fixed_bypass_trace_pct\tmodel_fixed_l2_trace_pct"
+         "\tbypass_exceptions\tl2_exceptions\n";
   out << std::fixed << std::setprecision(6);
   std::set<std::string> seen;
   for (const auto& name : names) {
@@ -236,7 +237,14 @@ int CompareL2(const std::string& root, const std::vector<std::string>& names) {
     const Window on = Compare(enabled, b, out, &bypass);
     TraceFile x = OpenTrace(a + ".trc.gz"), y = OpenTrace(b + ".trc.gz");
     const Alignment warm = Align(&x, off.warmup, &y, on.warmup);
-    const Alignment work = Align(&x, off.instructions, &y, on.instructions);
+    Alignment work = Align(&x, off.instructions, &y, on.instructions);
+    // The stop marker is outside [first,last), but its PC and trap flag
+    // determine the outcome of the last instruction via Link().
+    const Alignment stop = Align(&x, 1, &y, 1);
+    if (work.reason == "same" && stop.reason != "same") {
+      work.reason = "stop-" + stop.reason;
+      work.detail = stop.detail;
+    }
     Close(&x);
     Close(&y);
     const bool same = warm.reason == "same" && work.reason == "same" &&
@@ -253,7 +261,8 @@ int CompareL2(const std::string& root, const std::vector<std::string>& names) {
         << '\t' << 100 * (double(on.model) / on.rtl - 1)
         << '\t' << change(off.rtl, on.rtl) << '\t' << change(off.model, on.model)
         << '\t' << 100 * (double(off.model) / off.alternate - 1)
-        << '\t' << 100 * (double(on.alternate) / on.model - 1) << '\n';
+        << '\t' << 100 * (double(on.alternate) / on.model - 1)
+        << '\t' << off.exceptions << '\t' << on.exceptions << '\n';
   }
   std::fputs(out.str().c_str(), stdout);
   return 0;

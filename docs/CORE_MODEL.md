@@ -70,6 +70,19 @@ of data cache, four predictor tables and a 32-entry window. Each L1 can
 fill one line at a time. The two fills can overlap (`misses=2 per_l1=1`).
 Older presets keep the pooled limit (`per_l1=0`).
 
+The F2 presets also fetch both 16-bit halves of a 32-bit instruction that
+spans a cache line, even when a taken jump skips the rest of the second
+line (`cross_line=1`). A second translation is needed at a page boundary.
+The retired stream cannot reconstruct discarded speculative fetches.
+
+With `csr_head=1`, ordinary trap and status register operations can wait
+at the head of the instruction window while younger instructions enter.
+A possible change to memory permissions holds younger memory operations.
+The model conservatively restarts scalar fetch on status writes that may
+change floating-point state. The trace records the source operand but
+omits the prior status value, so these barriers remain an approximation.
+Set `csr_head=0 cross_line=0` in a sweep to reproduce the earlier behavior.
+
 | Preset | L2 in the RTL | L2 in the model |
 |---|---|---|
 | `f2-v1` | Absent | Off |
@@ -128,12 +141,13 @@ same path. The warm-up and measured columns give the number of consecutive
 matching records from the start of each interval, the first difference and
 the two PC/instruction pairs in hex (bypass first). Retirement timestamps may
 differ. Trap flags, PCs, instructions, privilege and recorded operands such
-as memory addresses must match. A length difference or a mismatch in the
+as memory addresses must match. The stop marker's PC and trap flag also
+determine the last instruction's outcome. A length difference or a mismatch in the
 interrupt or exception counts also makes the pair `diverged`.
 
 For a diverged pair the two IPC change columns describe different windows.
 Treat these numbers as diagnostic only. An interrupt can change the path,
-even with identical starting memory. The last two columns isolate the model's
+even with identical starting memory. The two fixed-trace columns isolate the model's
 L2 change by running **each recorded stream** with both settings. Both use
 `100 × (cycles with bypass / cycles with L2 − 1)`. Differences between these
 estimates show how much the chosen stream matters. This check requires tagged

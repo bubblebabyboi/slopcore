@@ -159,6 +159,25 @@ int CheckCsrHead() {
     expect(overlaps(2, 7, 2, mem), "SIE set blocked younger memory");
     expect(overlaps(7, 2, 0, mem), "immediate clear blocked younger memory");
   }
+  // A new mode invalidates the fast page check even for the same VPN.
+  auto reload = [&](uint64_t bits, bool small) {
+    Config c = f2;
+    Set(&c, "dcache", "0");
+    Set(&c, "icache", "0");
+    if (!small) Set(&c, "utlb", "0");
+    Program p;
+    Add(&p, Ld(5, 4), kData);
+    Add(&p, 0x10002073 | R(6, 7, 0), bits);  // csrrs x6, sstatus, x7
+    Add(&p, Ld(8, 6), kData);
+    for (auto& x : p.trace.insts) x.priv = 1;
+    Link(&p.trace);
+    const Result r = Run(p.trace, c);
+    return r.done[2] - r.done[1];
+  };
+  // Hold the CSR barrier constant. An SIE update alone can still overlap
+  // the reload, so it is not a timing baseline for the SUM case.
+  expect(reload(0x40000, true) > reload(0x40000, false), "SUM change reused an old data permission");
+  expect(reload(2, true) == reload(2, false), "SIE change discarded a valid page");
   return failed;
 }
 
@@ -251,6 +270,19 @@ int CheckL1Fills() {
   const Result page = crossing(split, true, true);
   expect(jump.walks == 0 && page.walks == 1 && page.imiss == 1 && page.rename[15] > jump.rename[15],
          "translate the second parcel on another page");
+  Program target;
+  Add(&target, 0x07e0006f);  // jal x0, +126, target spans two cold lines
+  target.pc += 122;
+  Add(&target, Addi(5, 0));
+  Add(&target, Addi(6, 0));
+  Link(&target.trace);
+  Config jump_config = split;
+  Set(&jump_config, "pred", "perfect");
+  Set(&jump_config, "jumps", "1");
+  const Result single = Run(target.trace, jump_config);
+  Set(&jump_config, "jumps", "2");
+  expect(single.rename == Run(target.trace, jump_config).rename,
+         "a second jump slot cannot skip a cold target line");
   Set(&split, "icache", "0");
   const Result perfect = crossing(split, true, false);
   expect(perfect.imiss == 0 && perfect.rename[15] == perfect.rename[14] + 1,

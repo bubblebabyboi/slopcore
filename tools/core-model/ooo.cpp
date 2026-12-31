@@ -121,9 +121,9 @@ uint64_t Translate(Memory* m, const Inst& x, uint64_t va, uint64_t asid, uint64_
   return at;
 }
 
-// Floating point, vector, CSR, fence, atomic and system instructions wait
-// until the window is empty (#192). So do FP loads and stores: only integer
-// registers are renamed.
+// Without the head queue these instructions wait for an empty window
+// (#192). FP loads and stores also need special handling because only
+// integer registers are renamed.
 bool Alone(const Inst& x) {
   return x.cls == kAmo || x.cls >= kFp || x.io || x.rd >= 32 || x.rs2 >= 32;
 }
@@ -139,7 +139,7 @@ bool OpenCsr(uint32_t csr) {
 // slop_ooo_head compares the old and new status words. The trace gives the
 // source register but no old status. Conservatively treat a replacement or
 // any set/clear touching the mask as a change. A five-bit immediate cannot
-// set or clear these fields. Assume a mild mask is known to the head in time.
+// set or clear these fields. Assume the head sees the mask in time.
 bool StatusMayChange(const Inst& x, uint64_t mask) {
   const uint32_t csr = x.insn >> 20;
   if ((csr != 0x100 && csr != 0x300) || !WritesCsr(x)) return false;
@@ -400,7 +400,10 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
         }
       }
       retired++;
-      if (RestartsFetch(x, cfg) || (i + 1 < n && in[i + 1].trap))
+      // The hardware tags small-page entries with the data privilege,
+      // SUM and MXR. Invalidate this untagged copy on a possible change.
+      if (RestartsFetch(x, cfg) || (i + 1 < n && in[i + 1].trap) ||
+          (at(i).head && x.cls == kCsr && HeadMemory(x)))
         std::fill(pages.lines.begin(), pages.lines.end(), Cache::Line());
       if (waits_for == i) {  // xRET and the like, or a trap behind it
         waits_for = kNone;
@@ -728,6 +731,9 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       const size_t i = fetched;
       const Inst& x = in[i];
       if (!have_low && x.pc / cfg.fetch != block) break;
+      // A second predicted jump or a wide block may reach a different
+      // line without going back through the lookup above.
+      if (cfg.cross_line && !have_low && (x.pc >> kLineShift) != (fetch_pc >> kLineShift)) break;
       const uint64_t last = x.pc + x.len - 1;
       // A taken branch can go elsewhere without ever executing another
       // instruction on its second line. Fetch that parcel (and translate
