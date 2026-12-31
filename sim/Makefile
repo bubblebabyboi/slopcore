@@ -1192,6 +1192,18 @@ $(BUILD)/l2cache_tb_%: $(ROOT)/tb/cpp/l2cache_tb.cpp $(ROOT)/tb/cpp/l2cache_tb.v
 l2cache: $(addprefix $(BUILD)/l2cache_tb_,$(L2_GEOMS))
 	cd $(BUILD) && for g in $(L2_GEOMS); do ./l2cache_tb_$$g || exit 1; done
 
+# One request per cycle directly into the L2 data array: <lines>_<LAT>.
+L2_RAM_GEOMS := 16384_2 65536_3 131072_4
+.PHONY: l2-ram
+l2cache: l2-ram
+l2-ram: $(addprefix $(BUILD)/l2cache_ram_tb_,$(L2_RAM_GEOMS))
+	for tb in $^; do $$tb || exit 1; done
+$(BUILD)/l2cache_ram_tb_%: $(ROOT)/tb/cpp/l2cache_ram_tb.cpp $(FPGADIR)/slop_l2_ram.sv | $(BUILD) $(OBJ)
+	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/l2_ram_$* --top-module slop_l2_ram \
+	  -GDEPTH=$(call l2_geom,1) -GLAT=$(call l2_geom,2) \
+	  -CFLAGS -DL2_RAM_DEPTH=$(call l2_geom,1) -CFLAGS -DL2_RAM_LAT=$(call l2_geom,2) \
+	  -o $(abspath $@) $(FPGADIR)/slop_l2_ram.sv $(abspath $<)
+
 # Next-line prefetch (#178), including the end of RAM in the middle of a page.
 .PHONY: l2-prefetch
 l2cache: l2-prefetch

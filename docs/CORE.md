@@ -564,18 +564,23 @@ F2 is 4 MiB, 8 ways.
 | Miss, uncontended | request to memory after 5 cycles. A dirty victim leaves after the answer |
 | Uncached access | uses a cached line if there is one, never brings one in |
 
-The tags of a set are read first and then only the way that matches, a
-whole line at once. All array outputs are registers, and long UltraRAM
-columns get more of them with `DATA_LAT`. After `rst_ni` a counter clears
-the tags one set per cycle; until then no request is taken.
+The cache reads the tags of a set first, then reads the matching way a
+whole line at once. With `DATA_LAT` of three or four, the first stage
+registers the command, address, byte enables and write data before the
+UltraRAM chain. Reads and writes enter in order, one per cycle. The
+remaining stages return the line and hold it until the next read completes.
+At 4 MiB the data array still takes three cycles and an uncontended hit
+returns its first beat in eight cycles. Two-cycle arrays use a direct input.
+After `rst_ni` a counter clears the tags one set per cycle before the cache
+accepts requests.
 
 **Overlapping reads (#178).** Up to four line reads can miss in different
 sets and wait for memory together when the victim ways are clean or empty.
 Each miss reserves its tag and way before asking memory. A four-entry FIFO
 holds the set and way of each outstanding read. The bridge returns the lines
 in order. Each demand beat goes straight to the L1 and into a shared line buffer.
-On the cycle after the last beat, that buffer writes the data array, even
-if the next answer has already started.
+On the cycle after the last beat, that buffer issues the data array write,
+even if the next answer has already started.
 
 The next tag lookup can run while those reads are pending. A read hit on
 a different set can read the data array and hold its result until the older
