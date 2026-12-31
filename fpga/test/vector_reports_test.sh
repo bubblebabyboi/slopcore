@@ -7,6 +7,8 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 bash "$check" --plan > "$out/plan"
 bash -n "$out/plan"
+grep -Fq 'report_route_status -boolean_check ROUTED_FULLY' "$out/plan"
+grep -Fq 'report_route_status -boolean_check ERRORS_IN_ROUTES' "$out/plan"
 diff -u <(printf 'run %s\n' 'iter 0' 'iter 1' 'closure 0' 'closure 1') <(grep '^run ' "$out/plan")
 
 fixture() { # effort, vector, failing endpoints
@@ -39,7 +41,9 @@ EOF
 |         ($mmu) | slop_mmu | 30 | 30 | 0 | 0 | 15 | 0 | 0 |
 |         g_tlb2.u_tlb2 | slop_tlb2 | 10 | 10 | 0 | 0 | 5 | 6 | 0 |
 EOF
-  if [[ $2 == 1 ]]; then echo '|       g_vec.u_vec | slop_ooo_vec |' >> "$dir/impl_util_hier.rpt"; fi
+  if [[ $2 == 1 ]]; then
+    echo '|       g_vec.u_vec | slop_ooo_vec | 30 | 30 | 0 | 0 | 10 | 2 | 0 |' >> "$dir/impl_util_hier.rpt"
+  fi
   {
     printf 'slack\tlevels\tdatapath\tlogic\tnet\tstart_pin\tend_pin\tstart_group\tend_group\tthrough\tnets\n'
     if [[ $3 != 0 ]]; then printf -- '-0.250\t7\t4\t1\t3\ta/C\tb/D\ta\tb\tu_cpu/u_core/u_fpu/a\t\n'; fi
@@ -61,6 +65,7 @@ fixture closure 1 1
 bash "$check" "$out" > "$out/table"
 grep -Fxq '| closure | 0 | 400 | 100 | 10 | 1 | 0.250 | 285.7 | 0 |' "$out/table"
 grep -Fxq '| iter | 1 | u_fpu | -0.250 | 7 | 75.0% | a/C | b/D |' "$out/table"
+grep -Fxq '| closure | +0 | +0 | +0 | +0 | -0.500 | -35.7 | +1 |' "$out/table"
 
 dir=$out/closure-v1
 cp "$dir/vivado.log" "$out/default.log"
@@ -83,6 +88,28 @@ reject_hierarchy "missing TLB2" '/slop_tlb2/d'
 reject_hierarchy "TLB2 beside the MMU" 's/  g_tlb2/g_tlb2/'
 reject_hierarchy "TLB2 local cells only" 's/g_tlb2[.]u_tlb2/(g_tlb2.u_tlb2)/'
 reject_hierarchy "TLB2 without RAM" '/slop_tlb2/s/6 | 0 |$/0 | 0 |/'
+sed 's/ g_vec.u_vec / (g_vec.u_vec) /' "$out/full.rpt" > "$dir/impl_util_hier.rpt"
+reject "vector local cells only"
+sed 's/       g_vec.u_vec/     g_vec.u_vec/' "$out/full.rpt" > "$dir/impl_util_hier.rpt"
+reject "vector outside the core"
+fixture closure 1 1
+sed 's/Routed/Physopt postRoute/' "$dir/impl_timing.rpt" > "$out/phys"
+mv "$out/phys" "$dir/impl_timing.rpt"
+echo 'F0_ROUTE complete' >> "$dir/vivado.log"
+reject "mismatched design states"
+sed -e 's/Routed/Physopt postRoute/' -e '/ u_core /s/400 | 400 | 0 | 0 | 100 | 10 | 1/430 | 430 | 0 | 0 | 110 | 12 | 1/' \
+  "$out/full.rpt" > "$dir/impl_util_hier.rpt"
+bash "$check" "$out" > "$out/paired"
+grep -Fxq '| closure | +30 | +10 | +2 | +0 | -0.500 | -35.7 | +1 |' "$out/paired"
+cp "$out/default.log" "$dir/vivado.log"
+reject "post-route optimization without route status"
+echo 'F0_ROUTE incomplete' >> "$dir/vivado.log"
+reject "route failed"
+fixture closure 1 1
+sed '/Design State/d' "$dir/impl_timing.rpt" > "$out/no-state"
+mv "$out/no-state" "$dir/impl_timing.rpt"
+echo '| Design State : Routed' >> "$dir/impl_util_hier.rpt"
+reject "duplicate state hides missing state in the other report"
 fixture closure 1 1
 echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$dir/commit"
 reject "different source"

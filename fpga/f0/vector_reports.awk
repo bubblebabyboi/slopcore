@@ -9,6 +9,8 @@ function count(x) { return x ~ /^[0-9]+$/ }
 
 FILENAME ~ /vivado[.]log$/ {
   if ($1 == "ERROR:") fail("Vivado error")
+  if ($1 == "F0_ROUTE" && ($0 != "F0_ROUTE complete" || ++complete > 1))
+    fail("invalid route check")
   if ($1 == "F0_RESULT") {
     # Sv39 is the default. Accept one explicit enable beside SLOP_VECTOR.
     if (NF == 10 && ($6 == "SLOP_MMU=1" || $7 == "SLOP_MMU=1"))
@@ -28,8 +30,16 @@ FILENAME ~ /vivado[.]log$/ {
   next
 }
 
-$2 == "Design" && $3 == "State" && $5 == "Routed" { routed++ }
-$2 == "Tool" && $3 == "Version" && $6 == "v.2025.2" { version++ }
+$2 == "Design" && $3 == "State" {
+  if (++states[FILENAME] > 1) fail("duplicate design state")
+  if ($0 ~ /^[|] Design State +: Routed$/) routed++
+  else if ($0 ~ /^[|] Design State +: Physopt postRoute$/) post++
+  else fail("invalid design state")
+}
+$2 == "Tool" && $3 == "Version" {
+  if (++versions[FILENAME] > 1 || $6 != "v.2025.2") fail("unexpected tool version")
+  version++
+}
 
 FILENAME ~ /impl_util_hier[.]rpt$/ {
   if ($2 == "Instance" && $4 == "Module") {
@@ -55,7 +65,12 @@ FILENAME ~ /impl_util_hier[.]rpt$/ {
   if (mmu_col && col == mmu_col+2 && $2 == "g_tlb2.u_tlb2" && $4 == "slop_tlb2") {
     if (++tlbs > 1 || !count($16) || !count($18) || $16+$18 == 0) fail("invalid TLB2 block RAM")
   }
-  if ($4 == "slop_ooo_vec") has_vec = 1
+  if ($4 == "slop_ooo_vec" && !vector) fail("unexpected scalar vector hierarchy")
+  if ($4 == "slop_ooo_vec" && $2 !~ /^[(]/) {
+    if (!core_col || col != core_col+2 || $2 !~ /^(g_vec[.])?u_vec$/ ||
+        ++has_vec > 1 || !count($6) || !$6 || !count($14) || !$14)
+      fail("invalid vector unit under u_core")
+  }
   next
 }
 
@@ -95,7 +110,8 @@ FNR == 1 {
 }
 END {
   if (failed) exit 1
-  if (routed != 2 || version != 2) fail("expected routed Vivado 2025.2 reports")
+  if (version != 2 || !(routed == 2 || (post == 2 && complete && strategy == "closure")))
+    fail("expected matching routed Vivado 2025.2 reports")
   if (!results || !reports || !timings || !clock_ok) fail("missing or invalid timing")
   if (!header || !cores || has_vec+0 != vector) fail("missing core or wrong vector hierarchy")
   if (!mmus || !tlbs) fail("missing MMU or second-level TLB under u_core")
