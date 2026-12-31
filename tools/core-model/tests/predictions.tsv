@@ -1,0 +1,5 @@
+configuration	trace	region	instructions	cycles	branches	direction_misses	indirect	indirect_misses	returns	return_misses	before_trap	misses_before_trap	btb_lookups	btb_misses
+design btb=256 indirect=0	interp	interp	8999	14969	781	21	697	697	0	0	0	0	732	0
+design btb=256 indirect=0	coremark	coremark	8999	6683	1431	111	0	0	47	4	0	0	894	41
+design btb=256 indirect=3	interp	interp	8999	4968	781	25	697	0	0	0	0	0	1340	0
+design btb=256 indirect=3	coremark	coremark	8999	6683	1431	111	0	0	47	4	0	0	894	41
