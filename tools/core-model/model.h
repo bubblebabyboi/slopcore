@@ -108,10 +108,21 @@ struct OooConfig {
                         // at a time. 0: no limit
 };
 
+// One trace region of the out-of-order model. A trap hides the actual
+// destination of the preceding instruction, so keep those guesses apart.
+struct PredictionCounts {
+  struct Events {
+    uint64_t total = 0, misses = 0;
+    void Count(bool miss) { ++total; misses += miss; }
+  };
+  Events direction, indirect, returns, before_trap, btb;
+};
+
 struct Result {
   std::vector<uint64_t> cycles;  // per region of the trace
   std::vector<uint64_t> rtl;     // the same from the trace
   std::vector<uint64_t> insts;
+  std::vector<PredictionCounts> predictions;
   uint64_t wrong = 0, imiss = 0, dmiss = 0, walks = 0;  // inside the regions
   // Per instruction, the cycle; all but `retire` only out of order:
   std::vector<uint64_t> retire;
