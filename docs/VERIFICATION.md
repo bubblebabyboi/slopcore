@@ -500,8 +500,8 @@ difference is reported:
 
 ### Directed core tests against Spike (#193)
 
-`spike-directed` runs the [core tests](../sw/core-tests) with an existing
-`SPIKE_HTIF` exit. It assembles each source once at `0x80000000` and runs
+`spike-directed` runs the [core tests](../sw/core-tests) listed below.
+It assembles each source once at `0x80000000` and runs
 that ELF on Spike, the reference core and both out-of-order builds. Set
 `BUILDS="core_tb core_tb_ooo_fpga"`, for example, to select a subset.
 The original device-exit tests in `sim/run_directed.sh` still run separately.
@@ -511,8 +511,15 @@ and preserves the existing generated and hand-written seed ranges.
 
 | Build | Cases |
 |---|---|
+| Both | `trap_illegal`, `trap_ebreak`, `trap_misalign`, `trap_store_misalign`, `trap_ecall` |
 | Both | `pmp_modes_directed` (partial PMP matches, including page walks and fetches) |
 | Additional with `VECTOR=1` | `pmp_whole64_directed`, `fpvec_nanbox_directed`, `vfcvt_sew16_directed`, `viota_cases_directed`, `vstart_illegal_directed` |
+
+For the five `--expect-trap` cases a [wrapper](../sw/core-tests/spike_trap.h)
+sets up an M-mode handler before entering the original assembly. The handler
+checks `mcause` and writes the HTIF verdict. Each trace must contain exactly
+one trap with the expected cause (2, 3, 4, 6 or 11 respectively). The normal
+directed suite still runs the original entry point without the wrapper.
 
 Each build must match Spike under the comparison rules above, and the
 builds must agree with each other. The trace must start at the entry
