@@ -61,7 +61,8 @@ Run ReadCore(const std::string& path, bool timer, bool* ended, bool keep_end = f
 Run ReadSpike(const std::string& path, bool* ended, bool keep_end = false);  // -l --log-commits
 // sw/core-tests built with SPIKE_HTIF: require entry, a handled trap and
 // the final passing store to this ELF's tohost. Empty on success.
-std::string CheckDirected(const Run& run, uint64_t tohost);
+// A nonnegative cause also requires exactly one trap of that kind.
+std::string CheckDirected(const Run& run, uint64_t tohost, int cause = -1);
 // The first difference in words, empty if there is none. Spike logs CSRs that
 // change on the side too, so with it only those that both log must agree.
 std::string Compare(const Run& want, const Run& got, bool spike);
