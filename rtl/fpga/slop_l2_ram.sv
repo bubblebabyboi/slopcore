@@ -28,22 +28,27 @@ module slop_l2_ram #(
   // arbitration and the cascaded enables. Move one of the response stages
   // to the input, including writes so read/write ordering stays the same.
   localparam int unsigned READ_LAT = (LAT > 2) ? LAT - 1 : LAT;
-  logic                     en, wr;
+  logic                     rd, wr;
   logic [LANES-1:0]         we;
   logic [$clog2(DEPTH)-1:0] addr;
   logic [WIDTH-1:0]         wdata;
 
   if (LAT > 2) begin : g_input
+    // Decode before the register so the RAM enables need no further
+    // gating. Let Vivado put copies near each group of UltraRAM chains.
+    (* max_fanout = 4 *) logic rd_en_q, wr_en_q;
     always_ff @(posedge clk_i) begin
-      en    <= en_i;
-      wr    <= |we_i;
+      rd_en_q <= en_i && !(|we_i);
+      wr_en_q <= en_i && (|we_i);
       we    <= we_i;
       addr  <= addr_i;
       wdata <= wdata_i;
     end
+    assign rd = rd_en_q;
+    assign wr = wr_en_q;
   end else begin : g_direct
-    assign en    = en_i;
-    assign wr    = |we_i;
+    assign rd    = en_i && !(|we_i);
+    assign wr    = en_i && (|we_i);
     assign we    = we_i;
     assign addr  = addr_i;
     assign wdata = wdata_i;
@@ -54,18 +59,15 @@ module slop_l2_ram #(
   logic [READ_LAT-1:0] new_q;   // rd_q[k] was loaded in the last cycle
 
   always_ff @(posedge clk_i) begin
-    if (en) begin
-      if (wr) begin
-        for (int l = 0; l < int'(LANES); l++) begin
-          if (we[l]) mem_q[addr][l*LW +: LW] <= wdata[l*LW +: LW];
-        end
-      end else begin
-        rd_q[0] <= mem_q[addr];
+    if (rd) rd_q[0] <= mem_q[addr];
+    if (wr) begin
+      for (int l = 0; l < int'(LANES); l++) begin
+        if (we[l]) mem_q[addr][l*LW +: LW] <= wdata[l*LW +: LW];
       end
     end
   end
   always_ff @(posedge clk_i) begin
-    new_q <= {new_q[READ_LAT-2:0], en && !wr};
+    new_q <= {new_q[READ_LAT-2:0], rd};
     for (int k = 1; k < int'(READ_LAT); k++) begin
       if (new_q[k-1]) rd_q[k] <= rd_q[k-1];
     end
