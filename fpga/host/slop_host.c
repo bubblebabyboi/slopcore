@@ -124,6 +124,13 @@ static const uint32_t RECIPE_B_KHZ[6] = {125000, 62500, 225000, 62500, 75000, 10
 static bool fixed_mmcm(uint32_t khz) {
   return khz == MMCM_250_KHZ || khz == MMCM_254_KHZ || khz == MMCM_322_KHZ;
 }
+// A new clock source (e.g. 300 MHz on clk_extra_c0) need not be a
+// local MMCM. Only clk_extra_b1 rates can use the table above.
+static bool group_b_clock(uint32_t khz) {
+  for (size_t i = 0; i < sizeof RECIPE_B_KHZ / sizeof *RECIPE_B_KHZ; i++)
+    if (khz == RECIPE_B_KHZ[i]) return true;
+  return false;
+}
 static uint32_t nominal_hz(uint32_t khz) {
   if (khz == MMCM_254_KHZ) return 254605263u;  // 250 MHz * 387 / 380, nearest Hz
   if (khz == MMCM_322_KHZ) return 322265625u;
@@ -904,8 +911,8 @@ static void usage(const char *p) {
 "                     The host does not start or stop the SoC\n"
 "  --recipe-b N       program AWS_CLK_GEN group B recipe N (0..5; 1 = 62.5 MHz,\n"
 "                     5 = 100 MHz) instead of keeping the AFI's build recipe\n"
-"                     (CLK_KHZ). The RTC increment follows. Unavailable on\n"
-"                     the fixed 250, 254.605263 and 322.265625 MHz clocks\n"
+"                     (CLK_KHZ). Only for clk_extra_b1 images. The RTC\n"
+"                     increment follows the selected clock\n"
 "  --linux            OpenSBI fw_jump (--fw) at 0x80000000, Linux --image at\n"
 "                     0x80200000, --dtb at --dtb-addr (0x83000000) [--initrd F\n"
 "                     at --initrd-addr (0x84000000)]; a /chosen/rng-seed in the\n"
@@ -1116,7 +1123,12 @@ int main(int argc, char **argv) {
       die(3, "--recipe-b cannot change the fixed %.6f MHz core clock", nominal_hz(khz) / 1e6);
     // Groups A/C: HDK defaults A1, C0. HBM: the build's recipe from OCL
     // CAPS[7:4] (recipe + 1) when the CL reports it, else H2 (v3 CL).
-    const uint32_t hbm = (rd(R_VERSION) >> 16) >= 4 ? (rd(R_CAPS) >> 4) & 0xF : 0;
+    const uint32_t version = rd(R_VERSION) >> 16;
+    // Legacy v3 can report zero. Reject an unknown clock before any
+    // recipe write, otherwise the host could give Linux a false timebase.
+    if (!group_b_clock(khz) && !(version == 3 && khz == 0))
+      die(3, "--recipe-b unsupported for build clock %.6f MHz", nominal_hz(khz) / 1e6);
+    const uint32_t hbm = version >= 4 ? (rd(R_CAPS) >> 4) & 0xF : 0;
     const uint32_t hbm_recipe = hbm ? hbm - 1 : 2;
     fpga_pci_detach(ocl);
     ocl = PCI_BAR_HANDLE_INIT;

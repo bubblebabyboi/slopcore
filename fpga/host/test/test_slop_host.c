@@ -516,14 +516,14 @@ static void calibrated_info(void) {
 static void recipe_b(void) {
   begin("3c --recipe-b respects the AFI's clock source");
   struct args a = {{"slop_host", "--info", "--recipe-b", "5"}, 4};
-  static const unsigned fixed_hz[] = {250000000, 254605263, 322265625};
+  static const unsigned fixed_hz[] = {0, 250000000, 254605263, 266667000, 300000000, 322265625};
   for (size_t k = 0; k < sizeof fixed_hz / sizeof *fixed_hz; k++) {
     struct args env = {0};
     add(&env, "MOCK_CLK_KHZ=%u", (fixed_hz[k] + 500) / 1000);
     const struct run fixed = run(str("3c-fixed-%zu", k), dir, a, env);
     check(fixed.rc == 3 && has(fixed.err.p, "--recipe-b") && has(fixed.err.p, "%.6f MHz", fixed_hz[k] / 1e6) &&
               !count_lines(fixed.ev, "clkgen recipe") && !count_lines(fixed.ev, "release"),
-          "fixed %u Hz clock rejects the override before programming", fixed_hz[k]);
+          "non-recipe %u Hz clock rejects the override before programming", fixed_hz[k]);
     end(&fixed);
   }
   const struct run old = run("3c-b1", dir, a, (struct args){{"MOCK_CLK_KHZ=62500"}, 1});
@@ -849,6 +849,7 @@ int main(int argc, char **argv) {
   calibrate(100000, 100000000);
   calibrate(250000, 250000000);
   calibrate(254605, 254605263);
+  calibrate(300000, 300000000);
   calibrate(322266, 322265625);
   recipe_b();
   calibrated_info();
