@@ -127,3 +127,9 @@ slop
 The compiler artifact must run its help command. Compression must
 round-trip to the original bytes and pass the gzip integrity test.
 The two generated files must each be identical across all three runs.
+
+Each fresh disk creates `text` at a different time. When standard input
+is a regular file, GNU gzip can store that time in the archive header.
+The timed command uses `gzip -n` to omit the timestamp and file name.
+Keep comparing the full archive digest across boots. Regenerate the
+workload scripts on any disk prepared before this change.
