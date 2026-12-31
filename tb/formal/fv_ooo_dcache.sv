@@ -608,6 +608,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     if (busy && !walks && !dut.early_q) h_not_early: assert (!early_q);
     if (busy) h_only_look: assert (!dut.early_q || (side == LOOK) || dut.cached_q);
     if (busy && walks && !dut.early_q) h_sure: assert (!now.guess);
+    h_walk_reply: assert (dut.walk_reply == ((side == DONE) && dut.walker_q && !dut.dropped_q));
     h_walks: assert ((!walk_q.on || ((walk_q.op inside {DOP_LOAD, DOP_STORE}) && (walk_q.bytes == 8'hFF))) &&
                      (!gone_q.on || ((gone_q.op inside {DOP_LOAD, DOP_STORE}) && (gone_q.bytes == 8'hFF))));
     if (busy) begin

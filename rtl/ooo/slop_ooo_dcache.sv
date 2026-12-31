@@ -671,7 +671,16 @@ module slop_ooo_dcache
   // A walk that the PMP forbids is answered at once, but not in a cycle in which the
   // head asks: with FPGA_TIMING every answer to the walker takes the data translation
   // away for a cycle, and the head would give up a request that is already taken.
-  wire walk_reply = (side_q == DONE) && walker_q && !dropped_q;
+  // Register the walker's reply alongside the transition to DONE. This
+  // keeps the side-state decode off the MMU's TLB write enables. A drop
+  // on the edge entering DONE must suppress the reply, just like an
+  // earlier one. side_hits already requires a cached access in LOOK.
+  wire finishing = (side_hits && (side_op_q == DOP_STORE)) || (side_q == DATA) ||
+                   ((side_q == ANSWER) && bus_rsp_valid_i) || ((side_q == CLEAN) && clean_done);
+  logic walk_reply;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) walk_reply <= 1'b0;
+    else walk_reply <= finishing && walker_q && !dropped_q && !walk_drop_i;
   // A grant in FREE always has walk_ok_i && !walk_allow_i. Exclude it
   // from TLB fills here so the late head request cannot gate the TLB.
   // In the FPGA core the walker holds its request until reply or drop.
@@ -1033,6 +1042,8 @@ module slop_ooo_dcache
       if ((side_q != FREE) && walker_q && !dropped_q &&
           !(walk_req_i && (walk_addr_i == side_addr_q) && (walk_we_i == (side_op_q == DOP_STORE))))
         $error("slop_ooo_dcache: the walker has given up its request, or asks for something else");
+      if (walk_reply != ((side_q == DONE) && walker_q && !dropped_q))
+        $error("slop_ooo_dcache: registered walk reply disagrees with DONE");
       if (walk_allowed_o != (walk_grant_o && (!walk_ok_i || walk_allow_i)))
         $error("slop_ooo_dcache: allowed walk differs from grant and PMP verdict");
       if (walk_grant_o && (!walk_ok_i || walk_allow_i) && !walk_we_i &&

@@ -41,6 +41,7 @@ module fv_ooo_walk (
       a_kill: assert (core.context_changes && core.u_dcache.walk_drop_i && core.g_mmu.u_mmu.abort_i);
     if (idle && core.walk_grant)
       a_denied: assert (core.pmp_ready[2] && !core.pmp_walk && !core.walk_allowed);
+    a_done: assert (core.u_dcache.walk_reply == (live && (core.u_dcache.side_q == 3'd5)));  // DONE
     if (core.u_dcache.walk_reply)
       a_success: assert (live && permitted);
     // Compare the actual MMU input with the original grant-qualified check.
