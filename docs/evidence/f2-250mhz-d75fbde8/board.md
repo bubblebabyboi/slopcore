@@ -23,4 +23,4 @@ Four earlier cold loads of the candidate had failed the initial scratch check. T
 | Released | `32e2b714444362312a7a408567db71e5a0254ce9dffe4b945fee9d39d42830e8` |
 | Candidate | `18e01cd8aef088ab46bce5020b48cb63f9d908ee454073de368aabc0c5635c55` |
 
-Keep using the [verified release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-30). A replacement needs to pass the register checks, clock measurement, memory tests, Linux boot and both CoreMark modes on physical hardware.
+The failed checkpoint remains private. A [second implementation](placement.md) from the same source passed the [physical F2 tests](README.md).
