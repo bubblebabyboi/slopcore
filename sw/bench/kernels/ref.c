@@ -107,3 +107,12 @@ uint32_t mac_i16_ref(size_t n, const int16_t *x, const int16_t *y) {
   for (size_t i = 0; i < n; i++) s += (uint32_t)((int32_t)x[i] * (int32_t)y[i]);
   return s;
 }
+
+/* Add one outer product at a time, independent of the C loop order. */
+void gemm_i8_ref(size_t n, const int8_t *a, const int8_t *b, int32_t *c) {
+  for (size_t i = 0; i < n * n; i++) c[i] = 0;
+  for (size_t k = 0; k < n; k++)
+    for (size_t i = 0; i < n; i++)
+      for (size_t j = 0; j < n; j++)
+        c[i * n + j] += a[i * n + k] * b[k * n + j];
+}

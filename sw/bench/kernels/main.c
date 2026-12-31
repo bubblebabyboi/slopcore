@@ -1,6 +1,6 @@
 /* Vector and FP kernels benchmark (issue #56, sw/bench/kernels/README.md).
  *
- * Thirteen kernels, each measured as portable C (kern_c.c; scalar ISA
+ * Fourteen kernels, each measured as portable C (kern_c.c; scalar ISA
  * in the default build) and as RVV intrinsics (kern_rvv.c), plus an e8
  * RVV form of memcpy and memset. Per kernel and implementation:
  *
@@ -425,6 +425,22 @@ static void k_mac_i16(void) {
   report(n, "mac");
 }
 
+static void k_gemm_i8(void) {
+  const size_t n = KN_GEMM, nb = n * n * sizeof(int32_t);
+  begin("gemm_i8");
+  int8_t *a = buf(n * n), *b = buf(n * n);
+  int32_t *cc = buf(nb), *cv = buf(nb), *cr = buf(nb);
+  fill_i8(a, n * n, rng_seed(14, 0));
+  fill_i8(b, n * n, rng_seed(14, 1));
+  gemm_i8_ref(n, a, b, cr);
+  MEASURE(14, IMPL_C, memset(cc, POISON, nb), gemm_i8_c(n, a, b, cc));
+  MEASURE(14, IMPL_RVV, memset(cv, POISON, nb), gemm_i8_rvv(n, a, b, cv));
+  check_kat(cr, nb, KAT_GEMM_I8);
+  check_out("C", cc, cr, nb);
+  check_out("RVV", cv, cr, nb);
+  report(n * n * n, "mac");
+}
+
 int main(void) {
   slop_printf("kernels: VLEN=%lu bits, %u calls per region\n",
                (unsigned long)(slop_csr_read(vlenb) * 8), R);
@@ -441,6 +457,7 @@ int main(void) {
   k_fir();
   k_mac_i8();
   k_mac_i16();
-  slop_printf("KERNELS CHECK OK kernels=13 iterations=%u\n", R);
+  k_gemm_i8();
+  slop_printf("KERNELS CHECK OK kernels=14 iterations=%u\n", R);
   slop_pass();
 }

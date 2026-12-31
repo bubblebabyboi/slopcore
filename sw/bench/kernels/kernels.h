@@ -96,4 +96,10 @@ uint32_t mac_i16_c(size_t n, const int16_t *x, const int16_t *y);
 uint32_t mac_i16_rvv(size_t n, const int16_t *x, const int16_t *y);
 uint32_t mac_i16_ref(size_t n, const int16_t *x, const int16_t *y);
 
+/* 14. C = A B, row-major signed int8 inputs, int32 outputs.
+ * At KN_GEMM = 32 each sum has magnitude at most 32 * 128 * 128. */
+void gemm_i8_c(size_t n, const int8_t *a, const int8_t *b, int32_t *c);
+void gemm_i8_rvv(size_t n, const int8_t *a, const int8_t *b, int32_t *c);
+void gemm_i8_ref(size_t n, const int8_t *a, const int8_t *b, int32_t *c);
+
 #endif /* KERNELS_H */

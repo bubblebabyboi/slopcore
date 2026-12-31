@@ -82,3 +82,12 @@ KERNEL_FN uint32_t mac_i16_c(size_t n, const int16_t *x, const int16_t *y) {
   for (size_t i = 0; i < n; i++) s += (uint32_t)((int32_t)x[i] * y[i]);
   return s;
 }
+
+KERNEL_FN void gemm_i8_c(size_t n, const int8_t *a, const int8_t *b, int32_t *c) {
+  for (size_t i = 0; i < n; i++)
+    for (size_t j = 0; j < n; j++) {
+      int32_t s = 0;
+      for (size_t k = 0; k < n; k++) s += a[i * n + k] * b[k * n + j];
+      c[i * n + j] = s;
+    }
+}
