@@ -93,6 +93,7 @@ struct OooConfig {
                         // place in the memory queue until the cache has answered
   int slow = 0;         // slow units start through the second ALU's slot. Their
                         // results take the same slot (1) or the load's (2)
+  int csr_head = 0;     // with head: common trap and status CSRs may share the window
   int head = 0;         // vector, atomic, FP and device instructions start when
                         // nothing older can fail any more, one after the other,
                         // and younger ones go on. Their results come `head`

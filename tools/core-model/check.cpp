@@ -110,6 +110,58 @@ int CheckKnown(const Config& c, bool print) {
   return failed;
 }
 
+int CheckCsrHead() {
+  const Config f2 = FromPreset("f2-v1");
+  Config old = f2;
+  Set(&old, "csr_head", "0");
+  int failed = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (ok) return;
+    std::printf("FAIL CSR head: %s\n", what);
+    failed++;
+  };
+  // A long independent division makes a window drain easy to distinguish
+  // from a CSR at the head. Check event order, not a particular latency.
+  auto run = [](const Config& c, uint32_t csr, int op, int src, uint64_t value, uint32_t next) {
+    Program p;
+    Add(&p, Div(5, 4), 30);
+    Add(&p, csr << 20 | op << 12 | R(6, src, 0) | 0x73, value);
+    Add(&p, next, kData);
+    Link(&p.trace);
+    return Run(p.trace, c);
+  };
+  const uint32_t alu = Addi(8, 0);
+  for (uint32_t csr : {0x100, 0x104, 0x105, 0x140, 0x141, 0x142, 0x143, 0x144,
+                       0x300, 0x304, 0x305, 0x340, 0x341, 0x342, 0x343, 0x344, 0xc01}) {
+    const Result r = run(f2, csr, 2, 0, 0, alu);
+    expect(r.rename[1] < r.retire[0] && r.rename[2] < r.retire[1], "open CSR drained the window");
+  }
+  for (uint32_t csr : {0x106, 0x145, 0x180, 0x301, 0x3a0, 0xc00}) {
+    const Result r = run(f2, csr, 2, 0, 0, alu);
+    expect(r.rename[1] >= r.retire[0], "stop CSR stayed open");
+  }
+  const Result legacy = run(old, 0x305, 2, 0, 0, alu);
+  expect(legacy.rename[1] >= legacy.retire[0], "historical CSR behavior changed");
+  const Result source = run(f2, 0x305, 1, 5, 0, Addi(8, 6));
+  expect(source.done[1] > source.done[0] && source.done[2] > source.done[1],
+         "lost a register dependency");
+
+  auto overlaps = [&](int op, int src, uint64_t value, uint32_t next) {
+    const Result r = run(f2, 0x300, op, src, value, next);
+    return r.rename[2] < r.retire[1];
+  };
+  expect(overlaps(2, 7, 0x20000, alu), "MPRV set restarted fetch");
+  expect(!overlaps(3, 7, 0x6000, alu), "FS clear did not restart fetch");
+  expect(!overlaps(1, 0, 0, alu), "CSRRW to status did not restart fetch");
+  for (uint32_t mem : {Ld(8, 4), Sd(8, 4)}) {
+    expect(!overlaps(2, 7, 0x20000, mem), "MPRV set let younger memory through");
+    expect(!overlaps(3, 7, 0x40000, mem), "SUM clear let younger memory through");
+    expect(overlaps(2, 7, 2, mem), "SIE set blocked younger memory");
+    expect(overlaps(7, 2, 0, mem), "immediate clear blocked younger memory");
+  }
+  return failed;
+}
+
 int CheckL1Fills() {
   Config pooled = FromPreset("ooo2");
   pooled.out.mem.lat = 40;
@@ -440,7 +492,7 @@ int CheckSteps(const std::vector<Trace>& traces, const Config& start, bool print
 
 int Check(const std::vector<Trace>& traces) {
   int failed = CheckPredictors() + CheckInterruptedDivision() + CheckSteps(traces, FromPreset("today"), true);
-  failed += CheckL1Fills();
+  failed += CheckL1Fills() + CheckCsrHead();
   for (const char* name : {"ooo2", "ooo3", "ooo4", "design", "f2-v1", "f2-v1-l2"}) {
     const Config c = FromPreset(name);
     failed += CheckKnown(c, true) + CheckSteps(traces, c, true);

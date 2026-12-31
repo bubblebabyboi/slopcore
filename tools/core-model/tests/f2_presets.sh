@@ -11,7 +11,7 @@ die() { echo "F2 preset test: $*" >&2; exit 1; }
 # Effective settings, including inherited defaults. The near BTB and small
 # TLB are only part of the RTL front end and memory path.
 common='core=ooo pred=ahead4:8192+early width=2 alus=2 window=32 pregs=64
-iqint=12 iqmem=8 iqmul=3 lq=32 sq=8 snaps=16 utlb=128 sure=1
+iqint=12 iqmem=8 iqmul=3 lq=32 sq=8 snaps=16 head=1 csr_head=1 utlb=128 sure=1
 btb=256 fq=32 returns=8 indirect=3 clmul=4 clmulbusy=1
 icache=64 iways=8 dcache=32 dways=8 used=1 tlb=32 tlb2=2048 fence=1
 lat=40 misses=2 per_l1=1 cross_line=1 l2ways=8 l2lat=8'
@@ -34,6 +34,7 @@ EOF
 check_pair f2-v1        0    0    ''
 check_pair f2-v1-bypass 4096 0    --no-l2
 check_pair f2-v1-l2     4096 4096 ''
+"$model" config design | grep -Fx 'csr_head=0' >/dev/null
 
 # A sweep may vary the C++ options freely. The paired replay must not
 # silently run a different RTL image under the same name.
@@ -63,7 +64,7 @@ rtl() {
   done
 }
 rtl ooo/slop_ooo_pkg.sv NUM_LANES=2 WINDOW=32 NUM_REGS=64 ALUQ=6 MEMQ=8 SLOWQ=3 \
-  NUM_STORES=8 NUM_BRANCHES=16 NUM_PAGES=128 LINES_EARLY=1
+  HEADQ=4 NUM_STORES=8 NUM_BRANCHES=16 NUM_PAGES=128 LINES_EARLY=1
 rtl ooo/slop_ooo_fetch.sv NEAR=256 FAR=4096 PLACES=32
 rtl core/slop_cache_pkg.sv BPRED_IW=13 BPRED_TABLES=4 JPRED_IW=9 TLB2_SETS=512
 rtl core/slop_cpu.sv LINE_BYTES=64

@@ -5,7 +5,7 @@ ooo2, cycles: coremark 7867 dhrystone 36987 hash 11888 interp 9205 lz 8790 sort 
 ooo3, cycles: coremark 5989 dhrystone 32867 hash 11094 interp 7388 lz 7420 sort 18268 tree 10897
 ooo4, cycles: coremark 4826 dhrystone 30863 hash 10423 interp 6570 lz 6579 sort 16723 tree 10776
 design, cycles: coremark 8633 dhrystone 49688 hash 12321 interp 7572 lz 9727 sort 19148 tree 12093
-f2-v1, cycles: coremark 10159 dhrystone 58202 hash 19251 interp 7800 lz 12615 sort 21293 tree 17257
-f2-v1-bypass, cycles: coremark 10159 dhrystone 58202 hash 19251 interp 7800 lz 12615 sort 21293 tree 17257
-f2-v1-l2, cycles: coremark 10479 dhrystone 59930 hash 20699 interp 7848 lz 13215 sort 21733 tree 18353
+f2-v1, cycles: coremark 10159 dhrystone 58184 hash 19251 interp 7800 lz 12615 sort 21293 tree 17257
+f2-v1-bypass, cycles: coremark 10159 dhrystone 58184 hash 19251 interp 7800 lz 12615 sort 21293 tree 17257
+f2-v1-l2, cycles: coremark 10479 dhrystone 59912 hash 20699 interp 7848 lz 13215 sort 21733 tree 18353
 core-model check: OK

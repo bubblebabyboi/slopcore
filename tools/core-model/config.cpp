@@ -15,7 +15,7 @@ constexpr char kF2v1[] =
     "pred=ahead4:8192+early indirect=3 returns=8 window=32 iqint=12 iqmem=8 iqmul=3 "
     "lq=32 sq=8 snaps=16 pregs=64 alus=2 branches=1 mems=1 alu=1 load=3 mul=4 recover=3 "
     "misses=2 per_l1=1 cross_line=1 victim=1 pairbranch=1 lag=4 flush=2 split=1 hold=1 turn=2 slow=2 "
-    "head=1 fp=1 utlb=128 clmul=4 clmulbusy=1 sure=1 learn=1 "
+    "head=1 csr_head=1 fp=1 utlb=128 clmul=4 clmulbusy=1 sure=1 learn=1 "
     "lat=40 icache=64 iways=8 dcache=32 dways=8 used=1 tlb=32 tlb2=2048 fence=1 "
     "l2ways=8 l2lat=8";
 // slop_l2cache joins the two buses without an extra cycle when disabled.
@@ -86,6 +86,7 @@ std::map<std::string, Option> Options(Config* c) {
       {"flush", {&o->flush, 0}},           {"split", {&o->split, 0}},
       {"hold", {&o->hold, 0}},             {"slow", {&o->slow, 0}},
       {"head", {&o->head, 0}},             {"fp", {&o->fp, 0}},
+      {"csr_head", {&o->csr_head, 0}},
       {"utlb", {&o->utlb, 0}},             {"clmul", {&o->clmul, 0}},
       {"clmulbusy", {&o->clmulbusy, 1}},   {"blocking", {&o->blocking, 0}},
       {"sure", {&o->sure, 0}},             {"learn", {&o->learn, 0}},

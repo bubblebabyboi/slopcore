@@ -128,11 +128,30 @@ bool Alone(const Inst& x) {
   return x.cls == kAmo || x.cls >= kFp || x.io || x.rd >= 32 || x.rs2 >= 32;
 }
 
+// slop_ooo_decode.open_csr: these CSRs go to the head without closing
+// rename. The supervisor and machine addresses differ by bit 9.
+bool OpenCsr(uint32_t csr) {
+  if (csr == 0xc01) return true;  // time
+  const uint32_t s = csr & ~0x200u;
+  return s == 0x100 || s == 0x104 || s == 0x105 || (s >= 0x140 && s <= 0x144);
+}
+
+// slop_ooo_head compares the old and new status words. The trace gives the
+// source register but no old status. Conservatively treat a replacement or
+// any set/clear touching the mask as a change. A five-bit immediate cannot
+// set or clear these fields. Assume a mild mask is known to the head in time.
+bool StatusMayChange(const Inst& x, uint64_t mask) {
+  const uint32_t csr = x.insn >> 20;
+  if ((csr != 0x100 && csr != 0x300) || !WritesCsr(x)) return false;
+  return (x.insn >> 12 & 3) == 1 || (x.rs1 && (x.aux & mask));
+}
+
 // Where an instruction waits. The options `head` and `fp` let more than one
 // of the instructions above into the window.
 enum Place { kWindow, kAtHead, kFpQueue, kAlone };
 Place PlaceOf(const Inst& x, const OooConfig& cfg) {
   if (!Alone(x)) return kWindow;
+  if (cfg.head && cfg.csr_head && x.cls == kCsr && OpenCsr(x.insn >> 20)) return kAtHead;
   if (!cfg.head || x.cls == kCsr || x.cls == kSystem) return kAlone;
   if (x.cls == kVector || x.cls == kAmo || x.io) return kAtHead;
   if (x.cls == kFp) return cfg.fp < 2 ? kAtHead : kFpQueue;
@@ -141,9 +160,10 @@ Place PlaceOf(const Inst& x, const OooConfig& cfg) {
   const bool order = (x.insn >> 24 & 5) && (x.insn >> 20 & 10);
   return (x.insn & 0x707f) == 0x0f && !order ? kWindow : kAtHead;
 }
-// At the head: it waits for the memory accesses before it, and (all but vector
-// loads) the loads behind wait for it.
+// At the head: does it have to wait for older loads? Mode changes can
+// overlap draining stores. Other memory operations also wait for stores.
 bool HeadMemory(const Inst& x) {
+  if (x.cls == kCsr) return StatusMayChange(x, 0xe1800);  // SUM, MXR, MPRV, MPP
   return x.cls == kVector ? (x.insn & 127) != 0x57 : x.cls != kFp;
 }
 bool HoldsLoads(const Inst& x) {
@@ -170,6 +190,8 @@ Scalars ScalarsOf(const Inst& x) {
 // changes how code is translated or what it may do.
 bool RestartsFetch(const Inst& x, const OooConfig& cfg) {
   if (x.cls != kCsr || !cfg.head) return x.cls == kSystem;
+  // Scalar F2 has no vector state. Of the status fields only FS can steer.
+  if (cfg.csr_head) return ChangesFetch(x) || StatusMayChange(x, 0x6000);
   const uint32_t csr = x.insn >> 20;
   return ChangesFetch(x) || (WritesCsr(x) && (csr == 0x100 || csr == 0x300));
 }
@@ -251,6 +273,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   size_t writing = kNone;                        // store whose line is there at write_at
   uint64_t write_at = 0, asid = 0;
   std::deque<size_t> q_head, holders;            // start at the head; those that hold loads
+  int status_holds = 0;                         // mode changes hold younger stores too
   std::vector<size_t> q_fp;
   // Rename needs counts per queue. Scan only the places still held, even
   // when most queues are idle. Refills can release them out of order.
@@ -344,7 +367,10 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       fp_retired |= x.rd >= 32;
       if (store) written.push_back(i);
       if (x.cls == kLoad && !single) loads--;
-      if (at(i).head && HoldsLoads(x)) holders.pop_front();
+      if (at(i).head && HoldsLoads(x)) {
+        holders.pop_front();
+        if (x.cls == kCsr) status_holds--;
+      }
       if (cfg.flush && CanFail(x)) snaps--;
       leave(kReorder, now);
       if (i == wrong) {
@@ -395,15 +421,22 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       const size_t i = q_head.front();
       const Inst& x = in[i];
       Entry& e = at(i);
-      bool go = (!HeadMemory(x) || written.empty()) && certain(i, now);
+      // A mode change waits for older loads. Older stores already have
+      // their addresses and may finish draining after the change.
+      const bool memory = HeadMemory(x);
+      const bool drain = memory && x.cls != kCsr;
+      bool go = (!drain || written.empty()) && certain(i, now);
       for (size_t s : e.source) go = go && ready(s, now);
-      for (size_t k = retired; k < i && go && HeadMemory(x); k++)
-        if (IsMem(in[k]) && !at(k).head) go = in[k].cls == kLoad && at(k).done <= now;
+      for (size_t k = retired; k < i && go && memory; k++) {
+        if (at(k).head) continue;
+        if (in[k].cls == kLoad) go = at(k).done <= now;
+        if (in[k].cls == kStore && drain) go = false;
+      }
       if (go) {
         q_head.pop_front();
         leave(kHeadQueue, now);
         e.done = run(i, now, cfg.head);
-        e.closed = HeadMemory(x) ? e.done : now;
+        e.closed = memory ? e.done : now;
         head_free = e.done - 1;
         if (cfg.slow == 2 && e.done > now + kLoadPipe && ScalarsOf(x).rd && x.cls != kLoad)
           late.push_back(e.done - kLoadPipe);
@@ -591,6 +624,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       if (place == kAtHead) return used(kHeadQueue, q_head.size()) < kHeadPlaces;
       if (place == kFpQueue) return used(kFpuQueue, q_fp.size()) < kFpPlaces;
       if (x.cls == kLoad && !holders.empty()) return false;
+      if (x.cls == kStore && status_holds) return false;
       if (IsMem(x))
         return used(kMemQueue, q_mem.size()) < cfg.iqmem &&
                (x.cls == kLoad ? loads < cfg.lq : used(kStores, size_t(stores)) < cfg.sq);
@@ -639,7 +673,12 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       if (place == kAtHead) {
         e.head = true;
         q_head.push_back(i);
-        if (HoldsLoads(x)) holders.push_back(i);
+        // As for the other barriers, approximate the hold at rename until
+        // retirement. In hardware it gates the memory pipe during execution.
+        if (HoldsLoads(x)) {
+          holders.push_back(i);
+          if (x.cls == kCsr) status_holds++;
+        }
       } else if (place == kFpQueue) {
         q_fp.push_back(i);
       } else if (cfg.early && SimpleAdd(x)) {
