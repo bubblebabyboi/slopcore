@@ -231,6 +231,35 @@ average. The out-of-order cores need 128 or more.
 **For the reference core**, 64 targets, `tage:512`, path history and 8 returns
 together bring 4.6% on average and 6.4% on CoreMark.
 
+### Count wrong guesses in the out-of-order model
+
+`predictions` prints a tab-separated row per configuration and trace region.
+It uses the same fetch and training times as `run`. Try the two short traces
+in the repository after `make -C tools/core-model check`.
+
+```sh
+build/core-model/core-model predictions design btb=256 indirect=0,3 : \
+  tools/core-model/tests/interp.trc.gz tools/core-model/tests/coremark.trc.gz
+```
+
+In the 8,999 measured instructions of `interp`, all 697 indirect jumps miss
+with prediction off and none miss with `indirect=3`. Direction misses rise
+from 21 to 25. The equally short CoreMark sample has 47 returns, four wrong,
+and no other indirect jumps. These counts describe the model on the saved
+windows only.
+
+- `branches`, `indirect` and `returns` count conditional branches, non-return
+  JALRs and returns. Each count is followed by its misses. A branch or JALR
+  just before a trap goes in `before_trap` instead because the next PC is the
+  handler. Sum all four miss columns, multiply by 1,000 and divide by the
+  total instructions to reproduce `wrong` in `run`.
+- `btb_lookups` counts the single target buffer's actual lookups, including
+  direct jumps. Fetch skips this lookup after a wrong guess or a restart,
+  so the count can change with the predictor. `btb_misses` counts absent
+  entries even when `pred=perfect` hides the delay. Keep these separate from
+  wrong guesses. The RTL has [two levels](#real-programs-in-the-rtl) and
+  needs its own measurement of lost cycles.
+
 ## Real programs
 
 For the physical processor, use the [F2 workload runner](../tools/core-model/f2/README.md).

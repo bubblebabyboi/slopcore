@@ -248,7 +248,7 @@ Run ReadSpike(const string& path, bool* ended, bool keep_end) {
 
 // These cases all take and handle exceptions before writing the HTIF verdict.
 // Two empty or prematurely terminated traces must never count as agreement.
-string CheckDirected(const Run& run, uint64_t tohost) {
+string CheckDirected(const Run& run, uint64_t tohost, int cause) {
   if (run.size() < 3 || run.front().trap || run.front().priv != 3 || run.front().pc != 0x80000000)
     return "missing entry at 0x80000000";
   const Step& last = run[run.size() - 2];
@@ -259,6 +259,8 @@ string CheckDirected(const Run& run, uint64_t tohost) {
     return "missing or invalid exit loop after tohost";
   bool trapped = false;
   for (const Step& step : run) {
+    if (step.trap && cause >= 0 && (trapped || step.cause != uint64_t(cause)))
+      return "expected exactly one trap with cause " + std::to_string(cause);
     trapped |= step.trap;
     if (&step != &last)
       for (const auto& store : step.stores)

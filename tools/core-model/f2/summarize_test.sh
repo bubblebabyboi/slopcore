@@ -90,4 +90,39 @@ reject '27d'
 reject '27p'
 reject '27s/failed=0/failed=1/'
 reject '28s/.*/SLOP_COUNT PRIVATE/'
+
+# Same load, three boots. Do not pool the first sample with either later pass.
+sed 's/branches=300/branches=297/g; s/branches=200/branches=201/g' "$tmp/good" >"$tmp/second"
+sed 's/branches=300/branches=303/g; s/branches=100/branches=80/g' "$tmp/good" |
+    awk '{ printf "%s\r\n", $0 }' >"$tmp/third"
+awk -v by_pass=1 -f "$script" "$tmp/good" "$tmp/second" "$tmp/third" >"$tmp/passes"
+awk -F '\t' '
+    NF != 9 {bad=1}
+    NR == 1 && $1 != "pass" {bad=1}
+    $3 == "branches" {
+        if ($1 == 1 && $4 == 297 && $5 == 300 && $6 == 303 && $7 == 2) first++
+        if ($1 == 2 && $4 == 80 && $5 == 100 && $6 == 100 && $7 == 20) second++
+        if ($1 == 3 && $4 == 200 && $5 == 200 && $6 == 201 && $7 == 0.5) third++
+    }
+    $3 == "direction_misses" && $1 != 1 && $7 == "NA" {zero++}
+    END {exit bad || NR != 169 || first != 4 || second != 4 || third != 4 || zero != 8}
+' "$tmp/passes"
+reject_boot() {
+    if awk -v by_pass=1 -f "$script" "$@" >"$tmp/out" 2>"$tmp/err"; then
+        echo "accepted invalid set of boots" >&2
+        exit 1
+    fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+}
+reject_boot "$tmp/good" "$tmp/second"
+reject_boot "$tmp/good" "$tmp/second" "$tmp/third" "$tmp/second"
+reject_boot "$tmp/good" /dev/null "$tmp/third"
+sed '1d' "$tmp/good" >"$tmp/duplicate"
+reject_boot "$tmp/good" "$tmp/third" "$tmp/duplicate"
+for edit in '2d' '27d' '3,4d' '3s/run=1/run=2/' 's/ block_cycles=[0-9]*//' \
+            '/label=gcc .*sha256=/s/sha256=./sha256=a/' 's/250000152/250000153/g'; do
+    sed "$edit" "$tmp/good" >"$tmp/bad"
+    reject_boot "$tmp/third" "$tmp/bad" "$tmp/second"
+done
 echo "F2 summary checks passed"

@@ -75,11 +75,14 @@ const struct { const char *name, *file, *defines; } kDirected[] = {
     {"viota_overlap", "slop_viota_test.S", " -DVIOTA_OVERLAP=1"},
 };
 constexpr size_t kScalar = 4;     // of kDirected
-// sw/core-tests sources that implement SPIKE_HTIF. Only pmp_modes has
-// both a scalar and a vector variant.
-constexpr const char* kCoreDirected[] = {
-    "pmp_modes_directed", "pmp_whole64_directed", "fpvec_nanbox_directed",
-    "vfcvt_sew16_directed", "viota_cases_directed", "vstart_illegal_directed"};
+// A specific cause selects the wrapper for a single --expect-trap test.
+// The remaining tests already handle their traps and implement SPIKE_HTIF.
+constexpr struct { const char* name; int cause = -1; } kCoreDirected[] = {
+    {"trap_illegal", 2}, {"trap_ebreak", 3}, {"trap_misalign", 4},
+    {"trap_store_misalign", 6}, {"trap_ecall", 11}, {"pmp_modes_directed"},
+    {"pmp_whole64_directed"}, {"fpvec_nanbox_directed"}, {"vfcvt_sew16_directed"},
+    {"viota_cases_directed"}, {"vstart_illegal_directed"}};
+constexpr size_t kScalarCore = 6;
 constexpr size_t kGenerated = 3;  // programs for a seed, without directed=
 constexpr uint64_t kEnough = 20;  // seeds in which everything must happen
 
@@ -108,7 +111,7 @@ uint64_t ToHost(const string& gcc, const string& base) {
 string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Coverage* coverage) {
   const bool device = o.directed.empty() && which == 1, isa = o.directed.empty() && which == 2;
   string name = to_string(seed);
-  if (o.core_directed) name = kCoreDirected[which];
+  if (o.core_directed) name = kCoreDirected[which].name;
   else if (!o.directed.empty()) name += string("-") + kDirected[which].name;
   else if (device) name += "-device";
   else if (isa) name += "-isa";
@@ -118,6 +121,8 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
     source = o.directed + "/" + (o.core_directed ? name + ".S" : kDirected[which].file);
     flags = string(" -Wl,--no-relax -DSLOP_VECTOR=") + (has_vectors ? "1" : "0");
     flags += o.core_directed ? " -DSPIKE_HTIF -Werror=undef" : " -DSEED=" + to_string(seed) + kDirected[which].defines;
+    if (o.core_directed && kCoreDirected[which].cause >= 0)
+      flags += " -include " + o.directed + "/spike_trap.h -DSPIKE_CAUSE=" + to_string(kCoreDirected[which].cause);
   } else {
     std::ofstream(source) << (isa ? GenerateIsa(seed) : GenerateWindow(seed, device));
   }
@@ -134,7 +139,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   auto check = [&](const string& where, const Run& run, bool ended) {
     if (!ended) wrong += "  " + where + ": did not reach the end\n";
     if (o.core_directed) {
-      const string error = CheckDirected(run, tohost);
+      const string error = CheckDirected(run, tohost, kCoreDirected[which].cause);
       if (!error.empty()) wrong += "  " + where + ": " + error + "\n";
     }
     for (const Step& s : run) {
@@ -192,7 +197,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
     const size_t traps = std::count_if(first.begin(), first.end(), [](const Step& s) { return s.trap; });
     (*counts)["directed instructions compared with Spike"] = first.size() - traps;
     std::printf("PASS %s: %zu retired, %zu traps\n", name.c_str(), first.size() - traps, traps);
-    return "";  // Keep the six small ELFs and their traces for inspection.
+    return "";  // Keep the ELFs and their traces for inspection.
   }
   for (const auto& f : std::filesystem::directory_iterator(o.out))
     if (f.path().string().compare(0, base.size() + 1, base + ".") == 0) std::filesystem::remove(f.path());
@@ -253,7 +258,7 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  const size_t each = o.core_directed ? (has_vectors ? std::size(kCoreDirected) : 1) :
+  const size_t each = o.core_directed ? (has_vectors ? std::size(kCoreDirected) : kScalarCore) :
                       o.directed.empty() ? kGenerated : has_vectors ? std::size(kDirected) : kScalar;
   const size_t programs = each * size_t(o.last - o.first + 1);
   std::atomic<size_t> next{0};

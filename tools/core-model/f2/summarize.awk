@@ -1,8 +1,11 @@
 # One complete bench.sh run on the single-hart F2 guest (#172).
 # LC_ALL=C awk -f tools/core-model/f2/summarize.awk < guest.log > summary.tsv
+# With -v by_pass=1, compare each pass across three fresh boots on one load.
 # Do not print log text, or emit any rows until the whole run passes.
 # Spread is 100 * (max - min) / median, undefined for a zero median.
 BEGIN {
+    if (by_pass && (by_pass != 1 || ARGC != 4)) fail("by_pass needs three boot logs")
+    boot = 0
     # Exact stdout including the final LF on the pinned guest. See README.md.
     want["python"] = "e8d6b133d60a7125a626271731d8e960c2739d9eb04640dd4df9441d3282c9d3"
     want["ssh"] = "6103a94644491ac53d69b6f90a8c5fca8ac3a0a2d1c7b270203e054d87f27d9f"
@@ -10,6 +13,13 @@ BEGIN {
     jobs = split("gcc python gzip ssh", job)
     n = split("wall_ns wall_cycles block_cycles enabled_ns running_ns cycles instructions branches " \
               "direction_misses jump_misses icache_misses dcache_misses itlb_misses dtlb_misses", metric)
+}
+# The same measured clock, counter set and output digests must hold across
+# boots. The ordinal in bench.sh starts at 1 again on each boot.
+FNR == 1 && by_pass {
+    if (boot && (!finished || !input_seen)) fail("incomplete boot")
+    finished = input_seen = ordinal = 0
+    boot++
 }
 function fail(reason) {
     print "summarize.awk: line " NR ": " reason > "/dev/stderr"
@@ -54,18 +64,24 @@ $1 ~ /^SLOP_(COUNT|BENCH)\r*$/ {
     label = f["label"]
     run = f["run"]
     if (label !~ /^(gcc|python|gzip|ssh)$/ || run !~ /^[123]$/) fail("invalid workload or run")
+    if (by_pass) {
+        if (!input_seen || run != 1 + int(ordinal / (2 * jobs)) ||
+            label != job[1 + int(ordinal / 2) % jobs] ||
+            $1 != (ordinal % 2 ? "SLOP_BENCH" : "SLOP_COUNT")) fail("unexpected pass order")
+        ordinal++
+    }
     if ($1 == "SLOP_BENCH") {
         sha = f["sha256"]
         if (NF != 5 || f["result"] != "ok" || length(sha) != 64 || sha ~ /[^0-9a-f]/)
             fail("missing or failed output check")
         if (label in want && sha != want[label]) fail("incorrect workload output")
-        if (checked[label,run]++) fail("duplicate output check")
+        if (checked[boot,label,run]++) fail("duplicate output check")
         # Force a string comparison even if the entire digest is decimal.
         if (label in digest && ("x" digest[label]) != ("x" sha)) fail("output changed")
         digest[label] = sha
         next
     }
-    if (counted[label,run]++) fail("duplicate counter record")
+    if (counted[boot,label,run]++) fail("duplicate counter record")
     if (f["status"] != "ok") fail("command or counters failed")
     clock_rate(f["clock_hz"])
     block = ("block_cycles" in f)
@@ -77,7 +93,8 @@ $1 ~ /^SLOP_(COUNT|BENCH)\r*$/ {
         m = metric[i]
         if (m == "block_cycles" && !block) continue
         if (!uint(f[m]) || (f[m] + 0 == 0 && m !~ /_misses$/)) fail("invalid " m)
-        sample[label,m,run] = f[m] + 0
+        sample[boot,label,m,run] = f[m] + 0
+        if (by_pass) signature[boot] = signature[boot] "/" f[m]
     }
     if (f["enabled_ns"] != f["running_ns"]) fail("multiplexed counters")
     if (f["wall_cycles"] + 0 != wall_cycles(f["wall_ns"], clock_hz)) fail("wall clock mismatch")
@@ -86,23 +103,34 @@ END {
     if (bad) exit 1
     if (!finished) fail("missing completion")
     if (!input_seen) fail("missing input size")
-    for (j = 1; j <= jobs; j++)
-        for (r = 1; r <= 3; r++)
-            if (!counted[job[j],r] || !checked[job[j],r]) fail("incomplete set of runs")
+    if (by_pass && boot != 3) fail("expected three nonempty boot logs")
+    for (b = by_pass ? 1 : 0; b <= boot; b++) {
+        for (j = 1; j <= jobs; j++)
+            for (r = 1; r <= 3; r++)
+                if (!counted[b,job[j],r] || !checked[b,job[j],r]) fail("incomplete set of runs")
+        for (earlier = 1; earlier < b; earlier++)
+            if (signature[earlier] == signature[b]) fail("duplicate boot measurements")
+    }
 
+    if (by_pass) printf "pass\t"
     print "label", "metric", "min", "median", "max", "spread_pct", "sha256", "clock_hz"
+    if (by_pass) for (r = 1; r <= 3; r++) report(r)
+    else report(0)
+}
+function report(pass,    j, label, i, m, lo, mid, hi, t, spread) {
     for (j = 1; j <= jobs; j++) {
         label = job[j]
         for (i = 1; i <= n; i++) {
             m = metric[i]
             if (m == "block_cycles" && !has_block) continue
-            lo = sample[label,m,1]
-            mid = sample[label,m,2]
-            hi = sample[label,m,3]
+            lo = pass ? sample[1,label,m,pass] : sample[0,label,m,1]
+            mid = pass ? sample[2,label,m,pass] : sample[0,label,m,2]
+            hi = pass ? sample[3,label,m,pass] : sample[0,label,m,3]
             if (lo > mid) { t = lo; lo = mid; mid = t }
             if (mid > hi) { t = mid; mid = hi; hi = t }
             if (lo > mid) { t = lo; lo = mid; mid = t }
             spread = mid ? sprintf("%.9g", 100 * (hi - lo) / mid) : "NA"
+            if (pass) printf "%d\t", pass
             printf "%s\t%s\t%.0f\t%.0f\t%.0f\t%s\t%s\t%.0f\n", label, m, lo, mid, hi, spread, digest[label], clock_hz
         }
     }
