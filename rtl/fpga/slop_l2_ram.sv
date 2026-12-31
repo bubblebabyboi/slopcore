@@ -56,7 +56,7 @@ module slop_l2_ram #(
 
   (* ram_style = STYLE *) logic [WIDTH-1:0] mem_q [DEPTH];
   logic [WIDTH-1:0] rd_q [READ_LAT];
-  logic [READ_LAT-1:0] new_q;   // rd_q[k] was loaded in the last cycle
+  logic [READ_LAT-2:0] new_q;   // rd_q[k] was loaded in the last cycle
 
   always_ff @(posedge clk_i) begin
     if (rd) rd_q[0] <= mem_q[addr];
@@ -66,10 +66,19 @@ module slop_l2_ram #(
       end
     end
   end
-  always_ff @(posedge clk_i) begin
-    new_q <= {new_q[READ_LAT-2:0], rd};
-    for (int k = 1; k < int'(READ_LAT); k++) begin
-      if (new_q[k-1]) rd_q[k] <= rd_q[k-1];
+  always_ff @(posedge clk_i) new_q[0] <= rd;
+  for (genvar k = 1; k < READ_LAT; k++) begin : g_pipe
+    if (k > 1) begin : g_valid
+      always_ff @(posedge clk_i) new_q[k-1] <= new_q[k-2];
+    end
+    // Leave the final register between the 4 MiB array and the line
+    // buffer's lane select. It already counts toward the read latency.
+    if (LAT == 3) begin : g_split
+      (* keep = "true" *) wire [WIDTH-1:0] array_data;
+      assign array_data = rd_q[k-1];
+      always_ff @(posedge clk_i) if (new_q[k-1]) rd_q[k] <= array_data;
+    end else begin : g_fold
+      always_ff @(posedge clk_i) if (new_q[k-1]) rd_q[k] <= rd_q[k-1];
     end
   end
   assign rdata_o = rd_q[READ_LAT-1];

@@ -574,8 +574,11 @@ whole line at once. With `DATA_LAT` of three or four, the first stage
 registers the command, address, byte enables and write data before the
 UltraRAM chain. Reads and writes enter in order, one per cycle. The
 remaining stages return the line and hold it until the next read completes.
-At 4 MiB the data array still takes three cycles and an uncontended hit
-returns its first beat in eight cycles. Two-cycle arrays use a direct input.
+For the three-cycle array, `slop_l2_ram` keeps the net between the UltraRAM
+read and its final 512-bit register. This separates the memory cascade from
+the logic that picks the first 64-bit word. The 4 MiB cache still returns
+that word in eight cycles on an uncontended hit. Two-cycle arrays use a
+direct input.
 After `rst_ni` a counter clears the tags one set per cycle before the cache
 accepts requests.
 
