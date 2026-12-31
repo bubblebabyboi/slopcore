@@ -1,0 +1,5 @@
+1 249999617.7 Hz over 120.0 s (-1.529 ppm from nominal; error below 91.065 ppm)
+2 249999675.1 Hz over 243.0 s (-1.299 ppm from nominal; error below 28.226 ppm)
+3 249999697.5 Hz over 240.4 s (-1.210 ppm from nominal; error below 9.940 ppm)
+4 249999689.2 Hz over 245.1 s (-1.243 ppm from nominal; error below 38.150 ppm)
+5 249999702.6 Hz over 54.3 s (-1.190 ppm from nominal; error below 163.531 ppm)
