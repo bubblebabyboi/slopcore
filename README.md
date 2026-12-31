@@ -24,17 +24,29 @@ As of 2026-12-31.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark on AWS F2** | **6.268744 per MHz** and **1,567.18 CoreMark/s** at 250 MHz. GCC 16.2.0 `-O3` with profile-guided optimization (PGO), 25,000 iterations on one scalar core. | [Measurements](docs/evidence/f2-250mhz-d75fbde8/README.md#coremark) · [Binaries and checksums](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-31) |
+| **CoreMark on AWS F2** | **6.268671 CoreMark/MHz** and **1,567.17 CoreMark/s** at 250 MHz with the 4 MiB L2 enabled. GCC 16.2.0 `-O3` with profile-guided optimization, 25,000 iterations on one scalar core. | [Measurements](docs/evidence/f2-250mhz-db4b6aa0/README.md#coremark) · [Binaries and checksums](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **Directed out-of-order core tests** | 979 of 979 passed with vectors off and 1,026 of 1,026 with vectors on in each configuration (`ooo-open`, `ooo-alone`, `ooo-fpga`). | [CI run](https://github.com/bubblebabyboi/slopcore/actions/runs/52815486865) |
 | **Linux 6.12 in simulation** | With vectors off, the out-of-order core booted in 65.4 million cycles, or 65.7 million with F2 settings. Both boots passed without kernel errors or warnings. | [Default](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060950) · [F2 settings](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060986) |
-| **Debian 13 on AWS F2** | Login prompt after 68.8 s including host setup. All 23 checks passed through power-off. | [Boot results](docs/evidence/f2-250mhz-d75fbde8/README.md#linux-and-memory) |
-| **FPGA image for AWS F2** | **250 MHz** measured. Both 64 GiB DDR4 and 16 GiB HBM passed with zero errors. 106,562 LUTs including 50,877 in the CPU. | [Timing and area](docs/evidence/f2-250mhz-d75fbde8/placement.md) · [Board tests](docs/evidence/f2-250mhz-d75fbde8/README.md) |
+| **Debian 13 on AWS F2** | All 23 guest checks passed with L2 enabled. A file written by the guest survived shutdown, disk save and reboot. | [Boot and disk checks](docs/evidence/f2-250mhz-db4b6aa0/README.md#hardware-checks) |
+| **FPGA image for AWS F2** | **250 MHz** measured on F2. The design uses 109,374 customer LUTs and 128 UltraRAM blocks. | [Timing and area](docs/evidence/f2-250mhz-db4b6aa0/timing.md) · [Load the image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31) |
 
-On the [December 30 image](docs/evidence/f2-250mhz-coremark-2026-12-30/README.md), the [optimized build](sw/bench/coremark/RELEASE.md) scored **8.70% higher** than the SDK default (`-O2`). Compiler flags, target ISA and branch profiles changed together. CoreMark runs bare metal with address translation inactive.
+### What the 4 MiB L2 changes
 
-The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-2026-12-31) runs the two-lane out-of-order core with Sv39, branch prediction, event counters and the block timer. Both translation caches are enabled.
+We ran the same FPGA image with L2 bypassed and enabled. Login times are medians of three fresh boots per setting. Each program time is the median of nine runs, three per boot. A negative change means less time.
+
+| Workload | L2 off | L2 on | Elapsed time change |
+|---|---:|---:|---:|
+| Debian login | 46.5 s | 34.9 s | -24.95% |
+| GCC | 11.627 s | 6.086 s | -47.66% |
+| Python | 3.998 s | 2.589 s | -35.26% |
+| gzip | 10.755 s | 4.091 s | -61.97% |
+| SSH | 1.654 s | 1.261 s | -23.78% |
+
+Login time starts when the host releases the CPU. [The detailed results](docs/evidence/f2-250mhz-db4b6aa0/README.md#debian-workloads) include the first run of every program. CoreMark runs bare metal with address translation inactive.
+
+The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31) runs the two-lane out-of-order core with Sv39, both translation caches, branch prediction, event counters and the block timer.
 It has no vector unit. Rebuild programs that use vector instructions for RV64GC or use the [earlier 100 MHz vector image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-2026-12-26).
 
 ## The design
@@ -45,7 +57,7 @@ It has no vector unit. Rebuild programs that use vector instructions for RV64GC 
 | Core | Out of order: up to two instructions per cycle from a window of 32. Loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Tested on F2 |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
 | First-level caches | 64 KiB for code, 32 KiB for data |
-| Second-level cache | optional, off by default |
+| Second-level cache | 4 MiB on the current F2 image. Pass `--l2` to enable it. The host bypasses it by default. |
 | Address translation | Sv39, 32 pages, behind them 2,048 more in block RAM |
 | Privilege | M, S and U mode, physical memory protection (PMP), no hypervisor |
 | Vectors | [an option of the build](docs/CORE.md#with-or-without-the-vector-unit), off by default. RVV 1.0 (Zve64d): 512-bit registers, integers and floating point up to 64 bits, no FP16 |
@@ -137,12 +149,12 @@ git clone -b v2.3.5 https://github.com/aws/aws-fpga ~/aws-fpga
 cd ~/aws-fpga && source sdk_setup.sh
 
 # load Slopcore onto the FPGA
-sudo fpga-load-local-image -S 0 -I agfi-09bbc3030af35cb71 -H
+sudo fpga-load-local-image -S 0 -I agfi-0fc649bfee983c436 -H
 
 # build the host tool and run a program
 git clone https://github.com/bubblebabyboi/slopcore ~/slopcore && cd ~/slopcore
 make -C fpga/host SDK_DIR=$HOME/aws-fpga/sdk
-sudo fpga/host/slop_host --bin path/to/program.bin
+sudo fpga/host/slop_host --bin path/to/program.bin --l2
 ```
 
 `slop_host` loads your image into the FPGA's DDR4, releases the SoC,
@@ -160,10 +172,10 @@ Launch an `f2.6xlarge` in us-east-1 from the AWS **FPGA Developer AMI**,
 log in as `ubuntu` and use the image ID and tag together. On a fresh instance, run
 
 ```sh
-export SLOP_AGFI=agfi-09bbc3030af35cb71
-curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/scripts/f2_playground_setup.sh | bash
+export SLOP_AGFI=agfi-0fc649bfee983c436
+curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/dd64013da876a1be16c3675ed96b2fa813267c79/fpga/scripts/f2_playground_setup.sh | bash
 tmux
-~/bin/slop-linux --tag slop-linux-f2-250-2026-12-31 --disk "$HOME/slop-disk-d75fbde8.ext4"
+~/bin/slop-linux --tag slop-linux-f2-250-l2-2026-12-31 --disk "$HOME/slop-disk-db4b6aa0.ext4" -- --l2
 ```
 
 Log in as `slop` with password `slop`. Use `sudo poweroff` to save your disk.
@@ -171,11 +183,10 @@ The system has no network. The host scrubs DDR4 and loads the 8 GiB disk
 before OpenSBI starts Linux 6.12. See the [Linux guide](docs/LINUX.md)
 for compiling programs, using HBM and moving files.
 
-The [launcher defaults](fpga/scripts/slop-linux) and the AWS F2 badge
-still refer to the [December 30 release](docs/evidence/f2-250mhz-release-2026-12-30/README.md).
-The command above uses a separate disk to preserve earlier installations.
-[Reboot and persistence tests](docs/evidence/f2-250mhz-acceptance-2026-12-30/README.md)
-also refer to the earlier image.
+Keep `-- --l2` to enable the 4 MiB cache. Omit it to run the same image with L2 bypassed.
+The command names a separate disk to preserve earlier installations. The
+[launcher defaults](fpga/scripts/slop-linux) and the AWS F2 badge still point to the
+[December 30 release](docs/evidence/f2-250mhz-release-2026-12-30/README.md).
 
 ## Write code for Slopcore
 
@@ -183,7 +194,7 @@ Slopcore comes with a small bare-metal SDK ([`sw/sdk/`](sw/sdk/)): startup
 code, a header (`slop.h`) with the memory map, UART `printf`, timers
 and interrupts and cycle counters, ready-made AES, SHA-2, HMAC and CRC-32
 functions (not reviewed for side channels yet), and C functions for the
-instructions behind them. The 250 MHz image runs all nine scalar examples, including
+instructions behind them. The [earlier 250 MHz image](docs/evidence/f2-250mhz-d75fbde8/README.md#linux-and-memory) ran all nine scalar examples, including
 `event_counters` and `block_timer`. The `hbm_touch` example requires the F2
 memory map. The `vector_dot` example requires a vector build.
 
