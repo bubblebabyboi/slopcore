@@ -244,6 +244,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   std::deque<size_t> written;                    // retired stores not in the D$ yet
   int loads = 0, stores = 0, snaps = 0, regs = 0, halves[2] = {0, 0};
   uint64_t div_free = 0, resume = 1;             // resume: next fetch
+  bool have_low = false;                        // first parcel of in[fetched] is here
   size_t waits_for = kNone;                      // wrong guess that stopped fetch
   bool alone = false;                            // the window holds one instruction
   size_t region = 0;
@@ -675,20 +676,30 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     if (waits_for != kNone || now < resume || fetched == n) continue;
     if (int(fetched - renamed) >= in_front) continue;
     const Inst& first = in[fetched];
-    const uint64_t pa = Translate(&mem, first, first.pc, asid, now);
+    const uint64_t fetch_pc = first.pc + (have_low ? 2 : 0);
+    const uint64_t pa = Translate(&mem, first, fetch_pc, asid, now);
     const uint64_t there =
-        Lookup(&mem, &mem.l1i, Tagged(first.pc, asid) >> kLineShift, pa, &mem.seen.imiss);
+        Lookup(&mem, &mem.l1i, Tagged(fetch_pc, asid) >> kLineShift, pa, &mem.seen.imiss);
     if (there > now) {
       resume = there == kNever ? now + 1 : there;
       continue;
     }
-    uint64_t block = first.pc / cfg.fetch;
+    uint64_t block = fetch_pc / cfg.fetch;
     for (int jumps = 0; fetched < n && int(fetched - renamed) < in_front;) {
       const size_t i = fetched;
       const Inst& x = in[i];
-      if (x.pc / cfg.fetch != block) break;
+      if (!have_low && x.pc / cfg.fetch != block) break;
+      const uint64_t last = x.pc + x.len - 1;
+      // A taken branch can go elsewhere without ever executing another
+      // instruction on its second line. Fetch that parcel (and translate
+      // its page) before the instruction can arrive or make a prediction.
+      if (cfg.cross_line && !have_low && (x.pc >> kLineShift) != (last >> kLineShift)) {
+        have_low = true;
+        break;
+      }
+      have_low = false;
       // The end of an instruction that crosses comes with the next block.
-      const bool crosses = (x.pc + x.len - 1) / cfg.fetch != block;
+      const bool crosses = last / cfg.fetch != block;
       arrives[i & (ring - 1)] = now + cfg.front + crosses;
       Guess& a = guess(i);
       a = Predict(&pred, x);

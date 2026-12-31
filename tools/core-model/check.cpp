@@ -169,6 +169,40 @@ int CheckL1Fills() {
   Link(&code.trace);
   const Result hits = Run(code.trace, split);
   expect(hits.rename.back() < hits.done[0], "I hits during a D fill of the same line");
+
+  // Start two bytes into a line. The first pair retires before the
+  // second line is fetched. JALR goes back to the start of this line,
+  // so only its upper half needs the next line (or the next page).
+  auto crossing = [](const Config& c, bool jump, bool page) {
+    Program p;
+    p.pc += page ? 4096 - 62 : 2;
+    const uint64_t start = p.pc;
+    for (int i = 0; i < 15; i++) Add(&p, Addi(5, 0));
+    Add(&p, jump ? 0x67 | R(0, 4, 0) : Addi(5, 0));
+    if (jump) p.pc = start;
+    Add(&p, Addi(5, 0));
+    for (Inst& x : p.trace.insts) x.priv = 0;
+    Link(&p.trace);
+    p.trace.regions = {{"crossing", 0, 16}};
+    return Run(p.trace, c);
+  };
+  Set(&split, "pred", "perfect");
+  const Result before = crossing(split, true, false);
+  Set(&split, "cross_line", "1");
+  const Result jump = crossing(split, true, false), seq = crossing(split, false, false);
+  expect(before.imiss == 0 && jump.imiss == 1 && jump.rename[15] == before.rename[15] + fill,
+         "a jump waits for its second parcel");
+  expect(jump.predictions[0].indirect.total == 1 && jump.rename[16] == jump.rename[15] + 1,
+         "predict the complete jump once");
+  expect(seq.imiss == 1 && seq.rename[15] == jump.rename[15] && seq.rename[16] == seq.rename[15],
+         "a fall-through shares the second parcel's fetch");
+  const Result page = crossing(split, true, true);
+  expect(jump.walks == 0 && page.walks == 1 && page.imiss == 1 && page.rename[15] > jump.rename[15],
+         "translate the second parcel on another page");
+  Set(&split, "icache", "0");
+  const Result perfect = crossing(split, true, false);
+  expect(perfect.imiss == 0 && perfect.rename[15] == perfect.rename[14] + 1,
+         "a hit costs only the next fetch block");
   return failed;
 }
 
