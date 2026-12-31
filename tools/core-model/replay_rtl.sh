@@ -85,6 +85,7 @@ wait $packer
 rm -f "$run.pipe"
 
 $OUT/core-model restored "$run.trc.gz" "$saved.trc.gz"
+if [[ $MODEL == f2-v1* ]]; then echo 'core-model complete' >> "$run.log"; fi
 grep -o 'SLOP_PERF v1.*' "$run.log" | tr ' ' '\n' | awk -F= -v name="$name" '
   { v[$1] = $2 }
   END { k = v["instret"] / 1000

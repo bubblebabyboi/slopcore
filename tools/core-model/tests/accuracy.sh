@@ -18,8 +18,10 @@ I 13 3 80000018 33f29073
 END
 cat >"$d/good" <<'END'
 core-model preset=f2-v1
-SLOP_PERF v1 region=0 seq=0 cycles=10 instret=4 br_miss=0 ic_miss=1 dc_miss=0 ret_vec=0 mcycle_delta=10 minstret_delta=4 cfg_ic=128x8x64 cfg_dc=64x8x64 cfg_cache_en=1 stk_sum=10
+SLOP_PERF v1 region=0 seq=0 cycles=10 instret=4 br_miss=0 ic_miss=1 dc_miss=0 ret_vec=0 ret_vls=0 ret_vset=0 mcycle_delta=10 minstret_delta=4 cfg_ic=128x8x64 cfg_dc=64x8x64 cfg_cache_en=1 cfg_sram_oreg=0 cfg_vrf_oreg=1 stk_sum=10
 FPGA TOP TB PASS run 0 (finisher at 20 cycles after reset release)
+reboots: 0
+core-model complete
 END
 pack() { "$model" pack names=test 2>/dev/null | gzip -n >"$p.trc.gz"; }
 report() { "$model" accuracy f2-v1 : "$p"; }
@@ -40,10 +42,24 @@ awk -F '\t' '
  }
  END {if (NR!=2) exit 1}
 ' "$d/valid"
-sed '1d' "$d/good" >"$p.log"
+sed '1d;5d' "$d/good" >"$p.log"
 report | awk -F '\t' 'NR==2 {exit $3!="legacy"}'
 n=0
+reject "$model" accuracy f2-v1-l2 : "$p"
+echo 'L2: 1 hits, 1 misses, 0 write-backs' >>"$p.log"
+reject report
+"$model" accuracy f2-v1-l2 : "$p" >/dev/null
+{ echo 'core-model preset=f2-v1-l2'; cat "$p.log"; echo 'core-model complete'; } >"$d/l2"
+cp "$d/l2" "$p.log"
+"$model" accuracy f2-v1-l2 : "$p" >/dev/null
+for edit in '/^L2:/d' '/^L2:/p' 's/1 hits, 1 misses/0 hits, 0 misses/' 's/ write-backs//';do
+  sed "$edit" "$d/l2" >"$p.log"
+  reject "$model" accuracy f2-v1-l2 : "$p"
+done
 for edit in '1p' '2d' '2p' '3d' '3p' 's/seq=0/seq=1/' 's/region=0/region=3/' \
+  '4d' '4p' '5d' '5p' 's/reboots: 0/reboots: 1/' 's/at 20.*/at /' \
+  's/ret_vls=0/ret_vls=1/' 's/ret_vset=0/ret_vset=1/' \
+  's/cfg_vrf_oreg=1/cfg_vrf_oreg=0/' 's/cfg_sram_oreg=0/cfg_sram_oreg=1/' \
   's/10/11/g' 's/instret=4/instret=3/' 's/minstret_delta=4/minstret_delta=3/' \
   's/instret=4/instret=0/' 's/stk_sum=10/stk_sum=1/' 's/128x8x64/64x8x64/' \
   's/cache_en=1/cache_en=0/' 's/ret_vec=0/ret_vec=1/' 's/seq=0/seq=0 seq=0/' \

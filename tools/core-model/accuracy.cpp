@@ -9,17 +9,36 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 namespace {
 
 using Fields = std::map<std::string, std::string>;
 
-Fields ReadLog(const std::string& path) {
+// Parse the testbench's full lines, including their suffixes. A truncated
+// success banner or a partial L2 summary cannot identify a finished run.
+bool Take(std::string_view& line, std::string_view token) {
+  if (line.substr(0, token.size()) != token) return false;
+  line.remove_prefix(token.size());
+  return true;
+}
+
+uint64_t Number(std::string_view& line, const std::string& path) {
+  uint64_t n;
+  const auto read = std::from_chars(line.data(), line.data() + line.size(), n);
+  if (read.ec != std::errc()) Fail("missing or invalid count in " + path);
+  line.remove_prefix(read.ptr - line.data());
+  return n;
+}
+
+Fields ReadLog(const std::string& path, bool expect_l2) {
   std::ifstream log(path);
   if (!log) Fail("cannot open " + path);
-  bool perf = false, passed = false;
+  bool perf = false, passed = false, reboots = false, l2 = false, complete = false;
   Fields fields;
   for (std::string line; std::getline(log, line);) {
+    std::string_view rest(line);
+    if (complete) Fail("extra output after completion in " + path);
     if (line.rfind("core-model preset=", 0) == 0) {
       if (perf || !fields.emplace("preset", line.substr(18)).second) Fail("extra preset in " + path);
     } else if (line.rfind("SLOP_PERF ", 0) == 0) {
@@ -34,15 +53,33 @@ Fields ReadLog(const std::string& path) {
           Fail("invalid or repeated counter in " + path);
       }
     } else if (line.rfind("FPGA TOP TB PASS", 0) == 0) {
-      if (!perf || passed || line.rfind("FPGA TOP TB PASS run 0 (finisher at ", 0) != 0)
+      if (!perf || passed || !Take(rest, "FPGA TOP TB PASS run 0 (finisher at ") ||
+          !Number(rest, path) || rest != " cycles after reset release)")
         Fail("unexpected finisher in " + path);
       passed = true;
+    } else if (Take(rest, "reboots:")) {
+      if (!passed || reboots || rest != " 0") Fail("unexpected reboot in " + path);
+      reboots = true;
+    } else if (Take(rest, "L2: ")) {
+      if (!reboots || l2) Fail("unexpected L2 summary in " + path);
+      const uint64_t hits = Number(rest, path);
+      if (!Take(rest, " hits, ")) Fail("invalid L2 hits in " + path);
+      const uint64_t misses = Number(rest, path);
+      if ((!hits && !misses) || !Take(rest, " misses, ")) Fail("invalid L2 misses in " + path);
+      Number(rest, path);
+      if (rest != " write-backs") Fail("invalid L2 write-backs in " + path);
+      l2 = true;
+    } else if (line == "core-model complete") {
+      if (!reboots || !fields.count("preset")) Fail("unexpected completion in " + path);
+      complete = true;
     } else if (line.find("FPGA TOP TB FAIL") != std::string::npos ||
                line.find("Kernel panic") != std::string::npos) {
       Fail("failed run in " + path);
     }
   }
-  if (!log.eof() || !passed) Fail("incomplete replay log " + path);
+  if (!log.eof() || !reboots || (fields.count("preset") && !complete))
+    Fail("incomplete replay log " + path);
+  if (l2 != expect_l2) Fail("L2 activity differs from configuration in " + path);
   return fields;
 }
 
@@ -52,7 +89,7 @@ std::string Geometry(int kib, int ways) {
 }
 
 void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
-  const Fields log = ReadLog(prefix + ".log");
+  const Fields log = ReadLog(prefix + ".log", c.out.mem.l2 != 0);
   const auto get = [&](const std::string& key) -> const std::string& {
     const auto it = log.find(key);
     if (it == log.end()) Fail(prefix + ": missing " + key);
@@ -70,10 +107,13 @@ void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
   const auto& m = c.out.mem;
   if (get("cfg_ic") != Geometry(m.icache, m.iways) || get("cfg_dc") != Geometry(m.dcache, m.dways) ||
       counter("cfg_cache_en") != 1 || counter("seq") != 0 || counter("region") != 0 ||
-      counter("ret_vec") != 0)
+      counter("ret_vec") != 0 || counter("ret_vls") != 0 || counter("ret_vset") != 0)
     Fail(prefix + ": expected one scalar region with matching L1 caches");
   const bool tagged = log.count("preset");
   if (tagged && get("preset") != c.label) Fail(prefix + ": replay preset mismatch");
+  if (c.label.rfind("f2-v1", 0) == 0 &&
+      (counter("cfg_sram_oreg") != 0 || counter("cfg_vrf_oreg") != 1))
+    Fail(prefix + ": F2 memory output registers differ");
   const uint64_t rtl = counter("cycles"), n = counter("instret");
   if (!rtl || !n || rtl != counter("mcycle_delta") || rtl != counter("stk_sum") ||
       n != counter("minstret_delta"))
