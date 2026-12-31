@@ -206,9 +206,9 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   r.retire.assign(n, 0);
   r.rename = r.done = r.retire;
   r.guessed_wrong.assign(n, false);
+  r.predictions.resize(t.regions.size());
 
   Predictor pred = MakePredictor(cfg.pred);
-  std::vector<Guess> guess(n);
   Cache btb = MakeCache(cfg.btb / cfg.btbways, cfg.btbways);
   Memory mem;
   mem.cfg = cfg.mem;
@@ -225,7 +225,9 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   while (ring < size_t(cfg.window + in_front + 64)) ring *= 2;
   std::vector<Entry> entry(ring);
   std::vector<uint64_t> arrives(ring, 0);  // cycle rename may take it
+  std::vector<Guess> guesses(ring);         // from fetch through training at retirement
   auto at = [&](size_t i) -> Entry& { return entry[i & (ring - 1)]; };
+  auto guess = [&](size_t i) -> Guess& { return guesses[i & (ring - 1)]; };
 
   size_t retired = 0, renamed = 0, fetched = 0;  // next instruction of each step
   size_t writer[64];                             // last writer of a register
@@ -241,7 +243,11 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   uint64_t write_at = 0, asid = 0;
   std::deque<size_t> q_head, holders;            // start at the head; those that hold loads
   std::vector<size_t> q_fp;
-  std::vector<uint64_t> held[kHolders];          // places that rename cannot fill before then
+  // Rename needs counts per queue. Scan only the places still held, even
+  // when most queues are idle. Refills can release them out of order.
+  struct Held { uint64_t until; Holder queue; };
+  std::vector<Held> held;
+  size_t pending[kHolders] = {};
   std::vector<uint64_t> late;                    // slow: cycles whose slot a result takes
   Cache pages = MakeCache(std::max(1, cfg.utlb), 1);  // small TLB
   size_t wrong = kNone;                          // wrong branch that has not retired
@@ -268,9 +274,12 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   };
   // A place is free from cycle `when` on.
   auto leave = [&](Holder h, uint64_t when) {
-    if (cfg.turn || cfg.hold) held[h].push_back(when + cfg.turn);
+    if (cfg.turn || cfg.hold) {
+      held.push_back({when + cfg.turn, h});
+      ++pending[h];
+    }
   };
-  auto used = [&](Holder h, size_t inside) { return int(inside + held[h].size()); };
+  auto used = [&](Holder h, size_t inside) { return int(inside + pending[h]); };
   // Slots that results of slow units take in this cycle.
   auto taken = [&](uint64_t now) {
     const int slots = int(std::count(late.begin(), late.end(), now));
@@ -291,6 +300,14 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   };
 
   for (uint64_t now = 1; retired < n; now++) {
+    // With no instructions in the window, no stores to drain and no
+    // reserved result slots, only fetch or a rename arrival can make
+    // progress. Queue places expiring in between are released below.
+    if (retired == renamed && now < resume && written.empty() && late.empty()) {
+      const uint64_t arrival = renamed < fetched ? arrives[renamed & (ring - 1)] : kNever;
+      now = std::max(now, std::min(resume, arrival));
+    }
+
     // ---- Retire ----
     bool fp_retired = false;                     // one FP register per cycle
     int learned = 0;
@@ -328,11 +345,25 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       if (x.rd != 0 && x.rd < 32) regs--;
       if (WritesSatp(x)) asid = x.aux >> 44 & 0xffff;
       if (IsSfence(x.insn)) Fence(&mem.tlb, x, asid);
-      Train(&pred, x, guess[i]);
+      const Guess& a = guess(i);
+      Train(&pred, x, a);
       r.retire[i] = now;
       r.done[i] = at(i).done;
-      r.guessed_wrong[i] = guess[i].wrong;
+      r.guessed_wrong[i] = a.wrong;
       CountEvents(t, i, &region, mem.seen, &r);
+      // CountEvents advances at the exclusive end, so a shared boundary
+      // belongs to the next region. Account for the guess before reusing its slot.
+      if (region < t.regions.size() && i >= t.regions[region].first) {
+        PredictionCounts& counts = r.predictions[region];
+        r.wrong += a.wrong;
+        if (a.btb_lookup) counts.btb.Count(a.btb_miss);
+        if (CanFail(x)) {
+          if (in[i + 1].trap) counts.before_trap.Count(a.wrong);
+          else if (x.cls == kBranch) counts.direction.Count(a.wrong);
+          else if (x.ret) counts.returns.Count(a.wrong);
+          else counts.indirect.Count(a.wrong);
+        }
+      }
       retired++;
       if (RestartsFetch(x, cfg) || (i + 1 < n && in[i + 1].trap))
         std::fill(pages.lines.begin(), pages.lines.end(), Cache::Line());
@@ -434,7 +465,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
         e.closed = now + 3;
         branches--;
         if (!cfg.flush) snaps--;
-        if (waits_for == i && guess[i].wrong) {
+        if (waits_for == i && guess(i).wrong) {
           waits_for = kNone;
           resume = now + cfg.recover;
           if (cfg.flush) wrong = i;
@@ -522,8 +553,15 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     }
 
     // ---- Rename ----
-    for (auto& h : held)
-      h.erase(std::remove_if(h.begin(), h.end(), [&](uint64_t t) { return t <= now; }), h.end());
+    for (size_t k = 0; k < held.size();) {
+      if (held[k].until > now) {
+        ++k;
+      } else {
+        --pending[held[k].queue];
+        held[k] = held.back();
+        held.pop_back();
+      }
+    }
     bool entered[2] = {false, false};
     auto queue_of = [&](const Inst& x) {  // split: the emptier queue, -1: no room
       int best = -1, least = cfg.iqint / 2;
@@ -644,19 +682,20 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       // The end of an instruction that crosses comes with the next block.
       const bool crosses = (x.pc + x.len - 1) / cfg.fetch != block;
       arrives[i & (ring - 1)] = now + cfg.front + crosses;
-      guess[i] = Predict(&pred, x);
+      Guess& a = guess(i);
+      a = Predict(&pred, x);
       fetched++;
       // The mistake of an early version: a branch that crosses two blocks
       // was never looked at. The self-check has to notice it.
       if (cfg.plantbug && crosses) break;
-      if (guess[i].wrong || RestartsFetch(x, cfg) || (fetched < n && in[fetched].trap)) {
+      if (a.wrong || RestartsFetch(x, cfg) || (fetched < n && in[fetched].trap)) {
         waits_for = i;
         break;
       }
       if (x.taken) {
         const bool found = Find(&btb, x.pc >> 1);
-        guess[i].btb_lookup = true;
-        guess[i].btb_miss = !found;
+        a.btb_lookup = true;
+        a.btb_miss = !found;
         const bool known = found || pred.kind == Predictor::kPerfect;
         if (!found) Insert(&btb, x.pc >> 1);
         if (!known) resume = now + cfg.btbmiss + crosses;
@@ -673,19 +712,6 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     r.cycles.push_back(r.retire[g.last] - r.retire[g.first]);
     r.rtl.push_back(in[g.last].rtl - in[g.first].rtl);
     r.insts.push_back(g.last - g.first);
-    PredictionCounts counts;
-    for (size_t i = g.first; i < g.last; i++) {
-      const Inst& x = in[i];
-      const Guess& a = guess[i];
-      r.wrong += a.wrong;
-      if (a.btb_lookup) counts.btb.Count(a.btb_miss);
-      if (!CanFail(x)) continue;
-      if (in[i + 1].trap) counts.before_trap.Count(a.wrong);
-      else if (x.cls == kBranch) counts.direction.Count(a.wrong);
-      else if (x.ret) counts.returns.Count(a.wrong);
-      else counts.indirect.Count(a.wrong);
-    }
-    r.predictions.push_back(counts);
   }
   return r;
 }
