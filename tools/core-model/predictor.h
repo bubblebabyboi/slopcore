@@ -57,6 +57,7 @@ struct Guess {
   int8_t provider = -1;
   bool provider_taken = false, other_taken = false;
   bool fresh = false;  // the entry has not been right often enough yet
+  bool btb_lookup = false, btb_miss = false;  // observed by out-of-order fetch
   uint32_t base;      // index of the two-bit counter; ahead: number of the branch
   uint32_t index[6];  // and of the entries in the history tables
   int16_t tag[6];

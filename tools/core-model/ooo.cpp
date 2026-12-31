@@ -655,6 +655,8 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       }
       if (x.taken) {
         const bool found = Find(&btb, x.pc >> 1);
+        guess[i].btb_lookup = true;
+        guess[i].btb_miss = !found;
         const bool known = found || pred.kind == Predictor::kPerfect;
         if (!found) Insert(&btb, x.pc >> 1);
         if (!known) resume = now + cfg.btbmiss + crosses;
@@ -671,7 +673,19 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     r.cycles.push_back(r.retire[g.last] - r.retire[g.first]);
     r.rtl.push_back(in[g.last].rtl - in[g.first].rtl);
     r.insts.push_back(g.last - g.first);
-    for (size_t i = g.first; i < g.last; i++) r.wrong += guess[i].wrong;
+    PredictionCounts counts;
+    for (size_t i = g.first; i < g.last; i++) {
+      const Inst& x = in[i];
+      const Guess& a = guess[i];
+      r.wrong += a.wrong;
+      if (a.btb_lookup) counts.btb.Count(a.btb_miss);
+      if (!CanFail(x)) continue;
+      if (in[i + 1].trap) counts.before_trap.Count(a.wrong);
+      else if (x.cls == kBranch) counts.direction.Count(a.wrong);
+      else if (x.ret) counts.returns.Count(a.wrong);
+      else counts.indirect.Count(a.wrong);
+    }
+    r.predictions.push_back(counts);
   }
   return r;
 }

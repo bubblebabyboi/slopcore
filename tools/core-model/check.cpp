@@ -160,6 +160,43 @@ Inst JumpToOneOfThree(int i) {
   return x;
 }
 
+int CheckPredictionCounts() {
+  Program p;
+  Add(&p, 0x008000ef);       // jal x1, +8
+  p.pc += 4;
+  Add(&p, 0x00008067);       // return to +4
+  p.pc -= 8;
+  Add(&p, 0x00030067);       // jr x6, no indirect prediction
+  p.pc += 8;
+  Add(&p, 0x00000463);       // beq x0, x0, +8
+  p.pc += 4;
+  Add(&p, 0x00038067);       // jr x7, destination hidden by the trap
+  p.pc += 4;
+  Add(&p, 0x00008067);       // return with empty stack
+  p.trace.insts.back().trap = true;
+  p.pc += 4;
+  for (int i = 0; i < 3; i++) {
+    Add(&p, kJump);          // same direct jump, cold then warm
+    p.pc -= 4;
+  }
+  Link(&p.trace);
+  p.trace.regions = {{"call", 0, 5}, {"handler", 5, 8}};
+  OooConfig cfg;
+  cfg.pred = {"counters:64", 0, 8};
+  const Result r = RunOoo(p.trace, cfg);
+  const PredictionCounts& a = r.predictions.at(0);
+  const PredictionCounts& b = r.predictions.at(1);
+  if (r.wrong == 4 && a.direction.total == 1 && a.direction.misses == 1 &&
+      a.indirect.total == 1 && a.indirect.misses == 1 &&
+      a.returns.total == 1 && a.returns.misses == 0 &&
+      a.before_trap.total == 1 && a.before_trap.misses == 1 &&
+      a.btb.total == 2 && a.btb.misses == 2 &&
+      b.returns.total == 1 && b.returns.misses == 1 && b.btb.total == 2 && b.btb.misses == 1)
+    return 0;
+  std::printf("FAIL prediction counts across trap and region boundary\n");
+  return 1;
+}
+
 int CheckPredictors() {
   int failed = 0;
   auto expect = [&](const char* what, int wrong, int expected) {
@@ -174,7 +211,7 @@ int CheckPredictors() {
   expect("last target, 3 targets", WrongLate({"counters:64", 1, 4}, JumpToOneOfThree), 700);
   for (int indirect : {2, 3})
     expect("path history, 3 targets", WrongLate({"counters:64", indirect, 4}, JumpToOneOfThree), 0);
-  return failed;
+  return failed + CheckPredictionCounts();
 }
 
 // ---- More of anything must not make a program slower ----

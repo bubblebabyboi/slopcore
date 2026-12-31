@@ -87,6 +87,28 @@ Boot is a separate measurement. Record host times at the SoC release and
 the login prompt on each fresh load. The guest command runner starts after
 login and cannot count events during early kernel startup.
 
+## Compare matching passes across boots
+
+For #172, boot three fresh copies of the same disposable disk on one FPGA
+load. Use the same measured clock and run the full benchmark once after each
+login. Save the measurement lines in three separate files, in console order.
+
+```sh
+LC_ALL=C awk -v by_pass=1 -f tools/core-model/f2/summarize.awk \
+  boot1.log boot2.log boot3.log > passes.tsv
+```
+
+Each row uses three observations, one from each boot. Compare pass 1
+across boots to see whether the first invocation repeats within 2%. Passes
+2 and 3 have separate rows so a change after the first invocation stays
+visible. The first invocation can already benefit from package installation
+and earlier workloads. The pass number alone cannot establish cache state.
+
+The parser requires the original workload order, identical output hashes,
+the same clock and the same counter set. It rejects identical sets of
+measurements even if the surrounding console text differs. Keep separate
+boot evidence to establish which disk and image each run used.
+
 ## Fixed workload results
 
 The 4,000,000-byte text from the pinned guest has SHA-256

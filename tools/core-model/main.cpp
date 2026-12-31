@@ -73,6 +73,29 @@ int CompareRtl(const std::vector<Trace>& traces, const Config& c) {
   return 0;
 }
 
+// Keep raw counts so regions can be combined without averaging percentages.
+int Predictions(const std::vector<Trace>& traces, const std::vector<Config>& configs) {
+  for (const Config& c : configs)
+    if (!c.ooo) Fail("predictions requires an out-of-order preset");
+  std::printf("configuration\ttrace\tregion\tinstructions\tcycles\tbranches\tdirection_misses"
+              "\tindirect\tindirect_misses\treturns\treturn_misses\tbefore_trap\tmisses_before_trap"
+              "\tbtb_lookups\tbtb_misses\n");
+  for (const Config& c : configs) {
+    for (const Trace& t : traces) {
+      const Result r = Run(t, c);
+      for (size_t g = 0; g < t.regions.size(); g++) {
+        const PredictionCounts& p = r.predictions[g];
+        std::printf("%s\t%s\t%s\t%" PRIu64 "\t%" PRIu64, c.label.c_str(), t.name.c_str(),
+                    t.regions[g].name.c_str(), r.insts[g], r.cycles[g]);
+        for (const auto& e : {p.direction, p.indirect, p.returns, p.before_trap, p.btb})
+          std::printf("\t%" PRIu64 "\t%" PRIu64, e.total, e.misses);
+        std::printf("\n");
+      }
+    }
+  }
+  return 0;
+}
+
 // Instructions per cycle of every configuration on every program, and the
 // mean speed (geometric) against the first configuration.
 int Table(const std::vector<Trace>& traces, const std::vector<Config>& configs, bool csv,
@@ -163,6 +186,7 @@ int CompareRestored(const std::string& rtl_path, const std::string& qemu_path) {
 int Usage() {
   std::printf(
       "core-model run [csv] [gain] CONFIG [+ CONFIG]... : TRACE...  instructions per cycle\n"
+      "core-model predictions CONFIG [+ CONFIG]... : TRACE...       out-of-order misses by region (TSV)\n"
       "core-model rtl [CONFIG] : TRACE...                          model (today) against RTL\n"
       "core-model check : TRACE...                                  self-check\n"
       "core-model restored RTL_TRACE QEMU_TRACE                     does the RTL go on like QEMU?\n"
@@ -224,7 +248,8 @@ int main(int argc, char** argv) {
   // values, only those.
   auto close_group = [&] {
     for (Config& c : group) {
-      if (!c.varied.empty()) c.label = c.label.substr(0, c.label.find(' ')) + c.varied;
+      if (args[0] != "predictions" && !c.varied.empty())
+        c.label = c.label.substr(0, c.label.find(' ')) + c.varied;
       configs.push_back(c);
     }
     group.clear();
@@ -264,5 +289,6 @@ int main(int argc, char** argv) {
   if (configs.empty()) return Usage();
   if (args[0] == "rtl") return CompareRtl(traces, configs[0]);
   if (args[0] == "run") return Table(traces, configs, csv, gain);
+  if (args[0] == "predictions" && !csv && !gain) return Predictions(traces, configs);
   return Usage();
 }
