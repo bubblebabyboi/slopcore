@@ -25,6 +25,18 @@ bash fpga/f0/vector_reports.sh build/clock-430
 
 The checker prints Markdown only after all four reports agree with their
 settings and share one commit. MHz is estimated from routed setup slack.
+The difference table subtracts the scalar run from its vector counterpart
+at each effort. A positive LUT count means the vector build is larger.
+One pair per effort cannot distinguish a small clock change from placement
+variation.
+
+The plan wraps the checkout's existing Tcl script and requires a complete
+route without routing errors. Vivado 2025.2 can label both reports
+`Physopt postRoute` after the final optimization in `closure`. Only the
+new plan's `F0_ROUTE complete` log line permits that state. Existing
+`Routed` reports still work. To use the earlier scalar snapshot, save the
+plan from this revision and run it in the clean checkout under comparison.
+
 Area is for `u_cpu/u_core`. Each reported unit gets the worst failing path
 that lists it in the TSV's `through` column. Wiring is the net delay divided
 by total datapath delay. The TSV has just one setup path per failing endpoint.
