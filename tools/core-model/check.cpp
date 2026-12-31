@@ -110,6 +110,68 @@ int CheckKnown(const Config& c, bool print) {
   return failed;
 }
 
+int CheckL1Fills() {
+  Config pooled = FromPreset("ooo2");
+  pooled.out.mem.lat = 40;
+  const uint64_t fill = 1 + pooled.out.mem.lat + kBeats + 1;  // request, memory, beats, replay
+  Config split = pooled;
+  Set(&split, "per_l1", "1");
+  Config serial = split;
+  Set(&serial, "misses", "1");
+  int failed = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (ok) return;
+    std::printf("FAIL L1 fills: %s\n", what);
+    failed++;
+  };
+
+  // The first pair retires before either miss. The next pair wants one
+  // line, and the third load wants another. Retries count only once.
+  Program data;
+  Add(&data, Addi(5, 0));
+  Add(&data, Addi(6, 0));
+  Add(&data, Ld(5, 4), kData);
+  Add(&data, Ld(6, 4), kData + 8);
+  Add(&data, Ld(7, 4), kData + 64);
+  Link(&data.trace);
+  data.trace.regions = {{"loads", 0, 4}};
+  const Result old = Run(data.trace, pooled), d = Run(data.trace, split);
+  expect(old.done[4] - old.done[2] == kBeats, "pooled slots allow two D misses");
+  expect(d.done[2] == d.done[3] && d.dmiss == 2, "loads share the pending D line");
+  expect(d.done[4] - d.done[2] == fill, "the next D line waits for the first");
+
+  // The next fetch crosses a line. The first load uses the code page,
+  // already translated. The second needs a new leaf PTE, so its walk has
+  // to wait for D even after the earlier I fill releases a shared slot.
+  Program both;
+  both.pc += 56;
+  Add(&both, Ld(5, 4), both.pc);
+  Add(&both, Ld(6, 4), kData);
+  Add(&both, Addi(7, 0));
+  for (Inst& x : both.trace.insts) x.priv = 0;
+  Link(&both.trace);
+  const Result one = Run(both.trace, serial), two = Run(both.trace, split);
+  expect(one.done[0] == one.rename[2] - serial.out.front + fill + 1, "shared limit of one");
+  expect(two.done[0] == two.rename[2] - split.out.front + kBeats + 1, "I and D overlap");
+  expect(two.done[1] - two.done[0] == 2 * fill + 1, "the walk and data each use D");
+
+  // If both caches are filling that next instruction line, a second
+  // load of it must join the D fill, even though I will finish first.
+  const uint64_t next = both.trace.insts[2].pc;
+  both.trace.insts[0].aux = both.trace.insts[1].aux = next;
+  const Result same = Run(both.trace, split);
+  expect(same.done[0] == two.done[0] && same.done[1] == same.done[0], "distinct fills of one line");
+
+  // Reading the current instruction line as data must leave I hits alone.
+  Program code;
+  Add(&code, Ld(5, 4), code.pc);
+  for (int i = 1; i < 16; i++) Add(&code, Addi(6, 0));
+  Link(&code.trace);
+  const Result hits = Run(code.trace, split);
+  expect(hits.rename.back() < hits.done[0], "I hits during a D fill of the same line");
+  return failed;
+}
+
 // Today's core: an interrupt behind a division waits until the division is done.
 int CheckInterruptedDivision() {
   constexpr int kRounds = 1000, kFast = 5, kSlow = 35;
@@ -344,6 +406,7 @@ int CheckSteps(const std::vector<Trace>& traces, const Config& start, bool print
 
 int Check(const std::vector<Trace>& traces) {
   int failed = CheckPredictors() + CheckInterruptedDivision() + CheckSteps(traces, FromPreset("today"), true);
+  failed += CheckL1Fills();
   for (const char* name : {"ooo2", "ooo3", "ooo4", "design", "f2-v1", "f2-v1-l2"}) {
     const Config c = FromPreset(name);
     failed += CheckKnown(c, true) + CheckSteps(traces, c, true);

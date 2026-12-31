@@ -34,6 +34,7 @@ enum Holder {
 
 struct Fill {
   uint64_t line, ready;
+  const Cache* owner;
 };
 
 // L1 caches, TLB, optional L2 and memory. A miss is timed as in the RTL:
@@ -41,6 +42,7 @@ struct Fill {
 struct Memory {
   MemoryConfig cfg;
   int misses, victim;
+  bool per_l1;
   Cache l1i, l1d, l2;
   Tlb tlb;
   std::deque<Fill> fills;
@@ -53,6 +55,9 @@ struct Memory {
 uint64_t Refill(Memory* m, Cache* l1, uint64_t line, uint64_t now) {
   while (!m->fills.empty() && m->fills.front().ready <= now) m->fills.pop_front();
   if (int(m->fills.size()) >= m->misses) return kNever;
+  if (m->per_l1)
+    for (const Fill& f : m->fills)
+      if (f.owner == l1) return kNever;
   int lat = m->cfg.lat;
   if (m->cfg.l2) {
     if (Find(&m->l2, line)) {
@@ -71,7 +76,7 @@ uint64_t Refill(Memory* m, Cache* l1, uint64_t line, uint64_t now) {
   m->bus_free = first_beat + kBeats;
   if (dirty && m->victim != kVictimFirst)
     m->bus_free += kBeats + (m->victim != kVictimBehind ? 0 : m->cfg.l2 ? m->cfg.l2lat : lat);
-  m->fills.push_back({line, ready});
+  m->fills.push_back({line, ready, l1});
   return ready;
 }
 
@@ -80,7 +85,7 @@ uint64_t Lookup(Memory* m, Cache* l1, uint64_t line, uint64_t now, uint64_t* cou
   if (l1->lines.empty()) return now;  // size 0: never misses
   if (Find(l1, line)) {
     for (const Fill& f : m->fills)
-      if (f.line == line && f.ready > now) return f.ready;
+      if (f.line == line && f.ready > now && (!m->per_l1 || f.owner == l1)) return f.ready;
     return now;
   }
   const uint64_t ready = Refill(m, l1, line, now);
@@ -91,7 +96,9 @@ uint64_t Lookup(Memory* m, Cache* l1, uint64_t line, uint64_t now, uint64_t* cou
 // The same for an access that cannot be repeated: it waits for a request.
 uint64_t LookupWait(Memory* m, Cache* l1, uint64_t line, uint64_t now, uint64_t* counter) {
   uint64_t ready = Lookup(m, l1, line, now, counter);
-  while (ready == kNever) ready = Lookup(m, l1, line, now = m->fills.front().ready, counter);
+  // Fills finish in bus order. The first one can free a shared slot but
+  // leave this L1 busy, so retry until both limits allow the request.
+  while (ready == kNever) ready = Lookup(m, l1, line, m->fills.front().ready, counter);
   return ready;
 }
 
@@ -213,6 +220,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   Memory mem;
   mem.cfg = cfg.mem;
   mem.misses = cfg.misses;
+  mem.per_l1 = cfg.per_l1;
   mem.victim = cfg.victim;
   mem.l1i = MakeCache(cfg.mem.icache * 1024 / 64 / cfg.mem.iways, cfg.mem.iways, cfg.mem.used);
   mem.l1d = MakeCache(cfg.mem.dcache * 1024 / 64 / cfg.mem.dways, cfg.mem.dways, cfg.mem.used);

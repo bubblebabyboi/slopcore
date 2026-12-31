@@ -70,6 +70,7 @@ struct OooConfig {
   int misses = 2;       // requests to memory at once
   int victim = kVictimBeats;
   // Yes or no:
+  int per_l1 = 0;       // each L1 can fill only one line at a time, within misses
   int pairbranch = 1;   // two branches may be renamed in one cycle
   int wholegroup = 0;   // rename waits until the second one has a place too
   int guessstores = 0;  // loads pass stores with unknown addresses unless they

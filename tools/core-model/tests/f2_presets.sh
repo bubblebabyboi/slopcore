@@ -14,7 +14,7 @@ common='core=ooo pred=ahead4:8192+early width=2 alus=2 window=32 pregs=64
 iqint=12 iqmem=8 iqmul=3 lq=32 sq=8 snaps=16 utlb=128 sure=1
 btb=256 fq=32 returns=8 indirect=3 clmul=4 clmulbusy=1
 icache=64 iways=8 dcache=32 dways=8 used=1 tlb=32 tlb2=2048 fence=1
-lat=40 misses=2 l2ways=8 l2lat=8'
+lat=40 misses=2 per_l1=1 l2ways=8 l2lat=8'
 check_pair() {
   local name=$1 installed=$2 active=$3 flag=$4 sim cfg key
   cfg=$("$model" config "$name")
