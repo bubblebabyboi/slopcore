@@ -1,0 +1,28 @@
+[    68.8 s] login prompt
+[    71.0 s] logged in as slop
+[    71.3 s] PASS: kernel 6.12 + Debian 13
+[    71.4 s] PASS: cpu isa has no vectors
+[    71.8 s] PASS: systemd running, no failed units
+[    72.0 s] PASS: root on /dev/pmem0 (ext4, rw)
+[    72.2 s] PASS: nodes 0-1 online
+[    72.3 s] PASS: numactl --hardware: 2 nodes, node 1 = 16 GiB
+[    74.6 s] PASS: gcc hello.c && ./a.out
+[    74.8 s] PASS: gcc 14 / binutils / glibc versions
+[   145.6 s] PASS: make examples
+[   149.9 s] PASS: malloc test
+[   172.6 s] PASS: numa_hbm (libnuma onnode 0 and 1)
+[   179.7 s] PASS: default malloc lands in node 0
+[   188.2 s] PASS: numactl --membind=1 lands in node 1
+[   196.6 s] PASS: numactl --interleave=0,1 splits
+[   196.8 s] PASS: RVV program says that there is no unit
+[   198.0 s] PASS: sudo
+[   199.2 s] PASS: python3
+[   204.1 s] PASS: GNU tools present
+[   213.7 s] PASS: systemd-analyze
+[   224.0 s] PASS: sleep 10 = 10.08 s of host wall time
+[   224.1 s] PASS: guest clock 152.9 s vs host 152.9 s (drift -0.001 %)
+[   224.2 s] PASS: write file on pmem disk
+[   224.2 s] poweroff requested
+[   229.9 s] PASS: poweroff
+23/23 checks passed
+F2 SLOP DEBIAN CHECK PASS
