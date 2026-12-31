@@ -1,6 +1,6 @@
 # F2 timing at 250 MHz after #539
 
-**The full design met the 4.000 ns core period with 26 ps of setup margin.** Vivado reopened the routed checkpoint and found a complete route with zero routing errors. These are static timing results from 2026-12-31 UTC. Clock measurement and software tests on an F2 require separate evidence.
+**The full design met the 4.000 ns core period with 26 ps of setup margin.** Vivado reopened the routed checkpoint and found a complete route with zero routing errors. These are static timing results from 2026-12-31 UTC. The [physical F2 register test](board.md) subsequently failed. This image cannot be released.
 
 ## Timing and resources
 
