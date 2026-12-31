@@ -18,7 +18,7 @@ I 13 3 80000018 33f29073
 END
 cat >"$d/good" <<'END'
 core-model preset=f2-v1
-SLOP_PERF v1 region=0 seq=0 cycles=10 instret=4 br_miss=0 ic_miss=1 dc_miss=0 ret_vec=0 ret_vls=0 ret_vset=0 mcycle_delta=10 minstret_delta=4 cfg_ic=128x8x64 cfg_dc=64x8x64 cfg_cache_en=1 cfg_sram_oreg=0 cfg_vrf_oreg=1 stk_sum=10
+SLOP_PERF v1 region=0 seq=0 cycles=10 instret=4 br_miss=0 ic_miss=1 dc_miss=0 ret_vec=0 ret_vls=0 ret_vset=0 mcycle_delta=10 minstret_delta=4 cfg_ic=128x8x64 cfg_dc=64x8x64 cfg_cache_en=1 cfg_sram_oreg=0 cfg_vrf_oreg=1 stk_sum=10 trap_irq=1 trap_exc=2 tlb2_hit=3
 FPGA TOP TB PASS run 0 (finisher at 20 cycles after reset release)
 reboots: 0
 core-model complete
@@ -34,11 +34,12 @@ pack <"$d/stream"
 cp "$d/good" "$p.log"
 report >"$d/valid"
 awk -F '\t' '
- NR==1 {if (NF!=17 || $9!="cycle_error_pct") exit 1}
+ NR==1 {if (NF!=28 || $9!="cycle_error_pct" || $24!="rtl_interrupts") exit 1}
  NR==2 {
-   if (NF!=17 || $1!="f2-v1" || $2!="test" || $3!="tagged" || $4!=4 || $5!=10 || $6<=0 ||
+   if (NF!=28 || $1!="f2-v1" || $2!="test" || $3!="tagged" || $4!=4 || $5!=10 || $6<=0 ||
        $7!=0.4 || ($8-4/$6)^2>1e-12 || ($9-(10*$6-100))^2>1e-12 || $10!=($9<0?-$9:$9) ||
-       $11!=0 || $14!=1 || $16!=0) exit 1
+       $11!=0 || $14!=1 || $16!=0 || $18!=0 || $20!=250 || $22!=0 ||
+       $24!=1 || $25!=2 || $26!=3 || $28!=$27*250) exit 1
  }
  END {if (NR!=2) exit 1}
 ' "$d/valid"

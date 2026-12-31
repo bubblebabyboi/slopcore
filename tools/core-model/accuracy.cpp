@@ -1,5 +1,5 @@
 // Compare the model and the RTL on the same retired instruction stream.
-// One restore.S replay per pair. The cache counts in Result are trace-wide.
+// One restore.S replay per pair. Result aggregates cache counts over regions.
 #include "accuracy.h"
 
 #include <charconv>
@@ -128,13 +128,19 @@ void Compare(const Config& c, const std::string& prefix, std::ostream& out) {
   const uint64_t predicted = r.cycles.front();
   if (!predicted) Fail(prefix + ": empty model interval");
   const double error = 100 * (double(predicted) / rtl - 1);
+  const auto mpki = [n](uint64_t misses) { return 1000.0 * misses / n; };
+  const uint64_t br = counter("br_miss"), ic = counter("ic_miss"), dc = counter("dc_miss");
   // Only direction misses compare to br_miss. Keep indirect jumps, returns
   // and guesses whose next PC is masked by a trap out of that column.
   out << c.label << '\t' << t.name << '\t' << (tagged ? "tagged" : "legacy") << '\t'
       << n << '\t' << rtl << '\t' << predicted << '\t' << double(n) / rtl << '\t'
       << double(n) / predicted << '\t' << error << '\t' << std::abs(error) << '\t'
-      << counter("br_miss") << '\t' << p.direction.misses << '\t' << p.before_trap.total << '\t'
-      << counter("ic_miss") << '\t' << r.imiss << '\t' << counter("dc_miss") << '\t' << r.dmiss
+      << br << '\t' << p.direction.misses << '\t' << p.before_trap.total << '\t'
+      << ic << '\t' << r.imiss << '\t' << dc << '\t' << r.dmiss << '\t'
+      << mpki(br) << '\t' << mpki(p.direction.misses) << '\t'
+      << mpki(ic) << '\t' << mpki(r.imiss) << '\t' << mpki(dc) << '\t' << mpki(r.dmiss) << '\t'
+      << counter("trap_irq") << '\t' << counter("trap_exc") << '\t'
+      << counter("tlb2_hit") << '\t' << r.walks << '\t' << mpki(r.walks)
       << '\n';
 }
 
@@ -147,7 +153,9 @@ int Accuracy(const Config& c, const std::vector<std::string>& prefixes) {
   std::ostringstream out;
   out << "configuration\tworkload\tlog\tinstructions\trtl_cycles\tmodel_cycles\trtl_ipc\tmodel_ipc"
          "\tcycle_error_pct\tabs_error_pct\trtl_br_miss\tmodel_direction_misses\tmodel_before_trap"
-         "\trtl_ic_miss\tmodel_ic_miss\trtl_dc_miss\tmodel_dc_miss\n";
+         "\trtl_ic_miss\tmodel_ic_miss\trtl_dc_miss\tmodel_dc_miss"
+         "\trtl_br_mpki\tmodel_direction_mpki\trtl_ic_mpki\tmodel_ic_mpki\trtl_dc_mpki\tmodel_dc_mpki"
+         "\trtl_interrupts\trtl_exceptions\trtl_tlb2_hits\tmodel_walks\tmodel_walks_per_ki\n";
   out << std::fixed << std::setprecision(6);
   std::set<std::string> workloads;
   for (const auto& prefix : prefixes) {
