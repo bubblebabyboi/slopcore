@@ -105,7 +105,9 @@ int PerfMark(const Record& r);  // slop_perf_begin 1, slop_perf_end 2, others 0
 
 // Reads a whole trace file, instructions only. Without perf markers there is one
 // region, which starts after a quarter of the trace.
-Trace LoadTrace(const std::string& path);
+// A replay comparison needs exactly one complete region numbered zero,
+// delimited by the two markers in restore.S. Never infer one from a cut.
+Trace LoadTrace(const std::string& path, bool replay = false);
 void SaveTrace(const Trace& t, size_t first, size_t count, FILE* out);
 // Fills in what an instruction needs to know about the ones around it.
 void Link(Trace* t);

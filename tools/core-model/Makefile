@@ -6,8 +6,8 @@ CXX      ?= c++
 CXXFLAGS ?= -O2
 CXXFLAGS += -std=c++17 -Wall -Wextra
 
-SRCS := main.cpp config.cpp check.cpp trace.cpp predictor.cpp inorder.cpp ooo.cpp
-HDRS := config.h trace.h predictor.h bpred.h jpred.h cache.h model.h
+SRCS := main.cpp accuracy.cpp config.cpp check.cpp trace.cpp predictor.cpp inorder.cpp ooo.cpp
+HDRS := accuracy.h config.h trace.h predictor.h bpred.h jpred.h cache.h model.h
 PLUGIN := $(BUILD)/libqemu_trace.so
 PREDICTIONS := $(BUILD)/core-model predictions design btb=256 indirect=0,3 : tests/interp.trc.gz tests/coremark.trc.gz
 
@@ -34,6 +34,8 @@ check: $(BUILD)/core-model $(BUILD)/misses
 	diff tests/expected.txt $(BUILD)/check.txt
 	$(PREDICTIONS) > $(BUILD)/predictions.tsv
 	diff tests/predictions.tsv $(BUILD)/predictions.tsv
+	bash tests/f2_presets.sh $(BUILD)/core-model
+	bash tests/accuracy.sh $(BUILD)/core-model
 	@! $(BUILD)/core-model predictions design + today : tests/interp.trc.gz > $(BUILD)/invalid.tsv 2>/dev/null
 	@test ! -s $(BUILD)/invalid.tsv
 	@tail -1 $(BUILD)/check.txt

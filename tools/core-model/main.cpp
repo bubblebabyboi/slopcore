@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include "accuracy.h"
 #include "config.h"
 
 namespace {
@@ -196,6 +197,8 @@ int Usage() {
       "core-model run [csv] [gain] CONFIG [+ CONFIG]... : TRACE...  instructions per cycle\n"
       "core-model predictions CONFIG [+ CONFIG]... : TRACE...       out-of-order misses by region (TSV)\n"
       "core-model rtl [CONFIG] : TRACE...                          model (today) against RTL\n"
+      "core-model accuracy CONFIG : PREFIX...                      compare OOO .trc.gz and .log (TSV)\n"
+      "core-model config PRESET                                    print effective model options\n"
       "core-model check : TRACE...                                  self-check\n"
       "core-model restored RTL_TRACE QEMU_TRACE                     does the RTL go on like QEMU?\n"
       "core-model cut REGION SKIP COUNT : TRACE > OUT               a part of a region\n"
@@ -216,6 +219,7 @@ int Usage() {
 int main(int argc, char** argv) {
   const std::vector<std::string> args(argv + 1, argv + argc);
   if (args.empty()) return Usage();
+  if (args[0] == "config" && args.size() == 2) return ShowPreset(args[1]);
 
   if (args[0] == "pack") {
     std::string names;
@@ -250,6 +254,8 @@ int main(int argc, char** argv) {
   }
 
   bool csv = false, gain = false, in_traces = false;
+  const bool accuracy = args[0] == "accuracy";
+  std::vector<std::string> prefixes;
   std::vector<Trace> traces;
   std::vector<Config> configs, group;
   // The label of a line: what was given, or if some options have several
@@ -266,7 +272,8 @@ int main(int argc, char** argv) {
   for (size_t i = 1; i < args.size(); i++) {
     const std::string& a = args[i];
     if (in_traces) {
-      traces.push_back(LoadTrace(a));
+      if (accuracy) prefixes.push_back(a);
+      else traces.push_back(LoadTrace(a));
     } else if (a == ":") {
       in_traces = true;
     } else if (a == "csv") {
@@ -274,10 +281,13 @@ int main(int argc, char** argv) {
     } else if (a == "gain") {
       gain = true;
     } else if (a == "+") {
+      if (accuracy) Fail("accuracy accepts only one configuration");
       close_group();
     } else if (a.find('=') == std::string::npos) {
+      if (accuracy && !group.empty()) Fail("accuracy accepts only one preset");
       group = {FromPreset(a)};
     } else {
+      if (accuracy && group.empty()) Fail("specify the preset before its options");
       const std::string key = a.substr(0, a.find('='));
       const std::vector<std::string> values = Split(a.substr(key.size() + 1), ',');
       std::vector<Config> more;
@@ -292,6 +302,11 @@ int main(int argc, char** argv) {
     }
   }
   close_group();
+  if (accuracy) {
+    if (prefixes.empty() || configs.size() != 1 || csv || gain)
+      Fail("usage: core-model accuracy CONFIG : PREFIX...");
+    return Accuracy(configs.front(), prefixes);
+  }
   if (traces.empty()) return Usage();
   if (args[0] == "check") return Check(traces) ? 1 : 0;
   if (configs.empty()) return Usage();
