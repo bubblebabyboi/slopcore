@@ -485,6 +485,34 @@ static void calibrate(unsigned khz, unsigned hz) {
   end(&r);
 }
 
+static void calibrated_info(void) {
+  begin("3d --info --calibrate returns the interval, its rounded rate and uncertainty");
+  struct args a = {{"slop_host", "--info", "--calibrate", "1"}, 4};
+  struct args env = {{"MOCK_CLK_KHZ=250000", "MOCK_PPM=-50", "MOCK_VLENB=0"}, 3};
+  const struct run r = run("3d", dir, a, env);
+  check(r.rc == 0 && has(r.out.p, "\ndtb=slop-f2-250.dtb\n") &&
+        !count_lines(r.ev, "release boot_pc") && !count_lines(r.ev, "hold"),
+        "exit 0 with the nominal DTB and no guest restart");
+  const char *line = strstr(r.out.p, "\ncore_clk_hz=");
+  uint64_t cycles, ns;
+  unsigned hz;
+  char bound[32];
+  const bool parsed = line && sscanf(line, "\ncore_clk_hz=%u\ncore_clk_cycles=%" SCNu64
+    "\ncore_clk_interval_ns=%" SCNu64 "\ncore_clk_error_ppb=%31[^\n]", &hz, &cycles, &ns, bound) == 4;
+  check(parsed && ns > 0 && cycles > 0 &&
+        hz == ((unsigned __int128)cycles * 1000000000 + ns / 2) / ns,
+        "whole-Hz rate agrees with both interval fields");
+  if (parsed) {
+    char *endptr;
+    const uint64_t ppb = strtoull(bound, &endptr, 10);
+    check(!strcmp(bound, "unknown") ? has(r.err.p, "error unknown") :
+          LINUX && ppb && !*endptr &&
+          has(r.err.p, "error below %" PRIu64 ".%03" PRIu64 " ppm", ppb / 1000, ppb % 1000),
+          "machine and human clock bounds agree");
+  }
+  end(&r);
+}
+
 static void recipe_b(void) {
   begin("3c --recipe-b respects the AFI's clock source");
   struct args a = {{"slop_host", "--info", "--recipe-b", "5"}, 4};
@@ -767,6 +795,7 @@ static void vector_info(void) {
     const unsigned hz = want[k].khz == 254605 ? 254605263 :
                         want[k].khz == 322266 ? 322265625 : want[k].khz * 1000;
     check(r.rc == 0 && has(r.out.p, "\ncore_clk_khz=%u\n", want[k].khz) &&
+              !has(r.out.p, "\ncore_clk_error_ppb=") &&
               has(r.out.p, "\ncore_clk_hz=%u\n", hz) && has(r.err.p, "timebase-frequency must be %u Hz", hz) &&
               has(r.out.p, "\nvector_bits=%u\n", want[k].bits) && has(r.out.p, "\ndtb=%s\n", want[k].dtb) &&
               has(r.err.p, "WARNING") == want[k].legacy && !count_lines(r.ev, "clkgen recipe"),
@@ -822,6 +851,7 @@ int main(int argc, char **argv) {
   calibrate(254605, 254605263);
   calibrate(322266, 322265625);
   recipe_b();
+  calibrated_info();
   absolute_paths();
   wrong_directory();
   missing_save_directory();

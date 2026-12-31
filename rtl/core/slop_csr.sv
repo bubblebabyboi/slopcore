@@ -946,6 +946,12 @@ module slop_csr #(
       end else if (wr_ok) begin
         if (fp_csr) mstatus_fs_q <= 2'b11;
         if (vec_csr) mstatus_vs_q <= 2'b11;
+        // Each pmpaddr checks its lock and the next entry's TOR lock
+        // in parallel with the address decode.
+        for (int i = 0; i < 16; i++) begin
+          if ((addr_i == 12'h3B0 + 12'(i)) && !pmp_locked(i))
+            pmpaddr_q[i] <= {10'd0, wdata_i[53:0]};
+        end
         unique case (addr_i)
           12'h001: fflags_q <= wdata_i[4:0];
           12'h002: frm_q <= wdata_i[2:0];
@@ -1037,15 +1043,7 @@ module slop_csr #(
           12'hB00: mcycle_q <= wdata_i;
           // Its own retirement, still to come, brings it to wdata_i.
           12'hB02: minstret_q <= wdata_i - 64'(!mcountinhibit_q[2]);
-          default: begin
-            if ((addr_i >= 12'h3B0) && (addr_i <= 12'h3BF)) begin
-              if (!pmp_locked(int'(addr_i[3:0]))) begin
-                pmpaddr_q[addr_i[3:0]] <= {10'd0, wdata_i[53:0]};
-              end
-            end
-            // mhpmcounter/mhpmevent: below. Read-only CSRs: already
-            // faulted via illegal_o.
-          end
+          default: ;  // pmpaddr and HPM have separate decoders.
         endcase
       end
       // Without vectors nothing that software writes stays here. vtype keeps its reset value.

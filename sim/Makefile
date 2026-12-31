@@ -190,14 +190,30 @@ riscv-tests: $(BUILD)/core_tb
 # by hand. docs/VERIFICATION.md.
 RANDOM_SRC := $(wildcard $(ROOT)/tools/random-programs/*.cpp) \
   $(addprefix $(ROOT)/tools/core-model/,trace.cpp predictor.cpp inorder.cpp ooo.cpp)
+SPIKE_DIRECTED_BUILDS := $(if $(filter undefined,$(origin BUILDS)),core_tb core_tb_ooo core_tb_ooo_fpga,$(BUILDS))
 BUILDS ?= core_tb core_tb_single core_tb_fpga
-.PHONY: random-programs random-directed
+.PHONY: random-programs random-directed spike-directed test-spike-directed
 random-programs: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1-20) jobs=$(JOBS) out=$(ROOT)/build/random-programs$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) $(filter-out $<,$^)
 random-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(BUILDS))
 	RISCV_GCC=$(RISCV_GCC) $< seeds=$(or $(SEEDS),1) jobs=$(JOBS) out=$(ROOT)/build/random-directed$(VDIR) vector=$(VECTOR) \
 	  $(if $(SPIKE),spike=$(SPIKE)) directed=$(ROOT)/tools/random-programs/directed $(filter-out $<,$^)
+# AWS runs three directed seeds per Spike configuration. Run the fixed cases
+# once, on seed 1. Order-only keeps the phony target out of the simulator list.
+ifneq ($(strip $(SPIKE)),)
+ifeq ($(SEEDS),1)
+random-directed: | spike-directed
+endif
+endif
+# Existing sw/core-tests cases with a Spike HTIF exit. Include both OOO builds by default.
+spike-directed: $(BUILD)/random-programs $(addprefix $(BUILD)/,$(SPIKE_DIRECTED_BUILDS)) | test-spike-directed
+	RISCV_GCC=$(RISCV_GCC) $< jobs=$(JOBS) out=$(ROOT)/build/spike-directed$(VDIR) vector=$(VECTOR) \
+	  spike=$(SPIKE) core-directed=$(ROOT)/sw/core-tests $(filter-out $<,$^)
+test-spike-directed: $(BUILD)/test-spike-directed
+	$< $<.trace
+$(BUILD)/test-spike-directed: $(addprefix $(ROOT)/tools/random-programs/,test/directed.cpp compare.cpp programs.h) | $(BUILD)
+	$(CXX) -std=c++17 -Wall -Wextra $(filter %.cpp,$^) -o $@
 $(BUILD)/random-programs: $(RANDOM_SRC) $(wildcard $(ROOT)/tools/random-programs/*.h $(ROOT)/tools/core-model/*.h) | $(BUILD)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -pthread $(RANDOM_SRC) -o $@
 
@@ -1472,7 +1488,7 @@ fpga-image-f2: $(FPGA_FW) $(addprefix $(SOCFW)/,f2_platform_test.bin f2_memtest.
 # Without L2_KIB, 16 KiB. slop_host_tb_inorder has the in-order core.
 HOST_TB ?= slop_host_tb
 HOSTDIR := $(ROOT)/fpga/host
-$(OBJ)/slop_host_sim.o: $(HOSTDIR)/slop_host.c $(HOSTDIR)/cosim/slop_host_cosim.h | $(OBJ)
+$(OBJ)/slop_host_sim.o: $(HOSTDIR)/slop_host.c $(HOSTDIR)/clock_measure.h $(HOSTDIR)/cosim/slop_host_cosim.h | $(OBJ)
 	$(CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DSV_TEST -I$(HOSTDIR)/test/mock -c -o $@ $<
 $(BUILD)/slop_host_tb$(L2X) $(BUILD)/slop_host_tb_inorder$(L2X): $(ROOT)/tb/cpp/slop_host_tb.cpp $(OBJ)/slop_host_sim.o $(OCL_TB_H) $(FPGA_OCL_RTL) $(CPU_INC) | $(BUILD) $(OBJ)
 	$(VERILATOR) $(VFLAGS_FAST) $(OBJ)/$(@F) --top-module slop_fpga_ocl $(if $(findstring _inorder,$@),$(INORDER)) $(L2_DEF) "-GRAM_SIZE=64'h1400000000" \
