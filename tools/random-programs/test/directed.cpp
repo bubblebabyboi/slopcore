@@ -32,6 +32,13 @@ int main(int argc, char** argv) {
   if (!core_end || !spike_end || core.size() != 5 || !Compare(core, spike, true).empty() ||
       !CheckDirected(core, tohost).empty() || !CheckDirected(spike, tohost).empty()) return 1;
 
+  // --expect-trap has a stricter contract than the multi-trap PMP tests.
+  if (!CheckDirected(core, tohost, 4).empty() || !CheckDirected(spike, tohost, 4).empty() ||
+      CheckDirected(core, tohost, 6).empty()) return 1;
+  Run extra = core;
+  extra.insert(extra.begin() + 2, core[2]);
+  if (CheckDirected(extra, tohost, 4).empty() || !CheckDirected(extra, tohost).empty()) return 1;
+
   // Identical but incomplete traces, or two matching failures, must still fail.
   if (CheckDirected({}, tohost).empty() || CheckDirected(core, tohost + 8).empty()) return 1;
   for (size_t i : {0, 2, 3, 4}) {

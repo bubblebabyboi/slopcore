@@ -953,6 +953,39 @@ exactly 1, 10, 100 and 1000.
   printing of an inner `SLOP_TIME_BLOCK`; use `slop_timer_start` and
   `slop_timer_stop` for nested blocks.
 
+**Process time and context switches on Linux.** For longer blocks, include
+[`slop_process_time.h`](../sw/sdk/include/slop_process_time.h) alongside
+`slop_time.h`. Keep the two `getrusage(RUSAGE_SELF)` calls outside the
+hardware interval so the calls themselves do not add traps to the block.
+
+```c
+(void)slop_time_hz();
+(void)slop_timer_cost();
+slop_process_time_t before = slop_process_sample();
+slop_timer_t start = slop_timer_start();
+work();
+slop_time_t wall = slop_timer_stop(start);
+slop_process_time_t p = slop_process_delta(before, slop_process_sample());
+if (p.valid)
+    printf("%llu ns elapsed, %llu us process CPU, %llu voluntary and %llu involuntary switches\n",
+           (unsigned long long)wall.ns, (unsigned long long)p.cpu_us,
+           (unsigned long long)p.voluntary, (unsigned long long)p.involuntary);
+if (slop_process_disturbed(p, wall.interrupts, wall.traps))
+    puts("Repeat this sample");
+```
+
+The outer interval includes the timer bookkeeping and may count a switch
+just outside the block. CPU time sums user and system time across all
+threads, in microseconds. Concurrent threads can make this exceed elapsed
+time. Use one thread for a per-block comparison. Missing or decreasing
+counters invalidate a sample. A clean result cannot rule out every delay.
+The original timer macros still read only the hardware counters.
+
+For a deliberate sleep on Slopcore Linux, copy
+[`timer_process.c`](../sw/sdk/tests/timer_process.c) and the two headers
+into one directory, then run `cc -O2 -DSLOP_PROCESS_CSR timer_process.c -o timer_process && ./timer_process`.
+Omit the define on machines without the Slopcore timer registers.
+
 **Clock selection.** On bare metal, `slop_time.h` assumes 100 MHz unless
 you supply a frequency. For the 250 MHz image, build with
 `SLOP_CORE_HZ=250000000` or call
