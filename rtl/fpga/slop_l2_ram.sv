@@ -1,10 +1,8 @@
 // Memory array of the second-level cache (slop_l2cache): one port, one
 // read or one write per cycle, write enable per lane. Read data comes
 // from a register LAT cycles after the read and stays until the next
-// read's data replaces it; a write does not change it. The registers
-// have no reset, so Vivado can move them into the memory blocks (the
-// output register of an UltraRAM or a block RAM, LAT > 2 between
-// cascaded blocks).
+// read's data replaces it. A write does not change it. The registers
+// have no reset, so Vivado can absorb them into the memory blocks.
 //
 // The contents are undefined at power-up and kept over a reset:
 // UltraRAM cannot be initialised. slop_l2cache relies on neither.
@@ -26,27 +24,52 @@ module slop_l2_ram #(
     output logic [WIDTH-1:0]        rdata_o
 );
   localparam int unsigned LW = WIDTH / LANES;
+  // Deep UltraRAM chains need a cycle between the L2 controller's port
+  // arbitration and the cascaded enables. Move one of the response stages
+  // to the input, including writes so read/write ordering stays the same.
+  localparam int unsigned READ_LAT = (LAT > 2) ? LAT - 1 : LAT;
+  logic                     en, wr;
+  logic [LANES-1:0]         we;
+  logic [$clog2(DEPTH)-1:0] addr;
+  logic [WIDTH-1:0]         wdata;
+
+  if (LAT > 2) begin : g_input
+    always_ff @(posedge clk_i) begin
+      en    <= en_i;
+      wr    <= |we_i;
+      we    <= we_i;
+      addr  <= addr_i;
+      wdata <= wdata_i;
+    end
+  end else begin : g_direct
+    assign en    = en_i;
+    assign wr    = |we_i;
+    assign we    = we_i;
+    assign addr  = addr_i;
+    assign wdata = wdata_i;
+  end
+
   (* ram_style = STYLE *) logic [WIDTH-1:0] mem_q [DEPTH];
-  logic [WIDTH-1:0] rd_q [LAT];
-  logic [LAT-1:0]   new_q;      // rd_q[k] was loaded in the last cycle
+  logic [WIDTH-1:0] rd_q [READ_LAT];
+  logic [READ_LAT-1:0] new_q;   // rd_q[k] was loaded in the last cycle
 
   always_ff @(posedge clk_i) begin
-    if (en_i) begin
-      if (|we_i) begin
+    if (en) begin
+      if (wr) begin
         for (int l = 0; l < int'(LANES); l++) begin
-          if (we_i[l]) mem_q[addr_i][l*LW +: LW] <= wdata_i[l*LW +: LW];
+          if (we[l]) mem_q[addr][l*LW +: LW] <= wdata[l*LW +: LW];
         end
       end else begin
-        rd_q[0] <= mem_q[addr_i];
+        rd_q[0] <= mem_q[addr];
       end
     end
   end
   always_ff @(posedge clk_i) begin
-    new_q <= {new_q[LAT-2:0], en_i && !(|we_i)};
-    for (int k = 1; k < int'(LAT); k++) begin
+    new_q <= {new_q[READ_LAT-2:0], en && !wr};
+    for (int k = 1; k < int'(READ_LAT); k++) begin
       if (new_q[k-1]) rd_q[k] <= rd_q[k-1];
     end
   end
-  assign rdata_o = rd_q[LAT-1];
+  assign rdata_o = rd_q[READ_LAT-1];
 endmodule
 `default_nettype wire
