@@ -764,8 +764,21 @@ ECC, which is why it never showed up there.
 ### Second-level cache
 
 `slop_fpga_top` can have a second-level cache in UltraRAM (`L2_KIB`,
-`docs/CORE.md` "Second-level cache"). It covers DDR4 and HBM. **No F2 image
-has it yet:** `cl_slop` keeps the default `L2_KIB = 0`.
+`docs/CORE.md` "Second-level cache"). It covers DDR4 and HBM. The default
+and the December 31 scalar release omit the cache. For an experimental
+1 MiB or 4 MiB image, select the size in KiB at synthesis. For example,
+
+```sh
+fpga/scripts/build_cl_slop.sh --mmcm-250 --no-vector --mmu --l2-kib 4096
+```
+
+`--l2-kib 0` produces the default design. The build records `l2_kib` in
+`<TAG>.slop_source.txt`. An implementation-only run inherits the size from
+its checkpoint. Check timing on each new design before creating the AFI.
+On F2, confirm `l2_kib` with `slop_host --info` and compare runs with and
+without `--l2` on the same image. For a custom image, use
+`SLOP_AGFI="$my_agfi" slop-linux --disk "$test_disk" -- --l2` on a
+disposable disk. Restore the same disk contents before each comparison.
 
 In an image that has it, it is off until the host switches it on:
 `slop_host --l2` sets `CTRL.l2_en`, which is 0 after every CL reset. An old
