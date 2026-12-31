@@ -127,6 +127,14 @@ ln -s "$dl" "$SLOP_LINUX_CACHE/$tag"
 MOCK_KHZ=250000 MOCK_BITS=0 "$scripts/slop-linux" -- --timeout 60
 [[ $(cat "$HOME/slot") == "AFI 0 $public loaded 0 ok 0" ]]
 grep -Fq -- "--dtb $SLOP_LINUX_CACHE/$tag/slop-f2-250.dtb " "$HOME/log"
+# A custom image may include UltraRAM. Pass the runtime switch through
+# unchanged without turning it on for the default image.
+if grep -Fq -- ' --l2' "$HOME/log"; then exit 1; fi
+: > "$HOME/log"
+SLOP_AGFI=$candidate MOCK_KHZ=250000 MOCK_BITS=0 "$scripts/slop-linux" --tag test -- --l2 --timeout 60
+[[ $(cat "$HOME/slot") == "AFI 0 $candidate loaded 0 ok 0" ]]
+grep -Fq -- "--dtb $dl/slop-f2-250.dtb " "$HOME/log"
+grep -Fq -- '--console --on-reboot rerun --l2 --timeout 60' "$HOME/log"
 legacy=$SLOP_LINUX_CACHE/$old
 mkdir "$legacy"
 for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-100}.dtb; do

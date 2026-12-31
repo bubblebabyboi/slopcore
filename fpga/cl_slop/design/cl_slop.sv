@@ -337,6 +337,9 @@ module cl_slop
     .AXI_DATA_W   (512),
     .AXI_ID       (16'h0000),
     .RAM_SIZE     (RAM_SIZE),                 // docs/LINUX_PLATFORM.md
+`ifdef SLOP_L2_KIB
+    .L2_KIB       (`SLOP_L2_KIB),
+`endif
     .DDR_BASE     (64'h0),                    // SoC 0x8000_0000 -> AXI 0x0
     .CORE_CLK_KHZ (32'(`SLOP_CORE_CLK_KHZ)),
 `ifdef SLOP_LOCAL_MMCM_HZ
