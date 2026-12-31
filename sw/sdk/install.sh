@@ -4,9 +4,13 @@ set -euo pipefail
 export LC_ALL=C
 [[ $# == 1 && -n $1 && $1 != *[[:space:]]* ]] ||
   { echo "usage: bash sw/sdk/install.sh NEW_DIRECTORY (without spaces)" >&2; exit 2; }
-root=$(cd "$(dirname "$0")/../.." && pwd -P)
-mkdir -- "$1"
-cd -- "$1"
+unset CDPATH
+root=$(cd -P -- "$(dirname "$0")/../.." && pwd -P)
+# Keep cd on mkdir's physical path, even for "-" or a symlink before "..".
+dest=$1
+[[ $dest == /* ]] || dest=./$dest
+mkdir -- "$dest"
+cd -P -- "$dest"
 mkdir -p sdk/{include,lib,template} examples
 cp "$root/LICENSE" .
 src=$root/sw/sdk
