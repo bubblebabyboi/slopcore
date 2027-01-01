@@ -65,3 +65,33 @@ Record the commit, vector setting, strategy, worst setup and hold slack,
 total violations and utilization. This times the SoC alone. The
 [fixed MMCM profile](../../docs/FPGA_F2.md#experimental-322265625-mhz-core-clock-149)
 also needs a routed Shell build and a board check.
+
+### Optional full Shell placement experiment for #488
+
+The [250 MHz path report](https://github.com/bubblebabyboi/slopcore/pull/540)
+found five tight paths from data-cache tags to the memory queue. Wiring
+used 3.120 ns on the slowest one. Re-check these groups at the preceding
+clock milestone before choosing a region. The standalone SoC flow lacks
+the full Shell hierarchy.
+
+For an A/B comparison, start each run from the same full Shell post-opt
+checkpoint, after setting up the soft `pb_slop_cpu` region in SLR2 and
+before `place_design`. Leave the control run unchanged. Only in the
+experiment, from the repository root, run
+
+```tcl
+source fpga/scripts/load_pblock.tcl
+set local_load [slop_load_pblock CLOCKREGION_X1Y9]
+report_utilization -pblocks $local_load -file load_region.rpt
+```
+
+The region is an example. Pick one near both endpoint banks based on
+the control placement. This soft Pblock groups tag and valid registers
+and leaves Vivado free to optimize placement later. Check the selected
+counts against the netlist. Abort on a mismatch. Keep the same clock,
+constraints, directives, MMU and RTL, and compare routed logic and wire
+delay, congestion, fanout, global setup and hold, skew and resource use.
+A faster local path can make the rest of the design slower.
+
+Run `tclsh fpga/test/load_pblock_test.tcl` to check name selection and
+command ordering. The experiment requires Vivado for placement and routing.
