@@ -255,6 +255,8 @@ const vector<Proof> kProofs = {
       {"the tag is one bit short", "(out_q[w].tag == page_q[26:IW])",
        "(out_q[w].tag[25-IW:0] == page_q[25:IW])"},
       {"two pages that fit are mixed", "fits & ~{fits[2] || fits[1] || fits[0], fits[1] || fits[0], fits[0], 1'b0}", "fits", true}}},
+    // The joint induction query hit the CI deadline at DW=64. Prove the
+    // same six obligations separately within the same per-width budget.
     {"axi_memeng",
      {"rtl/fpga/slop_axi_memeng.sv"},
      {},
@@ -262,7 +264,9 @@ const vector<Proof> kProofs = {
      8,
      false,
      {{"one bit per byte goes unchecked", "m_axi_rdata[8*i +: 8] != expected[8*i +: 8]", "m_axi_rdata[8*i +: 7] != expected[8*i +: 7]"},
-      {"a later error replaces the first", "if (mism_q == 32'd0) fail_addr_q", "if (1'b1) fail_addr_q", true}}},
+      {"a later error replaces the first", "if (mism_q == 32'd0) fail_addr_q", "if (1'b1) fail_addr_q", true}},
+     {},
+     true},
     {"mbus_axi4",
      {"rtl/fpga/slop_mbus_axi4.sv"},
      {},
