@@ -126,6 +126,31 @@ the target buffers, large pages and speculative traffic. Older packed RTL
 traces lack selective SFENCE.VMA operands. Repack the original text or
 recapture before drawing conclusions about translation behavior.
 
+### Comparing cache capacity
+
+`memory` prints integer totals per trace from the out-of-order model. Each
+row includes the complete list of overrides so configurations remain distinct.
+For example, to compare two splits of 192 KiB of L1 on the same instructions,
+
+```bash
+build/core-model/core-model memory f2-v1-l2 icache=64 dcache=128 \
+  + f2-v1-l2 icache=128 dcache=64 : tools/core-model/tests/sort.trc.gz
+```
+
+Sum counts before computing IPC and misses per thousand instructions.
+The model samples events at the boundaries of the marked intervals. A
+successful refill counts once even if the request retried. When L2 is
+enabled, its hits plus misses equal the L1 instruction and data misses
+combined. With bypass, both L2 counts are zero. Dirty evictions count
+displaced L1 lines. The model does not track dirty L2 lines or host flushes.
+These totals cannot be compared directly to whole-boot write-back counters.
+
+The model uses 64-byte lines, address-space tags and recorded virtual
+addresses. Increasing the number of sets beyond 64 uses virtual bits above
+the 4 KiB page offset. The corresponding physical index can differ on
+hardware. The model cannot check synonyms, banking, access time or timing
+closure. Vary `load` separately to test load-use latency.
+
 ### Checking the two L2 modes
 
 After recording both `f2-v1-bypass` and `f2-v1-l2` from the same snapshots,

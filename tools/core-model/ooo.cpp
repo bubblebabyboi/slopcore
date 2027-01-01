@@ -61,13 +61,16 @@ uint64_t Refill(Memory* m, Cache* l1, uint64_t line, uint64_t now) {
   int lat = m->cfg.lat;
   if (m->cfg.l2) {
     if (Find(&m->l2, line)) {
+      ++m->seen.l2_hits;
       lat = m->cfg.l2lat;
     } else {
+      ++m->seen.l2_misses;
       lat += m->cfg.l2lat;
       Insert(&m->l2, line);
     }
   }
   const bool dirty = Insert(l1, line);
+  if (dirty) ++m->seen.dirty_evictions;
   uint64_t request = now + 1;
   if (dirty && m->victim == kVictimFirst)
     request = std::max(request + kBeats + 1, m->bus_free) + lat + kBeats;

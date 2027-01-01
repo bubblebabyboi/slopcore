@@ -127,6 +127,7 @@ struct Result {
   std::vector<uint64_t> insts;
   std::vector<PredictionCounts> predictions;
   uint64_t wrong = 0, imiss = 0, dmiss = 0, walks = 0;  // inside the regions
+  uint64_t l2_hits = 0, l2_misses = 0, dirty_evictions = 0;  // accepted L1 fills
   // Per instruction, the cycle; all but `retire` only out of order:
   std::vector<uint64_t> retire;
   std::vector<uint64_t> rename, done;  // done: a store's address is known
@@ -162,6 +163,7 @@ inline uint64_t VectorCycles(const std::vector<Inst>& in, size_t i) {
 
 struct Events {
   uint64_t imiss, dmiss, walks;
+  uint64_t l2_hits = 0, l2_misses = 0, dirty_evictions = 0;
 };
 // Called as instruction i retires, with the events so far: adds those of a
 // region at its end.
@@ -180,6 +182,9 @@ inline void CountEvents(const Trace& t, size_t i, size_t* region, Events now, Re
   r->imiss += sign * now.imiss;
   r->dmiss += sign * now.dmiss;
   r->walks += sign * now.walks;
+  r->l2_hits += sign * now.l2_hits;
+  r->l2_misses += sign * now.l2_misses;
+  r->dirty_evictions += sign * now.dirty_evictions;
 }
 
 // Address space tag: user addresses of different processes are different

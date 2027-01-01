@@ -103,6 +103,29 @@ int Predictions(const std::vector<Trace>& traces, const std::vector<Config>& con
   return 0;
 }
 
+// Event samples span all marked intervals of one trace. Keep exact totals
+// for combining windows of different lengths without rounding IPC or MPKI.
+int MemoryCounts(const std::vector<Trace>& traces, const std::vector<Config>& configs) {
+  for (const Config& c : configs)
+    if (!c.ooo) Fail("memory requires an out-of-order preset");
+  std::printf("configuration\ttrace\tinstructions\tcycles\ticache_misses\tdcache_misses"
+              "\tl2_hits\tl2_misses\tdirty_l1_evictions\twalks\n");
+  for (const Config& c : configs) {
+    for (const Trace& t : traces) {
+      const Result r = Run(t, c);
+      uint64_t insts = 0, cycles = 0;
+      for (uint64_t n : r.insts) insts += n;
+      for (uint64_t n : r.cycles) cycles += n;
+      std::printf("%s\t%s", c.label.c_str(), t.name.c_str());
+      for (uint64_t n : {insts, cycles, r.imiss, r.dmiss, r.l2_hits, r.l2_misses,
+                         r.dirty_evictions, r.walks})
+        std::printf("\t%" PRIu64, n);
+      std::printf("\n");
+    }
+  }
+  return 0;
+}
+
 // Instructions per cycle of every configuration on every program, and the
 // mean speed (geometric) against the first configuration.
 int Table(const std::vector<Trace>& traces, const std::vector<Config>& configs, bool csv,
@@ -196,6 +219,7 @@ int Usage() {
   std::printf(
       "core-model run [csv] [gain] CONFIG [+ CONFIG]... : TRACE...  instructions per cycle\n"
       "core-model predictions CONFIG [+ CONFIG]... : TRACE...       out-of-order misses by region (TSV)\n"
+      "core-model memory CONFIG [+ CONFIG]... : TRACE...            out-of-order cache totals per trace (TSV)\n"
       "core-model rtl [CONFIG] : TRACE...                          model (today) against RTL\n"
       "core-model accuracy CONFIG : PREFIX...                      compare OOO .trc.gz and .log (TSV)\n"
       "core-model compare-l2 ROOT NAME...                          align F2 bypass and enabled windows\n"
@@ -267,7 +291,7 @@ int main(int argc, char** argv) {
   // values, only those.
   auto close_group = [&] {
     for (Config& c : group) {
-      if (args[0] != "predictions" && !c.varied.empty())
+      if (args[0] != "predictions" && args[0] != "memory" && !c.varied.empty())
         c.label = c.label.substr(0, c.label.find(' ')) + c.varied;
       configs.push_back(c);
     }
@@ -318,5 +342,6 @@ int main(int argc, char** argv) {
   if (args[0] == "rtl") return CompareRtl(traces, configs[0]);
   if (args[0] == "run") return Table(traces, configs, csv, gain);
   if (args[0] == "predictions" && !csv && !gain) return Predictions(traces, configs);
+  if (args[0] == "memory" && !csv && !gain) return MemoryCounts(traces, configs);
   return Usage();
 }

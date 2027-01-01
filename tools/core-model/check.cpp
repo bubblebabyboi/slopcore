@@ -348,8 +348,9 @@ int CheckPredictionCounts() {
   Result totals;
   size_t region = 0;
   for (uint64_t i = 0; i <= 8; i++)
-    CountEvents(adjacent, i, &region, {i, 2 * i, 3 * i}, &totals);
-  if (totals.imiss != 5 || totals.dmiss != 10 || totals.walks != 15 || region != 3) {
+    CountEvents(adjacent, i, &region, {i, 2 * i, 3 * i, 4 * i, 5 * i, 6 * i}, &totals);
+  if (totals.imiss != 5 || totals.dmiss != 10 || totals.walks != 15 || region != 3 ||
+      totals.l2_hits != 20 || totals.l2_misses != 25 || totals.dirty_evictions != 30) {
     std::printf("FAIL event counts across shared region boundaries\n");
     return 1;
   }
