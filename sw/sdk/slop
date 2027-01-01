@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Bare-metal C projects for the 250 MHz scalar image with 4 MiB L2.
+set -euo pipefail
+unset CDPATH
+export LC_ALL=C
+usage() {
+  cat <<'USAGE'
+slop new NAME [--lang c]   create a bare-metal C project
+slop build                 build the current project for the 250 MHz F2
+slop run --on f2           build and run on this F2 with slop-run (slot 0)
+USAGE
+}
+fail() { echo "slop: $*" >&2; exit 2; }
+valid_name() {
+  [[ $1 =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]] ||
+    fail "use a project name with letters, numbers, underscores or internal hyphens"
+}
+here=$(cd -P -- "$(dirname "$0")" && pwd -P)
+sdk=$here/../sdk
+if [[ -f $here/sdk.mk ]]; then sdk=$here; fi
+[[ -f $sdk/sdk.mk && $sdk != *[[:space:]]* ]] || fail "use an SDK path without spaces"
+case ${1-} in
+  -h|--help) usage; exit 0 ;;
+  new)
+    [[ $# == 2 || ( $# == 4 && $3 == --lang && $4 == c ) ]] ||
+      fail "usage: slop new NAME [--lang c]"
+    valid_name "$2"
+    mkdir -- "$2"
+    cp "$sdk/template/"{Makefile,main.c} "$2/"
+    echo "Created $2. Run cd $2 && slop build"
+    exit 0 ;;
+  build) [[ $# == 1 ]] || fail "usage: slop build" ;;
+  run)
+    [[ $# == 3 && $2 == --on && $3 == f2 ]] || fail "usage: slop run --on f2"
+    image=agfi-0fc649bfee983c436
+    [[ ${SLOP_AGFI-$image} == "$image" ]] || fail "this target requires SLOP_AGFI=$image"
+    command -v slop-run >/dev/null || fail "put the F2 playground's slop-run on PATH"
+    echo "F2 billing continues until you stop the instance. slop-run may reload slot 0." >&2
+    ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+name=${PWD##*/}
+valid_name "$name"
+[[ -f Makefile ]] || fail "run this in a Slopcore project or example directory"
+# Pass the installed SDK explicitly so a project can live anywhere. Rebuild
+# before handing the flat image to the host, even on a coarse timestamp FS.
+unset MAKEFLAGS MFLAGS MAKEOVERRIDES
+make -s -B -f Makefile slop-build SLOP_SDK="$sdk" PROG="$name" VECTOR=0 OUT=build/f2 SLOP_CORE_HZ=250000000
+bin=build/f2/$name.bin
+[[ -s $bin ]] || fail "expected $bin"
+echo "Built $bin"
+if [[ $1 == run ]]; then
+  export SLOP_AGFI=$image
+  exec slop-run "$bin" -- --l2 --verify --exit "SLOP TEST PASS $name"
+fi
