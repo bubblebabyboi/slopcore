@@ -29,37 +29,54 @@ int main(int argc, char** argv) {
   const Run spike = ReadSpike(file, &spike_end, true);
   if (ReadSpike(file, &legacy_end).size() != 4 || !legacy_end) return 1;
   std::remove(file);
+  const std::vector<TrapCount> single = {{3, 4}};
   if (!core_end || !spike_end || core.size() != 5 || !Compare(core, spike, true).empty() ||
-      !CheckDirected(core, tohost).empty() || !CheckDirected(spike, tohost).empty()) return 1;
+      !CheckDirected(core, tohost, single).empty() || !CheckDirected(spike, tohost, single, true).empty()) return 1;
 
-  // --expect-trap has a stricter contract than the multi-trap PMP tests.
-  if (!CheckDirected(core, tohost, 4).empty() || !CheckDirected(spike, tohost, 4).empty() ||
-      CheckDirected(core, tohost, 6).empty()) return 1;
-  Run extra = core;
-  extra.insert(extra.begin() + 2, core[2]);
-  if (CheckDirected(extra, tohost, 4).empty() || !CheckDirected(extra, tohost).empty()) return 1;
+  // Both cores log the mode at the exception. Spike omits it.
+  Run wrong_mode = core;
+  wrong_mode[2].priv = 1;
+  if (Compare(core, wrong_mode, false).empty() || !Compare(wrong_mode, spike, true).empty() ||
+      CheckDirected(wrong_mode, tohost, single).empty() || CheckDirected(core, tohost, {{3, 6}}).empty()) return 1;
+
+  // The same cause in two modes, as in the S- and M-mode PMP fetch tests.
+  // A skipped path or duplicate trap must fail even with a passing verdict.
+  const std::vector<TrapCount> mixed = {{3, 4}, {1, 4}};
+  Run two = core, spike_two = spike;
+  two.insert(two.begin() + 2, wrong_mode[2]);
+  spike_two.insert(spike_two.begin() + 2, spike[2]);
+  if (!CheckDirected(two, tohost, mixed).empty() || !CheckDirected(spike_two, tohost, mixed, true).empty() ||
+      CheckDirected(two, tohost, single).empty() || CheckDirected(core, tohost, mixed).empty() ||
+      CheckDirected(spike, tohost, mixed, true).empty()) return 1;
+  two[2].priv = 3;
+  if (CheckDirected(two, tohost, mixed).empty()) return 1;
+  const std::vector<TrapCount> optional = {{3, 4, 1, 1}};
+  has_vectors = false;
+  if (!CheckDirected(core, tohost, optional).empty() || CheckDirected(two, tohost, optional).empty()) return 1;
+  has_vectors = true;
+  if (CheckDirected(core, tohost, optional).empty() || !CheckDirected(two, tohost, optional).empty()) return 1;
 
   // Identical but incomplete traces, or two matching failures, must still fail.
-  if (CheckDirected({}, tohost).empty() || CheckDirected(core, tohost + 8).empty()) return 1;
+  if (CheckDirected({}, tohost, single).empty() || CheckDirected(core, tohost + 8, single).empty()) return 1;
   for (size_t i : {0, 2, 3, 4}) {
     Run bad = core;
     bad.erase(bad.begin() + i);
-    if (CheckDirected(bad, tohost).empty()) return 1;
+    if (CheckDirected(bad, tohost, single).empty()) return 1;
   }
   Run bad = core;
   bad.push_back(core.back());
-  if (CheckDirected(bad, tohost).empty()) return 1;
+  if (CheckDirected(bad, tohost, single).empty()) return 1;
   bad = core;
   bad[3].stores[0][2] = 3;
-  if (CheckDirected(bad, tohost).empty()) return 1;
+  if (CheckDirected(bad, tohost, single).empty()) return 1;
   bad = core;
   bad.back().pc += 4;
-  if (CheckDirected(bad, tohost).empty()) return 1;
+  if (CheckDirected(bad, tohost, single).empty()) return 1;
   bad = core;
   bad.back().insn = 0xa001;  // compressed self-jump is valid too
-  if (!CheckDirected(bad, tohost).empty()) return 1;
+  if (!CheckDirected(bad, tohost, single).empty()) return 1;
   bad.back().x[1] = 0x1234;
-  if (CheckDirected(bad, tohost).empty()) return 1;
+  if (CheckDirected(bad, tohost, single).empty()) return 1;
 
   // The right HTIF verdict is insufficient if anything before it differed.
   bad = core;

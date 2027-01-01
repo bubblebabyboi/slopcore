@@ -59,10 +59,16 @@ using Run = std::vector<Step>;
 // keep_end includes the first retired jump of the exit loop for validation.
 Run ReadCore(const std::string& path, bool timer, bool* ended, bool keep_end = false);   // +slop_trace
 Run ReadSpike(const std::string& path, bool* ended, bool keep_end = false);  // -l --log-commits
-// sw/core-tests built with SPIKE_HTIF: require entry, a handled trap and
-// the final passing store to this ELF's tohost. Empty on success.
-// A nonnegative cause also requires exactly one trap of that kind.
-std::string CheckDirected(const Run& run, uint64_t tohost, int cause = -1);
+// Expected exceptions in a fixed directed test. priv is the executing mode,
+// even when MPRV makes a load or store use another mode's permissions.
+struct TrapCount {
+  int priv;
+  uint64_t cause;
+  unsigned count = 1, extra_vector = 0;
+};
+// Require entry, every expected trap and the final passing store to this
+// ELF's tohost. Spike omits trap privilege, so sum each cause across modes.
+std::string CheckDirected(const Run& run, uint64_t tohost, const std::vector<TrapCount>& traps, bool spike = false);
 // The first difference in words, empty if there is none. Spike logs CSRs that
 // change on the side too, so with it only those that both log must agree.
 std::string Compare(const Run& want, const Run& got, bool spike);
