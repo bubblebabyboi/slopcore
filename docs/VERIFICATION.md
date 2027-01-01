@@ -162,8 +162,11 @@ The separate `formal-walk` target uses the same pinned Yosys and Bitwuzla to
 prove that every live page walk passed PMP at launch and retains the same
 request, address, operation and permission through the reply. It checks the
 MMU input against the original grant and PMP decision, including immediate
-denials and PMP writes that abort a walk. It runs locally on both F2 core
-configurations with unrestricted bus and interrupt inputs. Registers outside
+denials and PMP writes that abort a walk. It also proves that a live walk
+cannot enter `CLEAN` and the registered reply is high exactly when a live
+walk is in `DONE`. The D-cache unit proof separately tests drops before and
+on the edge entering `DONE`. The integrated proof runs locally on both F2
+core configurations with unrestricted bus and interrupt inputs. Registers outside
 the logic read by the assertions can take arbitrary values. The solver also
 finds a transition between states satisfying the invariants that ends in a
 permitted TLB fill.
@@ -208,7 +211,7 @@ None of these checks establishes the correctness of all earlier queue
 contents, a full MMU walk or the instruction history through retirement.
 The formal workflow runs these checks before the unit proofs.
 
-**Out-of-order fault inventory (#193, December 30).** Count the site
+**Out-of-order fault inventory (#193).** Count the site
 changed in the production source, once per deliberate fault. Names below omit
 `slop_ooo_`. The stand-alone timing wrappers are excluded. Each of the 27
 modules has at least one direct test. This measures where the tests inject
@@ -219,12 +222,12 @@ faults. It does not measure the fraction of all possible bugs detected.
 | [Units](../tb/formal/run.cpp), front end | fetch_look 10, decode_one 15 |
 | Units, rename and retirement | map_ram 1, map 3, rename 11, regfile 6, rob 13 |
 | Units, issue and execution | iq 17, exec 16, alu 5, branch 5, slow 15, head 17 |
-| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 58, dcache_ram 9 |
+| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 59, dcache_ram 9 |
 | [Interfaces](../tb/formal/prove_interfaces.sh), fetch | fetch 11, fetch_pages 17, fetch_target 3, fetch_queue 15 |
 | Interfaces, decode and control | decode 20, decode_op 8, core 13, vec 13 |
 
 The unit runner also changes the fetch package helper that recognizes x5
-as a link register. This gives 266 module faults and one package fault in
+as a link register. This gives 267 module faults and one package fault in
 the unit runner, plus 100 interface faults. Keep the local `formal-pick`
 experiment separate.
 
