@@ -4,6 +4,7 @@
 //
 //   misses [virtual] [cold] TRACE...
 //   misses rows [cold] TRACE...       how often would trusting a row at 2 help?
+//   misses l1 [virtual] [cold] TRACE...   8-way cache sizes with both TLBs
 //   misses check                      are the tables as large as they say?
 //
 // prints the sum over all traces, one line `name count` per event. What counts
@@ -13,6 +14,9 @@
 // the trace has them; `virtual` leaves them out, like the core model does.
 // `cold` starts every region with empty tables, to compare two traces that
 // differ before it.
+// l1 counts mapping records across the entire trace. The two without_map
+// counters count measured instructions and data accesses outside machine
+// mode that lack an explicit page record, even with virtual selected.
 #include <array>
 #include <cinttypes>
 #include <cstdlib>
@@ -183,8 +187,12 @@ struct Rows {
   }
 };
 
+enum class Mode { All, Rows, L1 };
+
 struct Machine {
+  Mode mode;
   std::unique_ptr<Rows> rows;
+  Counter mappings{"map_records"}, no_code{"instructions_without_map"}, no_data{"data_without_map"};
   std::vector<Counter> insts;
   std::vector<L1> icaches, dcaches;
   std::vector<Hierarchy> hierarchies;
@@ -203,13 +211,20 @@ const char* const kNames[kKinds] = {
     "calls", "returns", "loads", "stores", "atomics", "misaligned", "fp", "vector", "csr",
     "sfence", "satp", "traps", "gaps"};
 
-Machine MakeMachine(bool rows = false) {
+Machine MakeMachine(Mode mode = Mode::All) {
   Machine m;
-  if (rows) {
+  m.mode = mode;
+  if (mode == Mode::Rows) {
     m.rows = std::make_unique<Rows>();
     return m;
   }
   for (const char* name : kNames) m.insts.push_back({name});
+  if (mode == Mode::L1) {
+    for (int kib : {64, 128}) m.icaches.push_back(MakeL1("icache", kib, 8, true));
+    for (int kib : {32, 64, 128}) m.dcaches.push_back(MakeL1("dcache", kib, 8, true));
+    m.tlbs.push_back({{"tlbselective.32+2048"}, MakeTlb(32, 2048, true)});
+    return m;
+  }
   for (int kib : {8, 16, 32, 64})
     for (int ways : {2, 4, 8}) {
       m.icaches.push_back(MakeL1("icache", kib, ways));
@@ -285,15 +300,19 @@ bool Follows(const Inst& x) {
 struct Replay {
   Machine* m;
   uint64_t asid = 0;
+  bool use_pages = true;
   std::unordered_map<uint64_t, uint64_t> pages;  // from page records
   // Looked up last, so certainly there now:
   uint64_t code_line = kNone, data_line = kNone, code_page = kNone, data_page = kNone;
 
-  uint64_t Line(const Inst& x, uint64_t va) const {
+  uint64_t Line(const Inst& x, uint64_t va, bool* missing) const {
     if (x.priv == 3) return va >> kLineShift;
     va = Tagged(va, asid);
     const auto it = pages.find(va & ~UINT64_C(4095));
-    return (it == pages.end() ? va : it->second | (va & 4095)) >> kLineShift;
+    // QEMU omits identity maps. An absent record can also mean that
+    // physical addresses are unavailable. Count either as a limitation.
+    if (it == pages.end()) *missing = true;
+    return (!use_pages || it == pages.end() ? va : it->second | (va & 4095)) >> kLineShift;
   }
 
   void Data(uint64_t line) {
@@ -306,10 +325,11 @@ struct Replay {
     const uint64_t page = PageOf(va, asid);
     if (x.priv == 3 || page == *newest) return;
     // The page walk of today's core reads through the data cache.
-    if (m->tlbs[0].Look(page) == CountedTlb::kWalked)
+    const auto answer = m->tlbs[0].Look(page);
+    if (answer == CountedTlb::kWalked)
       for (int level = 2; level >= LeafLevel(va); level--)
         Data(PteAddress(va, level) >> kLineShift);
-    bool changed = false;
+    bool changed = m->mode == Mode::L1 && answer != CountedTlb::kHit;
     for (size_t i = 1; i < m->tlbs.size(); i++) changed |= m->tlbs[i].Look(page) != CountedTlb::kHit;
     if (changed) code_page = data_page = kNone;  // code and data share a TLB
     *newest = page;
@@ -327,9 +347,10 @@ struct Replay {
         x.trap, !next_trapped && !Follows(x)};
     for (int k = 0; k < kKinds; k++) m->insts[k].Add(events[k]);
 
+    bool code_missing = false, data_missing = false;
     for (uint64_t va : {x.pc, x.pc + x.len - 1}) {
       Translate(x, va, &code_page);
-      const uint64_t line = Line(x, va);
+      const uint64_t line = Line(x, va, &code_missing);
       if (line == code_line) continue;
       code_line = line;
       for (L1& c : m->icaches) Miss(&c, line);
@@ -337,7 +358,11 @@ struct Replay {
     }
     if (mem && !(x.priv == 3 && x.aux < 0x80000000u)) {
       Translate(x, x.aux, &data_page);
-      Data(Line(x, x.aux));
+      Data(Line(x, x.aux, &data_missing));
+    }
+    if (m->mode == Mode::L1) {
+      m->no_code.Add(code_missing);
+      m->no_data.Add(data_missing);
     }
 
     if (jumps)
@@ -382,7 +407,10 @@ std::vector<Counter*> Counters(Machine* m) {
     return {&r.instructions, &r.branches, &r.skipped, &r.old, &r.today, &r.trial, &r.saved, &r.lost};
   }
   std::vector<Counter*> all;
-  for (Counter& c : m->insts) all.push_back(&c);
+  if (m->mode == Mode::L1)
+    all = {&m->insts[kInsts], &m->mappings, &m->no_code, &m->no_data};
+  else
+    for (Counter& c : m->insts) all.push_back(&c);
   for (L1& c : m->icaches) all.push_back(&c.misses);
   for (L1& c : m->dcaches) all.push_back(&c.misses);
   for (Hierarchy& h : m->hierarchies) {
@@ -397,10 +425,53 @@ std::vector<Counter*> Counters(Machine* m) {
 
 // Empties all tables and keeps the counts.
 void Empty(Machine* m) {
-  Machine fresh = MakeMachine(bool(m->rows));
+  Machine fresh = MakeMachine(m->mode);
   const std::vector<Counter*> from = Counters(m), to = Counters(&fresh);
   for (size_t i = 0; i < from.size(); i++) to[i]->n = from[i]->n;
   *m = std::move(fresh);
+}
+
+void RunRecords(TraceFile* file, bool use_pages, bool cold, Machine* m, bool marked, uint64_t total) {
+  Replay replay = {};
+  replay.m = m;
+  replay.use_pages = use_pages;
+  counting = false;
+  uint64_t n = 0;
+  bool have = false;
+  Inst x;
+  std::vector<Record> pending;
+  for (Record r; Read(file, &r);) {
+    if (r.info & kPageRecord) {
+      if (m->mode == Mode::L1) {
+        // The page records precede the instruction they describe.
+        // Retire the previous instruction before applying a new map.
+        ++m->mappings.n;  // whole trace, including warmup
+        pending.push_back(r);
+      } else if (use_pages) replay.pages[r.pc] = r.aux;
+      continue;
+    }
+    const Inst next = Expand(r);
+    if (have) {
+      x.next = next.pc;
+      x.taken = x.next != x.pc + x.len;
+      replay.Step(x, next.trap);
+    }
+    for (const Record& page : pending) replay.pages[page.pc] = page.aux;
+    pending.clear();
+    x = next;
+    have = true;
+    if (marked) {
+      const int mark = PerfMark(r);
+      if (mark) counting = mark == 1;
+      if (mark == 1 && cold) {
+        Empty(m);
+        replay.code_line = replay.data_line = kNone;
+        if (m->mode == Mode::L1) replay.code_page = replay.data_page = kNone;
+      }
+    } else {
+      counting = n++ >= total / 4;
+    }
+  }
 }
 
 void Run(const std::string& path, bool use_pages, bool cold, Machine* m) {
@@ -412,45 +483,15 @@ void Run(const std::string& path, bool use_pages, bool cold, Machine* m) {
     marked = marked || PerfMark(r) == 1;
   }
   Close(&first);
-
-  Replay replay = {};
-  replay.m = m;
   TraceFile file = OpenTrace(path);
-  counting = false;
-  uint64_t n = 0;
-  bool have = false;
-  Inst x;
-  for (Record r; Read(&file, &r);) {
-    if (r.info & kPageRecord) {
-      if (use_pages) replay.pages[r.pc] = r.aux;
-      continue;
-    }
-    const Inst next = Expand(r);
-    if (have) {
-      x.next = next.pc;
-      x.taken = x.next != x.pc + x.len;
-      replay.Step(x, next.trap);
-    }
-    x = next;
-    have = true;
-    if (marked) {
-      const int mark = PerfMark(r);
-      if (mark) counting = mark == 1;
-      if (mark == 1 && cold) {
-        Empty(m);
-        replay.code_line = replay.data_line = kNone;
-      }
-    } else {
-      counting = n++ >= total / 4;
-    }
-  }
+  RunRecords(&file, use_pages, cold, m, marked, total);
   Close(&file);
 }
 
 // A weakly taken row beats a fast counter saying not taken in the trial
 // alone. A confident tagged entry still beats the row.
 bool CheckRows() {
-  Machine m = MakeMachine(true);
+  Machine m = MakeMachine(Mode::Rows);
   counting = true;
   Inst x = Decode(0x80000000, 0x00000463);  // beq x0, x0, .+8
   x.taken = true;
@@ -468,6 +509,28 @@ bool CheckRows() {
   b.match[0] = true;
   b.read[0].counter = -2;
   return !r.weak.ahead.Guess(x.pc);
+}
+
+// An initially unmapped page moves between two loads. The first load
+// must still use its original instruction and data lines. Both are in
+// one page, so the one walk fetches three more lines in the data cache.
+bool CheckL1(bool physical) {
+  constexpr Record load{0x4000, 0x4040, 0x3003, 0};
+  const Record records[] = {load, {0x4000, 0x8000, 0, kPageRecord}, load, {0x4004, 0, 0x13, 0}};
+  TraceFile t{std::tmpfile(), false, ""};
+  if (!t.file) return false;
+  const bool wrote = std::fwrite(records, sizeof records, 1, t.file) == 1;
+  std::rewind(t.file);
+  Machine m = MakeMachine(Mode::L1);
+  RunRecords(&t, physical, false, &m, false, 3);
+  Close(&t);
+  if (!wrote || m.insts[kInsts].n != 2 || m.mappings.n != 1 || m.no_code.n != 1 ||
+      m.no_data.n != 1 || m.tlbs[0].walks.n != 1) return false;
+  for (const L1& c : m.icaches)
+    if (c.misses.n != (physical ? 2u : 1u)) return false;
+  for (const L1& c : m.dcaches)
+    if (c.misses.n != (physical ? 5u : 4u)) return false;
+  return true;
 }
 
 // Goes through some loops four times. A table that has room for everything in
@@ -488,6 +551,10 @@ int Check() {
       {kRead, 3000, 0, 64, 3, {{"l2.256K", 3001}, {"l2.128K", -3001}}},
       {kRead, 200, 0, 4160, 0, {{"tlb.256", 201}, {"tlb.32+256", 201}, {"tlb.32+128", -201}}}};
   int mistakes = !CheckRows();
+  if (!CheckL1(true) || !CheckL1(false)) {
+    std::fprintf(stderr, "L1 mapping check failed\n");
+    mistakes++;
+  }
   for (const Loop& loop : loops) {
     Machine m = MakeMachine();
     Replay replay = {};
@@ -517,24 +584,34 @@ int Check() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  bool use_pages = true, cold = false, rows = false;
+  bool use_pages = true, cold = false;
+  Mode mode = Mode::All;
   std::vector<std::string> traces;
   for (int i = 1; i < argc; i++) {
     const std::string arg = argv[i];
     if (arg == "virtual") use_pages = false;
-    else if (arg == "rows") rows = true;
-    else if (arg == "cold") cold = true;
+    else if (arg == "rows" || arg == "l1") {
+      if (mode != Mode::All) {
+        std::fprintf(stderr, "misses: select only one study mode (rows or l1)\n");
+        return 2;
+      }
+      mode = arg == "rows" ? Mode::Rows : Mode::L1;
+    } else if (arg == "cold") cold = true;
     else traces.push_back(arg);
   }
   if (traces == std::vector<std::string>{"check"}) return Check();
   if (traces.empty()) {
-    std::fprintf(stderr, "misses [virtual] [cold] TRACE...\nmisses rows [cold] TRACE...\nmisses check\n");
+    std::fprintf(stderr, "misses [virtual] [cold] TRACE...\nmisses rows [cold] TRACE...\n"
+                         "misses l1 [virtual] [cold] TRACE...\nmisses check\n");
     return 2;
   }
-  Machine m = MakeMachine(rows);
+  Machine m = MakeMachine(mode);
   for (const std::string& path : traces) {
     Empty(&m);
-    Run(path, use_pages && !rows, cold, &m);
+    Run(path, use_pages && mode != Mode::Rows, cold, &m);
   }
+  if (mode == Mode::L1 && use_pages && (m.no_code.n || m.no_data.n))
+    std::fprintf(stderr, "misses l1: some accesses lack page records and use tagged virtual addresses. "
+                         "QEMU may omit identity mappings.\n");
   for (const Counter* c : Counters(&m)) std::printf("%-26s %12" PRIu64 "\n", c->name.c_str(), c->n);
 }
