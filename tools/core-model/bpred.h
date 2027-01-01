@@ -81,6 +81,7 @@ struct Bpred {
   bool moved;                      // a branch or a redirect in the last cycle
   bool replay = false;             // a redirect in the last cycle
   bool any_order;
+  bool trust_weak_taken = false;    // misses rows experiment only, not the RTL
   struct { bool valid = false, taken = false, wrong = false; } in_mem, train;
   // A row that has been read to learn. It is written one cycle later.
   struct Learning { bool valid = false; uint32_t place = 0; Counts counts; } learn;
@@ -115,6 +116,10 @@ struct Bpred {
       return true;
     }
     const uint8_t c = b.counts.of[2 * b.before + after];
+    if (trust_weak_taken && c == 2 && !counts.empty()) {
+      *taken = true;
+      return true;
+    }
     *taken = c == 3;
     return (c == 0 || c == 3) && !counts.empty();
   }
