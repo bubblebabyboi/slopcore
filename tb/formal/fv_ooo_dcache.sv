@@ -649,6 +649,16 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     h_miss: assert ((miss == (line == PICK)) && (miss_q == (line == ASK)));
 
     // Where the bus is
+    // Compare the registered request directly with the original state
+    // decode, also when the old line or a stalled bus blocks the device.
+    a_bus_idle: assert (dut.bus_idle_q == (line == IDLE));
+    a_bus_device: assert (dut.bus_device_q == ((side == DEVICE) && (line == IDLE)));
+    a_bus_line: assert (dut.bus_line_q == (line inside {PICK, ASK}));
+    a_bus_send: assert (dut.bus_send_q == ((old == SEND) && (line != FILL)));
+    a_bus_valid: assert (bus_valid == (((old == SEND) && (line != FILL)) ||
+                         ((old == NONE) && (((line inside {PICK, ASK}) && !dut.hold_q && !dut.whole_q) ||
+                                            ((side == DEVICE) && (line == IDLE))))));
+    a_device_goes: assert (dut.device_goes == (bus_beat && (old == NONE) && (side == DEVICE) && (line == IDLE)));
     h_owes:  assert ((bus.owes_q == ((line == FILL) || (side == ANSWER))) &&
                      (bus.burst_q == ((old == SEND) && (line != FILL) && (dut.count_q != '0))));
     if (bus.burst_q) h_burst: assert ((bus.beats_q == '0) &&
@@ -668,6 +678,12 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
   always_comb if (started && rst_ni) begin
     c_hit_fill:   cover (hits && (line == FILL));
     c_hit_back:   cover (hits && (old == SEND));
+    c_send_wait:  cover ((old == SEND) && (line == FILL) && !bus_rsp);
+    c_dev_block:  cover (dut.bus_device_q && (old == SEND) && bus_beat && bus_last);
+    c_dev_wait:   cover (dut.bus_device_q && (old == NONE) && !bus_ready);
+    c_dev_miss:   cover ((side == LOOK) && !dut.cached_q && !dut.early_q && dut.miss);
+    c_init_end:   cover ((line == INIT) && dut.last_set);
+    c_clean_end:  cover (dut.clean_done);
     c_put_ask:    cover (put_ready && (line == ASK));
     c_out_early:  cover (bus_beat && bus_write && !one && (line == SWAP));
     c_put_back:   cover (put_ready && (old == SEND));

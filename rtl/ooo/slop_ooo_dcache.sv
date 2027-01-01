@@ -787,6 +787,9 @@ module slop_ooo_dcache
   assign load_misses = page_i.fetch && !wrong_bank && !m2_hit;
   assign miss = can_miss && (load_misses || ((put_looks || side_looks) && !look_hit));
   assign miss_addr = load_misses ? m2_addr : look;
+  wire start_clean = (side_q == CLEAN) && (old_state_q == NONE);
+  wire last_fill = bus_rsp_valid_i && last_word;
+  wire last_send = bus_takes && last_word;
   assign clean_done = (line_q == SCAN) && (old_state_q == NONE) && (written == '0) && last_set;
 
   // Stores for the line that is missing.
@@ -888,13 +891,13 @@ module slop_ooo_dcache
         IDLE: begin
           set_q <= (side_q == CLEAN) ? '0 : miss_addr.set;
           if (miss) line_q <= PICK;
-          else if ((side_q == CLEAN) && (old_state_q == NONE)) begin
+          else if (start_clean) begin
             line_q   <= SCAN;
             cleans_q <= 1'b1;
           end
         end
         PICK, ASK: line_q <= line_goes ? FILL : enters ? SWAP : ASK;
-        FILL: if (bus_rsp_valid_i && last_word) line_q <= SWAP;
+        FILL: if (last_fill) line_q <= SWAP;
         SWAP: line_q <= POST;
         POST: line_q <= cleans_q ? SCAN : IDLE;
         SCAN: if (old_state_q == NONE) begin
@@ -931,6 +934,7 @@ module slop_ooo_dcache
   logic [TAG_W-1:0] old_tag_q;
   set_t             old_set_q;
   word_t            old_way_q, next_bank;
+  logic             send_beat;
   assign next_bank = (count_q + 1'b1) ^ old_way_q;
   logic [TAG_W-1:0] old_tag;
   logic [63:0]      old_word_q;
@@ -949,7 +953,7 @@ module slop_ooo_dcache
       unique case (old_state_q)
         READ1:   old_state_q <= READ2;
         READ2:   old_state_q <= SEND;
-        SEND:    if (bus_takes && last_word) old_state_q <= NONE;
+        SEND:    if (last_send) old_state_q <= NONE;
         default: if (line_reads) old_state_q <= READ1;
       endcase
     end
@@ -964,17 +968,40 @@ module slop_ooo_dcache
     // belong to a refill here. Advance only on an accepted write, so the
     // bus sees a registered word even if it stalls between beats.
     if (old_state_q == READ2) old_word_q <= ram[old_way_q];
-    else if ((old_state_q == SEND) && bus_takes) old_word_q <= old_q[next_bank];
+    else if (send_beat) old_word_q <= old_q[next_bank];
   end
 
   // ---- Memory bus ----
+  // Decode the request on the edge that enters each state. The arbiter
+  // needs valid before it can select a write and return ready through
+  // the L2 bypass. Keep the hold and whole-line decisions in parallel.
+  (* keep = "true" *) logic bus_idle_q, bus_device_q, bus_line_q, bus_send_q;
+  wire idle_d = ((line_q == IDLE) && !miss && !start_clean) ||
+                ((line_q == POST) && !cleans_q) || clean_done;
+  wire device_d = ((side_q == LOOK) && !cached_q && !early_q) ||
+                  ((side_q == DEVICE) && !device_goes);
+  wire send_d = (old_state_q == READ2) || ((old_state_q == SEND) && !last_send);
+  // SEND may wait behind a stalled refill. Only NONE can start a new one.
+  wire fill_stays = (line_q == FILL) && !last_fill;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) begin
+      bus_idle_q   <= 1'b0;
+      bus_device_q <= 1'b0;
+      bus_line_q   <= 1'b0;
+      bus_send_q   <= 1'b0;
+    end else begin
+      bus_idle_q   <= idle_d;
+      bus_device_q <= idle_d && device_d;
+      bus_line_q   <= miss || ((line_q inside {PICK, ASK}) && !line_goes && !enters);
+      bus_send_q   <= send_d && !fill_stays;
+    end
   assign bus_takes = bus_req_valid_o && bus_req_ready_i;
+  assign send_beat = bus_send_q && bus_req_ready_i;
   assign line_goes = bus_takes && (old_state_q == NONE);  // used only if line_q asks
-  assign device_goes = bus_takes && (old_state_q == NONE) && (side_q == DEVICE) && (line_q == IDLE);
+  assign device_goes = bus_req_ready_i && (old_state_q == NONE) && bus_device_q;
   always_comb begin
-    bus_req_valid_o = ((old_state_q == SEND) && (line_q != FILL)) ||
-                      ((old_state_q == NONE) && (((line_q inside {PICK, ASK}) && !hold_q && !whole_q) ||
-                                                 ((side_q == DEVICE) && (line_q == IDLE))));
+    bus_req_valid_o = bus_send_q || ((old_state_q == NONE) &&
+                       (bus_device_q || (bus_line_q && !hold_q && !whole_q)));
     bus_req_wdata_o = old_word_q;  // to read, it means nothing
     bus_req_be_o = 8'hFF;
     bus_req_last_o = 1'b1;
@@ -983,7 +1010,7 @@ module slop_ooo_dcache
       bus_req_write_o = 1'b1;
       bus_req_len_o = 8'(WAYS - 1);
       bus_req_last_o = last_word;
-    end else if (line_q == IDLE) begin
+    end else if (bus_idle_q) begin
       bus_req_addr_o = side_addr_q;
       bus_req_write_o = side_op_q == DOP_STORE;
       bus_req_len_o = 8'd0;
@@ -1042,6 +1069,11 @@ module slop_ooo_dcache
     end else if (chk_live_q) begin
       chk_put_q <= put_i.addr[11:3];
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= !bus_req_last_o;
+      if ((bus_idle_q != (line_q == IDLE)) ||
+          (bus_device_q != ((line_q == IDLE) && (side_q == DEVICE))) ||
+          (bus_line_q != (line_q inside {PICK, ASK})) ||
+          (bus_send_q != ((old_state_q == SEND) && (line_q != FILL))))
+        $error("slop_ooo_dcache: registered request differs from the bus state");
       if (swaps && (chk_same != '0))
         $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
       if (swaps && (TAG_W'(tag_q[RESIDENT_W-1:0]) != tag_q))
