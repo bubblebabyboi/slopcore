@@ -2,10 +2,10 @@
 # Run Slopcore CL tests in the aws-fpga HDK XSIM environment (issue #54).
 #
 #   fpga/scripts/sim_cl_slop.sh [--reference-core] [--vector|--no-vector] [--mmu|--no-mmu]
-#                               <fw_dir> <test> [<test> ...]
+#                              [--dcache-kib 32|128] <fw_dir> <test> [<test> ...]
 #
 # The CL has the out-of-order core with the FPGA settings, as in the image, or
-# the reference core with the same settings. The vector and MMU switches
+# the reference core with the same settings. The vector, data cache and MMU switches
 # work as in build_cl_slop.sh.
 # <fw_dir> holds the firmware images the tests load through PCIS:
 #   cpu_soc_test.bin fpga_smoke_test.bin f2_platform_test.bin
@@ -21,6 +21,7 @@ set -euo pipefail
 REFERENCE_CORE=
 VECTOR=
 MMU=
+DCACHE_KIB=
 while :; do
   case "${1:-}" in
     --reference-core) REFERENCE_CORE=1; shift ;;
@@ -30,10 +31,21 @@ while :; do
       [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
       if [ "$1" = --mmu ]; then MMU=1; else MMU=0; fi
       shift ;;
+    --dcache-kib)
+      [ -z "$DCACHE_KIB" ] || { echo "choose --dcache-kib only once" >&2; exit 2; }
+      case "${2:-}" in
+        32|128) DCACHE_KIB=$2 ;;
+        *) echo "--dcache-kib expects 32 or 128" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     --*) echo "unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
 done
+if [[ -n "$REFERENCE_CORE" && "$DCACHE_KIB" == 128 ]]; then
+  echo "--dcache-kib 128 requires the out-of-order core" >&2
+  exit 2
+fi
 [ $# -ge 2 ] || { sed -n 2,20p "$0"; exit 2; }
 FW_SRC="$(cd "$1" && pwd)"; shift
 TESTS=("$@")
@@ -53,7 +65,8 @@ set -euo pipefail
 cd "$CL_DIR/verif/scripts"
 for t in "${TESTS[@]}"; do
   s=$(date +%s)
-  make "$t" AXI_MEMORY_MODEL=1 REFERENCE_CORE=$REFERENCE_CORE VECTOR=$VECTOR MMU=$MMU > "$CL_DIR/verif/$t.make.log" 2>&1 || true
+  make "$t" AXI_MEMORY_MODEL=1 REFERENCE_CORE=$REFERENCE_CORE VECTOR=$VECTOR MMU=$MMU \
+    DCACHE_KIB="${DCACHE_KIB:-32}" > "$CL_DIR/verif/$t.make.log" 2>&1 || true
   log="$CL_DIR/verif/sim/xsim/${t}_sv_fast/$t.log"
   res=$(grep -h "TEST PASSED\|TEST FAILED" "$log" 2>/dev/null | tail -1 || true)
   echo "$t: ${res:-NO RESULT (see $CL_DIR/verif/$t.make.log)} wall=$(( $(date +%s) - s ))s"
