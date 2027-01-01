@@ -9,6 +9,12 @@
 //   M2   page_i   tags are compared, the word is picked, shifted and extended
 //        tell_o   the data, or no hit. The load then tries again
 //
+// Above one page per way, X also supplies a bank hint. All tag lookups,
+// forwarding and read/write conflicts use that same bank until M2 verifies
+// the translated address. A disagreement is neither a hit nor a miss. The
+// load retries with its saved physical page. Stores and the walker always
+// index by the physical address.
+//
 // Ways. PART bits of the tag pick the way, and the whole tag says whether it is
 // a hit. So no two lines of a set may have the same PART bits: a new line takes
 // the place of the one that has. Else it takes one that was not used since its bit
@@ -119,7 +125,7 @@ module slop_ooo_dcache
     // Store queue
     input  wire store_put_t    put_i,
     /* verilator lint_off UNUSEDSIGNAL */         // only the set
-    input  wire         [11:3] next_i,            // where the store behind put_i goes, or the next one that comes
+    input  wire [(SETS*WAYS > 512 ? 13 : 11):3] next_i, // physical word of the next store
     /* verilator lint_on UNUSEDSIGNAL */
     output wire                put_ready_o,
     // Head: the request stays until its answer
@@ -179,8 +185,20 @@ module slop_ooo_dcache
   localparam int unsigned SET_W  = $clog2(SETS);
   localparam int unsigned AT_W   = SET_W + WORD_W;
   localparam int unsigned TAG_W  = 53 - AT_W;
-  if ((WAYS < 2) || ((1 << WORD_W) != WAYS) || (SETS < 2) || ((1 << SET_W) != SETS) || (AT_W > 9)) begin : g_sizes
-    $error("slop_ooo_dcache: sizes must be powers of 2, and a way at most a page");
+  // Only the resident tag RAMs may omit high zero bits. Both physical
+  // cache windows must end at or below 2^37, including carry out of bit 63.
+  // The core grants page_i.fetch and queued stores for cacheable memory
+  // only. The head and walker check the same windows here before allocation.
+  localparam logic [64:0] TAG_LIMIT = 65'd1 << 37;
+  localparam bit LOW_WINDOWS =
+      ({1'b0, C0_BASE} + {1'b0, C0_SIZE} <= TAG_LIMIT) &&
+      ({1'b0, C1_BASE} + {1'b0, C1_SIZE} <= TAG_LIMIT);
+  localparam int unsigned RESIDENT_W =
+      (SETS == 256 && WAYS == 8 && LOW_WINDOWS) ? 37 - 3 - AT_W : TAG_W;
+  localparam int unsigned OFFSET_W = AT_W > 9 ? 14 : 12;
+  localparam int unsigned PRE_W = AT_W > 9 ? 9 : AT_W;
+  if ((WAYS < 2) || ((1 << WORD_W) != WAYS) || (SETS < 2) || ((1 << SET_W) != SETS) || (AT_W > 11)) begin : g_sizes
+    $error("slop_ooo_dcache: sizes must be powers of 2, and a way at most four pages");
   end
 
   typedef logic [WAYS-1:0]   ways_t;              // one bit for each way, or for each RAM
@@ -195,6 +213,12 @@ module slop_ooo_dcache
     logic             valid;
     logic [TAG_W-1:0] tag;
   } entry_t;
+
+  // Restore the complete 56-bit address for comparisons and write-back.
+  // The valid bit is separate from the zero-extended tag.
+  function automatic entry_t expand_tag(input logic [RESIDENT_W:0] stored);
+    expand_tag = '{valid: stored[RESIDENT_W], tag: TAG_W'(stored[RESIDENT_W-1:0])};
+  endfunction
 
   // From ways to RAMs and back, for word w. (With a loop around each multiplexer:
   // Yosys makes a shifter of an index.)
@@ -282,7 +306,7 @@ module slop_ooo_dcache
         .wdata_i (swaps ? fill_q[r] : w_data_q),
         // That the head asks is known last.
         .raddr_i ((head_wants && !load_reads && !line_reads) ? head_at
-                  : line_reads ? line_at : load_reads ? ask_i.offset[3+:AT_W]
+                  : line_reads ? line_at : load_reads ? AT_W'({ask_i.bank, ask_i.offset[11:3]})
                   : walk_reads ? walk_at : head_pre_i ? pre_at : guess_at),
         .rdata_o (ram[r]));
   end
@@ -291,13 +315,13 @@ module slop_ooo_dcache
   // That the head goes is known late. So its tags are read in any case, and the others beside them.
   entry_t [WAYS-1:0] m1_tags, head_tags, side_tags, m2_tags_q, look_tags_q;
   ways_t             tag_we;
-  entry_t            tag_new;
+  logic [RESIDENT_W:0] tag_new;
   set_t              m1_set, head_set, side_set;
-  assign tag_new = '{valid: line_q != INIT, tag: tag_q};
+  assign tag_new = {line_q != INIT, tag_q[RESIDENT_W-1:0]};
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_tag
-    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] load_m [0:SETS-1];
-    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] head_m [0:SETS-1];
-    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] side_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [RESIDENT_W:0] load_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [RESIDENT_W:0] head_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [RESIDENT_W:0] side_m [0:SETS-1];
     assign tag_we[k] = (line_q == INIT) || (swaps && (way_q == word_t'(k)));
     always_ff @(posedge clk_i)
       if (tag_we[k]) begin
@@ -305,9 +329,9 @@ module slop_ooo_dcache
         head_m[set_q] <= tag_new;
         side_m[set_q] <= tag_new;
       end
-    assign m1_tags[k] = load_m[m1_set];
-    assign head_tags[k] = head_m[head_set];
-    assign side_tags[k] = side_m[side_set];
+    assign m1_tags[k] = expand_tag(load_m[m1_set]);
+    assign head_tags[k] = expand_tag(head_m[head_set]);
+    assign side_tags[k] = expand_tag(side_m[side_set]);
   end
 
   // ------------------------------------------------------------
@@ -315,7 +339,7 @@ module slop_ooo_dcache
   // ------------------------------------------------------------
   logic        m1_load_q, m2_load_q;
   logic        m1_lost_q, m2_lost_q;              // it has not read what it should
-  logic [11:0] m1_offset_q, m2_offset_q;
+  logic [OFFSET_W-1:0] m1_offset_q, m2_offset_q;
   logic [2:0]  m1_funct3_q, m2_funct3_q;
   logic        m1_ones_q, m2_ones_q;
   logic             wrote_q;                      // w_q and the rest, one cycle ago
@@ -369,7 +393,7 @@ module slop_ooo_dcache
     end
   always_ff @(posedge clk_i) begin
     m1_lost_q   <= line_reads || !load_reads;
-    m1_offset_q <= ask_i.offset;
+    m1_offset_q <= OFFSET_W'({ask_i.bank, ask_i.offset});
     m1_funct3_q <= ask_i.funct3;
     m1_ones_q   <= ask_i.ones;
     wrote_ram_q   <= w_ram;
@@ -398,7 +422,10 @@ module slop_ooo_dcache
   logic        can_miss;                          // a line can be asked for in this cycle
   logic [63:0] picked, word;
   assign m2_addr = {page_i.page, m2_offset_q[11:3]};
-  // A tag may start in the page offset. The low eight page bits suffice
+  // The low nine bits are identical by construction. Only PA[13:12]
+  // can differ, and only when the sets extend beyond the page offset.
+  wire wrong_bank = (m2_offset_q[3+:AT_W] != {m2_addr.set, m2_addr.word});
+  // A tag may start in the page offset. The low ten page bits suffice
   // for PART <= 8 at any supported geometry. A wider key or a standalone
   // cache without M1 keys retains the M2 comparison.
   localparam bit PREPICK = EARLY_PICK && (PART <= 8);
@@ -449,11 +476,11 @@ module slop_ooo_dcache
       default: tell_o.data = word;
     endcase
     if (m2_ones_q) tell_o.data[63:32] = '1;
-    tell_o.hit = m2_hit && !m2_lost_q;
+    tell_o.hit = m2_hit && !m2_lost_q && !wrong_bank;
     tell_o.again = again_q;
     // It asks for its line now, or that is the one on its way. If its word is there and only the
     // RAM was not read, it need not wait for the next word: then the other hint is for it.
-    tell_o.comes = !m2_hit && (can_miss ? page_i.fetch
+    tell_o.comes = !wrong_bank && !m2_hit && (can_miss ? page_i.fetch
                                : (line_q inside {PICK, ASK, FILL}) && m2_line && (m2_addr.set == set_q));
     tell_o.again_own = own_q;
     tell_o.idle = line_q == IDLE;
@@ -496,8 +523,10 @@ module slop_ooo_dcache
   assign side_op = !walk_goes ? head_op_i : walk_we_i ? DOP_STORE : DOP_LOAD;
   assign head_at = head_addr_i[3+:AT_W];
   assign walk_at = walk_addr_i[3+:AT_W];
-  assign pre_at = head_pre_addr_i[3+:AT_W];
-  assign guess_at = head_then_addr_i[3+:AT_W];
+  // The head supplies only an offset ahead of translation. Speculate on
+  // bank zero. quick_slot requires an exact match with the physical word.
+  assign pre_at = AT_W'(head_pre_addr_i);
+  assign guess_at = AT_W'(head_then_addr_i);
   // Not in the cycle of a write: the RAMs would give the old word. The head has said one cycle
   // ago where it goes, so it may be known that the write is for another one.
   assign side_idle = (side_q == FREE) && !(missed_q && (line_q != IDLE));
@@ -543,7 +572,7 @@ module slop_ooo_dcache
       guess1_q <= head_then_i && !head_pre_i && !head_wants && !walk_reads && !load_reads && !tags_move && !w_q;
       guess2_q <= guess1_q && !w_q && head_pre_i && (pre_at == guess_at_q);
       ahead_q <= head_pre_i;
-      apart_q <= head_pre_i && put_may && (pre_at != put_i.addr[3+:AT_W]);
+      apart_q <= head_pre_i && put_may && (head_pre_addr_i[3+:PRE_W] != put_i.addr[3+:PRE_W]);
       asked_q <= head_req_i;
       then_q  <= head_then_i;
       walked_q <= walk_reads;
@@ -671,7 +700,18 @@ module slop_ooo_dcache
   // A walk that the PMP forbids is answered at once, but not in a cycle in which the
   // head asks: with FPGA_TIMING every answer to the walker takes the data translation
   // away for a cycle, and the head would give up a request that is already taken.
-  wire walk_reply = (side_q == DONE) && walker_q && !dropped_q;
+  // Capture the walker's reply on the same edge that enters DONE. This
+  // takes the side-state decode off the TLB enables. Only the head can
+  // CLEAN. A walk ends on a cached store hit, in DATA, or on a bus reply.
+  // Sample a drop through that edge, never from the reply cycle itself.
+  wire walk_live = walker_q && !dropped_q && !walk_drop_i;
+  // Compute eligibility in parallel with the tag comparison.
+  (* keep = "true" *) wire walk_store = walk_live && (side_op_q == DOP_STORE);
+  wire walk_answer = walk_live && ((side_q == DATA) || ((side_q == ANSWER) && bus_rsp_valid_i));
+  (* keep = "true" *) logic walk_reply;
+  always_ff @(posedge clk_i or negedge rst_ni)
+    if (!rst_ni) walk_reply <= 1'b0;
+    else walk_reply <= walk_answer || (walk_store && side_hits);
   // A grant in FREE always has walk_ok_i && !walk_allow_i. Exclude it
   // from TLB fills here so the late head request cannot gate the TLB.
   // In the FPGA core the walker holds its request until reply or drop.
@@ -744,7 +784,7 @@ module slop_ooo_dcache
   addr_t miss_addr;
   /* verilator lint_on UNUSEDSIGNAL */
   assign can_miss = (line_q == IDLE) && !(side_q inside {DEVICE, ANSWER, CLEAN});
-  assign load_misses = page_i.fetch && !m2_hit;
+  assign load_misses = page_i.fetch && !wrong_bank && !m2_hit;
   assign miss = can_miss && (load_misses || ((put_looks || side_looks) && !look_hit));
   assign miss_addr = load_misses ? m2_addr : look;
   assign clean_done = (line_q == SCAN) && (old_state_q == NONE) && (written == '0) && last_set;
@@ -964,7 +1004,8 @@ module slop_ooo_dcache
   logic happens, owed_q;
   assign happens = enters || put_ready_o ||
                    ((line_q == FILL) && bus_rsp_valid_i &&
-                    (last_word || (32'(count_q) + 4 == WAYS))) || (m2_load_q && m2_lost_q);
+                    (last_word || (32'(count_q) + 4 == WAYS))) ||
+                   (m2_load_q && (m2_lost_q || (page_i.ok && !page_i.other && wrong_bank)));
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
       again_q <= 1'b0;
@@ -985,7 +1026,7 @@ module slop_ooo_dcache
   initial chk_live_q = 1'b0;
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_check
     always @(posedge clk_i)
-      if (chk_live_q && put_looks && (look_tags_q[k] != g_tag[k].side_m[look.set]))
+      if (chk_live_q && put_looks && (look_tags_q[k] != expand_tag(g_tag[k].side_m[look.set])))
         $error("slop_ooo_dcache: a store is compared with the tags of another set");
   end
   always_comb
@@ -1001,6 +1042,8 @@ module slop_ooo_dcache
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= !bus_req_last_o;
       if (swaps && (chk_same != '0))
         $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
+      if (swaps && (TAG_W'(tag_q[RESIDENT_W-1:0]) != tag_q))
+        $error("slop_ooo_dcache: a cache fill would discard physical address bits");
       if (m2_load_q && !m2_lost_q && !$onehot0({pick, pick_new}))
         $error("slop_ooo_dcache: two ways for one load");
       if (swaps && (w_q || put_ready_o || side_hits || quick))
@@ -1035,10 +1078,14 @@ module slop_ooo_dcache
         $error("slop_ooo_dcache: the walker has given up its request, or asks for something else");
       if (walk_allowed_o != (walk_grant_o && (!walk_ok_i || walk_allow_i)))
         $error("slop_ooo_dcache: allowed walk differs from grant and PMP verdict");
+      if (walk_reply != ((side_q == DONE) && walker_q && !dropped_q))
+        $error("slop_ooo_dcache: registered walk reply differs from completed walk");
       if (walk_grant_o && (!walk_ok_i || walk_allow_i) && !walk_we_i &&
           ((side_q != DONE) || (walk_rdata_o != side_data_o)))
         $error("slop_ooo_dcache: the walker read without the registered word");
       if (page_i.fetch && !page_i.ok) $error("slop_ooo_dcache: a load without a page");
+      if (m2_load_q && page_i.ok && wrong_bank && (tell_o.hit || tell_o.comes || load_misses))
+        $error("slop_ooo_dcache: unverified bank used for a hit or a fill");
     end
 `endif
 endmodule

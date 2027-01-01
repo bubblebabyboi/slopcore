@@ -24,4 +24,7 @@ check fr_ready 0 '/assign sent/s/ireq_ready_i/1/'
 check fr_drop 0 '/got_q <= step_no_t/s/!out_old_q/1/'
 check fr_pending 0 '/out_q <= sent/s/!irsp_valid_i/irsp_valid_i/'
 check fr_cancel 0 '/out_old_q <= out_q/s/clear || //'
+check fr_bypass 0 '/bypass_q <=/s/irsp_valid_i/wr_valid_q/'
+check fr_pending_bytes 0 '/return (wr_valid_q/s/wr_valid_q/0/'
+check fr_width 0 '/wr_bytes_q <=/s/irsp_wide_i/!irsp_wide_i/'
 unset abstract_ram

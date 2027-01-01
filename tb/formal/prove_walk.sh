@@ -34,7 +34,8 @@ write_smt2 $dir/model.smt2
 YS
   "$bin/yosys" -q -l "$dir/yosys.log" "$dir/model.ys" > "$dir/console.log" 2>&1 || { tail -40 "$dir/console.log"; exit 1; }
   grep -q '^; yosys-smt2-assert [0-9]* a_allow$' "$dir/model.smt2"
-  [[ $(grep -c '^; yosys-smt2-assert ' "$dir/model.smt2") == 10 ]]
+  grep -q '^; yosys-smt2-assert [0-9]* a_cycle$' "$dir/model.smt2"
+  [[ $(grep -c '^; yosys-smt2-assert ' "$dir/model.smt2") == 12 ]]
   grep -q '^; yosys-smt2-cover 0 c_fill$' "$dir/model.smt2"
   {
     echo '(set-logic QF_AUFBV)'

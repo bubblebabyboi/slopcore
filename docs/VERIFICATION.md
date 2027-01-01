@@ -162,8 +162,11 @@ The separate `formal-walk` target uses the same pinned Yosys and Bitwuzla to
 prove that every live page walk passed PMP at launch and retains the same
 request, address, operation and permission through the reply. It checks the
 MMU input against the original grant and PMP decision, including immediate
-denials and PMP writes that abort a walk. It runs locally on both F2 core
-configurations with unrestricted bus and interrupt inputs. Registers outside
+denials and PMP writes that abort a walk. It also proves that a live walk
+cannot enter `CLEAN` and the registered reply is high exactly when a live
+walk is in `DONE`. The D-cache unit proof separately tests drops before and
+on the edge entering `DONE`. The integrated proof runs locally on both F2
+core configurations with unrestricted bus and interrupt inputs. Registers outside
 the logic read by the assertions can take arbitrary values. The solver also
 finds a transition between states satisfying the invariants that ends in a
 permitted TLB fill.
@@ -177,6 +180,12 @@ cycle. An instruction translation wait counts only at the start. Each of
 13 planted faults must yield a counterexample. The check assumes the current
 classification table as input. It leaves the original classification and
 the CSR counter selection and accumulation to other checks.
+
+The same target checks the [shared cacheability function](../tb/formal/fv_pma.sv)
+against two half-open address ranges with 65-bit upper bounds. The physical
+address, enable and both window definitions are unrestricted. Four mutations
+test high address bits, the lower and upper bounds, and the second window.
+These package checks are separate from the out-of-order module counts below.
 
 The [head effect checks](OOO_DESIGN.md#commit) run with vectors disabled
 and enabled. In each configuration the solver must find four paths from
@@ -195,10 +204,15 @@ and checks one transition. Each mutation must produce a counterexample.
 
 | Boundary | What the solver checks | Faults |
 |---|---|---:|
-| [Instruction requests](../tb/formal/fv_ooo_fetch_req.sv) | Block, steer, redirect and address selection. A cancelled reply cannot advance the byte queue. Predictor tables and subunit replies are arbitrary. | 11 |
+| [Instruction requests and replies](../tb/formal/fv_ooo_fetch_req.sv) | Block, steer, redirect and address selection. A cancelled reply cannot advance the byte queue. All four byte slots and D1 must match an immediate write, including the width bit. Predictor tables and subunit replies are arbitrary. | 14 |
 | [Instruction pages and targets](../tb/formal/fv_ooo_fetch_pages.sv) | The two read ports and a free choice of any of the 16 rows. Split permissions, invalidation, faults, Sv39 and Bare. Signed target addition and comparison. | 20 |
 | [Fetch queue](../tb/formal/fv_ooo_fetch_queue.sv) | All 32 slots, writes and preservation, direct and stored delivery, faults, partial instructions and rollback. | 15 |
 | [Decode to rename](../tb/formal/fv_ooo_dec_extra.sv) | Two rows and a pending group with prefix transfers, cancellation, handoff across rows and operation selection. Both vector settings. | 28 |
+
+The instruction reply check includes the pending write in the initial
+contents of the four slots. D1 must see the newest answer for the selected
+slot without an extra cycle, even across a redirect, a rewind or
+consecutive writes to the same slot.
 
 The queue check uses Bitwuzla with the actual RAMs. Each queue fault has a
 witness from reset. The wrap check starts with an aligned empty queue at the
@@ -208,7 +222,7 @@ None of these checks establishes the correctness of all earlier queue
 contents, a full MMU walk or the instruction history through retirement.
 The formal workflow runs these checks before the unit proofs.
 
-**Out-of-order fault inventory (#193, December 30).** Count the site
+**Out-of-order fault inventory (#193, January 1).** Count the site
 changed in the production source, once per deliberate fault. Names below omit
 `slop_ooo_`. The stand-alone timing wrappers are excluded. Each of the 27
 modules has at least one direct test. This measures where the tests inject
@@ -219,13 +233,13 @@ faults. It does not measure the fraction of all possible bugs detected.
 | [Units](../tb/formal/run.cpp), front end | fetch_look 10, decode_one 15 |
 | Units, rename and retirement | map_ram 1, map 3, rename 11, regfile 6, rob 13 |
 | Units, issue and execution | iq 17, exec 16, alu 5, branch 5, slow 15, head 17 |
-| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 58, dcache_ram 9 |
-| [Interfaces](../tb/formal/prove_interfaces.sh), fetch | fetch 11, fetch_pages 17, fetch_target 3, fetch_queue 15 |
+| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 59, dcache_ram 9 |
+| [Interfaces](../tb/formal/prove_interfaces.sh), fetch | fetch 14, fetch_pages 17, fetch_target 3, fetch_queue 15 |
 | Interfaces, decode and control | decode 20, decode_op 8, core 13, vec 13 |
 
 The unit runner also changes the fetch package helper that recognizes x5
-as a link register. This gives 266 module faults and one package fault in
-the unit runner, plus 100 interface faults. Keep the local `formal-pick`
+as a link register. This gives 267 module faults and one package fault in
+the unit runner, plus 103 interface faults. Keep the local `formal-pick`
 experiment separate.
 
 The local `formal-pick` target connects the load pipe to the data cache with

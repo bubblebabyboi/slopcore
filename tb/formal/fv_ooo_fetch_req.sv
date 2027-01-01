@@ -3,13 +3,14 @@
 // Check the selected address, cancellation and accounting, not those answers.
 `default_nettype none
 module fv_ooo_fetch_req import slop_ooo_pkg::*; (
-    input wire clk_i, rst_ni, block_i, ireq_ready_i, irsp_valid_i,
+    input wire clk_i, rst_ni, block_i, ireq_ready_i, irsp_valid_i, irsp_wide_i,
+    input wire [63:0] irsp_rdata_i,
     input wire flush_t flush_i,
     input wire resolve_t resolve_i,
     output wire ok
 );
   slop_ooo_fetch dut (.clk_i, .rst_ni, .flush_i, .resolve_i,
-                      .block_i, .ireq_ready_i, .irsp_valid_i);
+                      .block_i, .ireq_ready_i, .irsp_valid_i, .irsp_wide_i, .irsp_rdata_i);
   // A steer cancels everything. A resolution with no concurrent flush
   // may request the new target immediately, even with a queued address.
   wire steer = flush_i.valid && flush_i.steer;
@@ -48,7 +49,23 @@ module fv_ooo_fetch_req import slop_ooo_pkg::*; (
                              dut.out_q : dut.out_old_q);
     end
 
-  assign ok = dut.ireq_valid_o == valid &&
+  // Compare every cycle with an immediate write into the four byte slots.
+  // Include the pending write in the starting contents. The response is
+  // arbitrary, even on a redirect, rewind or two writes to the same slot.
+  wire [3:0][64:0] contents;
+  logic [3:0][64:0] expected;
+  logic [1:0] selected;
+  for (genvar s = 0; s < 4; s++) begin
+    assign contents[s] = (dut.wr_valid_q && (dut.wr_slot_q == s)) ?
+                         dut.wr_bytes_q : dut.bytes_ram[s];
+    always_ff @(posedge clk_i)
+      expected[s] <= (irsp_valid_i && (dut.got_q[1:0] == s)) ?
+                     {irsp_wide_i, irsp_rdata_i} : contents[s];
+  end
+  always_ff @(posedge clk_i) selected <= dut.take_q[1:0] + 2'(dut.d1_may);
+
+  assign ok = contents == expected && dut.d1_bytes == expected[selected] &&
+              dut.ireq_valid_o == valid &&
               (!valid || dut.ireq_addr_o == {8'd0, addr, 2'b00}) &&
               dut.ireq_first_o == first &&
               dut.page_first_o == (dut.page_asks && oldest) &&

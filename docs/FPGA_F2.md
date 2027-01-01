@@ -401,13 +401,27 @@ converter. Unmapped reads return `0xBAAD_DEC0`; registers alias every
 ```
 # on the F2 Developer AMI (Vivado 2025.2), aws-fpga v2.3.5 at
 # $AWS_FPGA_REPO_DIR (default ~/src/project_data/aws-fpga)
-fpga/scripts/build_cl_slop.sh --recipe-b B1 [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core] [--tag NAME]
+fpga/scripts/build_cl_slop.sh --recipe-b B1 [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core] \
+    [--dcache-kib 32|128] [--l2-kib 0|1024|4096] [--tag NAME]
 ```
 
 The build uses the out-of-order core by default. `--reference-core` selects
 the core used in the 100 MHz vector image.
 Both get the structures that the FPGA needs for its clock (`SLOP_FPGA_TIMING`,
-`SLOP_VRF_OREG`). No image has the [second-level cache](#second-level-cache) yet.
+`SLOP_VRF_OREG`).
+
+**The L1 data cache** defaults to 32 KiB. For the out-of-order core only,
+`--dcache-kib 128` selects the experimental 128 KiB design (`SLOP_DCACHE_128`).
+The instruction cache stays at 64 KiB. Choose the size at synthesis.
+`<tag>.slop_source.txt` records `dcache_kib=32`, `dcache_kib=128` or
+`dcache_kib=from-checkpoint` for implementation-only runs. To target 250 MHz
+with Sv39 and the [4 MiB L2](#second-level-cache), use
+
+```sh
+fpga/scripts/build_cl_slop.sh --mmcm-250 --no-vector --mmu --dcache-kib 128 --l2-kib 4096
+```
+
+Check timing for this new layout before submitting an AFI.
 
 **The MMU** is on by default on both cores (`--mmu`, `SLOP_MMU=1`). Keep it on
 for the Linux image. For firmware that uses physical addresses only, build with
@@ -557,7 +571,8 @@ Utilization of the CL partition (`WRAPPER/CL`, post-route):
 
 ```
 # firmware from the dev machine: make -C sim build/soc-tests/*.bin
-fpga/scripts/sim_cl_slop.sh [--reference-core] [--vector|--no-vector] [--mmu|--no-mmu] <fw_dir> test_slop_regs test_slop_hash ...
+fpga/scripts/sim_cl_slop.sh [--reference-core] [--vector|--no-vector] [--mmu|--no-mmu] \
+    [--dcache-kib 32|128] <fw_dir> test_slop_regs test_slop_hash ...
 ```
 
 simulates the CL with the core and the settings of the image. It uses the HDK testbench (Shell BFM on OCL/PCIS/SDA/stat bus) with the
@@ -765,8 +780,8 @@ ECC, which is why it never showed up there.
 
 `slop_fpga_top` can have a second-level cache in UltraRAM (`L2_KIB`,
 `docs/CORE.md` "Second-level cache"). It covers DDR4 and HBM. The default
-and the December 31 scalar release omit the cache. For an experimental
-1 MiB or 4 MiB image, select the size in KiB at synthesis. For example,
+build omits the cache. The [250 MHz L2 release](evidence/f2-250mhz-db4b6aa0/README.md)
+includes 4 MiB. Choose 1 MiB or 4 MiB at synthesis. For the release layout, run
 
 ```sh
 fpga/scripts/build_cl_slop.sh --mmcm-250 --no-vector --mmu --l2-kib 4096

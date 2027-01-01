@@ -16,7 +16,7 @@ module slop_ooo_dcache_top
     input  wire cache_page_t   page_i,
     output cache_tell_t        tell_o,
     input  wire store_put_t    put_i,
-    input  wire         [11:3] next_i,
+    input  wire [(SETS*WAYS > 512 ? 13 : 11):3] next_i,
     output logic               put_ready_o,
     input  wire                head_req_i,
     input  wire                head_early_i,
@@ -65,7 +65,7 @@ module slop_ooo_dcache_top
   cache_page_t page_q;
   store_put_t  put_q;
   cache_tell_t tell;
-  logic [11:3] next_q;
+  logic [(SETS*WAYS > 512 ? 13 : 11):3] next_q;
   logic        head_pre_q, head_then_q;
   logic [11:3] head_pre_addr_q, head_then_addr_q;
   logic        head_early_q;
