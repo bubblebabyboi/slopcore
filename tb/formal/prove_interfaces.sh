@@ -69,6 +69,7 @@ check interrupt 0 '/ev\[24\] =/s/trap_cause/!trap_cause/'
 check tlb 0 '/ev\[25\] =/s/tlb2_hit/data_miss/'
 
 source tb/formal/prove_head_effects.sh
+source tb/formal/prove_pmp_table.sh
 
 src=rtl/ooo/slop_ooo_vec.sv
 top=fv_ooo_vec

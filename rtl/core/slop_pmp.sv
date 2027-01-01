@@ -200,18 +200,27 @@ module slop_pmp #(
     assign block_o[p] = |(can_page & (3'b001 << acc_i[p]));
     assign big_o[p] = |(can_big & (3'b001 << acc_i[p]));
     assign miss[p] = vld_i[p] && !rdy_o[p];
+    // A cancelled access can leave a fill behind. Protect the entry
+    // currently in use even if it was not the one that asked for the fill.
+    wire replace = done_q && (p_q == PW'(p)) && !hit[ptr_q];
+    // A simultaneous PMP write clears every valid bit and holds the
+    // pointer. The payload may still be written, but no lookup can use
+    // it before a new fill replaces it. Keep kill_i off these enables.
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) b_q <= '0;
+      else if (replace)
+        for (int b = 0; b < BLOCKS; b++)
+          if (ptr_q == BW'(b)) b_q[b] <= fill;
+    end
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         v_q <= '0;
-        b_q <= '0;
         ptr_q <= '0;
       end else if (kill_i) begin
         v_q <= '0;
-      end else if (done_q && (p_q == PW'(p)) && !hit[ptr_q]) begin
-        // The access that asked may be gone (a cancelled walk, a trap), and
-        // the one there now may be using the entry that this would replace.
+      end else if (replace) begin
         for (int b = 0; b < BLOCKS; b++)
-          if (ptr_q == BW'(b)) {v_q[b], b_q[b]} <= {1'b1, fill};
+          if (ptr_q == BW'(b)) v_q[b] <= 1'b1;
         ptr_q <= ptr_q + 1'b1;
       end
     end

@@ -184,6 +184,17 @@ reset through a delayed flush. Each of 13 scalar mutations must also have
 a counterexample from reset. These 13 completion checks are counted
 separately from the out-of-order unit and interface fault inventory.
 
+The [PMP table proof](../tb/formal/fv_pmp_table.sv) compares all three
+ports with a model that skips the entire fill on a PMP write. Reset
+establishes equal valid bits, replacement pointers and payloads. Each
+step preserves equality except for payloads in invalid slots. All hits,
+misses and permission outputs must agree even when those slots differ.
+A trace from reset reaches a simultaneous fill and invalidation where the
+stored bits differ. The shared checker supplies the fill to both tables.
+The [runner](../tb/formal/prove_pmp_table.sh) also checks that invalidation
+cancels the checker and detects eight deliberate faults in the PMP, counted
+separately from the out-of-order interfaces.
+
 The same command checks the optional vector interface with arbitrary unit
 replies. It checks scalar NaN boxing, vector length control, the delayed
 register write from a load, index hazards, translation requests and status
