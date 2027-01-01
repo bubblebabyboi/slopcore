@@ -1,5 +1,5 @@
 /* Speed of slop_crypto_lib.h against the same work in plain C (c_crypto.h).
- * Every function on 64 bytes, 1 KiB and 8 KiB, aligned and in the caches as
+ * Each function on 64 B, 1 KiB and 8 or 64 KiB, aligned and in the caches as
  * far as it fits. Run by the performance harness: README.md. */
 #include "c_crypto.h"
 #include "c_crypto_lib.h"
@@ -98,7 +98,7 @@ static void c_gcm_seal_tables(const c_aes_key_t *k, const uint8_t iv[12], const 
   tag[1] ^= __builtin_bswap64((uint64_t)y);
 }
 
-#define MAX_LEN 8192
+#define MAX_LEN CRYPTO_LAST_BYTES
 static uint64_t in[MAX_LEN / 8], out[MAX_LEN / 8 + 2], c_out[MAX_LEN / 8 + 2];
 static const uint8_t key[32] = {1, 2, 3, 4, 5}, iv[16] = {6, 7, 8};
 static slop_aes_key_t k128, k256;
@@ -114,7 +114,7 @@ static c_aes_key_t c128, c256;
   }
 #define COMPARE(number, plain, library)                                  \
   for (unsigned size = 0; size < 3; size++) {                            \
-    static const uint32_t lens[3] = {64, 1024, 8192};                    \
+    static const uint32_t lens[3] = {64, 1024, MAX_LEN};                 \
     const size_t len = lens[size];                                       \
     memset(out, 0, sizeof out);                                          \
     memset(c_out, 0, sizeof c_out);                                      \
@@ -145,6 +145,9 @@ int main(void) {
   COMPARE(6, c_gcm_seal_tables(&c256, iv, in, len, c_out, c_tag),
           slop_aes_gcm_seal(&k256, iv, NULL, 0, in, len, o, (uint8_t *)tag))
   COMPARE(7, *c_out = c_crc32_tables(in, len), *out = slop_crc32(0, in, len))
+#if MAX_LEN == 65536
+  slop_printf("CRYPTO_LIB bytes=64,1024,%u calls=%u\n", (unsigned)MAX_LEN, (unsigned)BENCH_ITERATIONS);
+#endif
   slop_printf("CRYPTO_LIB CHECK OK: plain C and the library agree\n");
   return 0;
 }
