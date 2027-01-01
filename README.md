@@ -20,33 +20,33 @@ or [boot Debian on an F2](#boot-debian-on-your-own-f2) with the public FPGA imag
 
 ## Results
 
-As of 2026-12-31.
+As of 2027-01-01.
 
 | What | Result | Source |
 |---|---|---|
-| **CoreMark on AWS F2** | **6.268671 CoreMark/MHz** and **1,567.17 CoreMark/s** at 250 MHz with the 4 MiB L2 enabled. GCC 16.2.0 `-O3` with profile-guided optimization, 25,000 iterations on one scalar core. | [Measurements](docs/evidence/f2-250mhz-db4b6aa0/README.md#coremark) · [Binaries and checksums](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31) |
+| **CoreMark on AWS F2** | **6.268471 CoreMark/MHz** and **1,567.12 CoreMark/s** at 250 MHz with the 4 MiB L2 enabled. GCC 16.2.0 `-O3` with profile-guided optimization, 25,000 iterations on one scalar core. | [Measurements](docs/evidence/f2-250mhz-f79d7c66/README.md#coremark) · [Binaries and checksums](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-d128-2027-01-01) |
 | **riscv-tests** | 123 of 123, with the normal and with the F2 settings | [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
 | **RISC-V ACT** (official architecture tests) | 665 of 670, and 2,720 of 2,729 with the vector unit, with the normal and with the F2 settings. The others are [explained](sw/act4-core/waivers.txt), none is a known bug | [run](https://github.com/bubblebabyboi/slopcore/actions/runs/52463479606), [`COMPLIANCE.md`](docs/COMPLIANCE.md) |
-| **Directed out-of-order core tests** | 979 of 979 passed with vectors off and 1,026 of 1,026 with vectors on in each configuration (`ooo-open`, `ooo-alone`, `ooo-fpga`). | [CI run](https://github.com/bubblebabyboi/slopcore/actions/runs/52815486865) |
-| **Linux 6.12 in simulation** | With vectors off, the out-of-order core booted in 65.4 million cycles, or 65.7 million with F2 settings. Both boots passed without kernel errors or warnings. | [Default](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060950) · [F2 settings](https://github.com/bubblebabyboi/slopcore/actions/runs/52597463574/job/162755060986) |
-| **Debian 13 on AWS F2** | All 23 guest checks passed with L2 enabled. A file written by the guest survived shutdown, disk save and reboot. | [Boot and disk checks](docs/evidence/f2-250mhz-db4b6aa0/README.md#hardware-checks) |
-| **FPGA image for AWS F2** | **250 MHz** measured on F2. The design uses 109,374 customer LUTs and 128 UltraRAM blocks. | [Timing and area](docs/evidence/f2-250mhz-db4b6aa0/timing.md) · [Load the image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31) |
+| **Directed out-of-order core tests** | 980 of 980 passed with vectors off and 1,027 of 1,027 with vectors on in each configuration (`ooo-open`, `ooo-alone`, `ooo-fpga`). | [AWS checks](docs/evidence/f2-250mhz-f79d7c66/README.md#regression-checks) |
+| **Linux 6.12 in simulation** | With vectors off, the out-of-order core booted in 65.4 million cycles, or 65.7 million with F2 settings. Both boots passed without kernel errors or warnings. | [CI boot counts](docs/evidence/f2-250mhz-f79d7c66/ci.tsv) |
+| **Debian 13 on AWS F2** | All 23 guest checks passed with L2 enabled. A file written by the guest survived shutdown, disk save and reboot. | [Boot and disk checks](docs/evidence/f2-250mhz-f79d7c66/README.md#hardware-checks) |
+| **FPGA image for AWS F2** | **250 MHz** measured on F2. The design uses 111,278 customer LUTs and 128 UltraRAM blocks. | [Timing and area](docs/evidence/f2-250mhz-f79d7c66/timing.md) · [Load the image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-d128-2027-01-01) |
 
-### What the 4 MiB L2 changes
+### Debian performance on F2
 
-We ran the same FPGA image with L2 bypassed and enabled. Login times are medians of three fresh boots per setting. Each program time is the median of nine runs, three per boot. A negative change means less time.
+With the 4 MiB L2 enabled, gzip took **27.7% less time** on the new image. Its L1 data misses fell from 25.02 to 3.30 per thousand retired instructions. The table compares elapsed time across the December 31 and January 1 images. The last column shows the new image with L2 bypassed.
 
-| Workload | L2 off | L2 on | Elapsed time change |
-|---|---:|---:|---:|
-| Debian login | 46.5 s | 34.9 s | -24.95% |
-| GCC | 11.627 s | 6.086 s | -47.66% |
-| Python | 3.998 s | 2.589 s | -35.26% |
-| gzip | 10.755 s | 4.091 s | -61.97% |
-| SSH | 1.654 s | 1.261 s | -23.78% |
+| Workload | Previous 32 KiB, L2 on | 128 KiB, L2 on | Time change | 128 KiB, L2 off |
+|---|---:|---:|---:|---:|
+| Debian login | 34.9 s | 32.9 s | -5.73% | 36.8 s |
+| GCC | 6.086 s | 5.779 s | -5.05% | 9.641 s |
+| Python | 2.589 s | 2.499 s | -3.44% | 3.418 s |
+| gzip | 4.091 s | 2.957 s | -27.71% | 3.796 s |
+| SSH | 1.261 s | 1.191 s | -5.54% | 1.554 s |
 
-Login time starts when the host releases the CPU. [The detailed results](docs/evidence/f2-250mhz-db4b6aa0/README.md#debian-workloads) include the first run of every program. CoreMark runs bare metal with address translation inactive.
+We measured three boots per mode and three runs of each program per boot. The table shows medians. The observed ranges for Python and SSH overlapped across images. The [detailed results](docs/evidence/f2-250mhz-f79d7c66/README.md#debian-workloads) include the first pass, timing ranges and counters. CoreMark ran bare metal with address translation inactive.
 
-The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31) runs the two-lane out-of-order core with Sv39, both translation caches, branch prediction, event counters and the block timer.
+The [250 MHz release](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-d128-2027-01-01) runs the two-lane out-of-order core with Sv39, both translation caches, branch prediction, event counters and the block timer.
 It has no vector unit. Rebuild programs that use vector instructions for RV64GC or use the [earlier 100 MHz vector image](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-2026-12-26).
 
 ## The design
@@ -56,7 +56,7 @@ It has no vector unit. Rebuild programs that use vector instructions for RV64GC 
 | Instruction set | RV64GC, bit manipulation (B), Zicond, AES and SHA-2 instructions (Zbk\*, Zkn\*); vectors as an option |
 | Core | Out of order: up to two instructions per cycle from a window of 32. Loads start their users early, the data cache goes on behind a miss, fetch runs ahead of the instruction cache. Tested on F2 |
 | Branch prediction | learns from the branches before, guesses indirect jumps, return stack |
-| First-level caches | 64 KiB for code, 32 KiB for data |
+| First-level caches | 64 KiB for code and 128 KiB for data on this F2 image. The default RTL build uses 32 KiB for data. |
 | Second-level cache | 4 MiB on the current F2 image. Pass `--l2` to enable it. The host bypasses it by default. |
 | Address translation | Sv39, 32 pages, behind them 2,048 more in block RAM |
 | Privilege | M, S and U mode, physical memory protection (PMP), no hypervisor |
@@ -149,7 +149,7 @@ git clone -b v2.3.5 https://github.com/aws/aws-fpga ~/aws-fpga
 cd ~/aws-fpga && source sdk_setup.sh
 
 # load Slopcore onto the FPGA
-sudo fpga-load-local-image -S 0 -I agfi-0fc649bfee983c436 -H
+sudo fpga-load-local-image -S 0 -I agfi-0baa841917b700cf5 -H
 
 # build the host tool and run a program
 git clone https://github.com/bubblebabyboi/slopcore ~/slopcore && cd ~/slopcore
@@ -172,10 +172,10 @@ Launch an `f2.6xlarge` in us-east-1 from the AWS **FPGA Developer AMI**,
 log in as `ubuntu` and use the image ID and tag together. On a fresh instance, run
 
 ```sh
-export SLOP_AGFI=agfi-0fc649bfee983c436
-curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/dd64013da876a1be16c3675ed96b2fa813267c79/fpga/scripts/f2_playground_setup.sh | bash
+export SLOP_AGFI=agfi-0baa841917b700cf5
+curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/9137ae7ce8b8faa9ad2c768de70c78f239351edb/fpga/scripts/f2_playground_setup.sh | bash
 tmux
-~/bin/slop-linux --tag slop-linux-f2-250-l2-2026-12-31 --disk "$HOME/slop-disk-db4b6aa0.ext4" -- --l2
+~/bin/slop-linux --tag slop-linux-f2-250-d128-2027-01-01 --disk "$HOME/slop-disk-f79d7c66.ext4" -- --l2
 ```
 
 Log in as `slop` with password `slop`. Use `sudo poweroff` to save your disk.

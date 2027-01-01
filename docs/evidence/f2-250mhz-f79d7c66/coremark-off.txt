@@ -1,0 +1,2 @@
+pgo-validation mcycle=4008350855 minstret=5691969485 measured_Hz=249999647.5 bound_ppm=254.562
+pgo-performance mcycle=3988039007 minstret=5669620712 measured_Hz=249999816.1 bound_ppm=506.247 CoreMark/MHz=6.268745 CoreMark/s=1567.185123

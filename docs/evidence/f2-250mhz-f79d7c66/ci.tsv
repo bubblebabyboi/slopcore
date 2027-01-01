@@ -1,0 +1,9 @@
+suite	mode	case_count	cycles	result
+scalar	open	980	NA	pass
+scalar	alone	980	NA	pass
+scalar	fpga	980	NA	pass
+scalar-v1	open	1027	NA	pass
+scalar-v1	alone	1027	NA	pass
+scalar-v1	fpga	1027	NA	pass
+linux	linux-default	1	65418266	pass
+linux	linux-ooo-fpga	1	65662785	pass
