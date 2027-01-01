@@ -427,7 +427,7 @@ core, that question took 12 levels.
   whether it is a hit. For that a set never holds two lines with the same eight bits.
   In M1 the core compares each RAM tag and the tag of the forwarded word with two
   possible keys. One comes from the small TLB. The other comes from a page already
-  known on a retry, or from the address for a large page or a bare build. M2 chooses
+  known on a retry, or from the large translation or a bare address. M2 chooses
   between the two sets of matches and still checks the full tag and permissions.
   This moves the short comparisons off the path from the registered page number
   to the next instruction's operands. It adds work in M1 after the tags have been
@@ -531,9 +531,48 @@ core, that question took 12 levels.
   For the walker tags and RAMs are read before the PMP has its verdict. If it may not go
   after all, a store that comes in the next cycle waits for one more.
 
-It has 32 KiB in 16 block RAMs. Bigger ways would need more than the 12 bits of an
-address that a page leaves alone, so more memory means more ways. A second miss at once
-is step 14 of the [design](OOO_DESIGN.md#build-order).
+The released configuration has 32 KiB of data in 64 sets. A second simultaneous
+miss is step 14 of the [design](OOO_DESIGN.md#build-order).
+
+**128 KiB data cache experiment (#557)**
+
+The experimental configuration keeps the 64 KiB instruction cache, eight data
+ways and 64-byte lines. The 256 sets use physical address bits 13 through 6.
+Bits 13 and 12 can change on a 4 KiB translation. A load needs them before
+translation finishes, so X reads one bank using a hint. The other six set
+bits come from the page offset as before.
+
+- A 512-entry table remembers two physical bits per entry. The index is the
+  XOR of virtual address bits 20 through 12 and 29 through 21. The table
+  trains on translated, permitted loads. Bare builds use the address directly.
+- M2 compares the bank with the translated page before accepting a cache hit,
+  joining a refill or asking memory for a line. A disagreement wakes the load
+  for retry. Its queue entry keeps the translated page and bypasses the hint
+  on the next attempt. Store forwarding still checks its own address and
+  permissions. Hints can be stale across a page remap without granting access.
+- The store queue now supplies physical bank bits with its lookahead. Head
+  requests can speculate on bank zero from the offset. A different bank
+  takes the ordinary physical path. Walks, fills, evictions and cleaning use
+  the physical set. For a 2 MiB translation, the tenth page bit used by
+  early way selection comes from the translated block.
+
+Use the following commands from the repository root. The simulator keeps
+128 KiB builds in a separate directory ending in `-d128`. The in-order
+reference keeps its original cache. Tests cover a second pass over all
+2,048 lines, deliberate wrong-bank reads, virtual aliases, remapping,
+atomic operations and dirty write-back.
+
+```bash
+make -C sim ooo_dcache_128 ooo_dcache_128_copy
+make -C sim VECTOR=0 MMU=1 DCACHE_KIB=128 ooo-fpga
+make -C sim VECTOR=0 MMU=1 DCACHE_KIB=128 L2_KIB=4096 \
+  F2_TB=fpga_top_tb_f2_ooo_fpga fpgatop-f2-quick
+```
+
+The [F2 build](FPGA_F2.md) takes `--dcache-kib 128`. The 250 MHz target
+still needs a full shell route and board validation for this configuration.
+Keep the released 32 KiB default until those checks and application
+measurements pass.
 
 Measured in #340 against `slop_dcache` in the same core, which still had `slop_fetch` and no
 early wakeup:

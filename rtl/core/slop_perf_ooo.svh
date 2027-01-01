@@ -68,7 +68,7 @@
     $fwrite(perf_fd, " mcycle_begin=%0d mcycle_delta=%0d minstret_delta=%0d", perf_mcycle,
             u_core.u_csr.mcycle_q - perf_mcycle, u_core.u_csr.minstret_q - perf_minstret);
     $fwrite(perf_fd, " cfg_sram_oreg=%0d cfg_vrf_oreg=%0d cfg_ic=%0dx%0dx%0d cfg_dc=%0dx%0dx%0d",
-            SRAM_OREG, VRF_OREG, IC_SETS, IC_WAYS, LINE_BYTES, DC_SETS, DC_WAYS, LINE_BYTES);
+            SRAM_OREG, VRF_OREG, IC_SETS, IC_WAYS, LINE_BYTES, OOO_DC_SETS, DC_WAYS, LINE_BYTES);
     $fwrite(perf_fd, " cfg_cache_en=%0d stk_sum=%0d\n", cache_en_i, stk_sum);
     $fflush(perf_fd);
     perf_seq++;

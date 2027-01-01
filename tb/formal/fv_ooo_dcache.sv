@@ -130,7 +130,8 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
       2'd2: x.addr[1:0] = '0;
       2'd3: x.addr[2:0] = '0;
     endcase
-    ask = '{valid: x.valid, offset: {3'd0, x.addr}, funct3: x.funct3, ones: load_ones_i && (x.funct3 == 3'b010)};
+    ask = '{bank: 2'b00, valid: x.valid, offset: {3'd0, x.addr}, funct3: x.funct3,
+            ones: load_ones_i && (x.funct3 == 3'b010)};
     page.ok = m2_q.valid && page_ok_i && cache_en && m2_q.addr[8];
     page.other = page_other_i;
     page.fetch = page.ok && !page.other && page_fetch_i;

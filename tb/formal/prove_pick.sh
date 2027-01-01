@@ -37,6 +37,7 @@ YS
 
 for mmu in 0 1; do
   check full-$mmu  "$mmu" 64 8 8
+  check banked-$mmu "$mmu" 256 8 8
   check mixed-$mmu "$mmu" 64 4 8   # tag spans offset and page
   check small-$mmu "$mmu"  2 2 2   # tag entirely within offset
 done

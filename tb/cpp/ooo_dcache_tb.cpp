@@ -334,7 +334,7 @@ void Inputs(const Mix& mix) {
   x.lent = nobody_at + 3 < cycle;
   x.gap = head.on && head.op == CLEAN ? 3 : 4;     // the first line of CLEAN goes 3 cycles after its start
   dut->ask_valid_i = x.valid;
-  dut->ask_offset_i = (x.valid ? x.addr : rng()) & 0xFFF;
+  dut->ask_offset_i = (x.valid ? x.addr : rng()) & 0x3FFF;
   dut->ask_funct3_i = x.valid ? x.funct3 : int(Rnd(8));
   dut->ask_ones_i = x.ones;
   if (m1.valid) {
@@ -700,7 +700,8 @@ void Cycle(const Mix& mix) {
   // Now it is known which store comes next. While one waits, next_i says nothing about it.
   const bool same = put_valid && !took;
   put_valid = same || (!queue.empty() && (steady || Percent(90)));
-  dut->next_i = put_valid && !same ? queue.front().addr >> 3 & 0x1FF : Rnd(512);
+  constexpr int places = SETS * WAYS > 512 ? 2048 : 512;
+  dut->next_i = put_valid && !same ? queue.front().addr >> 3 & (places - 1) : Rnd(places);
   dut->eval();
   asked_before = asks;
   said = dut->head_pre_i || dut->head_then_i;
@@ -780,6 +781,64 @@ void Drain() {
     Cycle({0, 0, 0, 0});
   Check("nothing is left to do", 0, resting.empty() && queue.empty() && !head.on && !walk.on, 1);
   for (int i = 0; i < 5; i++) Cycle({0, 0, 0, 0});
+}
+
+// Fill every set and way. Preserve lines with the same tag and page offset
+// in all four banks. A stale hint can appear to hit in the wrong bank.
+void Banks(const MbusConfig& config) {
+  Reset(config);
+  one_by_one = true;
+  for (int i = 0; i < SETS + 5; ++i) Cycle({0, 0, 0, 0});
+  for (int pass = 0; pass < 2; ++pass) {
+    const long before = n.fetches;
+    for (int i = 0; i < SETS * WAYS; ++i) {
+      Load l;
+      l.valid = true;
+      l.addr = kCached + i * kLine;
+      l.since = cycle;
+      resting.push_back(l);
+      Drain();
+    }
+    Check("all banks hold their full capacity", pass, n.fetches - before, pass ? 0 : SETS * WAYS);
+  }
+  one_by_one = false;
+
+  // Drive an incorrect hint for both a resident and an absent tag.
+  // No fill is allowed even if the other bank has no matching line.
+  for (int page = 0; page < 4; ++page) {
+    const u64 address = kCached + 4096 * page;
+    for (int cold = 0; cold < 2; ++cold) {
+      dut->ask_valid_i = 1;
+      dut->ask_offset_i = (address ^ 4096) & 0x3fff;
+      dut->ask_funct3_i = 3;
+      Clock(dut.get());
+      dut->ask_valid_i = 0;
+      Clock(dut.get());
+      dut->page_ok_i = dut->page_fetch_i = 1;
+      dut->page_other_i = 0;
+      dut->page_i = (address >> 12) + cold * 32;
+      dut->eval();
+      Check("stale bank cannot hit or join", page, dut->hit_o || dut->comes_o, 0);
+      Clock(dut.get());
+      dut->page_ok_i = dut->page_fetch_i = 0;
+      Check("stale bank wakes for retry", page, dut->again_o, 1);
+      Check("stale bank cannot allocate", page, dut->miss_o || !dut->idle_o, 0);
+      Clock(dut.get());
+      dut->ask_valid_i = 1;
+      dut->ask_offset_i = address & 0x3fff;
+      Clock(dut.get());
+      dut->ask_valid_i = 0;
+      Clock(dut.get());
+      dut->page_i = address >> 12;
+      dut->page_ok_i = dut->page_fetch_i = 1;
+      dut->eval();
+      Check("physical retry hits", page, dut->hit_o, 1);
+      Check("physical retry returns the correct word", page, dut->data_o, now.Read(address));
+      Clock(dut.get());
+      dut->page_ok_i = dut->page_fetch_i = 0;
+      Clock(dut.get());
+    }
+  }
 }
 
 // A load in every cycle, and all of them hit: head and walker get their turn all the same.
@@ -1101,6 +1160,7 @@ int main(int argc, char** argv) {
     Victims(750);
   }
 
+  if (SETS == 256 && WAYS == 8) Banks(buses[0]);
   Happened("times all lines of a set were used", n.all_used);
   Happened("loads hit", n.hits);
   Happened("of them for a line that was on its way", n.hits_early);

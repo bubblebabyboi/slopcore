@@ -13,7 +13,7 @@ module slop_ooo_dcache_harness
     input  wire         rst_ni,
     input  wire         cache_en_i,
     input  wire         ask_valid_i,
-    input  wire  [11:0] ask_offset_i,
+    input  wire  [13:0] ask_offset_i,
     input  wire   [2:0] ask_funct3_i,
     input  wire         ask_ones_i,
     input  wire         page_ok_i,
@@ -31,7 +31,7 @@ module slop_ooo_dcache_harness
     input  wire  [55:3] put_addr_i,
     input  wire   [7:0] put_bytes_i,
     input  wire  [63:0] put_data_i,
-    input  wire  [11:3] next_i,
+    input  wire [(SETS*WAYS > 512 ? 13 : 11):3] next_i,
     output wire         put_ready_o,
     output wire         joins_o,           // it is for a line that is not there yet
     output wire         whole_o,           // this line was written completely: it goes in with the next cycle
@@ -83,7 +83,7 @@ module slop_ooo_dcache_harness
   cache_page_t page;
   store_put_t  put;
   cache_tell_t tell;
-  assign ask = {ask_valid_i, ask_offset_i, ask_funct3_i, ask_ones_i};
+  assign ask = {ask_offset_i[13:12], ask_valid_i, ask_offset_i[11:0], ask_funct3_i, ask_ones_i};
   assign page = {page_ok_i, page_fetch_i, page_i, page_other_i, page_data_i};
   assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
   assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
