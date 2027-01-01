@@ -102,6 +102,7 @@ struct OooConfig {
                         // 2 a queue for the FPU, 3 and an FPU with a new
                         // instruction in every cycle
   int utlb = 0;         // entries of a small TLB in front of the TLB, direct-mapped
+  int utlb2m = 0;       // entries beside it for 2 MiB blocks, direct-mapped
   int clmul = 0;        // carry-less multiply: cycles until a user may start, and
   int clmulbusy = 1;    // until the next one may; 0: like an addition
   int blocking = 0;     // the data cache answers nothing while a line comes

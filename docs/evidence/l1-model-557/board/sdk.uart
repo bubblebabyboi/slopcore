@@ -1,0 +1,2 @@
+sum(1..100) = 5050 in 457 cycles, 408 instructions
+SLOP TEST PASS l2probe

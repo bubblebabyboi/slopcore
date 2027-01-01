@@ -285,6 +285,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   size_t pending[kHolders] = {};
   std::vector<uint64_t> late;                    // slow: cycles whose slot a result takes
   Cache pages = MakeCache(std::max(1, cfg.utlb), 1);  // small TLB
+  Cache blocks = MakeCache(std::max(1, cfg.utlb2m), 1);
   size_t wrong = kNone;                          // wrong branch that has not retired
   uint64_t open_at = 0;                          // flush: rename goes on
   uint64_t clmul_free = 0, fpu_free = 0, line_there = 0, head_free = 0;
@@ -301,10 +302,19 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     return true;
   };
   // Small TLB: whether it has the page of a load or store, and when it has.
-  auto page_here = [&](const Inst& x) { return !cfg.utlb || Find(&pages, x.aux >> 12); };
+  // slop_mmu also reports a large mapping when translation is off.
+  // As in Translate(), assume M-mode data accesses are bare. The trace
+  // has neither effective MPRV state nor precise leaf page sizes.
+  auto big = [&](const Inst& x) {
+    return cfg.utlb2m && (x.priv == 3 || !cfg.mem.tlb || PageShift(x.aux) == 21);
+  };
+  auto page_here = [&](const Inst& x) {
+    return !cfg.utlb || Find(&pages, x.aux >> 12) || (big(x) && Find(&blocks, x.aux >> 21));
+  };
   auto page_there = [&](const Inst& x, uint64_t when) {
     if (page_here(x)) return Translate(&mem, x, x.aux, asid, when);
     Insert(&pages, x.aux >> 12);
+    if (big(x)) Insert(&blocks, x.aux >> 21);
     return Translate(&mem, x, x.aux, asid, when + kPageFill);
   };
   // A place is free from cycle `when` on.
@@ -406,8 +416,10 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       // The hardware tags small-page entries with the data privilege,
       // SUM and MXR. Invalidate this untagged copy on a possible change.
       if (RestartsFetch(x, cfg) || (i + 1 < n && in[i + 1].trap) ||
-          (at(i).head && x.cls == kCsr && HeadMemory(x)))
+          (at(i).head && x.cls == kCsr && HeadMemory(x))) {
         std::fill(pages.lines.begin(), pages.lines.end(), Cache::Line());
+        if (cfg.utlb2m) std::fill(blocks.lines.begin(), blocks.lines.end(), Cache::Line());
+      }
       if (waits_for == i) {  // xRET and the like, or a trap behind it
         waits_for = kNone;
         resume = now + cfg.recover;

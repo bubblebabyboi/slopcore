@@ -1,0 +1,46 @@
+SLOP PERF region=1 cycles=94 instret=9
+MICRO region=1 empty ops=4096 cycles=94 instret=9 cycles/op=0.023
+SLOP PERF region=2 cycles=12374 instret=4235
+MICRO region=2 chase_rand_1k ops=4096 cycles=12374 instret=4235 cycles/op=3.021
+SLOP PERF region=3 cycles=12321 instret=4235
+MICRO region=3 chase_rand_2k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=4 cycles=12321 instret=4235
+MICRO region=4 chase_rand_4k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=5 cycles=12321 instret=4235
+MICRO region=5 chase_rand_8k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=6 cycles=12330 instret=4235
+MICRO region=6 chase_rand_12k ops=4096 cycles=12330 instret=4235 cycles/op=3.010
+SLOP PERF region=7 cycles=12321 instret=4235
+MICRO region=7 chase_rand_16k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=8 cycles=12330 instret=4235
+MICRO region=8 chase_rand_20k ops=4096 cycles=12330 instret=4235 cycles/op=3.010
+SLOP PERF region=9 cycles=12330 instret=4235
+MICRO region=9 chase_rand_24k ops=4096 cycles=12330 instret=4235 cycles/op=3.010
+SLOP PERF region=10 cycles=12380 instret=4235
+MICRO region=10 chase_rand_32k ops=4096 cycles=12380 instret=4235 cycles/op=3.022
+SLOP PERF region=11 cycles=98362 instret=4235
+MICRO region=11 chase_rand_64k ops=4096 cycles=98362 instret=4235 cycles/op=24.014
+SLOP PERF region=12 cycles=98361 instret=4235
+MICRO region=12 chase_rand_128k ops=4096 cycles=98361 instret=4235 cycles/op=24.014
+SLOP PERF region=13 cycles=98361 instret=4235
+MICRO region=13 chase_rand_256k ops=4096 cycles=98361 instret=4235 cycles/op=24.014
+SLOP PERF region=14 cycles=12321 instret=4235
+MICRO region=14 chase_seq_4k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=15 cycles=12321 instret=4235
+MICRO region=15 chase_seq_8k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=16 cycles=12321 instret=4235
+MICRO region=16 chase_seq_16k ops=4096 cycles=12321 instret=4235 cycles/op=3.008
+SLOP PERF region=17 cycles=12336 instret=4235
+MICRO region=17 chase_seq_32k ops=4096 cycles=12336 instret=4235 cycles/op=3.012
+SLOP PERF region=18 cycles=11768 instret=4818
+MICRO region=18 stream_ld ops=4096 cycles=11768 instret=4818 cycles/op=2.873
+SLOP PERF region=19 cycles=6217 instret=4815
+MICRO region=19 stream_st ops=4096 cycles=6217 instret=4815 cycles/op=1.518
+SLOP PERF region=20 cycles=98337 instret=4235
+MICRO region=20 chase_rand_2m ops=4096 cycles=98337 instret=4235 cycles/op=24.008
+SLOP PERF region=21 cycles=24636 instret=9356
+MICRO region=21 copy_256k ops=4096 cycles=24636 instret=9356 cycles/op=6.015
+SLOP PERF region=22 cycles=24642 instret=9356
+MICRO region=22 copy_2m ops=4096 cycles=24642 instret=9356 cycles/op=6.016
+MICRO CHECK OK micro_dmem iterations=4096 regions=22
+SLOP TEST PASS micro_dmem

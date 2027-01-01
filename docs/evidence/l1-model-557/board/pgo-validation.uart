@@ -1,0 +1,20 @@
+SLOP PERF region=0 cycles=4009134502 instret=5691969485
+2K validation run parameters for coremark.
+CoreMark Size    : 666
+Total ticks      : 4009134502
+Total time (secs): 16.036538
+Iterations/Sec   : 1558.939965
+Iterations       : 25000
+Compiler version : GCC16.2.0
+Compiler flags   : -march=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpause -mabi=lp64d -mcmodel=medany -mstrict-align -O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling -fbranch-probabilities -fprofile-correction -mtune=generic-ooo -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno
+Memory location  : STACK
+seedcrc          : 0x18f2
+[0]crclist       : 0xe3c1
+[0]crcmatrix     : 0x0747
+[0]crcstate      : 0x8d84
+[0]crcfinal      : 0x80cd
+Correct operation validated. See README.md for run and reporting rules.
+COREMARK validation run: iterations=25000 cycles=4009134502 instret=5691969485 cycles/iteration=160365 CoreMark/MHz=6.235
+COREMARK CRC seedcrc=0x18f2 crclist=0xe3c1 crcmatrix=0x0747 crcstate=0x8d84 crcfinal=0x80cd (crcfinal matches the host reference)
+COREMARK CHECK OK iterations=25000
+SLOP TEST PASS coremark

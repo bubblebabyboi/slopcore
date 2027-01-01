@@ -151,6 +151,15 @@ the 4 KiB page offset. The corresponding physical index can differ on
 hardware. The model cannot check synonyms, banking, access time or timing
 closure. Vary `load` separately to test load-use latency.
 
+The optional `utlb2m=32` adds the direct-mapped data translation table
+for 2 MiB blocks alongside the 128 small entries. The RTL uses both
+tables for a large mapping, including bare addresses. The model treats
+machine mode as bare and uses its existing kernel address heuristic for
+large pages. Traces do not give exact leaf sizes or effective MPRV state.
+The v1 presets keep `utlb2m=0` for reproducibility. See the
+[F2 pointer-chase comparison](evidence/l1-model-557/calibration.md)
+for a separate set of settings derived from the board.
+
 ### Checking the two L2 modes
 
 After recording both `f2-v1-bypass` and `f2-v1-l2` from the same snapshots,

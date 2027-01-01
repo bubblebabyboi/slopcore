@@ -178,6 +178,23 @@ int CheckCsrHead() {
   // the reload, so it is not a timing baseline for the SUM case.
   expect(reload(0x40000, true) > reload(0x40000, false), "SUM change reused an old data permission");
   expect(reload(2, true) == reload(2, false), "SIE change discarded a valid page");
+  // Cold page, then a dependent load on a different 4 KiB page.
+  auto second = [&](int entries, unsigned priv, uint64_t offset, bool flush) {
+    Config c = f2;
+    c.out.utlb2m = entries;
+    c.out.mem.icache = c.out.mem.dcache = 0;
+    Program p;
+    Add(&p, Ld(5, 4), kData);
+    if (flush) Add(&p, 0x12000073);  // sfence.vma x0,x0
+    Add(&p, Ld(6, 5), kData + offset);
+    for (auto& x : p.trace.insts) x.priv = priv;
+    Link(&p.trace);
+    return Run(p.trace, c).done.back();
+  };
+  expect(second(32, 3, 4096, false) < second(0, 3, 4096, false), "missed bare block");
+  expect(second(32, 1, 4096, false) == second(0, 1, 4096, false), "merged distinct small pages");
+  expect(second(32, 3, 1 << 20, false) == second(0, 3, 1 << 20, false), "crossed 2 MiB boundary");
+  expect(second(32, 3, 4096, true) == second(0, 3, 4096, true), "kept block across SFENCE.VMA");
   return failed;
 }
 
