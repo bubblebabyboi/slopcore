@@ -195,6 +195,25 @@ int CheckCsrHead() {
   expect(second(32, 1, 4096, false) == second(0, 1, 4096, false), "merged distinct small pages");
   expect(second(32, 3, 1 << 20, false) == second(0, 3, 1 << 20, false), "crossed 2 MiB boundary");
   expect(second(32, 3, 4096, true) == second(0, 3, 4096, true), "kept block across SFENCE.VMA");
+  // A second translated block displaces the first entry from a one-entry
+  // shared TLB. The large data table can still supply the first mapping.
+  auto translated = [&](int shared, uint64_t stride) {
+    Config c = f2;
+    c.out.utlb2m = 32;
+    c.out.mem.icache = c.out.mem.dcache = c.out.mem.tlb2 = 0;
+    c.out.mem.tlb = shared;
+    constexpr uint64_t base = UINT64_C(0xffffffd600000000);
+    Program p;
+    Add(&p, Ld(5, 4), base);
+    Add(&p, Ld(6, 5), base + stride);
+    Add(&p, Ld(7, 6), base + 4096);
+    for (auto& x : p.trace.insts) x.priv = 1;
+    Link(&p.trace);
+    const auto r = Run(p.trace, c);
+    return r.done[2] - r.done[1];
+  };
+  expect(translated(1, 1 << 21) == translated(32, 1 << 21), "large hit retried the shared TLB");
+  expect(translated(1, 1 << 26) > translated(1, 1 << 21), "ignored large table conflict");
   return failed;
 }
 
