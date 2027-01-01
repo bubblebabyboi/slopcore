@@ -3,6 +3,7 @@
 // programs"):
 //
 //   misses [virtual] [cold] TRACE...
+//   misses rows [cold] TRACE...       how often would trusting a row at 2 help?
 //   misses check                      are the tables as large as they say?
 //
 // prints the sum over all traces, one line `name count` per event. What counts
@@ -16,9 +17,11 @@
 #include <cinttypes>
 #include <cstdlib>
 #include <deque>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "cache.h"
@@ -146,7 +149,42 @@ struct Guesser {
   Predictor p;
 };
 
+// Compare the two- and four-table predictors and change one rule of the
+// four-table predictor. Each trains on its own mistakes, including in warmup.
+struct Rows {
+  Predictor two = MakePredictor({"ahead:8192+early", 0, 8});
+  Predictor four = MakePredictor({"ahead4:8192+early", 0, 8});
+  Predictor weak = four;
+  Counter instructions{"instructions"}, branches{"branches"}, skipped{"before_trap"};
+  Counter old{"two_wrong"}, today{"four_wrong"}, trial{"weak_taken_wrong"};
+  Counter saved{"corrected"}, lost{"regressed"};
+
+  Rows() { weak.ahead.trust_weak_taken = true; }
+
+  void Step(const Inst& x, bool next_trapped) {
+    instructions.Add();
+    if (x.cls != kBranch) return;
+    branches.Add();
+    if (next_trapped) {
+      skipped.Add();
+      return;
+    }
+    const auto miss = [&x](Predictor* p) {
+      const Guess g = Predict(p, x);
+      Train(p, x, g);
+      return g.wrong;
+    };
+    old.Add(miss(&two));
+    const bool baseline = miss(&four), changed = miss(&weak);
+    today.Add(baseline);
+    trial.Add(changed);
+    saved.Add(baseline && !changed);
+    lost.Add(!baseline && changed);
+  }
+};
+
 struct Machine {
+  std::unique_ptr<Rows> rows;
   std::vector<Counter> insts;
   std::vector<L1> icaches, dcaches;
   std::vector<Hierarchy> hierarchies;
@@ -165,8 +203,12 @@ const char* const kNames[kKinds] = {
     "calls", "returns", "loads", "stores", "atomics", "misaligned", "fp", "vector", "csr",
     "sfence", "satp", "traps", "gaps"};
 
-Machine MakeMachine() {
+Machine MakeMachine(bool rows = false) {
   Machine m;
+  if (rows) {
+    m.rows = std::make_unique<Rows>();
+    return m;
+  }
   for (const char* name : kNames) m.insts.push_back({name});
   for (int kib : {8, 16, 32, 64})
     for (int ways : {2, 4, 8}) {
@@ -274,6 +316,7 @@ struct Replay {
   }
 
   void Step(const Inst& x, bool next_trapped) {
+    if (m->rows) return m->rows->Step(x, next_trapped);
     const bool mem = x.cls == kLoad || x.cls == kStore || x.cls == kAmo;
     const bool jumps = !next_trapped && Jumps(x);
     const bool events[kKinds] = {
@@ -334,6 +377,10 @@ Inst Expand(const Record& r) {
 }
 
 std::vector<Counter*> Counters(Machine* m) {
+  if (m->rows) {
+    Rows& r = *m->rows;
+    return {&r.instructions, &r.branches, &r.skipped, &r.old, &r.today, &r.trial, &r.saved, &r.lost};
+  }
   std::vector<Counter*> all;
   for (Counter& c : m->insts) all.push_back(&c);
   for (L1& c : m->icaches) all.push_back(&c.misses);
@@ -350,10 +397,10 @@ std::vector<Counter*> Counters(Machine* m) {
 
 // Empties all tables and keeps the counts.
 void Empty(Machine* m) {
-  Machine fresh = MakeMachine();
+  Machine fresh = MakeMachine(bool(m->rows));
   const std::vector<Counter*> from = Counters(m), to = Counters(&fresh);
   for (size_t i = 0; i < from.size(); i++) to[i]->n = from[i]->n;
-  *m = fresh;
+  *m = std::move(fresh);
 }
 
 void Run(const std::string& path, bool use_pages, bool cold, Machine* m) {
@@ -400,6 +447,29 @@ void Run(const std::string& path, bool use_pages, bool cold, Machine* m) {
   Close(&file);
 }
 
+// A weakly taken row beats a fast counter saying not taken in the trial
+// alone. A confident tagged entry still beats the row.
+bool CheckRows() {
+  Machine m = MakeMachine(true);
+  counting = true;
+  Inst x = Decode(0x80000000, 0x00000463);  // beq x0, x0, .+8
+  x.taken = true;
+  x.next = x.pc + 8;
+  for (Predictor* p : {&m.rows->four, &m.rows->weak})
+    p->ahead.At(-1).counts.of[0] = 2;
+  m.rows->Step(x, true);
+  m.rows->Step(x, false);
+  Empty(&m);  // counts survive, predictor state does not
+  Rows& r = *m.rows;
+  if (r.branches.n != 2 || r.skipped.n != 1 || r.today.n != 1 || r.trial.n != 0 ||
+      r.saved.n != 1 || r.lost.n != 0 || r.weak.ahead.next != 0) return false;
+  Bpred::Block& b = r.weak.ahead.At(-1);
+  b.counts.of[0] = 2;
+  b.match[0] = true;
+  b.read[0].counter = -2;
+  return !r.weak.ahead.Guess(x.pc);
+}
+
 // Goes through some loops four times. A table that has room for everything in
 // the loop misses only in the first round, one of half the size again and again.
 int Check() {
@@ -417,7 +487,7 @@ int Check() {
       // One line and one page more: the code.
       {kRead, 3000, 0, 64, 3, {{"l2.256K", 3001}, {"l2.128K", -3001}}},
       {kRead, 200, 0, 4160, 0, {{"tlb.256", 201}, {"tlb.32+256", 201}, {"tlb.32+128", -201}}}};
-  int mistakes = 0;
+  int mistakes = !CheckRows();
   for (const Loop& loop : loops) {
     Machine m = MakeMachine();
     Replay replay = {};
@@ -447,23 +517,24 @@ int Check() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  bool use_pages = true, cold = false;
+  bool use_pages = true, cold = false, rows = false;
   std::vector<std::string> traces;
   for (int i = 1; i < argc; i++) {
     const std::string arg = argv[i];
     if (arg == "virtual") use_pages = false;
+    else if (arg == "rows") rows = true;
     else if (arg == "cold") cold = true;
     else traces.push_back(arg);
   }
   if (traces == std::vector<std::string>{"check"}) return Check();
   if (traces.empty()) {
-    std::fprintf(stderr, "misses [virtual] [cold] TRACE...\nmisses check\n");
+    std::fprintf(stderr, "misses [virtual] [cold] TRACE...\nmisses rows [cold] TRACE...\nmisses check\n");
     return 2;
   }
-  Machine m = MakeMachine();
+  Machine m = MakeMachine(rows);
   for (const std::string& path : traces) {
     Empty(&m);
-    Run(path, use_pages, cold, &m);
+    Run(path, use_pages && !rows, cold, &m);
   }
   for (const Counter* c : Counters(&m)) std::printf("%-26s %12" PRIu64 "\n", c->name.c_str(), c->n);
 }
