@@ -1,0 +1,21 @@
+--- misses.cpp
++++ mapped.cpp
+@@ -222,0 +223,10 @@
++    for (int kib : {64, 128}) {
++      const std::string key = "i" + std::to_string(kib);
++      Hierarchy h = {MakeL1(key + ".i", kib, 8, true), MakeL1(key + ".d", 128, 8, true),
++                     {}, {key + ".first"}, {}};
++      for (int mbytes : {1, 2, 4}) {
++        h.l2.push_back({{key + ".l2." + std::to_string(mbytes)}, {}});
++        h.l2.back().sets.resize(size_t(mbytes) * 1024 * 16 / L2::kWays);
++      }
++      m.hierarchies.push_back(std::move(h));
++    }
+@@ -391 +401 @@
+-        h.icache.tags = MakeCache(h.icache.tags.sets, h.icache.tags.ways);
++        h.icache.tags = MakeCache(h.icache.tags.sets, h.icache.tags.ways, h.icache.tags.lately);
+@@ -416,0 +427,4 @@
++    if (m->mode == Mode::L1) {
++      all.push_back(&h.icache.misses);
++      all.push_back(&h.dcache.misses);
++    }

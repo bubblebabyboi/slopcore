@@ -1,0 +1,51 @@
+--- ooo.cpp
++++ tree.cpp
+@@ -5,0 +6 @@
++#include <cstdlib>
+@@ -32,0 +34,29 @@
++};
++// Match the 8-way first-invalid / tree-PLRU victim selection in slop_l2cache.sv.
++// Used only by the study, with the timed replay's original demand traffic.
++struct TreeL2 {
++  struct Row {
++    uint64_t tags[8] = {kNever,kNever,kNever,kNever,kNever,kNever,kNever,kNever};
++    unsigned older = 0;
++  };
++  std::vector<Row> rows;
++  bool Access(uint64_t line) {
++    Row& r = rows[line % rows.size()];
++    int way = 0;
++    while (way < 8 && r.tags[way] != line) ++way;
++    const bool hit = way < 8;
++    if (!hit) {
++      for (way = 0; way < 8 && r.tags[way] != kNever; ++way) {}
++      if (way == 8) {
++        unsigned node = 1;
++        for (int i = 0; i < 3; ++i) node = 2 * node + ((r.older >> node) & 1);
++        way = int(node) - 8;
++      }
++      r.tags[way] = line;
++    }
++    for (int n = 8 + way; n > 1; n /= 2) {
++      const unsigned bit = 1u << (n / 2);
++      r.older = (n & 1) ? (r.older & ~bit) : (r.older | bit);
++    }
++    return hit;
++  }
+@@ -34,0 +65 @@
++
+@@ -46 +77,2 @@
+-  Cache l1i, l1d, l2;
++  Cache l1i, l1d;
++  TreeL2 l2;
+@@ -63 +95 @@
+-    if (Find(&m->l2, line)) {
++    if (m->l2.Access(line)) {
+@@ -69 +100,0 @@
+-      Insert(&m->l2, line);
+@@ -252 +283,4 @@
+-  if (cfg.mem.l2) mem.l2 = MakeCache(cfg.mem.l2 * 1024 / 64 / cfg.mem.l2ways, cfg.mem.l2ways);
++  if (cfg.mem.l2) {
++    if (cfg.mem.l2ways != 8 || cfg.mem.l2 < 1) std::abort();
++    mem.l2.rows.resize(cfg.mem.l2 * 1024 / 64 / 8);
++  }

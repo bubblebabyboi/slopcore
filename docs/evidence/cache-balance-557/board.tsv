@@ -1,0 +1,6 @@
+workload	model_cycles_saved_pct	f2_elapsed_saved_pct
+boot	9.202	10.598
+gcc	36.336	40.058
+python	18.894	26.881
+gzip	12.522	22.092
+ssh	20.322	23.355
