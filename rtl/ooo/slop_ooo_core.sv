@@ -125,7 +125,8 @@ module slop_ooo_core
   page_t                         page;
   store_put_t                    store_put;
   logic                          store_put_ready;
-  logic                   [11:3] store_next;
+  localparam int unsigned NEXT_W = (DC_SETS * DC_WAYS > 512) ? 11 : 9;
+  logic             [NEXT_W+2:3] store_next;
   /* verilator lint_off UNUSEDSIGNAL */      // its store is 0
   mem_left_t                     load_left;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -506,7 +507,7 @@ module slop_ooo_core
     data_came = data_go;
     data_came.valid = data_go.valid && came.data;
   end
-  slop_ooo_mem #(.HAS_MMU(slop_pkg::HAS_MMU)) u_mem (
+  slop_ooo_mem #(.HAS_MMU(slop_pkg::HAS_MMU), .BANK_HINT(NEXT_W > 9)) u_mem (
       .clk_i, .rst_ni, .flush_i(flush), .forget_i(sfence || context_changes),
       .mode_i({data_priv, sum, mxr}), .progress_i(progress), .uop_i(uop),
       .wait_i({waits[1][1:0], waits[0][1:0]}), .places_i(places), .won_i(won), .pause_i(head_pause),
@@ -518,7 +519,7 @@ module slop_ooo_core
       .m2_ok_o(m2_ok), .wake_o(wake), .write_o(load_write), .report_o(load_report),
       .page_ask_o(page_ask), .page_ahead_o(page_ahead), .page_end_i(page_end), .page_i(page),
       .store_left_i(mem_left.store), .left_o(load_left));
-  slop_ooo_sq u_sq (
+  slop_ooo_sq #(.NEXT_W(NEXT_W)) u_sq (
       .clk_i, .rst_ni, .search_i(search), .leave_i(leave), .data_go_i(data_came), .commit_i(commit),
       .flush_i(flush), .lock_i(locks), .before_i(before_head), .none_o(none_before), .data_i(opnd[1]), .put_ready_i(store_put_ready), .found_o(found),
       .report_o(store_report), .put_o(store_put), .next_o(store_next), .left_o(store_left));

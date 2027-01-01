@@ -1,19 +1,19 @@
 // slop_ooo_dcache for its testbench: a port for each field, and a second
-// cacheable window at the top of the 56 address bits, so that all bits of the tag
-// count.
+// cacheable window ending at 2^56 for full tags, or 2^37 for compact tags.
 `default_nettype none
 module slop_ooo_dcache_harness
   import slop_ooo_pkg::*;
 #(
     parameter int unsigned SETS = 64,
     parameter int unsigned WAYS = 8,
-    parameter int unsigned PART = 8
+    parameter int unsigned PART = 8,
+    parameter int unsigned C1_PA_BITS = 56
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
     input  wire         cache_en_i,
     input  wire         ask_valid_i,
-    input  wire  [11:0] ask_offset_i,
+    input  wire  [13:0] ask_offset_i,
     input  wire   [2:0] ask_funct3_i,
     input  wire         ask_ones_i,
     input  wire         page_ok_i,
@@ -31,7 +31,7 @@ module slop_ooo_dcache_harness
     input  wire  [55:3] put_addr_i,
     input  wire   [7:0] put_bytes_i,
     input  wire  [63:0] put_data_i,
-    input  wire  [11:3] next_i,
+    input  wire [(SETS*WAYS > 512 ? 13 : 11):3] next_i,
     output wire         put_ready_o,
     output wire         joins_o,           // it is for a line that is not there yet
     output wire         whole_o,           // this line was written completely: it goes in with the next cycle
@@ -83,7 +83,7 @@ module slop_ooo_dcache_harness
   cache_page_t page;
   store_put_t  put;
   cache_tell_t tell;
-  assign ask = {ask_valid_i, ask_offset_i, ask_funct3_i, ask_ones_i};
+  assign ask = {ask_offset_i[13:12], ask_valid_i, ask_offset_i[11:0], ask_funct3_i, ask_ones_i};
   assign page = {page_ok_i, page_fetch_i, page_i, page_other_i, page_data_i};
   assign put = {put_valid_i, put_addr_i, put_bytes_i, put_data_i};
   assign {hit_o, data_o, again_o} = {tell.hit, tell.data, tell.again};
@@ -91,10 +91,17 @@ module slop_ooo_dcache_harness
   assign head_works_o = (|u_dcache.side_q) && !u_dcache.walker_q;
   assign joins_o = u_dcache.joins;
   assign whole_o = u_dcache.enters;
+  localparam logic [63:0] UPPER = 64'd1 << (C1_PA_BITS - 1);
   slop_ooo_dcache #(
       .SETS(SETS), .WAYS(WAYS), .PART(PART),
-      .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
+      .C1_BASE(UPPER), .C1_SIZE(UPPER)
   ) u_dcache (
       .ask_i(ask), .keys_i('0), .page_i(page), .tell_o(tell), .put_i(put), .*);
+  if (SETS == 256 && WAYS == 8) begin : g_check_width
+    initial begin
+      if ($bits(u_dcache.g_tag[0].load_m[0]) != (C1_PA_BITS == 37 ? 24 : 43))
+        $error("unexpected resident tag and valid width");
+    end
+  end
 endmodule
 `default_nettype wire

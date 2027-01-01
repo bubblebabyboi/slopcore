@@ -29,6 +29,7 @@ module fv_ooo_walk (
 
   always_comb if (started && rst_ni) begin
     if (live) begin
+      a_no_clean: assert (core.u_dcache.side_q != 3'd6); // CLEAN is head-only
       a_launch: assert (checked_q);
       a_req: assert (core.walk_req);
       a_addr: assert (core.walk_addr == core.u_dcache.side_addr_q);
@@ -46,6 +47,7 @@ module fv_ooo_walk (
     // Compare the actual MMU input with the original grant-qualified check.
     a_allow: assert (core.g_mmu.u_mmu.walk_pmp_allow_i == (core.walk_grant && (!core.pmp_ready[2] || core.pmp_walk)));
     a_reply: assert (core.walk_allowed == core.u_dcache.walk_reply);
+    a_cycle: assert (core.u_dcache.walk_reply == (live && (core.u_dcache.side_q == 3'd5))); // DONE
     c_fill: cover (core.u_dcache.walk_reply && core.walk_allowed && !core.u_dcache.walk_drop_i &&
                    core.g_mmu.u_mmu.walk_fills);
   end

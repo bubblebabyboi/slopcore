@@ -19,6 +19,16 @@ DEFAULT_DEFINES += $(if $(REFERENCE_CORE),+define+SLOP_INORDER)
 DEFAULT_DEFINES += $(if $(VECTOR),+define+SLOP_VECTOR=$(VECTOR))
 # MMU=0 removes translation. With no define both cores keep the MMU.
 DEFAULT_DEFINES += $(if $(MMU),+define+SLOP_MMU=$(MMU))
+# Match the data cache selected by build_cl_slop.sh.
+DCACHE_KIB ?= 32
+ifeq ($(DCACHE_KIB),128)
+  ifneq ($(REFERENCE_CORE),)
+    $(error DCACHE_KIB=128 requires the out-of-order core)
+  endif
+  DEFAULT_DEFINES += +define+SLOP_DCACHE_128
+else ifneq ($(DCACHE_KIB),32)
+  $(error DCACHE_KIB must be 32 or 128)
+endif
 # top.xsim.f is maintained by hand (the SoC RTL lives outside
 # $CL_DIR/design), so skip the HDK's file-list generator.
 export DONT_GENERATE_FILE_LIST = 1

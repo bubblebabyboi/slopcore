@@ -14,12 +14,12 @@ module fv_ooo_pick import slop_ooo_pkg::*; #(
 
   // First check the page independently of the cache geometry. Compare
   // every RAM enable and the store/refill enable to the late comparison.
-  logic [7:0] key_q;
+  logic [9:0] key_q;
   always_ff @(posedge clk_i) key_q <= keys.use_direct ? keys.direct : keys.tlb;
   logic [WAYS-1:0] old;
   for (genvar r = 0; r < int'(WAYS); r++)
     assign old[r] = dut.m2_there_q[r] && (dut.m2_part_q[r] == dut.m2_addr.tag[PART-1:0]);
   wire old_new = dut.m2_new_q && (dut.m2_new_part_q == dut.m2_addr.tag[PART-1:0]);
-  assign ok = (key_q == page.page[7:0]) && ({old_new, old} == {dut.pick_new, dut.pick});
+  assign ok = (key_q == page.page[9:0]) && ({old_new, old} == {dut.pick_new, dut.pick});
 endmodule
 `default_nettype wire

@@ -483,6 +483,7 @@ package slop_ooo_pkg;
   // makes it wait. For a slot that carries a book_t, the load pipe asks for 8 bytes at
   // offset 0. Head, page walker and committed stores have ports of their own.
   typedef struct packed {         // in X, straight from the adder: the cache reads its RAMs in M1
+    logic [1:0]  bank;            // hint for PA[13:12], checked against the M2 translation
     logic        valid;
     logic [11:0] offset;          // address bits 11 to 0
     logic [2:0]  funct3;          // size and sign
@@ -491,8 +492,8 @@ package slop_ooo_pkg;
 
   // M1. Low bits of the two possible physical pages, and which wins.
   typedef struct packed {
-    logic [7:0] direct;           // retry, superpage or untranslated address
-    logic [7:0] tlb;              // ordinary translation
+    logic [9:0] direct;           // retry, superpage or untranslated address
+    logic [9:0] tlb;              // ordinary translation
     logic       use_direct;
   } cache_keys_t;
 

@@ -309,3 +309,5 @@ run no_vec no_vec_directed.bin 4000000
 # The instruction cache goes by physical addresses, and it holds 64 KiB.
 run icache_index icache_index_directed.bin
 run icache_size icache_size_directed.bin
+# The data cache must use the translated page bits on every alias.
+run dcache_index dcache_index_directed.bin 2000000
