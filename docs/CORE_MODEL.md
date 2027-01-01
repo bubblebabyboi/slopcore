@@ -11,6 +11,7 @@ does to the clock is not in the model: the circuits that decide it are built
 alone (#187, [OOO_CIRCUITS.md](OOO_CIRCUITS.md)).
 
 - [Run it](#run-it)
+- [Replaying the scalar F2 configuration](#replaying-the-scalar-f2-configuration)
 - [The sizes](#the-sizes)
 - [Other choices](#other-choices)
 - [Branch predictors](#branch-predictors)
@@ -55,6 +56,147 @@ only a packed trace, one to five bytes per instruction, in
 The mean is the geometric mean over all these programs. Memory answers after
 40 cycles in all tables (`lat=40`). `large40` is the large run on an RTL with
 that memory. It is only there for the comparison with the RTL.
+
+## Replaying the scalar F2 configuration
+
+The C++ model schedules instructions from an existing trace. Verilator runs
+the RTL and supplies the trace and counters for comparison. A faster replay
+shortens a model experiment. Only a routed design and a physical run can
+establish the FPGA clock and release score.
+
+The opt-in v1 presets follow the two-lane, out-of-order core at `cc01d6f5`
+with the MMU enabled, vectors disabled, 64 KiB of instruction cache, 32 KiB
+of data cache, four predictor tables and a 32-entry window. Each L1 can
+fill one line at a time. The two fills can overlap (`misses=2 per_l1=1`).
+Older presets keep the pooled limit (`per_l1=0`).
+
+The F2 presets also fetch both 16-bit halves of a 32-bit instruction that
+spans a cache line, even when a taken jump skips the rest of the second
+line (`cross_line=1`). A second translation is needed at a page boundary.
+The retired stream cannot reconstruct discarded speculative fetches.
+
+With `csr_head=1`, ordinary trap and status register operations can wait
+at the head of the instruction window while younger instructions enter.
+A possible change to memory permissions holds younger memory operations.
+The model conservatively restarts scalar fetch on status writes that may
+change floating-point state. The trace records the source operand but
+omits the prior status value, so these barriers remain an approximation.
+Set `csr_head=0 cross_line=0` in a sweep to reproduce the earlier behavior.
+
+| Preset | L2 in the RTL | L2 in the model |
+|---|---|---|
+| `f2-v1` | Absent | Off |
+| `f2-v1-bypass` | 4 MiB with `--no-l2` | Off |
+| `f2-v1-l2` | 4 MiB enabled | 4 MiB, 8 ways, 8 cycles |
+
+Inspect settings and compare five **existing** replay pairs from the repository root.
+
+```bash
+make -C tools/core-model check
+model=build/core-model/core-model
+preset=f2-v1-l2
+"$model" config "$preset"
+MODEL="$preset" tools/core-model/replay_rtl.sh --show-config
+p=build/core-model/rtl/$preset
+"$model" accuracy "$preset" : "$p"/{boot,gcc,python,gzip,ssh} > accuracy.tsv
+```
+
+To capture a new set with the snapshots from `record_qemu.sh memory`, run
+`MODEL="$preset" tools/core-model/replay_rtl.sh` without `--show-config`.
+The driver pairs `lat=40` with `--axi-lat 38:38`. These values describe the
+testbench. Actual F2 memory latency still needs calibration.
+
+Each prefix names a packed `.trc.gz` file and its matching `.log`. The tool
+checks one marked region, instruction count, cycle interval, L1 geometry,
+L2 activity and successful termination before printing any rows. Tagged
+captures require the same preset and successful trace packing and restore
+check. The restore check compares the common prefix with QEMU and can stop
+at an interrupt or divergence after a timer read. The model then uses the
+RTL instruction stream. Older untagged captures appear as `legacy`.
+Their logs cannot prove the exact hardware revision, bypass setting or
+memory latency. Keep the source revision and input hashes with each run.
+
+Signed cycle error is `100 × (model cycles / RTL cycles − 1)`. Positive
+means the model took more cycles. The TSV includes IPC, raw counts, misses
+per thousand instructions, interrupts and exceptions. Direction counts
+exclude branches whose destination is hidden by a trap. RTL second-level
+TLB hits and model page walks are distinct events. The report keeps them
+separate. MMIO timing depends on recorded cycle gaps. The model approximates
+the target buffers, large pages and speculative traffic. Older packed RTL
+traces lack selective SFENCE.VMA operands. Repack the original text or
+recapture before drawing conclusions about translation behavior.
+
+### Checking the two L2 modes
+
+After recording both `f2-v1-bypass` and `f2-v1-l2` from the same snapshots,
+run the following from the repository root.
+
+```bash
+build/core-model/core-model compare-l2 build/core-model/rtl boot gcc python gzip ssh > l2.tsv
+```
+
+Each row compares the RTL and model cycle counts on the same instructions
+within each capture. It also checks whether the two captures followed the
+same path. The warm-up and measured columns give the number of consecutive
+matching records from the start of each interval, the first difference and
+the two PC/instruction pairs in hex (bypass first). Retirement timestamps may
+differ. Trap flags, PCs, instructions, privilege and recorded operands such
+as memory addresses must match. The stop marker's PC and trap flag also
+determine the last instruction's outcome. A length difference or a mismatch in the
+interrupt or exception counts also makes the pair `diverged`.
+
+For a diverged pair the two IPC change columns describe different windows.
+Treat these numbers as diagnostic only. An interrupt can change the path,
+even with identical starting memory. The two fixed-trace columns isolate the model's
+L2 change by running **each recorded stream** with both settings. Both use
+`100 × (cycles with bypass / cycles with L2 − 1)`. Differences between these
+estimates show how much the chosen stream matters. This check requires tagged
+logs and does not verify the initial snapshot bytes. Retain input hashes.
+
+### Historical check and replay speed
+
+Five archived no-L2 runs of RTL `2855f893` used the following model settings.
+These runs predate the current F2 configuration.
+
+```bash
+"$model" accuracy design pred=ahead:8192+early lat=40 icache=64 iways=8 \
+  dcache=32 dways=8 used=1 tlb2=2048 fence=1 l2=0 : "$archive"/{boot,gcc,python,gzip,ssh}
+```
+
+| Workload | Instructions | RTL cycles | Model cycles | Signed error |
+|---|---:|---:|---:|---:|
+| Linux boot | 8,097,055 | 13,998,296 | 14,711,752 | +5.10% |
+| GCC | 8,237,673 | 16,874,986 | 15,163,632 | −10.14% |
+| Python | 8,002,827 | 9,429,020 | 10,889,226 | +15.49% |
+| gzip | 8,112,133 | 20,625,016 | 20,053,348 | −2.77% |
+| SSH | 8,006,620 | 11,529,539 | 11,572,539 | +0.37% |
+
+Median absolute error was 5.10%. GCC and Python exceeded the proposed
+10% limit for individual workloads in [#558](https://github.com/bubblebabyboi/slopcore/issues/558).
+Fresh held-out windows are required to judge current presets.
+
+A separate speed test ran four configurations on the same GCC window on
+an Apple M3 with Apple Clang 21, C++17, `-O2` and one replay worker.
+The candidate changed only `ooo.cpp` from `cc01d6f5` to the version in
+`856392c8`. Each of five paired trials produced byte-identical TSV output.
+Each replay measured 10,000,001 instructions per configuration. Throughput
+counts those instructions and includes startup, decompression and warm-up
+in elapsed time.
+
+```bash
+/usr/bin/time -l "$model" predictions design icache=64 iways=8 dcache=32 dways=8 \
+  used=1 tlb2=2048 fence=1 lat=40,120 l2=0,4096 l2lat=8 : "$real/gcc-3.trc.gz" > gcc.tsv
+```
+
+Input SHA-256 was `bbf8ed4dcc271c2f7bab887dadb9801ce4dd3d42dc70db16795916403914c927`.
+
+| C++ replay | Median wall time (range) | Median peak RSS | Measured instructions/s |
+|---|---:|---:|---:|
+| Baseline | 9.68 s (9.39–10.79) | 2,384,379,904 B | 4.13 M |
+| Bounded prediction storage and idle-cycle skipping | 8.74 s (8.43–8.79) | 1,902,247,936 B | 4.58 M |
+
+This single sweep used 9.7% less wall time and 20.2% less peak memory by
+the medians. The accuracy changes are outside that comparison.
 
 ## The sizes
 

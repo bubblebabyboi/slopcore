@@ -34,6 +34,7 @@ enum Holder {
 
 struct Fill {
   uint64_t line, ready;
+  const Cache* owner;
 };
 
 // L1 caches, TLB, optional L2 and memory. A miss is timed as in the RTL:
@@ -41,6 +42,7 @@ struct Fill {
 struct Memory {
   MemoryConfig cfg;
   int misses, victim;
+  bool per_l1;
   Cache l1i, l1d, l2;
   Tlb tlb;
   std::deque<Fill> fills;
@@ -53,6 +55,9 @@ struct Memory {
 uint64_t Refill(Memory* m, Cache* l1, uint64_t line, uint64_t now) {
   while (!m->fills.empty() && m->fills.front().ready <= now) m->fills.pop_front();
   if (int(m->fills.size()) >= m->misses) return kNever;
+  if (m->per_l1)
+    for (const Fill& f : m->fills)
+      if (f.owner == l1) return kNever;
   int lat = m->cfg.lat;
   if (m->cfg.l2) {
     if (Find(&m->l2, line)) {
@@ -71,7 +76,7 @@ uint64_t Refill(Memory* m, Cache* l1, uint64_t line, uint64_t now) {
   m->bus_free = first_beat + kBeats;
   if (dirty && m->victim != kVictimFirst)
     m->bus_free += kBeats + (m->victim != kVictimBehind ? 0 : m->cfg.l2 ? m->cfg.l2lat : lat);
-  m->fills.push_back({line, ready});
+  m->fills.push_back({line, ready, l1});
   return ready;
 }
 
@@ -80,7 +85,7 @@ uint64_t Lookup(Memory* m, Cache* l1, uint64_t line, uint64_t now, uint64_t* cou
   if (l1->lines.empty()) return now;  // size 0: never misses
   if (Find(l1, line)) {
     for (const Fill& f : m->fills)
-      if (f.line == line && f.ready > now) return f.ready;
+      if (f.line == line && f.ready > now && (!m->per_l1 || f.owner == l1)) return f.ready;
     return now;
   }
   const uint64_t ready = Refill(m, l1, line, now);
@@ -91,7 +96,9 @@ uint64_t Lookup(Memory* m, Cache* l1, uint64_t line, uint64_t now, uint64_t* cou
 // The same for an access that cannot be repeated: it waits for a request.
 uint64_t LookupWait(Memory* m, Cache* l1, uint64_t line, uint64_t now, uint64_t* counter) {
   uint64_t ready = Lookup(m, l1, line, now, counter);
-  while (ready == kNever) ready = Lookup(m, l1, line, now = m->fills.front().ready, counter);
+  // Fills finish in bus order. The first one can free a shared slot but
+  // leave this L1 busy, so retry until both limits allow the request.
+  while (ready == kNever) ready = Lookup(m, l1, line, m->fills.front().ready, counter);
   return ready;
 }
 
@@ -114,11 +121,29 @@ uint64_t Translate(Memory* m, const Inst& x, uint64_t va, uint64_t asid, uint64_
   return at;
 }
 
-// Floating point, vector, CSR, fence, atomic and system instructions wait
-// until the window is empty (#192). So do FP loads and stores: only integer
-// registers are renamed.
+// Without the head queue these instructions wait for an empty window
+// (#192). FP loads and stores also need special handling because only
+// integer registers are renamed.
 bool Alone(const Inst& x) {
   return x.cls == kAmo || x.cls >= kFp || x.io || x.rd >= 32 || x.rs2 >= 32;
+}
+
+// slop_ooo_decode.open_csr: these CSRs go to the head without closing
+// rename. The supervisor and machine addresses differ by bit 9.
+bool OpenCsr(uint32_t csr) {
+  if (csr == 0xc01) return true;  // time
+  const uint32_t s = csr & ~0x200u;
+  return s == 0x100 || s == 0x104 || s == 0x105 || (s >= 0x140 && s <= 0x144);
+}
+
+// slop_ooo_head compares the old and new status words. The trace gives the
+// source register but no old status. Conservatively treat a replacement or
+// any set/clear touching the mask as a change. A five-bit immediate cannot
+// set or clear these fields. Assume the head sees the mask in time.
+bool StatusMayChange(const Inst& x, uint64_t mask) {
+  const uint32_t csr = x.insn >> 20;
+  if ((csr != 0x100 && csr != 0x300) || !WritesCsr(x)) return false;
+  return (x.insn >> 12 & 3) == 1 || (x.rs1 && (x.aux & mask));
 }
 
 // Where an instruction waits. The options `head` and `fp` let more than one
@@ -126,6 +151,7 @@ bool Alone(const Inst& x) {
 enum Place { kWindow, kAtHead, kFpQueue, kAlone };
 Place PlaceOf(const Inst& x, const OooConfig& cfg) {
   if (!Alone(x)) return kWindow;
+  if (cfg.head && cfg.csr_head && x.cls == kCsr && OpenCsr(x.insn >> 20)) return kAtHead;
   if (!cfg.head || x.cls == kCsr || x.cls == kSystem) return kAlone;
   if (x.cls == kVector || x.cls == kAmo || x.io) return kAtHead;
   if (x.cls == kFp) return cfg.fp < 2 ? kAtHead : kFpQueue;
@@ -134,9 +160,10 @@ Place PlaceOf(const Inst& x, const OooConfig& cfg) {
   const bool order = (x.insn >> 24 & 5) && (x.insn >> 20 & 10);
   return (x.insn & 0x707f) == 0x0f && !order ? kWindow : kAtHead;
 }
-// At the head: it waits for the memory accesses before it, and (all but vector
-// loads) the loads behind wait for it.
+// At the head: does it have to wait for older loads? Mode changes can
+// overlap draining stores. Other memory operations also wait for stores.
 bool HeadMemory(const Inst& x) {
+  if (x.cls == kCsr) return StatusMayChange(x, 0xe1800);  // SUM, MXR, MPRV, MPP
   return x.cls == kVector ? (x.insn & 127) != 0x57 : x.cls != kFp;
 }
 bool HoldsLoads(const Inst& x) {
@@ -163,6 +190,8 @@ Scalars ScalarsOf(const Inst& x) {
 // changes how code is translated or what it may do.
 bool RestartsFetch(const Inst& x, const OooConfig& cfg) {
   if (x.cls != kCsr || !cfg.head) return x.cls == kSystem;
+  // Scalar F2 has no vector state. Of the status fields only FS can steer.
+  if (cfg.csr_head) return ChangesFetch(x) || StatusMayChange(x, 0x6000);
   const uint32_t csr = x.insn >> 20;
   return ChangesFetch(x) || (WritesCsr(x) && (csr == 0x100 || csr == 0x300));
 }
@@ -206,13 +235,14 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   r.retire.assign(n, 0);
   r.rename = r.done = r.retire;
   r.guessed_wrong.assign(n, false);
+  r.predictions.resize(t.regions.size());
 
   Predictor pred = MakePredictor(cfg.pred);
-  std::vector<Guess> guess(n);
   Cache btb = MakeCache(cfg.btb / cfg.btbways, cfg.btbways);
   Memory mem;
   mem.cfg = cfg.mem;
   mem.misses = cfg.misses;
+  mem.per_l1 = cfg.per_l1;
   mem.victim = cfg.victim;
   mem.l1i = MakeCache(cfg.mem.icache * 1024 / 64 / cfg.mem.iways, cfg.mem.iways, cfg.mem.used);
   mem.l1d = MakeCache(cfg.mem.dcache * 1024 / 64 / cfg.mem.dways, cfg.mem.dways, cfg.mem.used);
@@ -225,7 +255,9 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   while (ring < size_t(cfg.window + in_front + 64)) ring *= 2;
   std::vector<Entry> entry(ring);
   std::vector<uint64_t> arrives(ring, 0);  // cycle rename may take it
+  std::vector<Guess> guesses(ring);         // from fetch through training at retirement
   auto at = [&](size_t i) -> Entry& { return entry[i & (ring - 1)]; };
+  auto guess = [&](size_t i) -> Guess& { return guesses[i & (ring - 1)]; };
 
   size_t retired = 0, renamed = 0, fetched = 0;  // next instruction of each step
   size_t writer[64];                             // last writer of a register
@@ -234,14 +266,20 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   std::deque<size_t> written;                    // retired stores not in the D$ yet
   int loads = 0, stores = 0, snaps = 0, regs = 0, halves[2] = {0, 0};
   uint64_t div_free = 0, resume = 1;             // resume: next fetch
+  bool have_low = false;                        // first parcel of in[fetched] is here
   size_t waits_for = kNone;                      // wrong guess that stopped fetch
   bool alone = false;                            // the window holds one instruction
   size_t region = 0;
   size_t writing = kNone;                        // store whose line is there at write_at
   uint64_t write_at = 0, asid = 0;
   std::deque<size_t> q_head, holders;            // start at the head; those that hold loads
+  int status_holds = 0;                         // mode changes hold younger stores too
   std::vector<size_t> q_fp;
-  std::vector<uint64_t> held[kHolders];          // places that rename cannot fill before then
+  // Rename needs counts per queue. Scan only the places still held, even
+  // when most queues are idle. Refills can release them out of order.
+  struct Held { uint64_t until; Holder queue; };
+  std::vector<Held> held;
+  size_t pending[kHolders] = {};
   std::vector<uint64_t> late;                    // slow: cycles whose slot a result takes
   Cache pages = MakeCache(std::max(1, cfg.utlb), 1);  // small TLB
   size_t wrong = kNone;                          // wrong branch that has not retired
@@ -268,9 +306,12 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   };
   // A place is free from cycle `when` on.
   auto leave = [&](Holder h, uint64_t when) {
-    if (cfg.turn || cfg.hold) held[h].push_back(when + cfg.turn);
+    if (cfg.turn || cfg.hold) {
+      held.push_back({when + cfg.turn, h});
+      ++pending[h];
+    }
   };
-  auto used = [&](Holder h, size_t inside) { return int(inside + held[h].size()); };
+  auto used = [&](Holder h, size_t inside) { return int(inside + pending[h]); };
   // Slots that results of slow units take in this cycle.
   auto taken = [&](uint64_t now) {
     const int slots = int(std::count(late.begin(), late.end(), now));
@@ -291,6 +332,14 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   };
 
   for (uint64_t now = 1; retired < n; now++) {
+    // With no instructions in the window, no stores to drain and no
+    // reserved result slots, only fetch or a rename arrival can make
+    // progress. Queue places expiring in between are released below.
+    if (retired == renamed && now < resume && written.empty() && late.empty()) {
+      const uint64_t arrival = renamed < fetched ? arrives[renamed & (ring - 1)] : kNever;
+      now = std::max(now, std::min(resume, arrival));
+    }
+
     // ---- Retire ----
     bool fp_retired = false;                     // one FP register per cycle
     int learned = 0;
@@ -318,7 +367,10 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       fp_retired |= x.rd >= 32;
       if (store) written.push_back(i);
       if (x.cls == kLoad && !single) loads--;
-      if (at(i).head && HoldsLoads(x)) holders.pop_front();
+      if (at(i).head && HoldsLoads(x)) {
+        holders.pop_front();
+        if (x.cls == kCsr) status_holds--;
+      }
       if (cfg.flush && CanFail(x)) snaps--;
       leave(kReorder, now);
       if (i == wrong) {
@@ -328,13 +380,30 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       if (x.rd != 0 && x.rd < 32) regs--;
       if (WritesSatp(x)) asid = x.aux >> 44 & 0xffff;
       if (IsSfence(x.insn)) Fence(&mem.tlb, x, asid);
-      Train(&pred, x, guess[i]);
+      const Guess& a = guess(i);
+      Train(&pred, x, a);
       r.retire[i] = now;
       r.done[i] = at(i).done;
-      r.guessed_wrong[i] = guess[i].wrong;
+      r.guessed_wrong[i] = a.wrong;
       CountEvents(t, i, &region, mem.seen, &r);
+      // CountEvents advances at the exclusive end, so a shared boundary
+      // belongs to the next region. Account for the guess before reusing its slot.
+      if (region < t.regions.size() && i >= t.regions[region].first) {
+        PredictionCounts& counts = r.predictions[region];
+        r.wrong += a.wrong;
+        if (a.btb_lookup) counts.btb.Count(a.btb_miss);
+        if (CanFail(x)) {
+          if (in[i + 1].trap) counts.before_trap.Count(a.wrong);
+          else if (x.cls == kBranch) counts.direction.Count(a.wrong);
+          else if (x.ret) counts.returns.Count(a.wrong);
+          else counts.indirect.Count(a.wrong);
+        }
+      }
       retired++;
-      if (RestartsFetch(x, cfg) || (i + 1 < n && in[i + 1].trap))
+      // The hardware tags small-page entries with the data privilege,
+      // SUM and MXR. Invalidate this untagged copy on a possible change.
+      if (RestartsFetch(x, cfg) || (i + 1 < n && in[i + 1].trap) ||
+          (at(i).head && x.cls == kCsr && HeadMemory(x)))
         std::fill(pages.lines.begin(), pages.lines.end(), Cache::Line());
       if (waits_for == i) {  // xRET and the like, or a trap behind it
         waits_for = kNone;
@@ -355,15 +424,22 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       const size_t i = q_head.front();
       const Inst& x = in[i];
       Entry& e = at(i);
-      bool go = (!HeadMemory(x) || written.empty()) && certain(i, now);
+      // A mode change waits for older loads. Older stores already have
+      // their addresses and may finish draining after the change.
+      const bool memory = HeadMemory(x);
+      const bool drain = memory && x.cls != kCsr;
+      bool go = (!drain || written.empty()) && certain(i, now);
       for (size_t s : e.source) go = go && ready(s, now);
-      for (size_t k = retired; k < i && go && HeadMemory(x); k++)
-        if (IsMem(in[k]) && !at(k).head) go = in[k].cls == kLoad && at(k).done <= now;
+      for (size_t k = retired; k < i && go && memory; k++) {
+        if (at(k).head) continue;
+        if (in[k].cls == kLoad) go = at(k).done <= now;
+        if (in[k].cls == kStore && drain) go = false;
+      }
       if (go) {
         q_head.pop_front();
         leave(kHeadQueue, now);
         e.done = run(i, now, cfg.head);
-        e.closed = HeadMemory(x) ? e.done : now;
+        e.closed = memory ? e.done : now;
         head_free = e.done - 1;
         if (cfg.slow == 2 && e.done > now + kLoadPipe && ScalarsOf(x).rd && x.cls != kLoad)
           late.push_back(e.done - kLoadPipe);
@@ -434,7 +510,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
         e.closed = now + 3;
         branches--;
         if (!cfg.flush) snaps--;
-        if (waits_for == i && guess[i].wrong) {
+        if (waits_for == i && guess(i).wrong) {
           waits_for = kNone;
           resume = now + cfg.recover;
           if (cfg.flush) wrong = i;
@@ -522,8 +598,15 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     }
 
     // ---- Rename ----
-    for (auto& h : held)
-      h.erase(std::remove_if(h.begin(), h.end(), [&](uint64_t t) { return t <= now; }), h.end());
+    for (size_t k = 0; k < held.size();) {
+      if (held[k].until > now) {
+        ++k;
+      } else {
+        --pending[held[k].queue];
+        held[k] = held.back();
+        held.pop_back();
+      }
+    }
     bool entered[2] = {false, false};
     auto queue_of = [&](const Inst& x) {  // split: the emptier queue, -1: no room
       int best = -1, least = cfg.iqint / 2;
@@ -544,6 +627,7 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       if (place == kAtHead) return used(kHeadQueue, q_head.size()) < kHeadPlaces;
       if (place == kFpQueue) return used(kFpuQueue, q_fp.size()) < kFpPlaces;
       if (x.cls == kLoad && !holders.empty()) return false;
+      if (x.cls == kStore && status_holds) return false;
       if (IsMem(x))
         return used(kMemQueue, q_mem.size()) < cfg.iqmem &&
                (x.cls == kLoad ? loads < cfg.lq : used(kStores, size_t(stores)) < cfg.sq);
@@ -592,7 +676,12 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
       if (place == kAtHead) {
         e.head = true;
         q_head.push_back(i);
-        if (HoldsLoads(x)) holders.push_back(i);
+        // As for the other barriers, approximate the hold at rename until
+        // retirement. In hardware it gates the memory pipe during execution.
+        if (HoldsLoads(x)) {
+          holders.push_back(i);
+          if (x.cls == kCsr) status_holds++;
+        }
       } else if (place == kFpQueue) {
         q_fp.push_back(i);
       } else if (cfg.early && SimpleAdd(x)) {
@@ -629,34 +718,48 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     if (waits_for != kNone || now < resume || fetched == n) continue;
     if (int(fetched - renamed) >= in_front) continue;
     const Inst& first = in[fetched];
-    const uint64_t pa = Translate(&mem, first, first.pc, asid, now);
+    const uint64_t fetch_pc = first.pc + (have_low ? 2 : 0);
+    const uint64_t pa = Translate(&mem, first, fetch_pc, asid, now);
     const uint64_t there =
-        Lookup(&mem, &mem.l1i, Tagged(first.pc, asid) >> kLineShift, pa, &mem.seen.imiss);
+        Lookup(&mem, &mem.l1i, Tagged(fetch_pc, asid) >> kLineShift, pa, &mem.seen.imiss);
     if (there > now) {
       resume = there == kNever ? now + 1 : there;
       continue;
     }
-    uint64_t block = first.pc / cfg.fetch;
+    uint64_t block = fetch_pc / cfg.fetch;
     for (int jumps = 0; fetched < n && int(fetched - renamed) < in_front;) {
       const size_t i = fetched;
       const Inst& x = in[i];
-      if (x.pc / cfg.fetch != block) break;
+      if (!have_low && x.pc / cfg.fetch != block) break;
+      // A second predicted jump or a wide block may reach a different
+      // line without going back through the lookup above.
+      if (cfg.cross_line && !have_low && (x.pc >> kLineShift) != (fetch_pc >> kLineShift)) break;
+      const uint64_t last = x.pc + x.len - 1;
+      // A taken branch can go elsewhere without ever executing another
+      // instruction on its second line. Fetch that parcel (and translate
+      // its page) before the instruction can arrive or make a prediction.
+      if (cfg.cross_line && !have_low && (x.pc >> kLineShift) != (last >> kLineShift)) {
+        have_low = true;
+        break;
+      }
+      have_low = false;
       // The end of an instruction that crosses comes with the next block.
-      const bool crosses = (x.pc + x.len - 1) / cfg.fetch != block;
+      const bool crosses = last / cfg.fetch != block;
       arrives[i & (ring - 1)] = now + cfg.front + crosses;
-      guess[i] = Predict(&pred, x);
+      Guess& a = guess(i);
+      a = Predict(&pred, x);
       fetched++;
       // The mistake of an early version: a branch that crosses two blocks
       // was never looked at. The self-check has to notice it.
       if (cfg.plantbug && crosses) break;
-      if (guess[i].wrong || RestartsFetch(x, cfg) || (fetched < n && in[fetched].trap)) {
+      if (a.wrong || RestartsFetch(x, cfg) || (fetched < n && in[fetched].trap)) {
         waits_for = i;
         break;
       }
       if (x.taken) {
         const bool found = Find(&btb, x.pc >> 1);
-        guess[i].btb_lookup = true;
-        guess[i].btb_miss = !found;
+        a.btb_lookup = true;
+        a.btb_miss = !found;
         const bool known = found || pred.kind == Predictor::kPerfect;
         if (!found) Insert(&btb, x.pc >> 1);
         if (!known) resume = now + cfg.btbmiss + crosses;
@@ -673,19 +776,6 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
     r.cycles.push_back(r.retire[g.last] - r.retire[g.first]);
     r.rtl.push_back(in[g.last].rtl - in[g.first].rtl);
     r.insts.push_back(g.last - g.first);
-    PredictionCounts counts;
-    for (size_t i = g.first; i < g.last; i++) {
-      const Inst& x = in[i];
-      const Guess& a = guess[i];
-      r.wrong += a.wrong;
-      if (a.btb_lookup) counts.btb.Count(a.btb_miss);
-      if (!CanFail(x)) continue;
-      if (in[i + 1].trap) counts.before_trap.Count(a.wrong);
-      else if (x.cls == kBranch) counts.direction.Count(a.wrong);
-      else if (x.ret) counts.returns.Count(a.wrong);
-      else counts.indirect.Count(a.wrong);
-    }
-    r.predictions.push_back(counts);
   }
   return r;
 }

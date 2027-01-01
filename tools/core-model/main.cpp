@@ -2,7 +2,9 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
+#include "accuracy.h"
 #include "config.h"
 
 namespace {
@@ -27,20 +29,25 @@ struct Column {
   std::vector<size_t> regions;
 };
 
-std::vector<Column> Columns(const std::vector<Trace>& traces, Kind kind) {
-  std::vector<Column> columns;
+// Classifying a region walks all its instructions. Do it once, preserving
+// the historical column order and the integer-only geometric mean.
+std::vector<Column> Columns(const std::vector<Trace>& traces, size_t* in_mean) {
+  std::vector<Column> groups[3];
   for (size_t k = 0; k < traces.size(); k++) {
     const Trace& t = traces[k];
-    const char* const endings[] = {"", ".fp", ".vec"};
-    Column all = {t.name + endings[kind], k, {}};
+    Column all[] = {{t.name, k, {}}, {t.name + ".fp", k, {}}, {t.name + ".vec", k, {}}};
     for (size_t g = 0; g < t.regions.size(); g++) {
-      if (KindOf(t, t.regions[g]) != kind) continue;
-      if (kind != kInteger || t.regions.size() > 8) all.regions.push_back(g);
-      else columns.push_back({t.regions[g].name, k, {g}});
+      const Kind kind = KindOf(t, t.regions[g]);
+      if (kind != kInteger || t.regions.size() > 8) all[kind].regions.push_back(g);
+      else groups[kInteger].push_back({t.regions[g].name, k, {g}});
     }
-    if (!all.regions.empty()) columns.push_back(all);
+    for (Kind kind : {kInteger, kFloat, kWithVector})
+      if (!all[kind].regions.empty()) groups[kind].push_back(all[kind]);
   }
-  return columns;
+  *in_mean = groups[kInteger].size();
+  for (Kind kind : {kFloat, kWithVector})
+    groups[kInteger].insert(groups[kInteger].end(), groups[kind].begin(), groups[kind].end());
+  return std::move(groups[kInteger]);
 }
 
 struct Sum {
@@ -100,30 +107,32 @@ int Predictions(const std::vector<Trace>& traces, const std::vector<Config>& con
 // mean speed (geometric) against the first configuration.
 int Table(const std::vector<Trace>& traces, const std::vector<Config>& configs, bool csv,
           bool gain) {
-  std::vector<Column> columns = Columns(traces, kInteger);
-  const size_t in_mean = columns.size();
-  for (Kind kind : {kFloat, kWithVector})
-    for (const Column& c : Columns(traces, kind)) columns.push_back(c);
+  size_t in_mean;
+  const std::vector<Column> columns = Columns(traces, &in_mean);
+  std::vector<std::vector<size_t>> by_trace(traces.size());
+  for (size_t k = 0; k < columns.size(); ++k) by_trace[columns[k].trace].push_back(k);
   std::printf(csv ? "configuration" : "%-30s", "configuration");
   for (const Column& c : columns) std::printf(csv ? ",%s" : " %10.10s", c.name.c_str());
   std::printf(csv ? ",mean,wrong,imiss,dmiss\n" : " %8s %6s %6s %6s\n", "mean", "wrong",
               "imiss", "dmiss");
   std::vector<double> first(columns.size());
   for (const Config& c : configs) {
-    std::vector<Result> results;
+    // Keep only the column totals. A result also owns several per-instruction
+    // arrays that would otherwise be copied and kept until the last trace.
+    std::vector<Sum> totals(columns.size());
     double events[3] = {0, 0, 0}, insts = 0;
-    for (const Trace& t : traces) {
-      const Result r = Run(t, c);
+    for (size_t i = 0; i < traces.size(); i++) {
+      const Result r = Run(traces[i], c);
       events[0] += double(r.wrong);
       events[1] += double(r.imiss);
       events[2] += double(r.dmiss);
       for (uint64_t n : r.insts) insts += double(n);
-      results.push_back(r);
+      for (size_t k : by_trace[i]) totals[k] = Total(columns[k], r);
     }
     std::printf(csv ? "%s" : "%-30s", c.label.c_str());
     double log_sum = 0;
     for (size_t k = 0; k < columns.size(); k++) {
-      const Sum s = Total(columns[k], results[columns[k].trace]);
+      const Sum& s = totals[k];
       const double cycles = double(s.cycles);
       if (&c == &configs[0]) first[k] = cycles;
       if (k < in_mean) log_sum += std::log(first[k] / cycles);
@@ -188,6 +197,9 @@ int Usage() {
       "core-model run [csv] [gain] CONFIG [+ CONFIG]... : TRACE...  instructions per cycle\n"
       "core-model predictions CONFIG [+ CONFIG]... : TRACE...       out-of-order misses by region (TSV)\n"
       "core-model rtl [CONFIG] : TRACE...                          model (today) against RTL\n"
+      "core-model accuracy CONFIG : PREFIX...                      compare OOO .trc.gz and .log (TSV)\n"
+      "core-model compare-l2 ROOT NAME...                          align F2 bypass and enabled windows\n"
+      "core-model config PRESET                                    print effective model options\n"
       "core-model check : TRACE...                                  self-check\n"
       "core-model restored RTL_TRACE QEMU_TRACE                     does the RTL go on like QEMU?\n"
       "core-model cut REGION SKIP COUNT : TRACE > OUT               a part of a region\n"
@@ -208,6 +220,11 @@ int Usage() {
 int main(int argc, char** argv) {
   const std::vector<std::string> args(argv + 1, argv + argc);
   if (args.empty()) return Usage();
+  if (args[0] == "config" && args.size() == 2) return ShowPreset(args[1]);
+  if (args[0] == "compare-l2") {
+    if (args.size() < 3) return Usage();
+    return CompareL2(args[1], {args.begin() + 2, args.end()});
+  }
 
   if (args[0] == "pack") {
     std::string names;
@@ -242,6 +259,8 @@ int main(int argc, char** argv) {
   }
 
   bool csv = false, gain = false, in_traces = false;
+  const bool accuracy = args[0] == "accuracy";
+  std::vector<std::string> prefixes;
   std::vector<Trace> traces;
   std::vector<Config> configs, group;
   // The label of a line: what was given, or if some options have several
@@ -258,7 +277,8 @@ int main(int argc, char** argv) {
   for (size_t i = 1; i < args.size(); i++) {
     const std::string& a = args[i];
     if (in_traces) {
-      traces.push_back(LoadTrace(a));
+      if (accuracy) prefixes.push_back(a);
+      else traces.push_back(LoadTrace(a));
     } else if (a == ":") {
       in_traces = true;
     } else if (a == "csv") {
@@ -266,10 +286,13 @@ int main(int argc, char** argv) {
     } else if (a == "gain") {
       gain = true;
     } else if (a == "+") {
+      if (accuracy) Fail("accuracy accepts only one configuration");
       close_group();
     } else if (a.find('=') == std::string::npos) {
+      if (accuracy && !group.empty()) Fail("accuracy accepts only one preset");
       group = {FromPreset(a)};
     } else {
+      if (accuracy && group.empty()) Fail("specify the preset before its options");
       const std::string key = a.substr(0, a.find('='));
       const std::vector<std::string> values = Split(a.substr(key.size() + 1), ',');
       std::vector<Config> more;
@@ -284,6 +307,11 @@ int main(int argc, char** argv) {
     }
   }
   close_group();
+  if (accuracy) {
+    if (prefixes.empty() || configs.size() != 1 || csv || gain)
+      Fail("usage: core-model accuracy CONFIG : PREFIX...");
+    return Accuracy(configs.front(), prefixes);
+  }
   if (traces.empty()) return Usage();
   if (args[0] == "check") return Check(traces) ? 1 : 0;
   if (configs.empty()) return Usage();

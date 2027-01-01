@@ -84,7 +84,7 @@ int CheckKnown(const Config& c, bool print) {
     Add(p, Ld(5, 4), kData);
   });
   failed += Expect(c, print, "chain of misses", "icache=0 pred=perfect lat=40 utlb=0",
-                   100 * (o.load + 50),
+                   100 * (o.load + 50 + (o.mem.l2 ? o.mem.l2lat : 0)),
                    [](Program* p, int i) { Add(p, Ld(5, 5), kData + 64 * i); });
   // 400 lines in turn: too many for the L1, all in the L2 after one pass.
   failed += Expect(c, print, "chain of L2 hits",
@@ -107,6 +107,186 @@ int CheckKnown(const Config& c, bool print) {
     for (int k = 0; k < 3; k++) Add(p, Addi(5, 5));
     Add(p, Beqz(5));
   });
+  return failed;
+}
+
+int CheckCsrHead() {
+  const Config f2 = FromPreset("f2-v1");
+  Config old = f2;
+  Set(&old, "csr_head", "0");
+  int failed = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (ok) return;
+    std::printf("FAIL CSR head: %s\n", what);
+    failed++;
+  };
+  // A long independent division makes a window drain easy to distinguish
+  // from a CSR at the head. Check event order, not a particular latency.
+  auto run = [](const Config& c, uint32_t csr, int op, int src, uint64_t value, uint32_t next) {
+    Program p;
+    Add(&p, Div(5, 4), 30);
+    Add(&p, csr << 20 | op << 12 | R(6, src, 0) | 0x73, value);
+    Add(&p, next, kData);
+    Link(&p.trace);
+    return Run(p.trace, c);
+  };
+  const uint32_t alu = Addi(8, 0);
+  for (uint32_t csr : {0x100, 0x104, 0x105, 0x140, 0x141, 0x142, 0x143, 0x144,
+                       0x300, 0x304, 0x305, 0x340, 0x341, 0x342, 0x343, 0x344, 0xc01}) {
+    const Result r = run(f2, csr, 2, 0, 0, alu);
+    expect(r.rename[1] < r.retire[0] && r.rename[2] < r.retire[1], "open CSR drained the window");
+  }
+  for (uint32_t csr : {0x106, 0x145, 0x180, 0x301, 0x3a0, 0xc00}) {
+    const Result r = run(f2, csr, 2, 0, 0, alu);
+    expect(r.rename[1] >= r.retire[0], "stop CSR stayed open");
+  }
+  const Result legacy = run(old, 0x305, 2, 0, 0, alu);
+  expect(legacy.rename[1] >= legacy.retire[0], "historical CSR behavior changed");
+  const Result source = run(f2, 0x305, 1, 5, 0, Addi(8, 6));
+  expect(source.done[1] > source.done[0] && source.done[2] > source.done[1],
+         "lost a register dependency");
+
+  auto overlaps = [&](int op, int src, uint64_t value, uint32_t next) {
+    const Result r = run(f2, 0x300, op, src, value, next);
+    return r.rename[2] < r.retire[1];
+  };
+  expect(overlaps(2, 7, 0x20000, alu), "MPRV set restarted fetch");
+  expect(!overlaps(3, 7, 0x6000, alu), "FS clear did not restart fetch");
+  expect(!overlaps(1, 0, 0, alu), "CSRRW to status did not restart fetch");
+  for (uint32_t mem : {Ld(8, 4), Sd(8, 4)}) {
+    expect(!overlaps(2, 7, 0x20000, mem), "MPRV set let younger memory through");
+    expect(!overlaps(3, 7, 0x40000, mem), "SUM clear let younger memory through");
+    expect(overlaps(2, 7, 2, mem), "SIE set blocked younger memory");
+    expect(overlaps(7, 2, 0, mem), "immediate clear blocked younger memory");
+  }
+  // A new mode invalidates the fast page check even for the same VPN.
+  auto reload = [&](uint64_t bits, bool small) {
+    Config c = f2;
+    Set(&c, "dcache", "0");
+    Set(&c, "icache", "0");
+    if (!small) Set(&c, "utlb", "0");
+    Program p;
+    Add(&p, Ld(5, 4), kData);
+    Add(&p, 0x10002073 | R(6, 7, 0), bits);  // csrrs x6, sstatus, x7
+    Add(&p, Ld(8, 6), kData);
+    for (auto& x : p.trace.insts) x.priv = 1;
+    Link(&p.trace);
+    const Result r = Run(p.trace, c);
+    return r.done[2] - r.done[1];
+  };
+  // Hold the CSR barrier constant. An SIE update alone can still overlap
+  // the reload, so it is not a timing baseline for the SUM case.
+  expect(reload(0x40000, true) > reload(0x40000, false), "SUM change reused an old data permission");
+  expect(reload(2, true) == reload(2, false), "SIE change discarded a valid page");
+  return failed;
+}
+
+int CheckL1Fills() {
+  Config pooled = FromPreset("ooo2");
+  pooled.out.mem.lat = 40;
+  const uint64_t fill = 1 + pooled.out.mem.lat + kBeats + 1;  // request, memory, beats, replay
+  Config split = pooled;
+  Set(&split, "per_l1", "1");
+  Config serial = split;
+  Set(&serial, "misses", "1");
+  int failed = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (ok) return;
+    std::printf("FAIL L1 fills: %s\n", what);
+    failed++;
+  };
+
+  // The first pair retires before either miss. The next pair wants one
+  // line, and the third load wants another. Retries count only once.
+  Program data;
+  Add(&data, Addi(5, 0));
+  Add(&data, Addi(6, 0));
+  Add(&data, Ld(5, 4), kData);
+  Add(&data, Ld(6, 4), kData + 8);
+  Add(&data, Ld(7, 4), kData + 64);
+  Link(&data.trace);
+  data.trace.regions = {{"loads", 0, 4}};
+  const Result old = Run(data.trace, pooled), d = Run(data.trace, split);
+  expect(old.done[4] - old.done[2] == kBeats, "pooled slots allow two D misses");
+  expect(d.done[2] == d.done[3] && d.dmiss == 2, "loads share the pending D line");
+  expect(d.done[4] - d.done[2] == fill, "the next D line waits for the first");
+
+  // The next fetch crosses a line. The first load uses the code page,
+  // already translated. The second needs a new leaf PTE, so its walk has
+  // to wait for D even after the earlier I fill releases a shared slot.
+  Program both;
+  both.pc += 56;
+  Add(&both, Ld(5, 4), both.pc);
+  Add(&both, Ld(6, 4), kData);
+  Add(&both, Addi(7, 0));
+  for (Inst& x : both.trace.insts) x.priv = 0;
+  Link(&both.trace);
+  const Result one = Run(both.trace, serial), two = Run(both.trace, split);
+  expect(one.done[0] == one.rename[2] - serial.out.front + fill + 1, "shared limit of one");
+  expect(two.done[0] == two.rename[2] - split.out.front + kBeats + 1, "I and D overlap");
+  expect(two.done[1] - two.done[0] == 2 * fill + 1, "the walk and data each use D");
+
+  // If both caches are filling that next instruction line, a second
+  // load of it must join the D fill, even though I will finish first.
+  const uint64_t next = both.trace.insts[2].pc;
+  both.trace.insts[0].aux = both.trace.insts[1].aux = next;
+  const Result same = Run(both.trace, split);
+  expect(same.done[0] == two.done[0] && same.done[1] == same.done[0], "distinct fills of one line");
+
+  // Reading the current instruction line as data must leave I hits alone.
+  Program code;
+  Add(&code, Ld(5, 4), code.pc);
+  for (int i = 1; i < 16; i++) Add(&code, Addi(6, 0));
+  Link(&code.trace);
+  const Result hits = Run(code.trace, split);
+  expect(hits.rename.back() < hits.done[0], "I hits during a D fill of the same line");
+
+  // Start two bytes into a line. The first pair retires before the
+  // second line is fetched. JALR goes back to the start of this line,
+  // so only its upper half needs the next line (or the next page).
+  auto crossing = [](const Config& c, bool jump, bool page) {
+    Program p;
+    p.pc += page ? 4096 - 62 : 2;
+    const uint64_t start = p.pc;
+    for (int i = 0; i < 15; i++) Add(&p, Addi(5, 0));
+    Add(&p, jump ? 0x67 | R(0, 4, 0) : Addi(5, 0));
+    if (jump) p.pc = start;
+    Add(&p, Addi(5, 0));
+    for (Inst& x : p.trace.insts) x.priv = 0;
+    Link(&p.trace);
+    p.trace.regions = {{"crossing", 0, 16}};
+    return Run(p.trace, c);
+  };
+  Set(&split, "pred", "perfect");
+  const Result before = crossing(split, true, false);
+  Set(&split, "cross_line", "1");
+  const Result jump = crossing(split, true, false), seq = crossing(split, false, false);
+  expect(before.imiss == 0 && jump.imiss == 1 && jump.rename[15] == before.rename[15] + fill,
+         "a jump waits for its second parcel");
+  expect(jump.predictions[0].indirect.total == 1 && jump.rename[16] == jump.rename[15] + 1,
+         "predict the complete jump once");
+  expect(seq.imiss == 1 && seq.rename[15] == jump.rename[15] && seq.rename[16] == seq.rename[15],
+         "a fall-through shares the second parcel's fetch");
+  const Result page = crossing(split, true, true);
+  expect(jump.walks == 0 && page.walks == 1 && page.imiss == 1 && page.rename[15] > jump.rename[15],
+         "translate the second parcel on another page");
+  Program target;
+  Add(&target, 0x07e0006f);  // jal x0, +126, target spans two cold lines
+  target.pc += 122;
+  Add(&target, Addi(5, 0));
+  Add(&target, Addi(6, 0));
+  Link(&target.trace);
+  Config jump_config = split;
+  Set(&jump_config, "pred", "perfect");
+  Set(&jump_config, "jumps", "1");
+  const Result single = Run(target.trace, jump_config);
+  Set(&jump_config, "jumps", "2");
+  expect(single.rename == Run(target.trace, jump_config).rename,
+         "a second jump slot cannot skip a cold target line");
+  Set(&split, "icache", "0");
+  const Result perfect = crossing(split, true, false);
+  expect(perfect.imiss == 0 && perfect.rename[15] == perfect.rename[14] + 1,
+         "a hit costs only the next fetch block");
   return failed;
 }
 
@@ -161,6 +341,18 @@ Inst JumpToOneOfThree(int i) {
 }
 
 int CheckPredictionCounts() {
+  // Adjacent measured intervals must count the same cache and walk
+  // events as one continuous interval, leaving the warm-up out.
+  Trace adjacent;
+  adjacent.regions = {{"a", 1, 3}, {"b", 3, 5}, {"c", 7, 8}};
+  Result totals;
+  size_t region = 0;
+  for (uint64_t i = 0; i <= 8; i++)
+    CountEvents(adjacent, i, &region, {i, 2 * i, 3 * i}, &totals);
+  if (totals.imiss != 5 || totals.dmiss != 10 || totals.walks != 15 || region != 3) {
+    std::printf("FAIL event counts across shared region boundaries\n");
+    return 1;
+  }
   Program p;
   Add(&p, 0x008000ef);       // jal x1, +8
   p.pc += 4;
@@ -332,7 +524,8 @@ int CheckSteps(const std::vector<Trace>& traces, const Config& start, bool print
 
 int Check(const std::vector<Trace>& traces) {
   int failed = CheckPredictors() + CheckInterruptedDivision() + CheckSteps(traces, FromPreset("today"), true);
-  for (const char* name : {"ooo2", "ooo3", "ooo4", "design"}) {
+  failed += CheckL1Fills() + CheckCsrHead();
+  for (const char* name : {"ooo2", "ooo3", "ooo4", "design", "f2-v1", "f2-v1-l2"}) {
     const Config c = FromPreset(name);
     failed += CheckKnown(c, true) + CheckSteps(traces, c, true);
   }

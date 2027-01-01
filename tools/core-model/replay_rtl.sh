@@ -9,19 +9,44 @@
 #
 # CORE=ooo takes the out-of-order core, else it is the reference core.
 # L2_KIB=1024 adds a second-level cache. MODEL="..." gives the options of the model
-# (default: the core as it is). Needs Verilator and a RISC-V GCC.
+# (default: legacy replay). Needs Verilator and a RISC-V GCC.
+# MODEL=f2-v1, f2-v1-bypass or f2-v1-l2 selects both the scalar RTL and
+# its model. Use --show-config to inspect the pairing without a build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=build/core-model
-export L2_KIB=${L2_KIB:-0} MODEL=${MODEL:-} CORE=${CORE:-}
+SIM_DIR=build/sim
+cache_arg=
+case ${MODEL:-} in
+  f2-v1|f2-v1-bypass|f2-v1-l2)
+    size=4096
+    if [[ $MODEL == f2-v1 ]]; then size=0; fi
+    if [[ $MODEL == f2-v1-bypass ]]; then cache_arg=--no-l2; fi
+    if [[ ${CORE:-ooo} != ooo || ${L2_KIB:-$size} != "$size" ||
+          ${MMU:-1} != 1 || ${VECTOR:-0} != 0 ]]; then
+      echo "$MODEL requires CORE=ooo L2_KIB=$size MMU=1 VECTOR=0" >&2
+      exit 2
+    fi
+    export CORE=ooo L2_KIB=$size MMU=1 VECTOR=0
+    SIM_DIR=build/sim-v0
+    RUN=$OUT/rtl/$MODEL ;;
+  f2-v*) echo "expected a single F2 replay preset" >&2; exit 2 ;;
+  *)
+    export L2_KIB=${L2_KIB:-0} MODEL=${MODEL:-} CORE=${CORE:-}
+    RUN=$OUT/rtl/${CORE:+${CORE}_}l2_$L2_KIB ;;
+esac
 if [ -z "$MODEL" ]; then
   MODEL="lat=40 icache=64 iways=8 dcache=32 dways=8 used=1 tlb2=2048 fence=1"
   [ "$L2_KIB" = 0 ] || MODEL+=" l2=$L2_KIB l2lat=$((L2_KIB > 4096 ? 9 : L2_KIB > 1024 ? 8 : 7))"
   [ "$CORE" != ooo ] || MODEL="design $MODEL"
 fi
-SIM=build/sim/fpga_top_tb_f2_${CORE:+${CORE}_}fpga
-RUN=$OUT/rtl/${CORE:+${CORE}_}l2_$L2_KIB
+SIM=$SIM_DIR/fpga_top_tb_f2_${CORE:+${CORE}_}fpga
 [ "$L2_KIB" = 0 ] || SIM+=_l2_$L2_KIB
+
+if [[ ${1:-} == --show-config ]]; then
+  printf 'MODEL=%s\nSIM=%s\nL2_KIB=%s\nCACHE_ARG=%s\nRUN=%s\n' "$MODEL" "$SIM" "$L2_KIB" "$cache_arg" "$RUN"
+  exit 0
+fi
 
 if [ "${1:-}" != one ]; then
   [ $# -gt 0 ] || set -- boot gcc python gzip ssh
@@ -47,9 +72,11 @@ rm -f "$run.pipe"
 mkfifo "$run.pipe"
 { $OUT/core-model pack names="$name" | gzip -1; } < "$run.pipe" > "$run.trc.gz" &
 packer=$!
-if ! $SIM 2000000000 --axi-lat 38:38 --axi-gap 0 --axi-ready 100 --uart-pop 100 \
+: > "$run.log"
+if [[ $MODEL == f2-v1* ]]; then printf 'core-model preset=%s\n' "$MODEL" >> "$run.log"; fi
+if ! $SIM 2000000000 ${cache_arg:+"$cache_arg"} --axi-lat 38:38 --axi-gap 0 --axi-ready 100 --uart-pop 100 \
   --pages "$saved.pages" --load "0x8003c000=$run.bin" --boot 0x8003c000 --finisher \
-  --fail-string "Kernel panic" "+slop_trace=$run.pipe" > "$run.log" 2>&1; then
+  --fail-string "Kernel panic" "+slop_trace=$run.pipe" >> "$run.log" 2>&1; then
   kill $packer 2> /dev/null || true
   tail -20 "$run.log" >&2
   exit 1
@@ -58,6 +85,7 @@ wait $packer
 rm -f "$run.pipe"
 
 $OUT/core-model restored "$run.trc.gz" "$saved.trc.gz"
+if [[ $MODEL == f2-v1* ]]; then echo 'core-model complete' >> "$run.log"; fi
 grep -o 'SLOP_PERF v1.*' "$run.log" | tr ' ' '\n' | awk -F= -v name="$name" '
   { v[$1] = $2 }
   END { k = v["instret"] / 1000

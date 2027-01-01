@@ -70,6 +70,8 @@ struct OooConfig {
   int misses = 2;       // requests to memory at once
   int victim = kVictimBeats;
   // Yes or no:
+  int per_l1 = 0;       // each L1 can fill only one line at a time, within misses
+  int cross_line = 0;   // fetch the second half of an instruction on the next line
   int pairbranch = 1;   // two branches may be renamed in one cycle
   int wholegroup = 0;   // rename waits until the second one has a place too
   int guessstores = 0;  // loads pass stores with unknown addresses unless they
@@ -91,6 +93,7 @@ struct OooConfig {
                         // place in the memory queue until the cache has answered
   int slow = 0;         // slow units start through the second ALU's slot. Their
                         // results take the same slot (1) or the load's (2)
+  int csr_head = 0;     // with head: common trap and status CSRs may share the window
   int head = 0;         // vector, atomic, FP and device instructions start when
                         // nothing older can fail any more, one after the other,
                         // and younger ones go on. Their results come `head`
@@ -166,11 +169,17 @@ inline void CountEvents(const Trace& t, size_t i, size_t* region, Events now, Re
   if (*region == t.regions.size()) return;
   const Region& g = t.regions[*region];
   if (i != g.first && i != g.last) return;
-  const uint64_t sign = i == g.first ? -1 : 1;
+  const bool end = i == g.last;
+  if (end) {
+    ++*region;
+    // The same sample would be added for the old region and subtracted
+    // for the new one. Their contributions cancel at a shared boundary.
+    if (*region < t.regions.size() && t.regions[*region].first == i) return;
+  }
+  const uint64_t sign = end ? 1 : -1;
   r->imiss += sign * now.imiss;
   r->dmiss += sign * now.dmiss;
   r->walks += sign * now.walks;
-  *region += i == g.last;
 }
 
 // Address space tag: user addresses of different processes are different

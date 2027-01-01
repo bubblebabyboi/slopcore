@@ -239,12 +239,19 @@ uint64_t Pack(FILE* in, FILE* out, const std::string& names, uint64_t skip, uint
     if (x.cls == kLoad || x.cls == kStore || x.cls == kAmo) r.aux = base + ImmOf(insn);
     if (x.cls == kDiv) r.aux = DivCycles(insn, base, reg[x.rs2]);
     if (x.cls == kCsr) r.aux = base;
+    // Decode leaves system operands unset. Pack the Sv39 VPN and ASID as
+    // in qemu_trace.cpp, before applying this instruction's effects.
+    if (IsSfence(insn)) {
+      const uint64_t va = reg[Bits(insn, 19, 15)], asid = reg[Bits(insn, 24, 20)];
+      r.aux = (va >> 12 & 0x7ffffff) | (asid & 0xffff) << 32;
+    }
     // Effects: " x<n>=<v>", " m<va>:<bytes>=<v>"; others are not needed.
     while ((p = std::strchr(p, ' '))) {
       const char kind = *++p;
       if (kind == 'x') {
-        const int n = std::strtol(p + 1, &p, 10);
-        reg[n & 31] = std::strtoull(p + 1, &p, 16);
+        const int n = std::strtol(p + 1, &p, 10) & 31;
+        const uint64_t value = std::strtoull(p + 1, &p, 16);
+        if (n) reg[n] = value;
       } else if (kind == 'm') {
         const uint64_t va = std::strtoull(p + 1, &p, 16);
         const int size = std::strtol(p + 1, &p, 10);
@@ -269,9 +276,15 @@ uint64_t Pack(FILE* in, FILE* out, const std::string& names, uint64_t skip, uint
 
 TraceFile OpenTrace(const std::string& path) {
   const bool gz = path.size() > 3 && path.compare(path.size() - 3, 3, ".gz") == 0;
-  FILE* f = gz ? popen(("gzip -dc '" + path + "'").c_str(), "r") : std::fopen(path.c_str(), "rb");
+  std::string command = "gzip -dc < '";
+  for (char c : path) {
+    if (c == '\'') command += "'\\''";
+    else command += c;
+  }
+  command += "'";
+  FILE* f = gz ? popen(command.c_str(), "r") : std::fopen(path.c_str(), "rb");
   char header[256];
-  if (!f || !std::fgets(header, sizeof header, f) ||
+  if (!f || !std::fgets(header, sizeof header, f) || !std::strchr(header, '\n') ||
       std::strncmp(header, kTraceHeader, std::strlen(kTraceHeader)) != 0) {
     std::fprintf(stderr, "core-model: %s is not a trace\n", path.c_str());
     std::exit(2);
@@ -279,9 +292,23 @@ TraceFile OpenTrace(const std::string& path) {
   return {f, gz, header + std::strlen(kTraceHeader)};
 }
 
-bool Read(TraceFile* t, Record* r) { return std::fread(r, sizeof *r, 1, t->file) == 1; }
+bool Read(TraceFile* t, Record* r) {
+  const size_t n = std::fread(r, 1, sizeof *r, t->file);
+  if (n == sizeof *r) return true;
+  if (!n && std::feof(t->file) && !std::ferror(t->file)) return false;
+  std::fprintf(stderr, "core-model: incomplete trace record or read failure\n");
+  std::exit(2);
+}
 
-void Close(TraceFile* t) { t->pipe ? pclose(t->file) : std::fclose(t->file); }
+void Close(TraceFile* t) {
+  // 'restored' can intentionally stop reading both pipes at an interrupt.
+  const bool complete = std::feof(t->file);
+  const int status = t->pipe ? pclose(t->file) : std::fclose(t->file);
+  if (complete && status != 0) {
+    std::fprintf(stderr, "core-model: trace decompression or close failed\n");
+    std::exit(2);
+  }
+}
 
 // csrw mhpmevent31, 0x5045 << 16 | id << 8 | 1 or 2.
 int PerfMark(const Record& r) {
@@ -289,7 +316,7 @@ int PerfMark(const Record& r) {
   return csrw && r.aux >> 16 == 0x5045 ? r.aux & 0xff : 0;
 }
 
-Trace LoadTrace(const std::string& path) {
+Trace LoadTrace(const std::string& path, bool replay) {
   TraceFile file = OpenTrace(path);
   std::istringstream names(file.names);
   Trace t;
@@ -300,6 +327,10 @@ Trace LoadTrace(const std::string& path) {
   bool open = false;
   Region region;
   for (Record r; Read(&file, &r);) {
+    if (replay && (r.info & kPageRecord)) {
+      std::fprintf(stderr, "core-model: expected an RTL replay in %s\n", path.c_str());
+      std::exit(2);
+    }
     if (r.info & kPageRecord) continue;
     Inst x = Decode(r.pc, r.insn);
     x.aux = r.aux;
@@ -310,6 +341,10 @@ Trace LoadTrace(const std::string& path) {
     const bool mem = x.cls == kLoad || x.cls == kStore || x.cls == kAmo;
     x.io = mem && x.priv == 3 && r.aux < 0x80000000u;
     const int mark = PerfMark(r);
+    if (replay && mark && (r.aux != (open ? 0x50450002 : 0x50450001) || !t.regions.empty())) {
+      std::fprintf(stderr, "core-model: wrong or extra replay marker in %s\n", path.c_str());
+      std::exit(2);
+    }
     if (mark == 1) {
       std::string name;
       if (!(names >> name)) name = std::to_string(r.aux >> 8 & 0xff);
@@ -328,6 +363,10 @@ Trace LoadTrace(const std::string& path) {
     std::exit(2);
   }
   t.marked = !t.regions.empty();
+  if (replay && (!t.marked || open)) {
+    std::fprintf(stderr, "core-model: missing replay markers in %s\n", path.c_str());
+    std::exit(2);
+  }
   if (!t.marked) t.regions.push_back({t.name, t.insts.size() / 4, t.insts.size() - 1});
   Link(&t);
   return t;

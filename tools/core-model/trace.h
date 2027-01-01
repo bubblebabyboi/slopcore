@@ -32,7 +32,7 @@ enum Class : uint8_t {
 struct Record {
   uint64_t pc;
   uint64_t aux;   // memory access: address. DIV: cycles in EX. CSR: rs1's value.
-                  // SFENCE.VMA, only from QEMU: [26:0] page number, [47:32] ASID
+                  // SFENCE.VMA: [26:0] page number, [47:32] ASID
   uint32_t insn;  // 16-bit instructions as they are in memory
   uint32_t info;  // [23:0] cycles since the previous record retired in the RTL
                   // [25:24] privilege  [26] a trap was taken before it
@@ -105,7 +105,9 @@ int PerfMark(const Record& r);  // slop_perf_begin 1, slop_perf_end 2, others 0
 
 // Reads a whole trace file, instructions only. Without perf markers there is one
 // region, which starts after a quarter of the trace.
-Trace LoadTrace(const std::string& path);
+// A replay comparison needs exactly one complete region numbered zero,
+// delimited by the two markers in restore.S. Never infer one from a cut.
+Trace LoadTrace(const std::string& path, bool replay = false);
 void SaveTrace(const Trace& t, size_t first, size_t count, FILE* out);
 // Fills in what an instruction needs to know about the ones around it.
 void Link(Trace* t);

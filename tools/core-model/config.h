@@ -34,6 +34,7 @@ std::vector<std::string> Split(const std::string& s, char at);
 std::map<std::string, Option> Options(Config* c);  // all but pred
 void Set(Config* c, const std::string& key, const std::string& value);
 Config FromPreset(const std::string& name);
+int ShowPreset(const std::string& name);
 Result Run(const Trace& t, const Config& c);
 
 // Prints what fails and the cycles of every preset; returns the number of
