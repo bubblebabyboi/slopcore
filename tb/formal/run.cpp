@@ -581,7 +581,7 @@ const vector<Proof> kProofs = {
        "(walk_lock_i || !head_req_i));", "1'b1);"},
       {"the walker reads what the PMP does not allow", "walk_req_i && walk_ok_i && walk_allow_i &&",
        "walk_req_i && walk_ok_i &&"},
-      {"sets are not empty after the reset", "valid: line_q != INIT,", "valid: 1'b1,"},
+      {"sets are not empty after the reset", "tag_new = {line_q != INIT,", "tag_new = {1'b1,"},
       {"a load of the head that is answered at once is not counted", "(quick && at_once) ||", ""},
       {"a word that head or walker read from the cache is not counted", "(side_q == DATA) || (quick", "(quick"},
       {"a device that is read is not counted",

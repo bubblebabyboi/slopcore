@@ -185,6 +185,16 @@ module slop_ooo_dcache
   localparam int unsigned SET_W  = $clog2(SETS);
   localparam int unsigned AT_W   = SET_W + WORD_W;
   localparam int unsigned TAG_W  = 53 - AT_W;
+  // Only the resident tag RAMs may omit high zero bits. Both physical
+  // cache windows must end at or below 2^37, including carry out of bit 63.
+  // The core grants page_i.fetch and queued stores for cacheable memory
+  // only. The head and walker check the same windows here before allocation.
+  localparam logic [64:0] TAG_LIMIT = 65'd1 << 37;
+  localparam bit LOW_WINDOWS =
+      ({1'b0, C0_BASE} + {1'b0, C0_SIZE} <= TAG_LIMIT) &&
+      ({1'b0, C1_BASE} + {1'b0, C1_SIZE} <= TAG_LIMIT);
+  localparam int unsigned RESIDENT_W =
+      (SETS == 256 && WAYS == 8 && LOW_WINDOWS) ? 37 - 3 - AT_W : TAG_W;
   localparam int unsigned OFFSET_W = AT_W > 9 ? 14 : 12;
   localparam int unsigned PRE_W = AT_W > 9 ? 9 : AT_W;
   if ((WAYS < 2) || ((1 << WORD_W) != WAYS) || (SETS < 2) || ((1 << SET_W) != SETS) || (AT_W > 11)) begin : g_sizes
@@ -203,6 +213,12 @@ module slop_ooo_dcache
     logic             valid;
     logic [TAG_W-1:0] tag;
   } entry_t;
+
+  // Restore the complete 56-bit address for comparisons and write-back.
+  // The valid bit is separate from the zero-extended tag.
+  function automatic entry_t expand_tag(input logic [RESIDENT_W:0] stored);
+    expand_tag = '{valid: stored[RESIDENT_W], tag: TAG_W'(stored[RESIDENT_W-1:0])};
+  endfunction
 
   // From ways to RAMs and back, for word w. (With a loop around each multiplexer:
   // Yosys makes a shifter of an index.)
@@ -299,13 +315,13 @@ module slop_ooo_dcache
   // That the head goes is known late. So its tags are read in any case, and the others beside them.
   entry_t [WAYS-1:0] m1_tags, head_tags, side_tags, m2_tags_q, look_tags_q;
   ways_t             tag_we;
-  entry_t            tag_new;
+  logic [RESIDENT_W:0] tag_new;
   set_t              m1_set, head_set, side_set;
-  assign tag_new = '{valid: line_q != INIT, tag: tag_q};
+  assign tag_new = {line_q != INIT, tag_q[RESIDENT_W-1:0]};
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_tag
-    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] load_m [0:SETS-1];
-    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] head_m [0:SETS-1];
-    (* ram_style = "distributed" *) logic [$bits(entry_t)-1:0] side_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [RESIDENT_W:0] load_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [RESIDENT_W:0] head_m [0:SETS-1];
+    (* ram_style = "distributed" *) logic [RESIDENT_W:0] side_m [0:SETS-1];
     assign tag_we[k] = (line_q == INIT) || (swaps && (way_q == word_t'(k)));
     always_ff @(posedge clk_i)
       if (tag_we[k]) begin
@@ -313,9 +329,9 @@ module slop_ooo_dcache
         head_m[set_q] <= tag_new;
         side_m[set_q] <= tag_new;
       end
-    assign m1_tags[k] = load_m[m1_set];
-    assign head_tags[k] = head_m[head_set];
-    assign side_tags[k] = side_m[side_set];
+    assign m1_tags[k] = expand_tag(load_m[m1_set]);
+    assign head_tags[k] = expand_tag(head_m[head_set]);
+    assign side_tags[k] = expand_tag(side_m[side_set]);
   end
 
   // ------------------------------------------------------------
@@ -999,7 +1015,7 @@ module slop_ooo_dcache
   initial chk_live_q = 1'b0;
   for (genvar k = 0; k < int'(WAYS); k++) begin : g_check
     always @(posedge clk_i)
-      if (chk_live_q && put_looks && (look_tags_q[k] != g_tag[k].side_m[look.set]))
+      if (chk_live_q && put_looks && (look_tags_q[k] != expand_tag(g_tag[k].side_m[look.set])))
         $error("slop_ooo_dcache: a store is compared with the tags of another set");
   end
   always_comb
@@ -1015,6 +1031,8 @@ module slop_ooo_dcache
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= !bus_req_last_o;
       if (swaps && (chk_same != '0))
         $error("slop_ooo_dcache: two lines of a set with the same bits that pick the way");
+      if (swaps && (TAG_W'(tag_q[RESIDENT_W-1:0]) != tag_q))
+        $error("slop_ooo_dcache: a cache fill would discard physical address bits");
       if (m2_load_q && !m2_lost_q && !$onehot0({pick, pick_new}))
         $error("slop_ooo_dcache: two ways for one load");
       if (swaps && (w_q || put_ready_o || side_hits || quick))

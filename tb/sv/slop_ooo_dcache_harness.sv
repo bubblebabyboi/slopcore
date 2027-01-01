@@ -1,13 +1,13 @@
 // slop_ooo_dcache for its testbench: a port for each field, and a second
-// cacheable window at the top of the 56 address bits, so that all bits of the tag
-// count.
+// cacheable window ending at 2^56 for full tags, or 2^37 for compact tags.
 `default_nettype none
 module slop_ooo_dcache_harness
   import slop_ooo_pkg::*;
 #(
     parameter int unsigned SETS = 64,
     parameter int unsigned WAYS = 8,
-    parameter int unsigned PART = 8
+    parameter int unsigned PART = 8,
+    parameter int unsigned C1_PA_BITS = 56
 ) (
     input  wire         clk_i,
     input  wire         rst_ni,
@@ -91,10 +91,17 @@ module slop_ooo_dcache_harness
   assign head_works_o = (|u_dcache.side_q) && !u_dcache.walker_q;
   assign joins_o = u_dcache.joins;
   assign whole_o = u_dcache.enters;
+  localparam logic [63:0] UPPER = 64'd1 << (C1_PA_BITS - 1);
   slop_ooo_dcache #(
       .SETS(SETS), .WAYS(WAYS), .PART(PART),
-      .C1_BASE(64'h0080_0000_0000_0000), .C1_SIZE(64'h0080_0000_0000_0000)
+      .C1_BASE(UPPER), .C1_SIZE(UPPER)
   ) u_dcache (
       .ask_i(ask), .keys_i('0), .page_i(page), .tell_o(tell), .put_i(put), .*);
+  if (SETS == 256 && WAYS == 8) begin : g_check_width
+    initial begin
+      if ($bits(u_dcache.g_tag[0].load_m[0]) != (C1_PA_BITS == 37 ? 24 : 43))
+        $error("unexpected resident tag and valid width");
+    end
+  end
 endmodule
 `default_nettype wire

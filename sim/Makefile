@@ -700,8 +700,10 @@ OOO_dcache_2 := SETS=2 WAYS=2 PART=2
 OOO_dcache_4 := SETS=4 WAYS=4 PART=3
 OOO_dcache_8 := SETS=64 WAYS=8 PART=8
 OOO_dcache_128 := SETS=256 WAYS=8 PART=8
+OOO_dcache_128_compact := $(OOO_dcache_128) C1_PA_BITS=37
 DCACHE_SIZES := dcache_2 dcache_4 dcache_8 dcache_128
-DCACHE_TESTS := $(DCACHE_SIZES) $(addsuffix _copy,$(DCACHE_SIZES))
+DCACHE_TESTS := $(DCACHE_SIZES) $(addsuffix _copy,$(DCACHE_SIZES)) dcache_128_compact
+$(eval $(call OOO_TEST,dcache_128_compact,dcache))
 $(foreach s,$(DCACHE_SIZES),$(eval $(call OOO_RULE,$(s),dcache)))
 # The optional predictor gets its own test binaries. Measure clocks on the default circuit.
 $(foreach s,$(DCACHE_SIZES),\

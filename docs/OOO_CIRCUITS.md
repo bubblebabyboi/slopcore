@@ -555,6 +555,11 @@ bits come from the page offset as before.
   takes the ordinary physical path. Walks, fills, evictions and cleaning use
   the physical set. For a 2 MiB translation, the tenth page bit used by
   early way selection comes from the translated block.
+- When both cacheable windows end at or below 2^37 bytes (exclusive), each
+  resident tag stores physical address bits 36 through 14 and a valid bit.
+  A 65-bit sum checks each window so overflow cannot enable this layout.
+  All three tag memories restore the upper zeros before comparisons and
+  dirty write-back. Wider windows keep all 42 tag bits and the valid bit.
 
 Use the following commands from the repository root. The simulator keeps
 128 KiB builds in a separate directory ending in `-d128`. The in-order
@@ -563,7 +568,7 @@ reference keeps its original cache. Tests cover a second pass over all
 atomic operations and dirty write-back.
 
 ```bash
-make -C sim ooo_dcache_128 ooo_dcache_128_copy
+make -C sim ooo_dcache_128 ooo_dcache_128_copy ooo_dcache_128_compact
 make -C sim VECTOR=0 MMU=1 DCACHE_KIB=128 ooo-fpga
 make -C sim VECTOR=0 MMU=1 DCACHE_KIB=128 L2_KIB=4096 \
   F2_TB=fpga_top_tb_f2_ooo_fpga fpgatop-f2-quick
@@ -573,6 +578,21 @@ The [F2 build](FPGA_F2.md) takes `--dcache-kib 128`. The 250 MHz target
 still needs a full shell route and board validation for this configuration.
 Keep the released 32 KiB default until those checks and application
 measurements pass.
+
+For the standalone 128 KiB cache with the F2 memory window, Yosys
+0.72+120 (`792a22c39`) mapped 448 RAM64M8s, 2,579 FDREs and an estimated
+4,998 logic cells with compact tags. The same map on `be8bf7df` used 736
+RAM64M8s, 2,902 FDREs and an estimated 6,167 logic cells. Both used 32
+RAMB36E2s. These resource estimates give no clock speed measurement.
+To repeat the map on either revision, run from the repository root.
+
+```bash
+yosys -s /dev/stdin <<'YS'
+read_slang --top slop_ooo_dcache -D SYNTHESIS -G EARLY_PICK=1 -G SETS=256 -G WAYS=8 -G C0_SIZE=64'h14_0000_0000 rtl/core/slop_cache_pkg.sv rtl/ooo/slop_ooo_pkg.sv rtl/ooo/slop_ooo_dcache.sv
+synth_xilinx -family xcup -top slop_ooo_dcache -noiopad -noclkbuf
+stat -tech xilinx
+YS
+```
 
 Measured in #340 against `slop_dcache` in the same core, which still had `slop_fetch` and no
 early wakeup:

@@ -30,6 +30,11 @@ constexpr bool kCopyWait = true;
 constexpr bool kCopyWait = false;
 #endif
 constexpr u64 kLine = WAYS * 8, kCached = 0x80000000;
+#ifdef C1_PA_BITS
+constexpr int kPaBits = C1_PA_BITS;
+#else
+constexpr int kPaBits = 56;
+#endif
 constexpr u64 kDevice = 0x10000000, kTable = 0x10001000;  // a page of devices; page tables that are not cached
 enum { LOAD, STORE, CLEAN };
 enum { OUT, MAYBE, IN };                                  // is a line in the cache?
@@ -769,7 +774,8 @@ void Reset(const MbusConfig& config) {
 void AnyPool() {
   pool.clear();
   for (int i = 0; i < 2 * WAYS; i++) {
-    const u64 tag = ((i % 2 ? u64(1) << 55 : kCached) + (Rnd(3) << (i % 2 ? 52 : 29))) / kLine / SETS;
+    const u64 base = i % 2 ? u64(1) << (kPaBits - 1) : kCached;
+    const u64 tag = (base + (Rnd(3) << (i % 2 ? kPaBits - 4 : 29))) / kLine / SETS;
     for (int s = 0; s < std::min(SETS, 4); s++)
       pool.push_back((((tag >> PART << PART) + Rnd(1u << std::min(PART, 5))) * SETS + u64(s)) * kLine);
   }
@@ -803,6 +809,9 @@ void Banks(const MbusConfig& config) {
   }
   one_by_one = false;
 
+  // Drain leaves the speculative two-cycle lookahead randomized. Disable
+  // it before driving pins so it cannot reserve the store queue's port.
+  dut->head_then_i = 0;
   // Drive an incorrect hint for both a resident and an absent tag.
   // No fill is allowed even if the other bank has no matching line.
   for (int page = 0; page < 4; ++page) {
@@ -839,6 +848,80 @@ void Banks(const MbusConfig& config) {
       Clock(dut.get());
     }
   }
+
+  // Probe the other two tag copies on a resident bank-zero word. Compare
+  // both the hit and the alias combinationally without issuing a store.
+  dut->head_pre_i = 1;
+  dut->head_pre_addr_i = 0;
+  Clock(dut.get());
+  dut->head_pre_i = 0;
+  dut->head_req_i = 1;
+  dut->head_op_i = STORE;
+  dut->head_addr_i = kCached;
+  dut->eval();
+  Check("quick head store sees low word", 0, dut->head_rsp_o && dut->store_o, 1);
+  dut->head_addr_i = kCached | (u64(1) << 37);
+  dut->eval();
+  Check("quick head store rejects alias", 0, dut->head_rsp_o || dut->store_o, 0);
+  dut->head_req_i = 0;
+  dut->next_i = 0;
+  Clock(dut.get());
+  dut->put_valid_i = 1;
+  dut->put_addr_i = kCached >> 3;
+  dut->eval();
+  Check("store queue sees low word", 0, dut->put_ready_o && dut->store_o, 1);
+  dut->put_addr_i = (kCached | (u64(1) << 37)) >> 3;
+  dut->eval();
+  Check("store queue rejects alias", 0, dut->put_ready_o || dut->store_o, 0);
+  dut->put_valid_i = 0;
+}
+
+// Write the last word of the upper window. Even when its resident tag is
+// compact, no other physical page with matching low bits can hit. A second
+// line with identical set and PART bits forces this one out, dirty.
+void Boundary(const MbusConfig& config) {
+  Reset(config);
+  one_by_one = true;
+  for (int i = 0; i < SETS + 5; ++i) Cycle({0, 0, 0, 0});
+  const u64 address = (u64(1) << kPaBits) - 8;
+  const u64 data = ~mem.Read(address);
+  queue.push_back({address, data, 0xFF});
+  Drain();
+  for (int bit = 37; bit < 56; ++bit) {
+    dut->ask_valid_i = 1;
+    dut->ask_offset_i = address & 0x3fff;
+    dut->ask_funct3_i = 3;
+    Clock(dut.get());
+    dut->ask_valid_i = 0;
+    Clock(dut.get());
+    dut->page_ok_i = 1;
+    dut->page_fetch_i = 0;  // Probe only. Upper addresses may be outside both windows.
+    dut->page_other_i = 0;
+    dut->page_i = (address ^ (u64(1) << bit)) >> 12;
+    dut->eval();
+    Check("high address cannot alias or join", bit, dut->hit_o || dut->comes_o, 0);
+    Clock(dut.get());
+    dut->page_ok_i = 0;
+    Check("probe cannot allocate", bit, dut->miss_o || !dut->idle_o, 0);
+    Clock(dut.get());
+  }
+  const auto load = [](u64 a) {
+    Load l;
+    l.valid = true;
+    l.addr = a;
+    l.since = cycle;
+    resting.push_back(l);
+    Drain();
+  };
+  const long before = n.written_back;
+  load(address);
+  Check("dirty line still resident", 0, mem.Read(address), ~data);
+  load(address - (u64(1) << PART) * SETS * kLine);
+  for (int i = 0; i < 100 && mem.Read(address) != data; ++i) Cycle({0, 0, 0, 0});
+  Check("one dirty eviction near top of window", 0, n.written_back - before, 1);
+  Check("write-back keeps all physical bits", 0, mem.Read(address), data);
+  load(address);
+  one_by_one = false;
 }
 
 // A load in every cycle, and all of them hit: head and walker get their turn all the same.
@@ -1160,7 +1243,10 @@ int main(int argc, char** argv) {
     Victims(750);
   }
 
-  if (SETS == 256 && WAYS == 8) Banks(buses[0]);
+  if (SETS == 256 && WAYS == 8) {
+    Banks(buses[0]);
+    Boundary(buses[0]);
+  }
   Happened("times all lines of a set were used", n.all_used);
   Happened("loads hit", n.hits);
   Happened("of them for a line that was on its way", n.hits_early);
