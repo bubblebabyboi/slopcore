@@ -181,6 +181,12 @@ cycle. An instruction translation wait counts only at the start. Each of
 classification table as input. It leaves the original classification and
 the CSR counter selection and accumulation to other checks.
 
+The same target checks the [shared cacheability function](../tb/formal/fv_pma.sv)
+against two half-open address ranges with 65-bit upper bounds. The physical
+address, enable and both window definitions are unrestricted. Four mutations
+test high address bits, the lower and upper bounds, and the second window.
+These package checks are separate from the out-of-order module counts below.
+
 The [head effect checks](OOO_DESIGN.md#commit) run with vectors disabled
 and enabled. In each configuration the solver must find four paths from
 reset through a delayed flush. Each of 13 scalar mutations must also have
