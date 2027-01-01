@@ -87,9 +87,11 @@ static void check_trap(const char *what, uint64_t a, uint64_t cause, uint64_t ep
   SETTLE "csrr t0, mhpmcounter" #ctr "\n sub %[n], t0, %[n]\n"
 #define CLOBBER "t0", "t1", "t2", "memory"
 
-/* 24 other lines of the same D$ set, which has 8 ways. */
+/* Keep all 24 lines in one eight-way set on both data caches.
+ * A 4 KiB stride reaches four different sets on the 128 KiB cache,
+ * leaving only six competitors per set. Preserve PA[13:6] instead. */
 static void evict(uint64_t a) {
-  for (int i = 0; i < 24; i++) (void)*(volatile uint64_t *)(EVICT_BASE + (a & 0xFC0) + 4096u * (unsigned)i);
+  for (int i = 0; i < 24; i++) (void)*(volatile uint64_t *)(EVICT_BASE + (a & 0x3FC0) + 16384u * (unsigned)i);
 }
 static uint64_t load(uint64_t a, uint64_t *misses) {
   uint64_t v = 0, n;
