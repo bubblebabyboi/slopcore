@@ -233,12 +233,12 @@ faults. It does not measure the fraction of all possible bugs detected.
 | [Units](../tb/formal/run.cpp), front end | fetch_look 10, decode_one 15 |
 | Units, rename and retirement | map_ram 1, map 3, rename 11, regfile 6, rob 13 |
 | Units, issue and execution | iq 17, exec 16, alu 5, branch 5, slow 15, head 17 |
-| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 59, dcache_ram 9 |
+| Units, memory | memq 19, mem 22, pages 2, sq 22, dcache 64, dcache_ram 9 |
 | [Interfaces](../tb/formal/prove_interfaces.sh), fetch | fetch 14, fetch_pages 17, fetch_target 3, fetch_queue 15 |
 | Interfaces, decode and control | decode 20, decode_op 8, core 13, vec 13 |
 
 The unit runner also changes the fetch package helper that recognizes x5
-as a link register. This gives 267 module faults and one package fault in
+as a link register. This gives 272 module faults and one package fault in
 the unit runner, plus 103 interface faults. Keep the local `formal-pick`
 experiment separate.
 
@@ -343,6 +343,10 @@ Hit detection, victim selection, write-back and progress are outside its scope.
 
 The proofs cover the sizes in `run.cpp`. Both L1 data caches use 2 sets, 2 ways and
 16-byte lines there. In the out-of-order core, 2 tag bits pick the way instead of 8.
+The out-of-order proof compares all four registered bus predicates, request
+valid and device acceptance with the original state equations on every cycle.
+It covers a write-back waiting behind a stalled refill, a device waiting for
+the last write-back beat, and a new load miss during a device lookup.
 The FIFO has up to 1,024 entries. The small TLB in the memory queue has just 2 pages
 and its table for 2 MiB pages has 2 blocks.
 
