@@ -16,4 +16,5 @@
 #define KAT_FIR_F32 0x2e80e5f3f457417dull
 #define KAT_MAC_I8 0xda1e44dbb4346a11ull
 #define KAT_MAC_I16 0x425c62b8a3e6bd4full
+#define KAT_GEMM_I8 0xbc8b7e7c0813f815ull
 #endif

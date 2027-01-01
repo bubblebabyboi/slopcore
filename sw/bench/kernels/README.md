@@ -1,6 +1,6 @@
 # Vector and FP kernels: C vs RVV
 
-Thirteen small compute kernels, each measured as portable C and as RVV
+Fourteen small compute kernels, each measured as portable C and as RVV
 1.0 C intrinsics (Zve64d, VLEN-agnostic code; VLEN 512 on Slopcore), and
 each checked bit for bit against a scalar reference whose output is
 itself checked against a host-computed known answer. They need a core with the
@@ -38,6 +38,15 @@ comparison across the two variants.
 | 11 | `fir_f32` | 16,384 MACs | 1024 outputs x 16 taps, fp32 | a strip of outputs, `vfmacc.vf` per tap |
 | 12 | `mac_i8` | 4096 MACs | `sum x y`, int8 x int8 -> int32 | `vwmul.vv` e8 -> e16, `vwredsum` e16 -> e32 per strip |
 | 13 | `mac_i16` | 2048 MACs | `sum x y`, int16 x int16 -> int32 | `vwmacc.vv` e16 -> e32 (tu), one `vredsum` |
+| 14 | `gemm_i8` | 32,768 MACs | 32 x 32 signed int8 matrices, row-major, int32 output | `vsext.vf2` on B then `vwmacc.vx` into int32 lanes |
+
+`gemm_i8` measures the same matrix shape as `sgemm`. It reuses rows of B
+across outputs, unlike the streaming `mac_i8` dot product. Each input is
+1 KiB and the result is 4 KiB. At full scale the magnitude of any partial
+sum is at most 32 × 128 × 128, so no saturation or wrapping is needed.
+Use regions 140 and 141 for the C and RVV baselines in #197. The 32 columns
+fit in one e32 m8 group even at VLEN 128. This case measures a small working
+set and cannot establish sustained memory bandwidth or the best lane width.
 
 Every streaming array is 4 KiB, so each kernel's arrays fit the
 default 32 KiB D$ (the 32 x 32 fp64 matrices are 8 KiB each). Buffers
@@ -70,7 +79,7 @@ is cycles per call.
 (`-O2`, with V) in both variants, so the RVV regions run the same code.
 At `-O2` GCC 16 auto-vectorizes only the FIR inner loop (an ordered
 `vfredosum` per output), so the `autovec` variant uses `-O3`; there it
-vectorizes every C kernel except the two gemms (whose i-j-k inner loop
+vectorizes every C kernel except the three gemms (whose i-j-k inner loop
 walks a column of B), using `vfredosum` (ordered) for the FP dot
 product and the FIR. `memcpy`/`memset` C call the SDK routines, which
 are scalar in both variants.
@@ -104,8 +113,8 @@ A run passes only if, for every kernel:
    that produce it.
 
 It then prints `KERNEL <name> CHECK OK <unit>=<n> iterations=<R>` (all
-13 are bench.json `expect` lines), the final `KERNELS CHECK OK
-kernels=13 iterations=<R>` and passes the test; any mismatch fails it
+14 are bench.json `expect` lines), the final `KERNELS CHECK OK
+kernels=14 iterations=<R>` and passes the test; any mismatch fails it
 with the kernel, implementation and first differing byte.
 
 [`selfcheck_faults.sh`](selfcheck_faults.sh) shows that the checks

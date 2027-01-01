@@ -1,6 +1,6 @@
 {
   "name": "kernels",
-  "description": "13 vector/FP kernels, portable C vs RVV 1.0 intrinsics, each checked bit for bit against a scalar reference and a host KAT",
+  "description": "14 vector/FP kernels, portable C vs RVV 1.0 intrinsics, each checked bit for bit against a scalar reference and a host KAT",
   "iterations": 4,
   "max_cycles": 200000000,
   "units": "calls of the region's kernel (cycles/iteration = cycles per call)",
@@ -18,7 +18,8 @@
     "KERNEL fir_f32 CHECK OK mac=16384 iterations={iterations}",
     "KERNEL mac_i8 CHECK OK mac=4096 iterations={iterations}",
     "KERNEL mac_i16 CHECK OK mac=2048 iterations={iterations}",
-    "KERNELS CHECK OK kernels=13 iterations={iterations}"
+    "KERNEL gemm_i8 CHECK OK mac=32768 iterations={iterations}",
+    "KERNELS CHECK OK kernels=14 iterations={iterations}"
   ],
   "regions": {
     "10": {"label": "vadd_i32 C", "work_per_iteration": 1024, "work_unit": "elem"},
@@ -48,7 +49,9 @@
     "120": {"label": "mac_i8 C", "work_per_iteration": 4096, "work_unit": "mac"},
     "121": {"label": "mac_i8 RVV", "work_per_iteration": 4096, "work_unit": "mac", "baseline": 120},
     "130": {"label": "mac_i16 C", "work_per_iteration": 2048, "work_unit": "mac"},
-    "131": {"label": "mac_i16 RVV", "work_per_iteration": 2048, "work_unit": "mac", "baseline": 130}
+    "131": {"label": "mac_i16 RVV", "work_per_iteration": 2048, "work_unit": "mac", "baseline": 130},
+    "140": {"label": "gemm_i8 C", "work_per_iteration": 32768, "work_unit": "mac"},
+    "141": {"label": "gemm_i8 RVV", "work_per_iteration": 32768, "work_unit": "mac", "baseline": 140}
   },
   "variants": {
     "scalar": {
@@ -155,6 +158,13 @@
       "units": 2048,
       "unit": "mac",
       "what": "sum x[i] * y[i], int16 x int16 -> int32 (RVV: vwmacc), n = 2048"
+    },
+    {
+      "id": 14,
+      "name": "gemm_i8",
+      "units": 32768,
+      "unit": "mac",
+      "what": "C = A B, 32 x 32 signed int8 inputs, int32 outputs, row-major"
     }
   ]
 }

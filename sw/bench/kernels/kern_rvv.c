@@ -185,3 +185,18 @@ KERNEL_FN uint32_t mac_i16_rvv(size_t n, const int16_t *x, const int16_t *y) {
   vint32m1_t s = __riscv_vredsum_vs_i32m8_i32m1(acc, z, vlmax);
   return (uint32_t)__riscv_vmv_x_s_i32m1_i32(s);
 }
+
+/* One strip of columns per accumulator. Sign-extend the B row before
+ * vwmacc so that all the partial sums stay in int32 lanes. */
+KERNEL_FN void gemm_i8_rvv(size_t n, const int8_t *a, const int8_t *b, int32_t *c) {
+  for (size_t i = 0; i < n; i++)
+    for (size_t j = 0, vl; j < n; j += vl) {
+      vl = __riscv_vsetvl_e32m8(n - j);
+      vint32m8_t acc = __riscv_vmv_v_x_i32m8(0, vl);
+      for (size_t k = 0; k < n; k++) {
+        vint8m2_t row = __riscv_vle8_v_i8m2(b + k * n + j, vl);
+        acc = __riscv_vwmacc_vx_i32m8(acc, a[i * n + k], __riscv_vsext_vf2_i16m4(row, vl), vl);
+      }
+      __riscv_vse32_v_i32m8(c + i * n + j, acc, vl);
+    }
+}
