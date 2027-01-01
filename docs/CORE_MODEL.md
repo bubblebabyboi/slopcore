@@ -152,7 +152,9 @@ hardware. The model cannot check synonyms, banking, access time or timing
 closure. Vary `load` separately to test load-use latency.
 
 The optional `utlb2m=32` adds the direct-mapped data translation table
-for 2 MiB blocks alongside the 128 small entries. The RTL uses both
+for 2 MiB blocks alongside the 128 small entries. Use it with a nonzero
+`utlb`. Setting `utlb=0` disables both fast tables. A large entry can
+supply a page after eviction from the shared TLB. The RTL uses both
 tables for a large mapping, including bare addresses. The model treats
 machine mode as bare and uses its existing kernel address heuristic for
 large pages. Traces do not give exact leaf sizes or effective MPRV state.

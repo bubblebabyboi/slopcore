@@ -308,11 +308,16 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   auto big = [&](const Inst& x) {
     return cfg.utlb2m && (x.priv == 3 || !cfg.mem.tlb || PageShift(x.aux) == 21);
   };
+  auto block_hit = [&](const Inst& x) {
+    return cfg.utlb && big(x) && Find(&blocks, x.aux >> 21);
+  };
   auto page_here = [&](const Inst& x) {
-    return !cfg.utlb || Find(&pages, x.aux >> 12) || (big(x) && Find(&blocks, x.aux >> 21));
+    return !cfg.utlb || Find(&pages, x.aux >> 12) || block_hit(x);
   };
   auto page_there = [&](const Inst& x, uint64_t when) {
-    if (page_here(x)) return Translate(&mem, x, x.aux, asid, when);
+    // big_ok supplies the page even if the shared TLB evicted it.
+    if (block_hit(x)) return when;
+    if (!cfg.utlb || Find(&pages, x.aux >> 12)) return Translate(&mem, x, x.aux, asid, when);
     Insert(&pages, x.aux >> 12);
     if (big(x)) Insert(&blocks, x.aux >> 21);
     return Translate(&mem, x, x.aux, asid, when + kPageFill);
