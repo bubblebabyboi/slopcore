@@ -75,13 +75,25 @@ const struct { const char *name, *file, *defines; } kDirected[] = {
     {"viota_overlap", "slop_viota_test.S", " -DVIOTA_OVERLAP=1"},
 };
 constexpr size_t kScalar = 4;     // of kDirected
-// A specific cause selects the wrapper for a single --expect-trap test.
-// The remaining tests already handle their traps and implement SPIKE_HTIF.
-constexpr struct { const char* name; int cause = -1; } kCoreDirected[] = {
-    {"trap_illegal", 2}, {"trap_ebreak", 3}, {"trap_misalign", 4},
-    {"trap_store_misalign", 6}, {"trap_ecall", 11}, {"pmp_modes_directed"},
-    {"pmp_whole64_directed"}, {"fpvec_nanbox_directed"}, {"vfcvt_sew16_directed"},
-    {"viota_cases_directed"}, {"vstart_illegal_directed"}};
+// A wrapper supplies the handler for single --expect-trap tests. The rest
+// handle their own traps. Count the exceptions the assembly asks for even
+// if all the builds and Spike agree on a shorter path through the test.
+constexpr int kM = 3, kS = 1;
+const struct {
+  const char* name;
+  std::vector<TrapCount> traps;
+  bool wrapper = false;
+} kCoreDirected[] = {
+    {"trap_illegal", {{kM, 2}}, true}, {"trap_ebreak", {{kM, 3}}, true},
+    {"trap_misalign", {{kM, 4}}, true}, {"trap_store_misalign", {{kM, 6}}, true},
+    {"trap_ecall", {{kM, 11}}, true},
+    // EXP checks. The vector paths add four load faults and one store fault.
+    {"pmp_modes_directed", {{kM, 1}, {kM, 4, 2}, {kM, 5, 11, 4}, {kM, 6}, {kM, 7, 6, 1},
+                            {kS, 1, 6}, {kS, 9}}},
+    {"pmp_whole64_directed", {{kM, 5, 4}}},
+    // TRAPS, ONETRAP and CASE macros each expect one illegal instruction.
+    {"fpvec_nanbox_directed", {{kM, 2, 35}}}, {"vfcvt_sew16_directed", {{kM, 2, 27}}},
+    {"viota_cases_directed", {{kM, 2, 4}}}, {"vstart_illegal_directed", {{kM, 2, 26}}}};
 constexpr size_t kScalarCore = 6;
 constexpr size_t kGenerated = 3;  // programs for a seed, without directed=
 constexpr uint64_t kEnough = 20;  // seeds in which everything must happen
@@ -121,8 +133,9 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
     source = o.directed + "/" + (o.core_directed ? name + ".S" : kDirected[which].file);
     flags = string(" -Wl,--no-relax -DSLOP_VECTOR=") + (has_vectors ? "1" : "0");
     flags += o.core_directed ? " -DSPIKE_HTIF -Werror=undef" : " -DSEED=" + to_string(seed) + kDirected[which].defines;
-    if (o.core_directed && kCoreDirected[which].cause >= 0)
-      flags += " -include " + o.directed + "/spike_trap.h -DSPIKE_CAUSE=" + to_string(kCoreDirected[which].cause);
+    if (o.core_directed && kCoreDirected[which].wrapper)
+      flags += " -include " + o.directed + "/spike_trap.h -DSPIKE_CAUSE=" +
+               to_string(kCoreDirected[which].traps.front().cause);
   } else {
     std::ofstream(source) << (isa ? GenerateIsa(seed) : GenerateWindow(seed, device));
   }
@@ -136,10 +149,10 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   string wrong;
   Run first;
   std::vector<std::pair<string, Run>> others;
-  auto check = [&](const string& where, const Run& run, bool ended) {
+  auto check = [&](const string& where, const Run& run, bool ended, bool spike) {
     if (!ended) wrong += "  " + where + ": did not reach the end\n";
     if (o.core_directed) {
-      const string error = CheckDirected(run, tohost, kCoreDirected[which].cause);
+      const string error = CheckDirected(run, tohost, kCoreDirected[which].traps, spike);
       if (!error.empty()) wrong += "  " + where + ": " + error + "\n";
     }
     for (const Step& s : run) {
@@ -149,7 +162,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
       wrong += "  " + where + text;
       break;
     }
-    const string difference = Compare(first, run, where == "Spike");
+    const string difference = Compare(first, run, spike);
     if (!difference.empty()) wrong += "  " + where + ": " + difference + "\n";
   };
   for (const string& simulator : o.simulators) {
@@ -175,7 +188,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
         if (counts->empty()) wrong += "  the core model cannot read the trace\n";
       }
     }
-    check(where, run, ended);
+    check(where, run, ended, false);
     if (o.core_directed && &simulator != &o.simulators[0]) others.emplace_back(where, std::move(run));
   }
   if (!o.spike.empty() && !device) {
@@ -184,7 +197,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
       wrong += "  Spike: " + LastLine(base + ".spike.log") + "\n";
     bool ended;
     const Run run = ReadSpike(base + ".spike", &ended, o.core_directed);
-    check("Spike", run, ended);
+    check("Spike", run, ended, true);
     // Also compare each additional directed build directly against Spike.
     for (const auto& [where, other] : others) {
       const string difference = Compare(other, run, true);
@@ -196,6 +209,7 @@ string Program(const Options& o, uint64_t seed, size_t which, Counts* counts, Co
   if (o.core_directed) {
     const size_t traps = std::count_if(first.begin(), first.end(), [](const Step& s) { return s.trap; });
     (*counts)["directed instructions compared with Spike"] = first.size() - traps;
+    (*counts)["directed traps compared with Spike"] = traps;
     std::printf("PASS %s: %zu retired, %zu traps\n", name.c_str(), first.size() - traps, traps);
     return "";  // Keep the ELFs and their traces for inspection.
   }
