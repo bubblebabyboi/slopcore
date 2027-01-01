@@ -50,6 +50,12 @@ package slop_cache_pkg;
       input logic [63:0] pa, input logic en,
       input logic [63:0] b0, input logic [63:0] s0,
       input logic [63:0] b1, input logic [63:0] s1);
+    // A single window of N whole 2 GiB blocks starting at block 1
+    // (N=40 on F2). The six-bit test fits one LUT alongside a separate
+    // high-bit check. Keep the wide carry chain off the fetch ready path.
+    if (b0 == 64'h8000_0000 && s0[63:37] == 0 && s0[30:0] == 0 && s1 == 0)
+      return en && !(|pa[63:37]) && (|pa[36:31]) && (pa[36:31] <= s0[36:31]);
+
     // Compare both bounds in parallel. The windows are parameters, so
     // their ends are constants. Keep bit 64 for a window reaching 2^64.
     pma_cacheable = en &&
