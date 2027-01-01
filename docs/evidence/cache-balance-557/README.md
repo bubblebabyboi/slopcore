@@ -1,5 +1,7 @@
 # Is 128 KiB of instruction cache worth it? How much L2 should we keep?
 
+See the [follow-up 8 MiB comparison](large/README.md) for longer runs with physical cache addresses. The sustained samples show a larger penalty for reducing L2 to 2 MiB than the short windows below.
+
 **Try 128 KiB for both L1 caches and keep 4 MiB L2 first.** With unchanged hit latency and clock speed the model predicts 1.91% more throughput overall. GCC benefits most. If 4 MiB gets in the way of timing or another use for UltraRAM, 2 MiB keeps most of the gain. The 1 MiB option loses to the released layout even with a one-cycle advantage.
 
 This is a CPU model study for [#557](https://github.com/bubblebabyboi/slopcore/issues/557). The [physical F2 baseline](../f2-250mhz-f79d7c66/README.md) has 64 KiB instruction, 128 KiB data and 4 MiB L2 enabled at 250 MHz. All other layouts here are estimates. There is no new bitstream, clock measurement or CoreMark score.
