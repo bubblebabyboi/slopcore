@@ -32,3 +32,8 @@ mv "$out/windows.tmp" "$out/windows.tsv"
 awk -f "$d/maps.awk" "$out"/*.counts >"$out/addressing.tsv"
 cmp "$d/addressing.tsv" "$out/addressing.tsv"
 cmp "$d/windows.tsv" "$out/windows.tsv"
+
+src=tools/core-model
+"${CXX:-c++}" -std=c++17 -O2 -I"$src" "$d/banks.cpp" "$src/trace.cpp" -o "$out/banks"
+"$out/banks" "$input"/{boot,gcc,gzip,python,ssh}-[1-9].trc.gz >"$out/banks.tsv"
+cmp "$d/banks.tsv" "$out/banks.tsv"
