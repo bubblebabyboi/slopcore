@@ -544,6 +544,9 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     h_count: assert ((dut.count_q == '0) || (line == FILL) || (old == SEND));
 
     // The line that goes
+    // The first word is already buffered during any overlap with FILL.
+    if (old == SEND) h_old_word: assert (
+        dut.old_word_q == dut.old_q[((line == FILL) ? 1'b0 : dut.count_q) ^ dut.old_way_q]);
     if (old != NONE) begin
       h_old:  assert (cache_en && (old_tag[50:3] == 48'd1) && (line != INIT) && (side != ANSWER) &&
                       ((old != READ1) || stays || ((line == POST) && dut.cleans_q)));

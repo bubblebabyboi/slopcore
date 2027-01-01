@@ -930,17 +930,14 @@ module slop_ooo_dcache
   // ---- The old line ----
   logic [TAG_W-1:0] old_tag_q;
   set_t             old_set_q;
-  word_t            old_way_q, old_at;             // its way; the RAM of the next word
-  assign old_at = count_q ^ old_way_q;
+  word_t            old_way_q, next_bank;
+  assign next_bank = (count_q + 1'b1) ^ old_way_q;
   logic [TAG_W-1:0] old_tag;
-  logic [63:0]      old_word;
+  logic [63:0]      old_word_q;
   always_comb begin
     old_tag = '0;
-    old_word = '0;
-    for (int k = 0; k < int'(WAYS); k++) begin
+    for (int k = 0; k < int'(WAYS); k++)
       if (way_q == word_t'(k)) old_tag |= look_tags_q[k].tag;
-      if (old_at == word_t'(k)) old_word |= old_q[k];
-    end
   end
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -963,6 +960,11 @@ module slop_ooo_dcache
       old_way_q <= way_q;
     end
     if (old_state_q == READ2) old_q <= ram;
+    // Select the first word while capturing the line. count_q can still
+    // belong to a refill here. Advance only on an accepted write, so the
+    // bus sees a registered word even if it stalls between beats.
+    if (old_state_q == READ2) old_word_q <= ram[old_way_q];
+    else if ((old_state_q == SEND) && bus_takes) old_word_q <= old_q[next_bank];
   end
 
   // ---- Memory bus ----
@@ -973,7 +975,7 @@ module slop_ooo_dcache
     bus_req_valid_o = ((old_state_q == SEND) && (line_q != FILL)) ||
                       ((old_state_q == NONE) && (((line_q inside {PICK, ASK}) && !hold_q && !whole_q) ||
                                                  ((side_q == DEVICE) && (line_q == IDLE))));
-    bus_req_wdata_o = old_word;  // to read, it means nothing
+    bus_req_wdata_o = old_word_q;  // to read, it means nothing
     bus_req_be_o = 8'hFF;
     bus_req_last_o = 1'b1;
     if (old_state_q == SEND) begin
