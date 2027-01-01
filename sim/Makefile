@@ -167,6 +167,7 @@ TESTS    += jump_level_directed
 TESTS    += big_pages_directed wait_cycles_directed
 TESTS    += icache_index_directed icache_size_directed
 TESTS    += spec_load_directed
+TESTS    += dcache_index_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
