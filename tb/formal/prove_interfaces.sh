@@ -31,7 +31,7 @@ check() {
   # Disconnect the subunits and let their outputs take arbitrary values.
   if [[ $top == fv_ooo_events ]]; then n=$((count + vector)); fi
   cat >"$out/$name.ys" <<YS
-read_slang --allow-use-before-declare -Wno-unconnected-input-port -Wno-unconnected-output-port ${blocks[*]-} -D SLOP_VECTOR=$vector -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D FORMAL -D SYNTHESIS -Irtl/core --top $top ${files[*]} $core tb/formal/${top}.sv
+read_slang --allow-use-before-declare -Wno-unconnected-input-port -Wno-unconnected-output-port ${blocks[*]-} -D SLOP_VECTOR=$vector -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D FORMAL -D SYNTHESIS -Irtl/core --top $top ${files[*]-} $core tb/formal/${top}.sv
 select -assert-count $n t:slop_*
 delete t:slop_*
 setundef -undriven -anyseq
@@ -96,3 +96,15 @@ source tb/formal/prove_fetch_req.sh
 source tb/formal/prove_fetch_pages.sh
 source tb/formal/prove_dec_extra.sh
 source tb/formal/prove_fetch_queue.sh
+
+# The shared cacheability check needs only the package, with no black boxes.
+src=rtl/core/slop_cache_pkg.sv
+top=fv_pma
+all=("$src")
+blocks=()
+count=0
+check pma 0
+check pma_high 0 '/return en/s/pa\[63:37\]/pa[62:37]/'
+check pma_low 0 '/return en/s/(|pa\[36:31\])/1/'
+check pma_last 0 '/return en/s/<=/</'
+check pma_second 0 '/if (b0/s/ \&\& s1 == 0//'

@@ -516,6 +516,11 @@ core, that question took 12 levels.
   fetch that may be for a wrong guess ends after the look, if its table is not cached. The
   bit that says so is sampled as the walk starts, in the register that says for the head that
   older stores are not written yet.
+- **The walker reply** is registered on the edge that enters `DONE`. The
+  FPGA TLB sees the reply alongside the registered page table word, without
+  decoding the cache state. A drop through that edge cancels the reply.
+  A drop in `DONE` itself is handled by the MMU. A PMP denial still grants
+  immediately in `FREE` when the port allows it, with no TLB fill.
 - **The head says one cycle ahead where it goes,** and tags and RAMs are read then. So a
   store that hits is answered in the cycle of its request, a load one cycle later. A load whose
   word could not be read ahead goes the long way at once. It may read in the cycle in which a store

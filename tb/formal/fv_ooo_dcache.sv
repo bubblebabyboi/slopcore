@@ -331,6 +331,7 @@ module fv_ooo_dcache import slop_ooo_pkg::*, slop_cache_pkg::*; #(
     end
     if (busy && !walks) a_head_stays: assert (head_req || ((dut.side_q == 3'd1) && dut.early_q && !dut.cached_q));  // LOOK
     a_walk_allowed: assert (walk_allowed == (walk_grant && (!walk_ok_i || walk_q.allow)));
+    a_walk_reply: assert (dut.walk_reply == ((dut.side_q == 3'd5) && dut.walker_q && !dut.dropped_q)); // DONE
     if (walk_grant && !walk_drop_i) begin
       a_walk: assert (walk_q.on);
       if (walk_q.allow) begin
