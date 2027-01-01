@@ -17,6 +17,7 @@
 # Tests: test_slop_regs test_slop_cpu test_slop_smoke test_slop_hello
 #        test_slop_platform test_slop_host_cosim
 # Logs: fpga/cl_slop/verif/sim/xsim/<test>_sv_fast/<test>.log
+# Run every requested test and fail if any make or fresh test log fails.
 set -euo pipefail
 REFERENCE_CORE=
 VECTOR=
@@ -46,7 +47,7 @@ if [[ -n "$REFERENCE_CORE" && "$DCACHE_KIB" == 128 ]]; then
   echo "--dcache-kib 128 requires the out-of-order core" >&2
   exit 2
 fi
-[ $# -ge 2 ] || { sed -n 2,20p "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n 2,21p "$0"; exit 2; }
 FW_SRC="$(cd "$1" && pwd)"; shift
 TESTS=("$@")
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -63,11 +64,36 @@ source hdk_setup.sh > /dev/null 2>&1
 set -euo pipefail
 [ -n "${HDK_COMMON_DIR:-}" ] || { echo "hdk_setup.sh failed" >&2; exit 1; }
 cd "$CL_DIR/verif/scripts"
+status=0
 for t in "${TESTS[@]}"; do
   s=$(date +%s)
-  make "$t" AXI_MEMORY_MODEL=1 REFERENCE_CORE=$REFERENCE_CORE VECTOR=$VECTOR MMU=$MMU \
-    DCACHE_KIB="${DCACHE_KIB:-32}" > "$CL_DIR/verif/$t.make.log" 2>&1 || true
+  if [[ ! "$t" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
+    echo "invalid test name: $t" >&2
+    status=1
+    continue
+  fi
   log="$CL_DIR/verif/sim/xsim/${t}_sv_fast/$t.log"
-  res=$(grep -h "TEST PASSED\|TEST FAILED" "$log" 2>/dev/null | tail -1 || true)
-  echo "$t: ${res:-NO RESULT (see $CL_DIR/verif/$t.make.log)} wall=$(( $(date +%s) - s ))s"
+  # The HDK reuses this path across builds. Save the old result before
+  # make so an absent, failed or skipped run cannot inherit an earlier pass.
+  if [[ -e "$log" || -L "$log" ]]; then
+    if [[ ! -f "$log" || -L "$log" ]] || ! prior=$(mktemp "$log.previous.XXXXXXXX") || ! mv "$log" "$prior"; then
+      echo "$t: cannot archive previous result $log" >&2
+      status=1
+      continue
+    fi
+  fi
+  if ! make "$t" AXI_MEMORY_MODEL=1 REFERENCE_CORE=$REFERENCE_CORE VECTOR=$VECTOR MMU=$MMU \
+      DCACHE_KIB="${DCACHE_KIB:-32}" > "$CL_DIR/verif/$t.make.log" 2>&1; then
+    res="MAKE FAILED (see $CL_DIR/verif/$t.make.log)"
+    status=1
+  elif [[ ! -f "$log" || -L "$log" ]] || ! res=$(awk '
+    /TEST FAILED/ { failed=1 }
+    /TEST PASSED/ { pass=$0 }
+    END { if (failed || !pass) exit 1; print pass }
+  ' "$log"); then
+    res="TEST FAILED or no passing result (see $log)"
+    status=1
+  fi
+  echo "$t: $res wall=$(( $(date +%s) - s ))s"
 done
+exit "$status"

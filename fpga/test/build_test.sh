@@ -383,7 +383,19 @@ standin=$out/xsim-hdk
 mkdir -p "$standin/verif/tb/scripts"
 echo "export HDK_COMMON_DIR=$standin" > "$standin/hdk_setup.sh"
 echo "include Makefile.tests" > "$standin/verif/tb/scripts/Makefile.header.inc"
-echo "all: ; @echo '\$(DEFAULT_DEFINES)'" > "$standin/verif/tb/scripts/Makefile.common.inc"
+cat > "$standin/verif/tb/scripts/Makefile.common.inc" <<'MAKE'
+all:
+	@echo '$(DEFAULT_DEFINES)'
+	@d="$(CL_DIR)/verif/sim/xsim/$(TEST)_sv_fast"; mkdir -p "$$d"; log="$$d/$(TEST).log"; \
+	case "$(TEST):$(XSIM_FAULT)" in \
+	  test_slop_regs:missing) exit 0 ;; \
+	  test_slop_regs:incomplete) echo 'simulation started' > "$$log" ;; \
+	  test_slop_regs:failed) echo 'TEST FAILED' > "$$log" ;; \
+	  test_slop_regs:mixed) printf 'TEST FAILED\nTEST PASSED\n' > "$$log" ;; \
+	  test_slop_regs:make) echo 'TEST PASSED' > "$$log"; exit 1 ;; \
+	  *) echo 'TEST PASSED' > "$$log" ;; \
+	esac
+MAKE
 xsim_defines() {  # expected defines, options
   local expected=$1; shift
   AWS_FPGA_REPO_DIR=$standin "$copy/fpga/scripts/sim_cl_slop.sh" "$@" "$copy/sw/fpga-tests" test_slop_regs > /dev/null
@@ -398,6 +410,19 @@ xsim_defines "+define+SLOP_MMU=0 +define+SLOP_VECTOR=1" --no-mmu --vector
 xsim_defines "+define+SLOP_INORDER +define+SLOP_MMU=0" --reference-core --no-mmu
 xsim_defines "" --dcache-kib 32
 xsim_defines "+define+SLOP_MMU=1 +define+SLOP_VECTOR=0 +define+SLOP_DCACHE_128" --mmu --no-vector --dcache-kib 128
+
+# A stale success from the 32 KiB build must not pass the 128 KiB run.
+# The second test must still run, and its success must not mask the first failure.
+for fault in missing incomplete failed mixed make; do
+  old=$copy/fpga/cl_slop/verif/sim/xsim/test_slop_regs_sv_fast/test_slop_regs.log
+  echo 'TEST PASSED (previous build)' > "$old"
+  if AWS_FPGA_REPO_DIR=$standin XSIM_FAULT=$fault "$copy/fpga/scripts/sim_cl_slop.sh" \
+      --dcache-kib 128 "$copy/sw/fpga-tests" test_slop_regs test_slop_cpu > "$out/xsim-$fault.log"; then
+    fail "XSIM accepted $fault"
+  fi
+  grep -q '^test_slop_cpu: TEST PASSED' "$out/xsim-$fault.log" || fail "XSIM stopped after $fault"
+  if grep -q '^test_slop_regs: .*TEST PASSED' "$out/xsim-$fault.log"; then fail "false XSIM pass on $fault"; fi
+done
 
 # The scripts that only measure the clock. They run in the repository.
 cd "$root"
