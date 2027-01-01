@@ -1,0 +1,1 @@
+250000419.3 Hz over 30.0 s (+1.677 ppm from nominal; error below 504.220 ppm)

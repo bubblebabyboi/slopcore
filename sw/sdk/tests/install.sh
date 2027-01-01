@@ -46,5 +46,53 @@ done
 cp -R "$dest/sdk/template" "$out/myapp"
 make -s -C "$out/myapp" SLOP_SDK="$dest/sdk" VECTOR="$1" OUT=out
 test -s "$out/myapp/out/myapp.bin"
+if [[ $1 == 0 ]]; then
+  # Exercise the installed command from a project outside the relocated SDK.
+  # Intercept the hardware handoff before any AWS tools or slot access.
+  (
+    cd "$out"
+    mkdir mock
+    cat >mock/slop-run <<'EOF'
+#!/usr/bin/env bash
+set -eu
+echo called >>../calls
+[[ $SLOP_AGFI == agfi-0fc649bfee983c436 && $# == 6 &&
+   $1 == build/f2/hello.bin && $2 == -- && $3 == --l2 && $4 == --verify &&
+   $5 == --exit && $6 == 'SLOP TEST PASS hello' ]] || exit 90
+cmp ../expected.bin "$1"
+exit "${HOST_STATUS:-0}"
+EOF
+    chmod +x mock/slop-run
+    export PATH="$dest/bin:$out/mock:$PATH"
+    test "$(command -v slop-run)" = "$out/mock/slop-run"
+    unset SLOP_AGFI HOST_STATUS
+    slop new hello --lang c
+    echo '/* keep my changes */' >>hello/main.c
+    if slop new hello >new.log 2>&1; then exit 1; fi
+    grep -q 'keep my changes' hello/main.c
+    if slop new search/escape >new.log 2>&1; then exit 1; fi
+    if slop new cpp --lang cpp >new.log 2>&1; then exit 1; fi
+    test ! -e cpp
+    cd hello
+    slop build
+    for ext in bin elf dis; do test -s "build/f2/hello.$ext"; done
+    grep -Fq -- '-DSLOP_CORE_HZ=250000000' build/f2/march
+    cp build/f2/hello.bin ../expected.bin
+    slop run --on f2 2>run.log
+    grep -Fq 'billing' run.log
+    if HOST_STATUS=17 slop run --on f2 >run.log 2>&1; then exit 1; else test "$?" = 17; fi
+    if SLOP_AGFI=wrong slop run --on f2 >run.log 2>&1; then exit 1; fi
+    if slop run --on unknown >run.log 2>&1; then exit 1; fi
+    mv Makefile Makefile.sdk
+    echo 'all: ; @true' >Makefile
+    if slop run --on f2 >run.log 2>&1; then exit 1; fi
+    mv Makefile.sdk Makefile
+    # A failed rebuild must never send yesterday's binary to the board.
+    echo '#error expected test failure' >>main.c
+    if slop run --on f2 >run.log 2>&1; then exit 1; fi
+    grep -Fq 'expected test failure' run.log
+    test "$(wc -l <../calls)" -eq 2
+  )
+fi
 (cd "$dest" && "${sum[@]}" -c SHA256SUMS >/dev/null)
 echo "Installed SDK examples and template passed (VECTOR=$1)"

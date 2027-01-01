@@ -1,5 +1,5 @@
 /* Starting point for a Slopcore bare-metal program (docs/PROGRAMMING.md).
- * Runs in M-mode at 0x8000_0000 with the FPU and vector unit enabled.
+ * Runs in M-mode at 0x8000_0000 with the FPU enabled. Vectors are optional.
  * Return 0 from main() to print "SLOP TEST PASS <name>"; any other
  * value, a failed SLOP_CHECK() or an unexpected trap prints
  * "SLOP TEST FAIL <name>: ..." instead. */

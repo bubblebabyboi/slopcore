@@ -88,6 +88,7 @@ std::map<std::string, Option> Options(Config* c) {
       {"head", {&o->head, 0}},             {"fp", {&o->fp, 0}},
       {"csr_head", {&o->csr_head, 0}},
       {"utlb", {&o->utlb, 0}},             {"clmul", {&o->clmul, 0}},
+      {"utlb2m", {&o->utlb2m, 0}},
       {"clmulbusy", {&o->clmulbusy, 1}},   {"blocking", {&o->blocking, 0}},
       {"sure", {&o->sure, 0}},             {"learn", {&o->learn, 0}},
       {"turn", {&o->turn, 0}},             {"btbways", {&o->btbways, 1}},

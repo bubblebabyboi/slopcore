@@ -69,7 +69,8 @@ string Show(const char* what, const std::map<int, uint64_t>& values) {
 string Show(const Step& r) {
   char b[96];
   if (r.trap) {
-    std::snprintf(b, sizeof b, "trap cause %" PRIx64 " at %" PRIx64 " tval %" PRIx64, r.cause, r.pc, r.tval);
+    std::snprintf(b, sizeof b, "trap priv %d cause %" PRIx64 " at %" PRIx64 " tval %" PRIx64,
+                  r.priv, r.cause, r.pc, r.tval);
     return b;
   }
   std::snprintf(b, sizeof b, "priv %d pc %" PRIx64 " insn %08x", r.priv, r.pc, r.insn);
@@ -88,7 +89,7 @@ int Whole(int n) { return n == kSstatus ? kMstatus : n == kSie ? kMie : n == kSi
 // mideleg: the bits of mie and mip that sie and sip show.
 bool Same(const Step& a, const Step& b, bool spike, uint64_t mideleg) {
   if (a.trap != b.trap || a.pc != b.pc) return false;
-  if (a.trap) return a.cause == b.cause && a.tval == b.tval;
+  if (a.trap) return (spike || a.priv == b.priv) && a.cause == b.cause && a.tval == b.tval;
   if (a.priv != b.priv || a.insn != b.insn || a.x != b.x || a.f != b.f) return false;
   if (!spike) return a.csr == b.csr && a.stores == b.stores && a.v == b.v;
   // The core does not log what a vector store writes. The programs read the
@@ -248,7 +249,7 @@ Run ReadSpike(const string& path, bool* ended, bool keep_end) {
 
 // These cases all take and handle exceptions before writing the HTIF verdict.
 // Two empty or prematurely terminated traces must never count as agreement.
-string CheckDirected(const Run& run, uint64_t tohost, int cause) {
+string CheckDirected(const Run& run, uint64_t tohost, const std::vector<TrapCount>& traps, bool spike) {
   if (run.size() < 3 || run.front().trap || run.front().priv != 3 || run.front().pc != 0x80000000)
     return "missing entry at 0x80000000";
   const Step& last = run[run.size() - 2];
@@ -257,16 +258,25 @@ string CheckDirected(const Run& run, uint64_t tohost, int cause) {
       loop.priv != last.priv || !loop.x.empty() || !loop.f.empty() || !loop.csr.empty() ||
       !loop.v.empty() || !loop.stores.empty())
     return "missing or invalid exit loop after tohost";
-  bool trapped = false;
+  if (traps.empty()) return "missing trap expectations";
+  std::map<std::pair<int, uint64_t>, unsigned> remaining;
+  for (const auto& t : traps)
+    remaining[{spike ? -1 : t.priv, t.cause}] += t.count + (has_vectors ? t.extra_vector : 0);
   for (const Step& step : run) {
-    if (step.trap && cause >= 0 && (trapped || step.cause != uint64_t(cause)))
-      return "expected exactly one trap with cause " + std::to_string(cause);
-    trapped |= step.trap;
+    if (step.trap) {
+      auto& left = remaining[{step.priv, step.cause}];
+      if (!left) return "unexpected " + Show(step);
+      --left;
+    }
     if (&step != &last)
       for (const auto& store : step.stores)
         if (store[0] == tohost) return "instruction after tohost store";
   }
-  if (!trapped) return "missing expected trap";
+  for (const auto& [key, count] : remaining) {
+    if (count)
+      return "missing " + std::to_string(count) + " trap(s) with cause " + std::to_string(key.second) +
+             (spike ? "" : " in privilege " + std::to_string(key.first));
+  }
   if (last.trap || (last.insn & 0x707f) != 0x3023 || last.stores.size() != 1 ||
       last.stores[0] != std::array<uint64_t, 3>{tohost, 8, 1})
     return "missing final sd of 1 to tohost";

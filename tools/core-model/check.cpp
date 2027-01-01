@@ -178,6 +178,42 @@ int CheckCsrHead() {
   // the reload, so it is not a timing baseline for the SUM case.
   expect(reload(0x40000, true) > reload(0x40000, false), "SUM change reused an old data permission");
   expect(reload(2, true) == reload(2, false), "SIE change discarded a valid page");
+  // Cold page, then a dependent load on a different 4 KiB page.
+  auto second = [&](int entries, unsigned priv, uint64_t offset, bool flush) {
+    Config c = f2;
+    c.out.utlb2m = entries;
+    c.out.mem.icache = c.out.mem.dcache = 0;
+    Program p;
+    Add(&p, Ld(5, 4), kData);
+    if (flush) Add(&p, 0x12000073);  // sfence.vma x0,x0
+    Add(&p, Ld(6, 5), kData + offset);
+    for (auto& x : p.trace.insts) x.priv = priv;
+    Link(&p.trace);
+    return Run(p.trace, c).done.back();
+  };
+  expect(second(32, 3, 4096, false) < second(0, 3, 4096, false), "missed bare block");
+  expect(second(32, 1, 4096, false) == second(0, 1, 4096, false), "merged distinct small pages");
+  expect(second(32, 3, 1 << 20, false) == second(0, 3, 1 << 20, false), "crossed 2 MiB boundary");
+  expect(second(32, 3, 4096, true) == second(0, 3, 4096, true), "kept block across SFENCE.VMA");
+  // A second translated block displaces the first entry from a one-entry
+  // shared TLB. The large data table can still supply the first mapping.
+  auto translated = [&](int shared, uint64_t stride) {
+    Config c = f2;
+    c.out.utlb2m = 32;
+    c.out.mem.icache = c.out.mem.dcache = c.out.mem.tlb2 = 0;
+    c.out.mem.tlb = shared;
+    constexpr uint64_t base = UINT64_C(0xffffffd600000000);
+    Program p;
+    Add(&p, Ld(5, 4), base);
+    Add(&p, Ld(6, 5), base + stride);
+    Add(&p, Ld(7, 6), base + 4096);
+    for (auto& x : p.trace.insts) x.priv = 1;
+    Link(&p.trace);
+    const auto r = Run(p.trace, c);
+    return r.done[2] - r.done[1];
+  };
+  expect(translated(1, 1 << 21) == translated(32, 1 << 21), "large hit retried the shared TLB");
+  expect(translated(1, 1 << 26) > translated(1, 1 << 21), "ignored large table conflict");
   return failed;
 }
 
@@ -348,8 +384,9 @@ int CheckPredictionCounts() {
   Result totals;
   size_t region = 0;
   for (uint64_t i = 0; i <= 8; i++)
-    CountEvents(adjacent, i, &region, {i, 2 * i, 3 * i}, &totals);
-  if (totals.imiss != 5 || totals.dmiss != 10 || totals.walks != 15 || region != 3) {
+    CountEvents(adjacent, i, &region, {i, 2 * i, 3 * i, 4 * i, 5 * i, 6 * i}, &totals);
+  if (totals.imiss != 5 || totals.dmiss != 10 || totals.walks != 15 || region != 3 ||
+      totals.l2_hits != 20 || totals.l2_misses != 25 || totals.dirty_evictions != 30) {
     std::printf("FAIL event counts across shared region boundaries\n");
     return 1;
   }

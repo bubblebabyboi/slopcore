@@ -158,25 +158,43 @@ no separate library to keep up to date.
 
 ### Build outside the checkout
 
-Install the bare-metal headers, runtime sources, linker script, template
-and ten examples in a new directory. Use a path without spaces. The SDK
-can move as a unit after installation. The compiler and binutils from
+Install the `slop` command, bare-metal headers, runtime sources, linker
+script, template and ten examples in a new directory. Use a path without
+spaces. The SDK can move as a unit after installation. The compiler and binutils from
 section 2 must be on `PATH`.
 
 ```sh
 bash sw/sdk/install.sh "$HOME/slop-sdk"
-cd "$HOME/slop-sdk"
-sha256sum -c SHA256SUMS             # or shasum -a 256 -c SHA256SUMS
-make -C examples/hello VECTOR=0 SLOP_CORE_HZ=250000000
-cp -R sdk/template myapp
-make -C myapp VECTOR=0 SLOP_CORE_HZ=250000000
+(cd "$HOME/slop-sdk" && sha256sum -c SHA256SUMS)  # macOS also has shasum -a 256
+export PATH="$HOME/slop-sdk/bin:$PATH"
+cd "$HOME"
+slop new myapp --lang c
+cd myapp
+slop build
 ```
 
-This produces `myapp/build/myapp.bin` for the scalar 250 MHz image.
-Adjust the frequency to match your target. For a project elsewhere, pass
-`SLOP_SDK="$HOME/slop-sdk/sdk"` to make. The checksums cover the installed
-sources and licence. Reinstall into another new directory to update them.
-The simulator and `make run` still require a repository checkout.
+Edit `main.c` and repeat `slop build` to produce `build/f2/myapp.bin`,
+the ELF and a disassembly. The command also works inside the installed
+scalar examples, such as `$HOME/slop-sdk/examples/hello`. It selects
+`VECTOR=0` and `SLOP_CORE_HZ=250000000`. For other configurations use
+`make SLOP_SDK="$HOME/slop-sdk/sdk"` with the variables above. The RTL
+simulator and `make run` still require a checkout.
+
+On an existing F2 set up with the [playground](#8-running-on-aws-f2), put
+`$HOME/bin` and the installed SDK on `PATH`. From your project directory run
+
+```sh
+slop run --on f2
+```
+
+This rebuilds the flat image, then calls `slop-run` with the
+[250 MHz image with 4 MiB L2](../README.md#boot-debian-on-your-own-f2)
+(`agfi-0fc649bfee983c436`), enables L2 and verifies every byte loaded.
+The wrapper returns the host tool's exit status. A conflicting
+`SLOP_AGFI` stops the command. Use an idle slot 0 since the helper can
+reload the FPGA and reset it. The command runs locally on the F2 and
+leaves the instance running. Stop it when done to end compute charges.
+The existing `slop-run` and `slop-linux` commands keep their own defaults.
 
 ## 4. Memory map
 

@@ -1,0 +1,93 @@
+[micro-1-off.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, off (--l2 switches it on)
+[slop_host] loaded micro_dmem.bin: 8728 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 0.66 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS micro_dmem) after 0.119 s, 29776977 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000271.1 Hz over 0.1 s (+1.085 ppm from nominal; error below 35371.008 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[micro-2-on.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, on
+[slop_host] loaded micro_dmem.bin: 8728 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.14 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS micro_dmem) after 0.054 s, 13492578 core cycles
+[slop_host] measured core clock: 250.030 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000347.6 Hz over 0.1 s (+1.390 ppm from nominal; error below 102012.351 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[slop_host] second-level cache written back and SoC held in 4.396 ms
+[slop_host] second-level cache: 299759 hits, 69756 misses, 69643 lines written back
+[micro-3-on.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, on
+[slop_host] loaded micro_dmem.bin: 8728 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 2.68 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS micro_dmem) after 0.054 s, 13511624 core cycles
+[slop_host] measured core clock: 250.031 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000322.0 Hz over 0.1 s (+1.288 ppm from nominal; error below 146124.798 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[slop_host] second-level cache written back and SoC held in 4.396 ms
+[slop_host] second-level cache: 299752 hits, 69755 misses, 69643 lines written back
+[micro-4-off.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, off (--l2 switches it on)
+[slop_host] loaded micro_dmem.bin: 8728 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.10 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS micro_dmem) after 0.119 s, 29813000 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000381.9 Hz over 0.1 s (+1.527 ppm from nominal; error below 81967.533 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[micro-5-off.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, off (--l2 switches it on)
+[slop_host] loaded micro_dmem.bin: 8728 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.11 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS micro_dmem) after 0.119 s, 29768928 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000369.3 Hz over 0.1 s (+1.477 ppm from nominal; error below 102359.105 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[micro-6-on.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, on
+[slop_host] loaded micro_dmem.bin: 8728 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 2.84 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS micro_dmem) after 0.054 s, 13513410 core cycles
+[slop_host] measured core clock: 250.029 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000346.8 Hz over 0.1 s (+1.387 ppm from nominal; error below 309751.426 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[slop_host] second-level cache written back and SoC held in 4.396 ms
+[slop_host] second-level cache: 299746 hits, 69755 misses, 69643 lines written back
+[sdk.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, on
+[slop_host] loaded l2probe.bin: 3560 bytes at 0x80000000 (PCIS 0x0) in 0.603 s = 0.00 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 50 s
+[slop_host] result: PASS (SLOP TEST PASS l2probe) after 0.000 s, 18544 core cycles
+[slop_host] measured core clock: 274.182 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000531.4 Hz over 0.0 s (+2.126 ppm from nominal; error unknown)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[slop_host] second-level cache written back and SoC held in 0.099 ms
+[slop_host] second-level cache: 0 hits, 37 misses, 0 lines written back
+[pgo-performance.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, on
+[slop_host] loaded pgo-performance.bin: 28072 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 3.59 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 120 s
+[slop_host] result: PASS (SLOP TEST PASS coremark) after 15.952 s, 3988088911 core cycles
+[slop_host] measured core clock: 250.000 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000387.3 Hz over 16.0 s (+1.549 ppm from nominal; error below 375.801 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[slop_host] second-level cache written back and SoC held in 0.098 ms
+[slop_host] second-level cache: 0 hits, 403 misses, 0 lines written back
+[pgo-validation.host]
+[slop_host] slot 0: AFI agfi-0fc649bfee983c436, shell 0x10212415
+[slop_host] second-level cache: 4096 KiB, on
+[slop_host] loaded pgo-validation.bin: 28080 bytes at 0x80000000 (PCIS 0x0) in 0.000 s = 1.23 GB/s, fully verified in 0.000 s
+[slop_host] SoC released: boot PC 0x1000, caches on, timeout 120 s
+[slop_host] result: PASS (SLOP TEST PASS coremark) after 16.038 s, 4009383917 core cycles
+[slop_host] measured core clock: 250.001 MHz (cycle counter / wall time; expected 250.000000 MHz)
+[slop_host] core clock during the run: 250000436.0 Hz over 16.0 s (+1.744 ppm from nominal; error below 124.481 ppm)
+[slop_host] traps: 0, last cause 0x0000000000000000 pc 0x0000000000000000, STATUS 0x000002c0
+[slop_host] second-level cache written back and SoC held in 0.099 ms
+[slop_host] second-level cache: 0 hits, 414 misses, 0 lines written back

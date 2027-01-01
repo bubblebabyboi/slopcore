@@ -72,6 +72,11 @@ BIN := $(OUT)/$(PROG).bin
 .PHONY: all run clean
 all: $(BIN) $(OUT)/$(PROG).dis
 
+# The installed slop command must fail in an unrelated directory, even
+# when its Makefile has an "all" target and an old image is still present.
+.PHONY: slop-build
+slop-build: $(BIN) $(OUT)/$(PROG).dis
+
 # Force every output when the target or flags change. Relying only on
 # timestamps can reuse an old binary with two builds in the same second.
 # Capture once. CoreMark appends a string describing these flags later.

@@ -1,0 +1,21 @@
+SLOP PERF region=0 cycles=3987712517 instret=5669620712
+2K performance run parameters for coremark.
+CoreMark Size    : 666
+Total ticks      : 3987712517
+Total time (secs): 15.950850
+Iterations/Sec   : 1567.314588
+Iterations       : 25000
+Compiler version : GCC16.2.0
+Compiler flags   : -march=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpause -mabi=lp64d -mcmodel=medany -mstrict-align -O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling -fbranch-probabilities -fprofile-correction -mtune=generic-ooo -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno
+Memory location  : STACK
+seedcrc          : 0xe9f5
+[0]crclist       : 0xe714
+[0]crcmatrix     : 0x1fd7
+[0]crcstate      : 0x8e3a
+[0]crcfinal      : 0xcc42
+Correct operation validated. See README.md for run and reporting rules.
+CoreMark 1.0 : 1567.314588 / GCC16.2.0 -march=rv64imafd_zicsr_zicntr_zifencei_zba_zbb_zbc_zbs_zicond_zbkb_zbkc_zihintpause -mabi=lp64d -mcmodel=medany -mstrict-align -O3 -funroll-loops -fno-pie -no-pie -fno-stack-protector -fno-unwind-tables --param max-inline-insns-auto=200 -fira-algorithm=CB -fstrict-aliasing -fselective-scheduling -fbranch-probabilities -fprofile-correction -mtune=generic-ooo -std=gnu11 -ffreestanding -fno-common -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-math-errno / STACK
+COREMARK performance run: iterations=25000 cycles=3987712517 instret=5669620712 cycles/iteration=159508 CoreMark/MHz=6.269
+COREMARK CRC seedcrc=0xe9f5 crclist=0xe714 crcmatrix=0x1fd7 crcstate=0x8e3a crcfinal=0xcc42 (crcfinal matches the host reference)
+COREMARK CHECK OK iterations=25000
+SLOP TEST PASS coremark
