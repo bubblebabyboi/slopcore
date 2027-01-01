@@ -29,7 +29,14 @@ MDIR := -nommu
 else ifneq ($(MMU),1)
 $(error MMU must be 0 or 1, not "$(MMU)")
 endif
-BUILD  := $(ROOT)/build/sim$(VDIR)$(MDIR)
+DCACHE_KIB ?= 32
+ifeq ($(DCACHE_KIB),128)
+DCACHE_DEF := +define+SLOP_DCACHE_128
+DDIR := -d128
+else ifneq ($(DCACHE_KIB),32)
+$(error DCACHE_KIB must be 32 or 128)
+endif
+BUILD  := $(ROOT)/build/sim$(VDIR)$(MDIR)$(DDIR)
 OBJ    := $(BUILD)/obj
 export SIM_BUILD := $(abspath $(BUILD))
 export SIM_MMU := $(MMU)
@@ -70,7 +77,7 @@ COVFLAGS_0 := --coverage-user -O3
 # reach the run-once setup code (OPT_SLOW), where the coverage tables take
 # the compiler minutes to optimize for nothing.
 OPTFLAGS  := -MAKEFLAGS OPT_FAST=-O2 -MAKEFLAGS OPT_GLOBAL=-O2
-VECTOR_DEF := $(if $(VDIR),+define+SLOP_VECTOR=$(VECTOR))
+VECTOR_DEF := $(if $(VDIR),+define+SLOP_VECTOR=$(VECTOR)) $(DCACHE_DEF)
 # ooo_levels passes preprocessor defines to sv2v, which uses -D.
 LEVEL_VECTOR := $(patsubst +define+%,-D%,$(VECTOR_DEF) $(MMU_DEF))
 VFLAGS     = --cc --exe --build $(VJFLAGS) -Wall -Wno-DECLFILENAME \
@@ -167,6 +174,7 @@ TESTS    += jump_level_directed
 TESTS    += big_pages_directed wait_cycles_directed
 TESTS    += icache_index_directed icache_size_directed
 TESTS    += spec_load_directed
+TESTS    += dcache_index_directed
 
 # A new test gets its own `.PHONY: name` and `all: name` lines next to its rule:
 # additions to these two lists collide in every merge.
@@ -691,8 +699,11 @@ OOO_FILES_dcache := ../core/slop_cache_pkg.sv slop_ooo_pkg.sv slop_ooo_dcache.sv
 OOO_dcache_2 := SETS=2 WAYS=2 PART=2
 OOO_dcache_4 := SETS=4 WAYS=4 PART=3
 OOO_dcache_8 := SETS=64 WAYS=8 PART=8
-DCACHE_SIZES := dcache_2 dcache_4 dcache_8
-DCACHE_TESTS := $(DCACHE_SIZES) $(addsuffix _copy,$(DCACHE_SIZES))
+OOO_dcache_128 := SETS=256 WAYS=8 PART=8
+OOO_dcache_128_compact := $(OOO_dcache_128) C1_PA_BITS=37
+DCACHE_SIZES := dcache_2 dcache_4 dcache_8 dcache_128
+DCACHE_TESTS := $(DCACHE_SIZES) $(addsuffix _copy,$(DCACHE_SIZES)) dcache_128_compact
+$(eval $(call OOO_TEST,dcache_128_compact,dcache))
 $(foreach s,$(DCACHE_SIZES),$(eval $(call OOO_RULE,$(s),dcache)))
 # The optional predictor gets its own test binaries. Measure clocks on the default circuit.
 $(foreach s,$(DCACHE_SIZES),\
@@ -784,7 +795,7 @@ $(BUILD)/core_tb_ooo $(BUILD)/core_tb_ooo_fpga: $(BUILD)/core_tb_%: $(ROOT)/tb/c
 	  $(abspath $(ROOT)/tb/cpp/core_tb.cpp)
 ooo-lint_core:
 	for v in 0 1; do \
-	  lint="$(VERILATOR_CMD) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) +define+SLOP_VECTOR=$$v" && \
+	  lint="$(VERILATOR_CMD) $(DCACHE_DEF) --lint-only -Wall -Wno-DECLFILENAME -I$(RTL) +define+SLOP_VECTOR=$$v" && \
 	  $$lint --top-module slop_cpu $(CPU_RTL) && \
 	  $$lint --top-module slop_cpu $(SRAM_DEF_fpga) $(CPU_RTL) && \
 	  $$lint -Wno-UNUSEDSIGNAL --top-module slop_cpu +define+SYNTHESIS $(SRAM_DEF_fpga) $(CPU_RTL) && \
@@ -797,7 +808,7 @@ ooo-lint: ooo-lint_core
 .PHONY: lint-nommu
 ooo-lint: lint-nommu
 lint-nommu:
-	@set -e; lint="$(VERILATOR_CMD) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
+	@set -e; lint="$(VERILATOR_CMD) $(DCACHE_DEF) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
 	  files="+define+SYNTHESIS $(filter-out $(MMU_RTL),$(CPU_RTL))"; \
 	  for core in '' '$(INORDER)'; do \
 	    $$lint +define+SLOP_MMU=0 $$core $$files; \
@@ -810,7 +821,7 @@ lint-nommu:
 VECTOR_FILES := $(filter-out %_pkg.sv,$(filter $(RTL)/slop_v%.sv $(OOO_RTL)/slop_ooo_v%.sv,$(CPU_RTL)))
 ooo-lint_novec:
 	@echo "SLOP_VECTOR=0 without $(notdir $(VECTOR_FILES))"
-	@lint="$(VERILATOR_CMD) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
+	@lint="$(VERILATOR_CMD) $(DCACHE_DEF) --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL --relative-includes --top-module slop_cpu"; \
 	  files="+define+SYNTHESIS $(filter-out $(VECTOR_FILES),$(CPU_RTL))"; \
 	  $$lint +define+SLOP_VECTOR=0 $$files && $$lint +define+SLOP_VECTOR=0 $(SRAM_DEF_fpga) $$files && \
 	  $$lint +define+SLOP_VECTOR=1 $$files 2>&1 | grep "Cannot find file containing module: 'slop_ooo_vec'"

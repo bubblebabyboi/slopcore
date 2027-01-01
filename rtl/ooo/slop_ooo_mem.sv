@@ -443,6 +443,7 @@ module slop_ooo_mem
     parameter int unsigned PAGES  = NUM_PAGES,
     parameter int unsigned BIG    = NUM_BIG,
     parameter int unsigned EARLY  = 32'(LINES_EARLY),
+    parameter bit BANK_HINT = 1'b0,
     parameter bit HAS_MMU = 1'b1
 ) (
     input  wire                               clk_i,
@@ -570,6 +571,7 @@ module slop_ooo_mem
   logic [11:0] offset_q;
   logic [63:0] sum;
   logic [7:0]  bytes;
+  logic [1:0]  load_bank;
   always_comb begin
     sum = base_i + {{52{offset_q[11]}}, offset_q};
     if (x_q.booked) sum[11:0] = '0;
@@ -580,9 +582,10 @@ module slop_ooo_mem
       2'd3: bytes = 8'hff;
     endcase
     bytes <<= sum[2:0];
-    ask_o = '{valid: x_valid_q && !x_q.is_store && !x_q.booked, offset: sum[11:0], funct3: x_q.funct3,
-              ones: x_q.fp && (x_q.funct3 == 3'b010)};
   end
+  assign ask_o = '{bank: load_bank, valid: x_valid_q && !x_q.is_store && !x_q.booked,
+                   offset: sum[11:0], funct3: x_q.funct3,
+                   ones: x_q.fp && (x_q.funct3 == 3'b010)};
 
   // ---- M1: the page ----
   typedef struct packed {
@@ -632,8 +635,10 @@ module slop_ooo_mem
     mapped_page = m1_q.known ? m1_q.page : big_ok ? {big.block, addr_q[20:12]} : entry.page;
     // The data cache can compare both before it knows whether the large
     // translation matches. In bare mode even a retry uses the address.
-    keys_o.direct = (HAS_MMU && m1_q.known) ? m1_q.page[7:0] : addr_q[19:12];
-    keys_o.tlb = entry.page[7:0];
+    // PA[21] comes from the translated block even for a 2 MiB mapping.
+    keys_o.direct = (HAS_MMU && m1_q.known) ? m1_q.page[9:0] :
+                    {HAS_MMU ? big.block[9] : addr_q[21], addr_q[20:12]};
+    keys_o.tlb = entry.page[9:0];
     keys_o.use_direct = !HAS_MMU || m1_q.known || big_ok;
     // Aligned, and an address of Sv39. In machine mode others are right, too,
     // but there is no memory: the head may find that out.
@@ -691,6 +696,19 @@ module slop_ooo_mem
   // ---- M2: the answer ----
   logic             allowed_q, redo_q;           // it has its page; the head has to do it
   logic [VPN_W-1:0] vpage_q;
+
+  // Only a first attempt needs a hint. A rejected bank leaves the translated
+  // page in the memory queue, so no prediction is needed to make progress.
+  if (BANK_HINT && HAS_MMU) begin : g_bank
+    (* ram_style = "distributed" *) logic [1:0] hint [0:511];
+    initial for (int i = 0; i < 512; i++) hint[i] = '0;
+    assign load_bank = x_q.known ? x_q.page[1:0] : hint[sum[20:12] ^ sum[29:21]];
+    always_ff @(posedge clk_i)
+      if (m2_valid_q && allowed_q && !m2_q.is_store)
+        hint[vpage_q[8:0] ^ vpage_q[17:9]] <= m2_q.page[1:0];
+  end else begin : g_direct_bank
+    assign load_bank = BANK_HINT ? sum[13:12] : '0;
+  end
   logic             hit, data;
   always_comb begin
     hit = found_i.overlap ? found_i.covers && (found_i.page == m2_q.page) : cache_tell_i.hit;

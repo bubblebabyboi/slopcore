@@ -118,8 +118,16 @@ module slop_cpu import slop_cache_pkg::*; #(
   // one. The ports are the same, but the data cache of the first is inside, with a memory
   // bus in place of the data port.
 `ifndef SLOP_INORDER
+`ifdef SLOP_DCACHE_128
+  localparam int unsigned OOO_DC_SETS = 256;
+  if (((DC_SETS != 64) && (DC_SETS != 256)) || DC_WAYS != 8 || LINE_BYTES != 64) begin : g_bad_geometry
+    $error("SLOP_DCACHE_128 needs 8 ways and 64-byte lines with the standard or 256-set configuration");
+  end
+`else
+  localparam int unsigned OOO_DC_SETS = DC_SETS;
+`endif
   slop_ooo_core #(
-      .DC_SETS(DC_SETS), .DC_WAYS(DC_WAYS),
+      .DC_SETS(OOO_DC_SETS), .DC_WAYS(DC_WAYS),
 `else
   slop_core #(
 `endif

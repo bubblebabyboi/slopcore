@@ -107,9 +107,11 @@ SLOP_CL_DEFINES=SLOP_FPGA_TIMING SLOP_VRF_OREG SLOP_VECTOR=0"
   case "$flow" in
     SynthCL)
       [ -s "$dir/cl_slop.f" ] && [ ! -e "$dcp" ] || fail "expected synthesis only"
+      grep -Fxq 'dcache_kib=32' "$checkpoints/$tag.slop_source.txt" || fail "wrong default L1 data cache size"
       grep -Fxq 'l2_kib=0' "$checkpoints/$tag.slop_source.txt" || fail "wrong default cache size" ;;
     ImplCL)
       [ ! -e "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected implementation only"
+      grep -Fxq 'dcache_kib=from-checkpoint' "$checkpoints/$tag.slop_source.txt" || fail "L1 size must come from checkpoint"
       grep -Fxq 'l2_kib=from-checkpoint' "$checkpoints/$tag.slop_source.txt" || fail "cache size must come from checkpoint" ;;
     BuildAll)
       [ -s "$dir/cl_slop.f" ] && [ -s "$dcp" ] || fail "expected synthesis and implementation"
@@ -181,7 +183,8 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   local recipe=B5 want="$image" opts=(--recipe-b B5) params=$out/parameters.f mmcm='' khz hz
   shift 4
   local place=SSI_SpreadLogic_high
-  local l2=0
+  local l2=0 dcache=32
+  if [[ " $define " == *' SLOP_DCACHE_128 '* ]]; then dcache=128; fi
   if [[ " $define " =~ [[:space:]]SLOP_L2_KIB=([0-9]+)[[:space:]] ]]; then l2=${BASH_REMATCH[1]}; fi
   if [[ " $* " == *' --timing-placement '* ]]; then place=ExtraTimingOpt; fi
   mkdir -p "$dir"
@@ -207,6 +210,7 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   same "arguments of Vivado" "$(cat "$dir/arguments")" \
     "-mode batch -source build_all.tcl -log $tag.vivado.log -tclargs $place AggressiveExplore AggressiveExplore A1 $recipe C0 H0"
   grep -Fxq "place=$place" "$checkpoints/$tag.slop_source.txt" || fail "missing placement directive for $core"
+  grep -Fxq "dcache_kib=$dcache" "$checkpoints/$tag.slop_source.txt" || fail "wrong data cache size recorded for $core"
   grep -Fxq "l2_kib=$l2" "$checkpoints/$tag.slop_source.txt" || fail "wrong L2 size recorded for $core"
   same "defines, $core" "$(defines "$list")" "$(words <<< "$want $define")"
   if [ -n "$mmcm" ]; then
@@ -260,12 +264,14 @@ build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
 build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
 build mmcm-250-scalar slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector
-build mmcm-250-zero slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector --l2-kib 0
+build mmcm-250-zero slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0" 0 --no-vector --dcache-kib 32 --l2-kib 0
 diff "$out/mmcm-250-scalar/cl_slop.f" "$out/mmcm-250-zero/cl_slop.f" || fail "explicit zero changed the default image"
 for kib in 1024 4096; do
   build "mmcm-250-l2-$kib" slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1 SLOP_L2_KIB=$kib" 0 \
     --no-vector --mmu --l2-kib "$kib"
 done
+build mmcm-250-dcache-128 slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1 SLOP_DCACHE_128 SLOP_L2_KIB=4096" 0 \
+  --no-vector --mmu --dcache-kib 128 --l2-kib 4096
 STANDIN_DESIGN_STATE='Physopt postRoute' \
   build mmcm-250-timing slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=0 SLOP_MMU=1" 0 --no-vector --mmu --timing-placement
 
@@ -339,6 +345,11 @@ reject_config() {  # script, expected diagnostic, options
   fi
 }
 for script in build_cl_slop sim_cl_slop; do
+  reject_config "$script" "expects 32 or 128" --dcache-kib
+  reject_config "$script" "expects 32 or 128" --dcache-kib 64
+  reject_config "$script" "only once" --dcache-kib 32 --dcache-kib 128
+  reject_config "$script" "requires the out-of-order core" --dcache-kib 128 --reference-core
+  reject_config "$script" "requires the out-of-order core" --reference-core --dcache-kib 128
   reject_config "$script" "only once" --mmu --no-mmu
   reject_config "$script" "only once" --no-mmu --mmu
   reject_config "$script" "unknown option" --mmu=2
@@ -347,6 +358,11 @@ for def in SLOP_MMU SLOP_MMU=1 SLOP_MMU=0 SLOP_MMU=2; do
   reject_config build_cl_slop "use --mmu or --no-mmu" --define "$def"
 done
 reject_config build_cl_slop "at synthesis" --no-mmu --flow ImplCL
+reject_config build_cl_slop "at synthesis" --dcache-kib 32 --flow ImplCL
+reject_config build_cl_slop "at synthesis" --flow ImplCL --dcache-kib 128
+reject_config build_cl_slop "use --dcache-kib" --define SLOP_DCACHE_128
+reject_config build_cl_slop "use --dcache-kib" --define SLOP_DCACHE_128=0
+reject_config build_cl_slop "requires the out-of-order core" --dcache-kib 128 --define SLOP_INORDER=0
 reject_config build_cl_slop "expects 0, 1024 or 4096" --l2-kib
 for kib in -1 1 2048 4097 0x1000; do
   reject_config build_cl_slop "expects 0, 1024 or 4096" --l2-kib "$kib"
@@ -367,7 +383,19 @@ standin=$out/xsim-hdk
 mkdir -p "$standin/verif/tb/scripts"
 echo "export HDK_COMMON_DIR=$standin" > "$standin/hdk_setup.sh"
 echo "include Makefile.tests" > "$standin/verif/tb/scripts/Makefile.header.inc"
-echo "all: ; @echo '\$(DEFAULT_DEFINES)'" > "$standin/verif/tb/scripts/Makefile.common.inc"
+cat > "$standin/verif/tb/scripts/Makefile.common.inc" <<'MAKE'
+all:
+	@echo '$(DEFAULT_DEFINES)'
+	@d="$(CL_DIR)/verif/sim/xsim/$(TEST)_sv_fast"; mkdir -p "$$d"; log="$$d/$(TEST).log"; \
+	case "$(TEST):$(XSIM_FAULT)" in \
+	  test_slop_regs:missing) exit 0 ;; \
+	  test_slop_regs:incomplete) echo 'simulation started' > "$$log" ;; \
+	  test_slop_regs:failed) echo 'TEST FAILED' > "$$log" ;; \
+	  test_slop_regs:mixed) printf 'TEST FAILED\nTEST PASSED\n' > "$$log" ;; \
+	  test_slop_regs:make) echo 'TEST PASSED' > "$$log"; exit 1 ;; \
+	  *) echo 'TEST PASSED' > "$$log" ;; \
+	esac
+MAKE
 xsim_defines() {  # expected defines, options
   local expected=$1; shift
   AWS_FPGA_REPO_DIR=$standin "$copy/fpga/scripts/sim_cl_slop.sh" "$@" "$copy/sw/fpga-tests" test_slop_regs > /dev/null
@@ -380,6 +408,21 @@ xsim_defines "+define+SLOP_INORDER +define+SLOP_VECTOR=0" --reference-core --no-
 xsim_defines "+define+SLOP_MMU=1" --mmu
 xsim_defines "+define+SLOP_MMU=0 +define+SLOP_VECTOR=1" --no-mmu --vector
 xsim_defines "+define+SLOP_INORDER +define+SLOP_MMU=0" --reference-core --no-mmu
+xsim_defines "" --dcache-kib 32
+xsim_defines "+define+SLOP_MMU=1 +define+SLOP_VECTOR=0 +define+SLOP_DCACHE_128" --mmu --no-vector --dcache-kib 128
+
+# A stale success from the 32 KiB build must not pass the 128 KiB run.
+# The second test must still run, and its success must not mask the first failure.
+for fault in missing incomplete failed mixed make; do
+  old=$copy/fpga/cl_slop/verif/sim/xsim/test_slop_regs_sv_fast/test_slop_regs.log
+  echo 'TEST PASSED (previous build)' > "$old"
+  if AWS_FPGA_REPO_DIR=$standin XSIM_FAULT=$fault "$copy/fpga/scripts/sim_cl_slop.sh" \
+      --dcache-kib 128 "$copy/sw/fpga-tests" test_slop_regs test_slop_cpu > "$out/xsim-$fault.log"; then
+    fail "XSIM accepted $fault"
+  fi
+  grep -q '^test_slop_cpu: TEST PASSED' "$out/xsim-$fault.log" || fail "XSIM stopped after $fault"
+  if grep -q '^test_slop_regs: .*TEST PASSED' "$out/xsim-$fault.log"; then fail "false XSIM pass on $fault"; fi
+done
 
 # The scripts that only measure the clock. They run in the repository.
 cd "$root"

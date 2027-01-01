@@ -1020,11 +1020,25 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   assign ireq_valid_o = (waiting || asks) && !block_i && !(bad_q && !clear) && !steer;
   assign ireq_addr_o = {8'd0, pa, 2'b00};
   assign sent = ireq_valid_o && ireq_ready_i;
+
+  // Capture the answer before driving the distributed RAM. Its slot is
+  // the one on arrival, even across a redirect or a rewind. As before,
+  // out_old_q stops got_q advancing, but does not cancel the write.
+  logic          wr_valid_q;
+  logic [SW-1:0] wr_slot_q;
+  logic [64:0]   wr_bytes_q;
   always_ff @(posedge clk_i) begin
     if (asks) pa_ram[clear ? '0 : want_q[SW-1:0]] <= pa_new;
-    if (irsp_valid_i) bytes_ram[got_q[SW-1:0]] <= {irsp_wide_i, irsp_rdata_i};
+    wr_valid_q <= irsp_valid_i;
+    wr_slot_q <= got_q[SW-1:0];
+    wr_bytes_q <= {irsp_wide_i, irsp_rdata_i};
+    if (wr_valid_q) bytes_ram[wr_slot_q] <= wr_bytes_q;
     if (put_step) step_ram[put_q[SW-1:0]] <= f1_step;
   end
+  function automatic logic [64:0] bytes_at(input logic [SW-1:0] place);
+    return (wr_valid_q && (wr_slot_q == place)) ? wr_bytes_q : bytes_ram[place];
+  endfunction
+
   assign put_step = !bad_q && !full;
   assign f1_step = '{pc: pc_q, meets: meets, word: word, taken: taken, to: to, fault: page_fault,
                      last: page_fault ? pc_q[2:1] : ends ? info.last : {!word || pc_q[2], 1'b1},
@@ -1034,20 +1048,27 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
   // RAMs. When take_q goes somewhere else there is no step in the next cycle, and also
   // when known_far takes the step away: so d1_may is enough here.
   step_t             d1;
-  logic [64:0]       d1_bytes;
+  logic [64:0]       d1_bytes, saved_bytes_q;
+  logic              bypass_q;
+  logic [1:0]        same_slot;
   step_t [1:0]       soon;
   logic [1:0][64:0]  soon_bytes;
   for (genvar n = 0; n < 2; n++) begin : g_soon
     logic [SW-1:0] place;
     assign place = take_q[SW-1:0] + SW'(n);
     assign soon[n] = (put_step && (put_q[SW-1:0] == place)) ? f1_step : step_ram[place];
-    assign soon_bytes[n] = (irsp_valid_i && (got_q[SW-1:0] == place)) ? {irsp_wide_i, irsp_rdata_i}
-                                                                      : bytes_ram[place];
+    assign soon_bytes[n] = bytes_at(place);
+    assign same_slot[n] = got_q[SW-1:0] == place;
   end
   always_ff @(posedge clk_i) begin
     d1 <= soon[d1_may];
-    d1_bytes <= soon_bytes[d1_may];
+    saved_bytes_q <= soon_bytes[d1_may];
+    bypass_q <= irsp_valid_i && same_slot[d1_may];
   end
+  // The newest answer wins even on consecutive writes to the same slot.
+  // Select after the registers so neither I$ data nor valid drives the RAM
+  // or a wide bypass mux on the cycle of the hit.
+  assign d1_bytes = bypass_q ? wr_bytes_q : saved_bytes_q;
   assign kept = step_no_t'(up(8'(d1_at_q), !bad_target_q));
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
@@ -1264,7 +1285,7 @@ module slop_ooo_fetch import slop_ooo_fetch_pkg::*, slop_ooo_pkg::*, slop_cache_
       $error("slop_ooo_fetch: a target of something that is no branch or JAL");
     if (irsp_valid_i && !out_q) $error("slop_ooo_fetch: an answer without a request");
     if (d1_may && (d1 != step_ram[take_q[SW-1:0]])) $error("slop_ooo_fetch: D1 has another step");
-    if (d1_may && (d1_bytes != bytes_ram[take_q[SW-1:0]]))
+    if (d1_may && (d1_bytes != bytes_at(take_q[SW-1:0])))
       $error("slop_ooo_fetch: D1 has the bytes of another step");
     if (hash_q != hash(pc_q)) $error("slop_ooo_fetch: hash_q does not belong to pc_q");
     if (asks && (step_no_t'(want_q - take_q) >= step_no_t'(STEPS)) && !clear)

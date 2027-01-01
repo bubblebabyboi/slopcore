@@ -5,7 +5,7 @@
 #   fpga/scripts/build_cl_slop.sh [--recipe-b B1 | --mmcm-250 | --mmcm-254 | --mmcm-322] [--recipe-hbm H0] [--tag YYYY_MM_DD-HHMMSS]
 #                                  [--flow BuildAll|SynthCL|ImplCL] [--timing-placement]
 #                                  [--vector|--no-vector] [--mmu|--no-mmu] [--reference-core]
-#                                  [--l2-kib 0|1024|4096] [--define NAME[=VALUE]]...
+#                                  [--dcache-kib 32|128] [--l2-kib 0|1024|4096] [--define NAME[=VALUE]]...
 #
 # Needs AWS_FPGA_REPO_DIR (an aws-fpga checkout at tag v2.3.5) or
 # ~/src/project_data/aws-fpga, and Vivado on PATH (the Developer AMI's
@@ -17,6 +17,8 @@
 # FPGA needs for its clock (SLOP_FPGA_TIMING, SLOP_VRF_OREG). --fpga-timing,
 # which older commands have, asks for the same and changes nothing.
 # The MMU is on by default. --no-mmu builds for bare physical addresses.
+# --dcache-kib 128 selects the experimental out-of-order data cache.
+# Both cores default to 32 KiB. The instruction cache stays at 64 KiB.
 # --l2-kib reserves UltraRAM at synthesis. Default 0. Use slop_host --l2
 # to enable the cache at runtime on a 1024 or 4096 KiB image.
 # --vector puts the vector unit into the image, --no-vector leaves it out. With
@@ -36,7 +38,7 @@
 #
 # Output: fpga/cl_slop/build/checkpoints/<TAG>.Developer_CL.tar
 # (+ <TAG>.slop_source.txt: the Slopcore and aws-fpga commits built, MMU
-# and vector choices and the defines;
+# and vector choices, cache sizes and the defines;
 # a `git archive` export can carry the commit in a .git-rev file)
 # (DCP + manifest for create-fpga-image, issue #55) and reports in
 # fpga/cl_slop/build/reports/.
@@ -50,6 +52,7 @@ FLOW=BuildAll
 PLACE=SSI_SpreadLogic_high
 VECTOR=
 MMU=
+DCACHE_KIB=
 L2_KIB=
 DEFINES=(SLOP_FPGA_TIMING SLOP_VRF_OREG)
 while [ $# -gt 0 ]; do
@@ -67,6 +70,13 @@ while [ $# -gt 0 ]; do
       [ -z "$MMU" ] || { echo "choose --mmu or --no-mmu only once" >&2; exit 2; }
       if [ "$1" = --mmu ]; then MMU=1; else MMU=0; fi
       shift ;;
+    --dcache-kib)
+      [ -z "$DCACHE_KIB" ] || { echo "choose --dcache-kib only once" >&2; exit 2; }
+      case "${2:-}" in
+        32|128) DCACHE_KIB=$2 ;;
+        *) echo "--dcache-kib expects 32 or 128" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     --l2-kib)
       [ -z "$L2_KIB" ] || { echo "choose --l2-kib only once" >&2; exit 2; }
       case "${2:-}" in
@@ -81,6 +91,7 @@ while [ $# -gt 0 ]; do
       [[ "${2:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] ||
         { echo "--define takes NAME or NAME=VALUE" >&2; exit 2; }
       [[ "${2%%=*}" != SLOP_MMU ]] || { echo "use --mmu or --no-mmu" >&2; exit 2; }
+      [[ "${2%%=*}" != SLOP_DCACHE_128 ]] || { echo "use --dcache-kib" >&2; exit 2; }
       [[ "${2%%=*}" != SLOP_L2_KIB ]] || { echo "use --l2-kib" >&2; exit 2; }
       [[ "$2" != SLOP_VECTOR* ]] || { echo "use --vector or --no-vector" >&2; exit 2; }
       case "${2%%=*}" in
@@ -120,6 +131,20 @@ else
   [ -n "$MMU" ] || { echo "rtl/core/slop_pkg.sv does not say if there is an MMU" >&2; exit 1; }
 fi
 if [ "$FLOW" = ImplCL ]; then
+  [ -z "$DCACHE_KIB" ] || { echo "select --dcache-kib at synthesis" >&2; exit 2; }
+  DCACHE_KIB=from-checkpoint
+else
+  DCACHE_KIB=${DCACHE_KIB:-32}
+  if [ "$DCACHE_KIB" = 128 ]; then
+    # --define SLOP_INORDER=0 also counts as defined in Verilog.
+    for def in "${DEFINES[@]}"; do
+      [[ "${def%%=*}" != SLOP_INORDER ]] ||
+        { echo "--dcache-kib 128 requires the out-of-order core" >&2; exit 2; }
+    done
+    DEFINES+=(SLOP_DCACHE_128)
+  fi
+fi
+if [ "$FLOW" = ImplCL ]; then
   [ -z "$L2_KIB" ] || { echo "select --l2-kib at synthesis" >&2; exit 2; }
   L2_KIB=from-checkpoint
 else
@@ -157,13 +182,13 @@ if [ "$MMCM" != 0 ]; then
     [ ! -e "$prior" ] || { echo "--mmcm-$MMCM needs a new build tag" >&2; exit 2; }
   done
 fi
-echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)" \
-  > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
-echo "mmu=$MMU" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
-echo "l2_kib=$L2_KIB" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
-if [[ $FLOW != SynthCL ]]; then
-  echo "place=$PLACE" >> "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
-fi
+{
+  echo "slop $REV recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM vector=$VECTOR defines=${SLOP_CL_DEFINES// /,} aws-fpga $(git -C "$AWS_FPGA_REPO_DIR" rev-parse HEAD 2>/dev/null)"
+  echo "mmu=$MMU"
+  echo "dcache_kib=$DCACHE_KIB"
+  echo "l2_kib=$L2_KIB"
+  if [[ $FLOW != SynthCL ]]; then echo "place=$PLACE"; fi
+} > "$CL_DIR/build/checkpoints/$TAG.slop_source.txt"
 echo "build_cl_slop: tag $TAG, slop $REV, recipe_b=$RECIPE_B recipe_hbm=$RECIPE_HBM mmu=$MMU vector=$VECTOR defines=${SLOP_CL_DEFINES// /,}"
 
 # The rest is what the HDK's aws_build_dcp_from_cl.py does (v2.3.5), without
