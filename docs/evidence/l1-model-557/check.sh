@@ -16,4 +16,13 @@ for mutation in '2d' '2s/lat=40/lat=400/' '2s/10000001/1/' '2s/10000001/10000001
     exit 1
   fi
 done
-echo "Verified all configuration pairs and the F2 comparison"
+src=../../../tools/core-model
+"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -I"$src" banks.cpp "$src/trace.cpp" -o "$tmp/banks"
+"$tmp/banks" --check
+if "$tmp/banks" "$src/tests/interp.trc.gz" >"$tmp/other" 2>/dev/null; then
+  echo "accepted a trace outside the measured set" >&2
+  exit 1
+fi
+awk -f banks.awk banks.tsv >"$tmp/rates"
+sed -n '/^| Program | Mapped loads /,/^| All |/p' README.md | tail -n +3 | cmp "$tmp/rates" -
+echo "Verified the cache comparisons, bank selection rates and F2 results"

@@ -71,6 +71,38 @@ All proposed L1 layouts are **C++ model experiments**. The only hardware measure
 - [Board comparison](hardware.tsv) uses bypass as the denominator for both the modeled cycle reduction and measured elapsed time reduction. Hardware times are the medians of the nine runs per mode, or three boots. IPC and miss rates divide summed on-board counts by summed cycles or instructions. Boot has no matching application counter interval.
 - [Address comparison](addressing.tsv) uses a separate replay in retirement order. The timed model uses tagged virtual addresses. The independent counter uses recorded page mappings when available and also repeats with virtual indexing. It includes modeled page-table accesses and does not reproduce out-of-order issue, wrong-path traffic or FPGA routing. The 45 streams contained 88,461 mapping records. Of the measured non-machine accesses, 66 instructions and zero data accesses lacked explicit mappings. QEMU can omit identity mappings.
 
+## Can a load select a bank before translation?
+
+For an eight-way 128 KiB data cache, split the 256 sets into four groups of 64. Physical address bits 13 and 12 identify the group. A load starts its RAM read with just the page offset in the current design. If it reads only one group early, how often will it need a different group after translation?
+
+[Replaying the mappings](banks.cpp) gives the following **wrong-bank fractions**. Lower is better. The first column of percentages takes the two bits directly from the effective virtual address. The others use independent last-bank tables. Each entry holds only the two physical bits from a previous load. With 512 entries indexed by a folded virtual page number, 556,213 of 93,303,967 selections disagreed with the recorded mapping. The worst individual window was Python 6 at 1.78%.
+
+| Program | Mapped loads | Virtual bits | PC 512 | Base page 512 | Effective page 512 | Folded 128 | Folded 512 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| boot | 16906170 | 43.81% | 20.67% | 2.34% | 0.60% | 2.17% | 0.60% |
+| gcc | 21456843 | 81.80% | 22.21% | 1.57% | 0.68% | 2.21% | 0.77% |
+| python | 21069462 | 79.87% | 30.83% | 6.32% | 5.33% | 3.95% | 0.81% |
+| gzip | 15766586 | 72.47% | 10.43% | 6.19% | 0.03% | 0.79% | 0.05% |
+| ssh | 18104906 | 55.52% | 20.09% | 2.22% | 0.53% | 3.23% | 0.62% |
+| All | 93303967 | 67.80% | 21.48% | 3.69% | 1.58% | 2.55% | 0.60% |
+
+[Raw counts](banks.tsv) also cover 64 KiB, which needs only physical bit 12. Each column names the index, data capacity and entry count. Entries start at zero and update eight retired instructions after each mapped load, including warm-up. This delay is an assumption. The index uses the low seven or nine bits of the following values.
+
+- PC uses the instruction address shifted right by one bit.
+- Base page uses the register value before adding the signed load offset, shifted right by 12. The base may be available earlier than the effective address.
+- Effective page uses the virtual load address shifted right by 12.
+- Folded uses the effective page number XOR the same number shifted right by nine. At 512 entries this is address bits 20 through 12 XOR bits 29 through 21. Total hint storage is 1,024 bits.
+
+The denominator counts non-machine scalar loads with mappings in the same measured intervals. No measured load lacked a mapping. The total weights loads equally. This replay does not distinguish store forwarding, cache misses, wrong-path execution or out-of-order scheduling. It measures address agreement only. Wrong guesses are not included in the cycle projections above.
+
+**Design comparison for the next prototype**
+
+- **Translated index.** Use the translated physical bank on every read. This avoids guesses but puts translation before the RAM read. The four-cycle experiment above tests the cost if that adds one cycle.
+- **Predicted index.** Compare the hint with the physical bank, permission result and full tag before returning data. On disagreement, discard the read and force a retry at the translated bank. A prediction must never trigger a fill, store, forwarding decision or replacement in the wrong bank. Check remapping and invalidation between attempts. The lookup needs an effective page and a table read before RAM address setup. Routing must establish whether that fits in the address generation cycle.
+- **Read all four groups.** Use the 12-bit page offset for all four RAM reads, then select by physical bank. This preserves the address generation path but adds four-way selection and activates four times the read width. A 32-way cache with 64 sets also avoids a wider virtual index but needs more tag comparisons and different way selection.
+
+All three designs need four times the current 32 KiB of data storage. With the present 512 by 64-bit [RAM organization](../../../rtl/ooo/slop_ooo_dcache.sv), that is 32 such data arrays instead of eight, before tags and metadata. Start by comparing the translated design and the folded hint with the same physical layout. Retain the translated retry even when hint accuracy is high. A new synthesis and route are needed to compare actual resources and timing.
+
 ## Implementation constraints
 
 Eight ways with 64-byte lines give 64 sets for 32 KiB, 128 for 64 KiB and 256 for 128 KiB. The last two sizes need one or two index bits outside a 4 KiB page. The recorded mappings test how much that changes predicted misses. They do not solve the hardware alias problem.
