@@ -498,7 +498,7 @@ const vector<Proof> kProofs = {
       {"a result that came too late for its place counts", "(!m2_q.bets || book_ok_i)", "(!m2_q.bets || 1'b1)"},
       {"the second question of a load whose walk wrote a bit gets the page", "sure_q       <= asks ? m2_certain_q : walk;", "sure_q       <= !asks && walk;", true},
       {"a question stays after a flush", "if (flush_i.valid || page_end_i.done ||", "if (page_end_i.done ||"},
-      {"the MMU is told the page of M1 while another question waits", "page_ahead_o = busy ? ", "page_ahead_o = 1'b0 ? "},
+      {"the MMU is told the page of M1 while another question waits", "page_ahead_o = ahead_busy_q ? ", "page_ahead_o = 1'b0 ? "},
       {"a line comes for a load that may not read its page", "fetch: m2_valid_q && allowed_q &&", "fetch: m2_valid_q &&"},
       {"it reports its page with every try", "shut: allowed_q && !m2_q.known, fail", "shut: allowed_q, fail", true},
       {"the data of two stores that come together go to one place", "put[1] = behind(put_q, puts[0]);",

@@ -802,6 +802,17 @@ module slop_ooo_mem
   function automatic logic [51:0] extend(input logic [VPN_W-1:0] vpage);
     return {{(52-VPN_W){vpage[VPN_W-1]}}, vpage};
   endfunction
+  // The page mux before the MMU must not wait for all six control bits of
+  // ask_q. Compute next cycle's busy in parallel for both possible requests
+  // so the choice from M2 need not go through the ordering comparisons.
+  function automatic logic active_next(input rob_t rob, input logic is_store,
+                                       input store_t store, input logic waits);
+    logic may_walk;
+    may_walk = certain(progress_i.any_open, progress_i.open, rob) &&
+               (!is_store || ((store == store_left_i) && !(left_o.load && rob_before(left_o.load_rob, rob))));
+    return may_walk || !(waits || page_end_i.none);
+  endfunction
+  logic ahead_busy_q;
   always_comb begin
     // The program sees a D bit in program order. So before a walk sets one, older stores have
     // to be written, and older loads need their data: one of them may read that PTE.
@@ -825,12 +836,13 @@ module slop_ooo_mem
                           walk_ahead: 1'b0, vpage: extend(ask_q.vpage)};
     page_ask_o.walk = ask_q.valid && walk;
     page_ask_o.walk_ahead = ahead_ask_q;
-    page_ahead_o = busy ? '{waits: 1'b1, is_store: ask_q.is_store, vpage: extend(ask_q.vpage)}
-                        : '{waits: 1'b0, is_store: m1_q.is_store, vpage: extend(addr_q[12+:VPN_W])};
+    page_ahead_o = ahead_busy_q ? '{waits: 1'b1, is_store: ask_q.is_store, vpage: extend(ask_q.vpage)}
+                                : '{waits: 1'b0, is_store: m1_q.is_store, vpage: extend(addr_q[12+:VPN_W])};
   end
   always_ff @(posedge clk_i or negedge rst_ni)
     if (!rst_ni) begin
-      ask_q  <= '0;
+      ask_q <= '0;
+      ahead_busy_q <= 1'b0;
       keep_q <= '0;
       came_q <= '0;
       {page_event_q, soon_q, blocks_q, ahead_m1_q, ahead_ask_q, sure_q} <= '0;
@@ -843,7 +855,12 @@ module slop_ooo_mem
       // Whoever is the first store stays it until it has its page: so a register may say it.
       ask_q.first <= asks ? m2_q.store == store_left_i : ask_q.store == store_left_i;
       if (page_end_i.none) ask_q.waits <= 1'b1;
-      if (flush_i.valid || page_end_i.done || (passes && mine)) ask_q.valid <= 1'b0;
+      ahead_busy_q <= asks ? active_next(m2_q.rob, m2_q.is_store, m2_q.store, 1'b0)
+                           : ask_q.valid && active_next(ask_q.rob, ask_q.is_store, ask_q.store, ask_q.waits);
+      if (flush_i.valid || page_end_i.done || (passes && mine)) begin
+        ask_q.valid <= 1'b0;
+        ahead_busy_q <= 1'b0;
+      end
       if (page_end_i.done && (asks ? m2_certain_q : ask_q.certain && !(passes && mine)))
         keep_q <= asks ? '{valid: 1'b1, rob: m2_q.rob, place: vpage_q[IDX_W-1:0]}
                        : '{valid: 1'b1, rob: ask_q.rob, place: ask_q.vpage[IDX_W-1:0]};

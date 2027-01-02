@@ -533,6 +533,7 @@ module fv_ooo_mem
   end
   always_comb if (started && rst_ni) begin
     // A new question comes from M2, and page_ahead was right.
+    a_ahead_busy: assert (page_ahead.waits == dut.busy);
     if (dut.asks) a_ask_after: assert (leave.valid && (leave.answer == M_LATER) && !leave.known);
     if (page_ask.valid && page_ask.ahead)
       a_ahead: assert ((ahead_q.vpage == page_ask.vpage) && (ahead_q.is_store == page_ask.is_store));
