@@ -58,6 +58,8 @@ string unit(const string &pin) {
   static const std::regex name_path(R"([A-Za-z0-9_./\[\]]+)");
   require(std::regex_match(pin, name_path) && pin.back() != '/' &&
           pin.find("//") == string::npos && pin.find("..") == string::npos, "invalid pin name");
+  // The cache switch is in the wrapper, outside u_top, on the same clock.
+  if (pin == "WRAPPER/CL/SLOP/u_regs/cache_en_q_reg/C") return "u_regs.cache_en";
   // These peripherals and memories also appear in raw_clk reports.
   // Limit the exceptions to named paths with a cell and a pin.
   static const std::map<string, string> blocks = {
@@ -178,6 +180,8 @@ int main(int argc, char **argv) try {
     const Path path = read_path(next(), source, dest, period);
     require(seen.insert(dest).second, "duplicate endpoint");
     const string from = unit(source), to = unit(dest);
+    require(to != "u_regs.cache_en" && (from != "u_regs.cache_en" || to == "u_fetch"),
+            "unexpected cache enable path");
     // The 3.750 ns samples reach UART receive enables and RTC offset
     // registers from the fabric. No RTC launch path has been verified.
     require(to != "soc.u_uart" || from == "soc.u_fabric", "unexpected UART destination");
