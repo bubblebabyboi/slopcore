@@ -1,19 +1,23 @@
 # Which paths should we shorten for 322.265625 MHz?
 
-**Start with three control decisions and keep the current pipeline.**
-Have the head of the reorder buffer prepare its next state before the
-D-cache answers. Decode a TLB refill near the entries it can update.
-Write incoming L2 beats to their own lanes. Test each change separately
-and together. All three allow us to keep a three-cycle dependent load,
-a one-cycle integer dependency and the current cache sizes.
+**Start the next placement comparison from `e219744f`.** The best
+3.750 ns route still misses setup by 189 ps after additional physical
+optimization. Test the D-cache to L2 and memory queue to MMU paths
+separately. Measure the return paths too. Keep the current cache sizes,
+three-cycle load and one-cycle integer dependency while comparing
+placements. No candidate is ready for a faster release.
 
 ## Evidence at 266⅔ MHz
+
+[Three further trials](pins.md) targeted the L2 line buffer, operand
+selection and the page selector. None beat the reference. Across all
+25 routes, 242 exact pin names consistently missed setup.
 
 [Five protection and walker trials](guard.md) improved individual paths,
 but the closest missed setup by 258 ps, 13 ps behind the previous route
 at the same step.
 
-[414 destination pins](recurring.md) missed in all 17 implementations.
+[414 destination pins](recurring.md) missed in the first 17 implementations.
 The largest groups are L2 line buffer enables and execution operands.
 
 The [follow-up experiments](focus.md) cleared all 560 TLB2-to-entry
@@ -49,7 +53,7 @@ another 647 ps. With unchanged path delays and clock margins, the worst
 path would need to improve by about **892 ps**. A new implementation can
 move both the critical path and the margins. This is a design budget.
 
-## What to change first
+## Original experiment order and constraints
 
 The first six implementations identified problems at the boundaries
 between units. The follow-ups show that removing a term from one logic
