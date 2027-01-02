@@ -15,7 +15,7 @@ IDs, which make it possible to check the source after merging branches.
 | bus-joined | Both bus changes above | Combined | `b998f8884` |
 
 The bus experiments target two groups of paths in the initial 3.750 ns
-MMU and refill route. One D-cache state bit fed 364 failed paths into L2.
+MMU and refill route. One D-cache state bit fed 272 failed paths into L2 and 92 into the AXI bridge.
 Another 440 failed paths ran from one L2 slot-valid bit into the I-cache.
 Both changes leave RAM capacities and the load-hit latency unchanged.
 
