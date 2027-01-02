@@ -202,10 +202,12 @@ module fv_ooo_head import slop_ooo_pkg::*; (
     accepted_q <= queue[at];
   end
   for (genvar i = 0; i < HEADQ; i++) begin : g_entry
-    always_comb if (live && used[i])
+    always_comb if (live && used[i]) begin
+      a_opcode: assert (dut.item_q[i].fence == (dut.item_q[i].insn[6:0] == 7'h0f));
       a_entry: assert (queue[i] == {dut.item_q[i].rob, dut.item_q[i].store, dut.item_q[i].c,
-                                  dut.item_q[i].stop, dut.item_q[i].atomic, dut.item_q[i].orders,
+                                  dut.item_q[i].stop, dut.item_q[i].atomic, !dut.item_q[i].stop && dut.item_q[i].fence,
                                   dut.item_q[i].status, dut.item_q[i].stores});
+    end
   end
   always_comb if (live) begin
     a_start: assert (gone == (available && !block_issue));
@@ -215,9 +217,12 @@ module fv_ooo_head import slop_ooo_pkg::*; (
     if (gone && !stop && memory && stores && !replaced_q)
       a_fresh: assert (query == last_query);
     a_queue: assert (used == dut.valid_q && at == dut.take_q && tail == dut.put_q);
+    // Compare with the original instruction in every active cycle, including stalls.
+    if (dut.state_q != IDLE)
+      a_clean: assert (dut.fence_i == (dut.run_q.stop && dut.run_q.c.valid && dut.run_q.insn[6:0] == 7'h0f));
     if (started_q)
       a_run: assert (accepted_q == {dut.run_q.rob, dut.run_q.store, dut.run_q.c, dut.run_q.stop,
-                                   dut.run_q.atomic, dut.run_q.orders, dut.run_q.status, dut.run_q.stores});
+                                   dut.run_q.atomic, !dut.run_q.stop && dut.run_q.fence, dut.run_q.status, dut.run_q.stores});
   end
 
   // Require witnesses without overwriting a live place since the last flush.

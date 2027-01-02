@@ -177,7 +177,7 @@ module slop_ooo_head
   typedef struct packed {
     logic            stop;            // U_STOP
     logic [1:0]      what;            // stop_e
-    logic            orders;          // a FENCE that orders
+    logic            fence;           // opcode shared by FENCE and FENCE.I
     logic            atomic;          // AMO, LR, SC
     logic            bars;            // younger loads wait for it,
     logic            stores;          // and stores
@@ -215,7 +215,8 @@ module slop_ooo_head
       enters[l] = uop_i[l].d.valid && (uop_i[l].d.unit inside {U_HEAD, U_STOP});
       put[l] = p;
       p += at_t'(enters[l]);
-      in[l] = '{stop: uop_i[l].d.unit == U_STOP, what: uop_i[l].d.op[1:0], orders: 1'b0,
+      in[l] = '{stop: uop_i[l].d.unit == U_STOP, what: uop_i[l].d.op[1:0],
+                fence: uop_i[l].d.insn[6:0] == 7'b0001111,
                 atomic: ctrl_i[l].amo || ctrl_i[l].lr || ctrl_i[l].sc, bars: uop_i[l].d.bars,
                 stores: bars_stores(uop_i[l].d),
                 source: ctrl_i[l].csr && uop_i[l].src[0].used,
@@ -226,7 +227,6 @@ module slop_ooo_head
                 dst: uop_i[l].dst, src: '0, konst: uop_i[l].d.konst, pc: uop_i[l].d.pc,
                 half: uop_i[l].d.half, insn: uop_i[l].d.insn,
                 c: ctrl_i[l].valid ? ctrl_i[l] : '0};
-      in[l].orders = !in[l].stop && (uop_i[l].d.insn[6:0] == 7'b0001111);
       if (in[l].stop && (in[l].what != STOP_INSN)) in[l].c = '0;
       for (int s = 0; s < 3; s++)
         if (uop_i[l].src[s].used) in[l].src[s] = uop_i[l].src[s].from;
@@ -290,7 +290,8 @@ module slop_ooo_head
   logic   gets_dirty;                 // FS or VS is Initial or Clean, so one that is not over yet can make it Dirty
   assign gets_dirty = (mstatus_i[14:13] inside {2'b01, 2'b10}) || (mstatus_i[10:9] inside {2'b01, 2'b10});
   assign first = item_q[take_q];
-  assign is_mem = first.c.mem_read || first.c.mem_write || first.orders;
+  // Only the non-stop arm of start uses is_mem. Its fence is an ordering FENCE.
+  assign is_mem = first.c.mem_read || first.c.mem_write || first.fence;
   assign drained = left_i.store == first.store;
   assign before_o = '{store: first.store, offset: ahead_opnd_q[0][11:3]};
   always_ff @(posedge clk_i) asked_q <= (ahead_q == KEPT) && !start;
@@ -456,8 +457,9 @@ module slop_ooo_head
   logic            fence_i, system, bad_rm;
   logic            csr_writes, csr_steers;
   assign c = run_q.c;
-  // FENCE.I decodes as nothing: the in-order core looks at the bits, too.
-  assign fence_i = run_q.stop && c.valid && (run_q.insn[6:0] == 7'b0001111);
+  // Reuse the queue's opcode bit on the cache request and reply path.
+  // An interrupt marker can carry the same bits, but its controls are clear.
+  assign fence_i = run_q.stop && c.valid && run_q.fence;
   assign system = c.mret || c.sret || c.wfi || c.sfence;
   // A rounding mode from frm that does not exist. The decoder knows the others.
   assign bad_rm = c.fp_rm && (c.funct3 == 3'b111) && (frm_i > 3'd4);
