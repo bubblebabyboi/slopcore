@@ -10,15 +10,27 @@ AGFI=${SLOP_AGFI-agfi-0137d4febc74b170c}
 [[ $AGFI =~ ^agfi-[0-9a-f]{17}$ ]] || { echo "Invalid SLOP_AGFI" >&2; exit 2; }
 SLOP=$HOME/slopcore
 srcs=(); vector=0
+fail() { echo "slop-run: $*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   if [ "$1" = -- ]; then shift; break; fi
   if [ "$1" = --vector ]; then vector=1; else srcs+=("$1"); fi
   shift
 done
-[ ${#srcs[@]} -gt 0 ] || { echo "usage: slop-run [--vector] file.c|dir|file.bin [-- slop_host options]"; exit 2; }
+# An older slop-run sees no source files on this SDK query and exits
+# before accessing the slot. Neither the query nor a checked handoff loads.
+query=0
+if [[ ${#srcs[@]} == 0 && $# == 1 && $1 == --sdk-target ]]; then query=1; fi
+(( query || ${#srcs[@]} )) || fail "usage: slop-run [--vector] file.c|dir|file.bin [-- slop_host options]"
 if [[ $vector == 1 && $AGFI == agfi-0137d4febc74b170c ]]; then
   echo 'The 250 MHz image is scalar. For vectors use SLOP_AGFI=agfi-001832f8948ac0d11 slop-run --vector file.c' >&2
   exit 2
+fi
+if (( !query )) && [[ ${#srcs[@]} != 1 || ${srcs[0]} != *.bin ]]; then
+  for arg; do
+    case $arg in
+      -S|--afi|--recipe-b) fail "select the image with SLOP_AGFI or pass a prebuilt .bin for $arg" ;;
+    esac
+  done
 fi
 # Load the Slopcore AFI if this slot does not already have it.
 loaded() {
@@ -26,23 +38,57 @@ loaded() {
 }
 slot=$(sudo fpga-describe-local-image -S 0 -H)
 if ! loaded "$slot"; then
+  if (( query )) || [[ -n ${SLOP_EXPECT_TARGET-} ]]; then
+    fail "slot 0 must already have $AGFI loaded"
+  fi
   echo "[slop-run] loading $AGFI ..."
   sudo fpga-load-local-image -S 0 -I "$AGFI" -H > /dev/null
   slot=$(sudo fpga-describe-local-image -S 0 -H)
   loaded "$slot" || { echo "Slot 0 did not load $AGFI" >&2; exit 1; }
 fi
+# Keep host output out of make unless all target fields are unambiguous.
+# In particular, a pre-266 host turns rounded kHz into 266667000 Hz.
+target() {
+  sudo "$SLOP/fpga/host/slop_host" --info | awk -F= -v id="$AGFI" -v vector="$vector" '
+    /^(slot|afi|core_clk_hz|core_clk_khz|l2_kib|vector_bits)=/ {
+      if (NF!=2 || ++seen[$1]!=1) bad=1
+      fields[$1]=$2
+    }
+    END {
+      hz=fields["core_clk_hz"]; khz=fields["core_clk_khz"]
+      l2=fields["l2_kib"]; bits=fields["vector_bits"]
+      nominal=khz*1000
+      if (khz==254605) nominal=254605263
+      if (khz==266667) nominal=266666667
+      if (khz==322266) nominal=322265625
+      if (bad || fields["slot"] !~ /^0$/ || fields["afi"]!=id ||
+          hz !~ /^[1-9][0-9]+$/ || hz!=nominal || hz>=1000000000 ||
+          khz !~ /^[1-9][0-9]+$/ || l2 !~ /^(0|[1-9][0-9]*)$/ ||
+          bits !~ /^[0-9]+$/ || (vector && bits==0)) exit 1
+      print id, hz, l2
+    }' || fail "check slot 0, vector support and the clock reported by an up-to-date slop_host"
+}
+if (( query )); then target; exit; fi
+if [[ -n ${SLOP_EXPECT_TARGET-} ]]; then
+  current=$(target)
+  [[ $current == "$SLOP_EXPECT_TARGET" ]] || fail "the F2 target changed during the build"
+fi
 if [ ${#srcs[@]} -eq 1 ] && [[ "${srcs[0]}" == *.bin ]]; then
   bin="${srcs[0]}"
 else
+  before=$(target)
+  read -r _ hz _ <<< "$before"
   name=$(basename "${srcs[0]%.c}"); name=${name//[^A-Za-z0-9_]/_}
-  work=$(mktemp -d /tmp/slop-run-XXXX)/$name
+  work=$(mktemp -d "${TMPDIR:-/tmp}/slop-run-XXXXXX")/$name
   cp -r "$SLOP/sw/sdk/template" "$work"; rm -f "$work"/*.c
   for s in "${srcs[@]}"; do
     if [ -d "$s" ]; then cp "$s"/*.c "$s"/*.h "$work"/ 2>/dev/null || true; else cp "$s" "$work"/; fi
   done
   make -s -C "$work" SLOP_SDK="$SLOP/sw/sdk" RISCV_PREFIX=riscv64-unknown-elf- \
-    VECTOR=$vector OUT="$work/build" >/dev/null
+    VECTOR=$vector SLOP_CORE_HZ="$hz" OUT="$work/build" >/dev/null
   bin="$work/build/$name.bin"
   echo "[slop-run] built $bin ($(stat -c %s "$bin") bytes)"
+  current=$(target)
+  [[ $current == "$before" ]] || fail "the F2 target changed during the build"
 fi
 exec sudo "$SLOP/fpga/host/slop_host" --bin "$bin" --timeout 60 "$@"

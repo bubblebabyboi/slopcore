@@ -6,7 +6,7 @@ scripts=$(cd "$(dirname "$0")/../scripts" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp/home PATH=$tmp/bin:/usr/bin:/bin
-unset SLOP_AGFI SLOP_LINUX_TAG
+unset SLOP_AGFI SLOP_LINUX_TAG SLOP_EXPECT_TARGET
 public=agfi-0137d4febc74b170c
 vector=agfi-001832f8948ac0d11
 candidate=agfi-0123456789abcdef0
@@ -21,9 +21,11 @@ cat > "$tmp/bin/sudo" <<'FAKE'
 set -eu
 echo "${0##*/} $*" >> "$HOME/log"
 case "${0##*/}:$1" in
-  git:*|make:*|sudo:DEBIAN_FRONTEND=noninteractive|sudo:sh|flock:-n) ;;
+  git:*|sudo:DEBIAN_FRONTEND=noninteractive|sudo:sh|flock:-n) ;;
+  make:*) if [[ -s $HOME/change ]]; then cp "$HOME/change" "$HOME/target"; fi ;;
   sudo:*/slop_host)
     if [[ $2 == --info ]]; then
+      if [[ -e $HOME/target ]]; then cat "$HOME/target"; exit "${MOCK_EXIT:-0}"; fi
       echo "core_clk_khz=$MOCK_KHZ"
       echo "vector_bits=$MOCK_BITS"
     fi ;;
@@ -40,6 +42,7 @@ FAKE
 chmod +x "$tmp/bin/sudo"
 ln -s sudo "$tmp/bin/git"
 ln -s sudo "$tmp/bin/make"
+ln -s sudo "$tmp/bin/stat"
 
 setup=$scripts/f2_playground_setup.sh
 run=$HOME/bin/slop-run
@@ -108,13 +111,60 @@ if SLOP_AGFI=$other "$setup" 2>/dev/null; then exit 1; fi
 "$run" hello.bin
 [[ $(cat "$HOME/slot") == "AFI 0 $candidate loaded 0 ok 0" ]]
 
+# Check C builds with the clock in Hz. Stage a different image during
+# one build to make sure the old binary is never sent to the new target.
+mkdir -p "$HOME/slopcore/sw/sdk/template"
+echo mock >"$tmp/main.c"
+target() {
+  printf 'slot=0\nafi=%s\ncore_clk_khz=%s\ncore_clk_hz=%s\nl2_kib=4096\nvector_bits=%s\n' \
+    "$candidate" "$1" "$2" "$3" >"$HOME/target"
+}
+for hz in 62500000 100000000 250000000 254605263 266666667 300000000 322265625; do
+  args=("$tmp/main.c")
+  bits=0
+  if [[ $hz == 100000000 ]]; then args=(--vector "$tmp/main.c"); bits=512; fi
+  target "$(((hz+500)/1000))" "$hz" "$bits"
+  : >"$HOME/log"
+  TMPDIR=$tmp "$run" "${args[@]}"
+  grep -Fq "SLOP_CORE_HZ=$hz " "$HOME/log"
+  grep -Fq 'slop_host --bin ' "$HOME/log"
+  if grep -q 'fpga-load-' "$HOME/log"; then exit 1; fi
+done
+reject_target() {
+  : >"$HOME/log"
+  if TMPDIR=$tmp "$run" "$tmp/main.c" "$@" >"$tmp/error" 2>&1; then exit 1; fi
+  if grep -Eq 'fpga-load-|slop_host --bin ' "$HOME/log"; then exit 1; fi
+}
+target 266667 266667000 0
+reject_target
+target 266667 266666667 0
+echo 'core_clk_hz=250000000' >>"$HOME/target"
+reject_target
+target 300000 300000000 0
+MOCK_EXIT=1 reject_target
+reject_target -- --afi "$other"
+reject_target -- --recipe-b 5
+cp "$HOME/target" "$HOME/change"
+target 266667 266666667 0
+expected=$("$run" -- --sdk-target)
+[[ $expected == "$candidate 266666667 4096" ]]
+reject_target
+grep -Fq 'target changed' "$tmp/error"
+: >"$HOME/log"
+if SLOP_EXPECT_TARGET=$expected "$run" app.bin 2>"$tmp/error"; then exit 1; fi
+grep -Fq 'target changed' "$tmp/error"
+if SLOP_AGFI=$other SLOP_EXPECT_TARGET=$expected "$run" app.bin 2>"$tmp/error"; then exit 1; fi
+grep -Fq 'already have' "$tmp/error"
+if grep -Eq 'fpga-load-|slop_host --bin ' "$HOME/log"; then exit 1; fi
+rm "$HOME/change" "$HOME/target"
+
 # Run the installed Linux wrapper against a tiny cached release. A stale
 # device tree in that directory must not override the manifest.
 export SLOP=$HOME/slopcore SLOP_LINUX_CACHE=$HOME/cache SLOP_LINUX_TMP=$tmp SLOP_DISK=$HOME/disk
 dl=$SLOP_LINUX_CACHE/test
 mkdir -p "$dl" "$SLOP/fpga/host"
 ln -s "$tmp/bin/sudo" "$SLOP/fpga/host/slop_host"
-for cmd in curl zstd truncate flock stat od sha256sum; do ln -s sudo "$tmp/bin/$cmd"; done
+for cmd in curl zstd truncate flock od sha256sum; do ln -s sudo "$tmp/bin/$cmd"; done
 echo disk > "$SLOP_DISK"
 for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-250,-254,-266,-300,-322}{,-v}.dtb; do
   echo mock > "$dl/$f"
