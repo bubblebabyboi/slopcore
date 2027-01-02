@@ -117,7 +117,7 @@ Window Compare(const Config& c, const std::string& prefix, std::ostream& out,
   const bool tagged = log.count("preset");
   if (alternate && !tagged) Fail(prefix + ": paired runs need tagged logs");
   if (tagged && get("preset") != c.label) Fail(prefix + ": replay preset mismatch");
-  if (c.label.rfind("f2-v1", 0) == 0 &&
+  if (c.label.rfind("f2-v", 0) == 0 &&
       (counter("cfg_sram_oreg") != 0 || counter("cfg_vrf_oreg") != 1))
     Fail(prefix + ": F2 memory output registers differ");
   const uint64_t rtl = counter("cycles"), n = counter("instret");

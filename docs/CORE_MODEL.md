@@ -88,6 +88,26 @@ Set `csr_head=0 cross_line=0` in a sweep to reproduce the earlier behavior.
 | `f2-v1` | Absent | Off |
 | `f2-v1-bypass` | 4 MiB with `--no-l2` | Off |
 | `f2-v1-l2` | 4 MiB enabled | 4 MiB, 8 ways, 8 cycles |
+| `f2-v2-l2` | 4 MiB enabled, 128 KiB L1D | 4 MiB, 8 ways, tree PLRU, 11 cycles |
+
+Use **`f2-v2-l2`** for the [250 MHz D128 image](evidence/f2-250mhz-f79d7c66/README.md).
+It retains two scalar lanes, Sv39, the 64 KiB instruction cache and a
+three-cycle load. The data cache has 256 sets of eight 64-byte lines.
+The load pipeline checks 32 large (2 MiB) translations alongside 128
+small ones. On a miss in L2, the timed model takes the first invalid way
+if available. Otherwise it follows the per-set tree in
+[`slop_l2cache.sv`](../rtl/fpga/slop_l2cache.sv). Hits and fills
+update the tree. The v2 preset requires eight L2 ways. Earlier timed
+presets keep the global replacement counter.
+
+For a reproducibility check, `memory f2-v2-l2` replayed the
+[45 archived windows](evidence/l1-model-557/inputs.sha256) from Linux
+boot, GCC, gzip, Python and SSH. All counters and cycle totals matched
+the [earlier tree-PLRU experiment](https://github.com/bubblebabyboi/slopcore/blob/04fcb62af7d77f47ad56b27990d75c840bb52cd8/docs/evidence/cache-balance-557/tree.tsv)
+at `icache=64 dcache=128 l2=4096 lat=84 l2lat=11 utlb2m=32`.
+This checks agreement between models. The
+[on-board comparison](evidence/f2-250mhz-f79d7c66/README.md) measures
+the actual hardware.
 
 Inspect settings and compare five **existing** replay pairs from the repository root.
 
@@ -103,8 +123,9 @@ p=build/core-model/rtl/$preset
 
 To capture a new set with the snapshots from `record_qemu.sh memory`, run
 `MODEL="$preset" tools/core-model/replay_rtl.sh` without `--show-config`.
-The driver pairs `lat=40` with `--axi-lat 38:38`. These values describe the
-testbench. Actual F2 memory latency still needs calibration.
+The v1 driver pairs `lat=40` with `--axi-lat 38:38`. V2 uses the separate
+`build/sim-v0-d128` simulator and `--axi-lat 82:82`, carrying the same
+two-cycle offset into the testbench as an assumption.
 
 Each prefix names a packed `.trc.gz` file and its matching `.log`. The tool
 checks one marked region, instruction count, cycle interval, L1 geometry,
@@ -126,6 +147,31 @@ the target buffers, large pages and speculative traffic. Older packed RTL
 traces lack selective SFENCE.VMA operands. Repack the original text or
 recapture before drawing conclusions about translation behavior.
 
+### Modeling a faster core clock
+
+V2 fits `lat=84` and `l2lat=11` to the
+[250 MHz dependent-load measurements](evidence/l1-model-557/calibration.md)
+from the earlier 32 KiB D-cache image. A load takes three cycles plus ten
+for request, burst and replay on a miss. That gives 24 cycles for an L2 hit
+and 97 for a bypassed access to memory. These are effective costs for
+serial loads. The D128 preset assumes they carry over. Check them again
+on the board after changing the clock, pipeline or memory path.
+
+The [45-window sensitivity sweep](evidence/f2-clock-model-486/README.md)
+holds the L2 hit cost fixed and varies external
+latency. Keeping the entire 84-cycle cost fixed in nanoseconds gives
+`round(84 × MHz / 250)`, or 90, 101 and 108 cycles at 266.67, 300 and
+322.265625 MHz. Some of that cost may instead stay fixed in cycles.
+Compare both assumptions on the same trace.
+
+```bash
+build/core-model/core-model memory f2-v2-l2 lat=84,90,101,108 : tools/core-model/tests/sort.trc.gz
+```
+
+For equal work, estimated throughput relative to 250 MHz is
+`(MHz / 250) × (baseline cycles / candidate cycles)`. This calculation
+cannot establish routed timing, Linux boot success or a CoreMark score.
+
 ### Comparing cache capacity
 
 `memory` prints integer totals per trace from the out-of-order model. Each
@@ -133,8 +179,8 @@ row includes the complete list of overrides so configurations remain distinct.
 For example, to compare two splits of 192 KiB of L1 on the same instructions,
 
 ```bash
-build/core-model/core-model memory f2-v1-l2 icache=64 dcache=128 \
-  + f2-v1-l2 icache=128 dcache=64 : tools/core-model/tests/sort.trc.gz
+build/core-model/core-model memory f2-v2-l2 \
+  + f2-v2-l2 icache=128 dcache=64 : tools/core-model/tests/sort.trc.gz
 ```
 
 Sum counts before computing IPC and misses per thousand instructions.

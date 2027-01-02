@@ -20,6 +20,7 @@ struct Preset {
   const char* what;
   bool ooo;
   const char* options;
+  bool tree_l2 = false;
 };
 
 struct Option {

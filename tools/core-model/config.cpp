@@ -22,6 +22,9 @@ constexpr char kF2v1[] =
 // Retain both identities even though their active cache geometries agree.
 const std::string kF2NoL2 = std::string(kF2v1) + " l2=0";
 const std::string kF2WithL2 = std::string(kF2v1) + " l2=4096";
+// Scalar F2 f79d7c66. Inherit the frozen execution core, then override
+// the D-cache, effective latencies and 2 MiB table (docs/CORE_MODEL.md).
+const std::string kF2v2WithL2 = kF2WithL2 + " dcache=128 lat=84 l2lat=11 utlb2m=32";
 }  // namespace
 
 const std::vector<Preset> kPresets = {
@@ -42,6 +45,8 @@ const std::vector<Preset> kPresets = {
     {"f2-v1", "two-lane scalar F2 replay, no L2 hardware", true, kF2NoL2.c_str()},
     {"f2-v1-bypass", "two-lane scalar F2 replay, 4 MiB L2 bypassed", true, kF2NoL2.c_str()},
     {"f2-v1-l2", "two-lane scalar F2 replay, 4 MiB L2 enabled", true, kF2WithL2.c_str()},
+    {"f2-v2-l2", "250 MHz scalar F2 replay, 128 KiB D-cache, 4 MiB tree-PLRU L2", true,
+     kF2v2WithL2.c_str(), true},
 };
 
 std::map<std::string, Option> Options(Config* c) {
@@ -119,6 +124,8 @@ void Set(Config* c, const std::string& key, const std::string& value) {
   const long v = std::strtol(value.c_str(), &end, 10);
   if (value.empty() || *end || v < it->second.least || v > 1 << 20)
     Fail("bad value " + key + "=" + value + ", at least " + std::to_string(it->second.least));
+  if (key == "l2ways" && c->out.tree_l2 && v != TreeL2::kWays)
+    Fail("F2 tree PLRU requires l2ways=8");
   *it->second.value = int(v);
 }
 
@@ -137,6 +144,7 @@ Config FromPreset(const std::string& name) {
     Config c;
     c.label = name;
     c.ooo = p.ooo;
+    c.out.tree_l2 = p.tree_l2;
     if (*p.options)
       for (const std::string& o : Split(p.options, ' '))
         Set(&c, o.substr(0, o.find('=')), o.substr(o.find('=') + 1));
@@ -152,6 +160,7 @@ int ShowPreset(const std::string& name) {
               pred.direction.c_str());
   for (const auto& [key, option] : Options(&c))
     std::printf("%s=%d\n", key.c_str(), *option.value);
+  if (c.out.tree_l2) std::printf("l2_policy=tree-plru\n");
   return 0;
 }
 

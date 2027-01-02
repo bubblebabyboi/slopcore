@@ -24,3 +24,24 @@ if "$model" memory f2-v1-l2 + today : tests/coremark.trc.gz >"$t/bad" 2>/dev/nul
 fi
 test ! -s "$t/bad"
 echo 'memory totals: OK'
+
+# If the total cycles stay fixed, throughput should scale with frequency.
+# Use different cycle counts for each region to catch accidental averaging.
+head -n 1 "$t/counts" >"$t/windows"
+for name in boot gcc gzip python ssh; do
+  for n in {1..9}; do
+    for latency in 84 90 101 108; do
+      printf 'f2-v2-l2 lat=%s\t%s-%s\t10000001\t%d\t0\t0\t0\t0\t0\t0\n' \
+        "$latency" "$name" "$n" "$((10000000 + n))"
+    done
+  done
+done >>"$t/windows"
+awk -f f2_clock_sweep.awk "$t/windows" >"$t/table"
+test "$(grep -cF '| 90000045 | 90000045 | 90000045 | 90000045 | +6.67% | +20.00% | +28.91% |' "$t/table")" = 5
+for edit in '2d' '2p' '2s/lat=84/lat=80/' '2s/10000001/10000000/'; do
+  sed "$edit" "$t/windows" >"$t/bad"
+  if awk -f f2_clock_sweep.awk "$t/bad" >/dev/null 2>&1; then
+    echo "accepted malformed clock sweep for $edit" >&2
+    exit 1
+  fi
+done
