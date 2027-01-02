@@ -44,6 +44,7 @@ struct Memory {
   int misses, victim;
   bool per_l1;
   Cache l1i, l1d, l2;
+  TreeL2 tree;
   Tlb tlb;
   std::deque<Fill> fills;
   uint64_t bus_free = 0, walker_free = 0;
@@ -60,13 +61,14 @@ uint64_t Refill(Memory* m, Cache* l1, uint64_t line, uint64_t now) {
       if (f.owner == l1) return kNever;
   int lat = m->cfg.lat;
   if (m->cfg.l2) {
-    if (Find(&m->l2, line)) {
+    const bool tree = !m->tree.sets.empty();
+    if (tree ? m->tree.Access(line) : Find(&m->l2, line) != nullptr) {
       ++m->seen.l2_hits;
       lat = m->cfg.l2lat;
     } else {
       ++m->seen.l2_misses;
       lat += m->cfg.l2lat;
-      Insert(&m->l2, line);
+      if (!tree) Insert(&m->l2, line);
     }
   }
   const bool dirty = Insert(l1, line);
@@ -249,7 +251,11 @@ Result RunOoo(const Trace& t, const OooConfig& cfg) {
   mem.victim = cfg.victim;
   mem.l1i = MakeCache(cfg.mem.icache * 1024 / 64 / cfg.mem.iways, cfg.mem.iways, cfg.mem.used);
   mem.l1d = MakeCache(cfg.mem.dcache * 1024 / 64 / cfg.mem.dways, cfg.mem.dways, cfg.mem.used);
-  if (cfg.mem.l2) mem.l2 = MakeCache(cfg.mem.l2 * 1024 / 64 / cfg.mem.l2ways, cfg.mem.l2ways);
+  if (cfg.mem.l2) {
+    const int sets = cfg.mem.l2 * 1024 / 64 / cfg.mem.l2ways;
+    if (cfg.tree_l2) mem.tree.sets.resize(sets);
+    else mem.l2 = MakeCache(sets, cfg.mem.l2ways);
+  }
   mem.tlb = MakeTlb(cfg.mem.tlb, cfg.mem.tlb2, cfg.mem.fence);
 
   // Everything between fetch and retirement, by index.

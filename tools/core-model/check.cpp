@@ -326,6 +326,46 @@ int CheckL1Fills() {
   return failed;
 }
 
+int CheckL2Replacement() {
+  // Interleave two sets. A hit on way 0 of the even set steers the next
+  // replacement to way 4 (line 8). The odd set still evicts way 0 (line 1).
+  TreeL2 tree;
+  tree.sets.resize(2);
+  for (int line = 0; line < 16; ++line) {
+    if (tree.Access(line) || tree.sets[line % 2].tag[line / 2] != uint64_t(line)) {
+      std::printf("FAIL tree PLRU first invalid way\n");
+      return 1;
+    }
+  }
+  if (!tree.Access(0) || tree.Access(16) || tree.Access(17) || tree.Access(8) || tree.Access(1)) {
+    std::printf("FAIL tree PLRU per-set replacement\n");
+    return 1;
+  }
+
+  // Timed integration. Every address collides in one eight-way L2 set
+  // and one direct-mapped L1 set. Only the legacy policy evicts way 0.
+  Program p;
+  for (int i = 0; i < 16; i++) Add(&p, Addi(5, 5));
+  for (int line : {0, 1, 2, 3, 4, 5, 6, 7, 0, 8, 0})
+    Add(&p, Ld(5, 5), kData + line * 512 * 1024);
+  Add(&p, Addi(5, 5));
+  Link(&p.trace);
+  p.trace.regions = {{"conflicts", 0, p.trace.insts.size() - 1}};
+  for (const char* name : {"f2-v1-l2", "f2-v2-l2"}) {
+    Config c = FromPreset(name);
+    Set(&c, "icache", "0");
+    Set(&c, "dcache", "1");
+    Set(&c, "dways", "1");
+    const Result r = Run(p.trace, c);
+    const uint64_t hits = c.label == "f2-v2-l2" ? 2 : 1;
+    if (r.dmiss != 11 || r.l2_hits != hits || r.l2_misses != 11 - hits) {
+      std::printf("FAIL %s L2 replacement\n", name);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Today's core: an interrupt behind a division waits until the division is done.
 int CheckInterruptedDivision() {
   constexpr int kRounds = 1000, kFast = 5, kSlow = 35;
@@ -561,8 +601,8 @@ int CheckSteps(const std::vector<Trace>& traces, const Config& start, bool print
 
 int Check(const std::vector<Trace>& traces) {
   int failed = CheckPredictors() + CheckInterruptedDivision() + CheckSteps(traces, FromPreset("today"), true);
-  failed += CheckL1Fills() + CheckCsrHead();
-  for (const char* name : {"ooo2", "ooo3", "ooo4", "design", "f2-v1", "f2-v1-l2"}) {
+  failed += CheckL1Fills() + CheckCsrHead() + CheckL2Replacement();
+  for (const char* name : {"ooo2", "ooo3", "ooo4", "design", "f2-v1", "f2-v1-l2", "f2-v2-l2"}) {
     const Config c = FromPreset(name);
     failed += CheckKnown(c, true) + CheckSteps(traces, c, true);
   }

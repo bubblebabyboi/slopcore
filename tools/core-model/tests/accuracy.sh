@@ -53,6 +53,12 @@ reject report
 { echo 'core-model preset=f2-v1-l2'; cat "$p.log"; echo 'core-model complete'; } >"$d/l2"
 cp "$d/l2" "$p.log"
 "$model" accuracy f2-v1-l2 : "$p" >/dev/null
+reject "$model" accuracy f2-v2-l2 : "$p"
+sed 's/f2-v1-l2/f2-v2-l2/;s/cfg_dc=64x/cfg_dc=256x/' "$d/l2" >"$p.log"
+"$model" accuracy f2-v2-l2 : "$p" >/dev/null
+sed 's/cfg_vrf_oreg=1/cfg_vrf_oreg=0/' "$p.log" >"$d/bad-v2"
+cp "$d/bad-v2" "$p.log"
+reject "$model" accuracy f2-v2-l2 : "$p"
 off=$d/f2-v1-bypass
 on=$d/f2-v1-l2
 mkdir "$off" "$on"
