@@ -46,6 +46,12 @@ MMCM setting. Only for that case, pass `--host-pins BASE_SHA256 CANDIDATE_SHA256
 before the directory names to require two independently verified executable
 digests. Use the same extracted benchmark kit in both directories.
 
+The MMCM ratio is fixed in the routed design. A comparison between different
+nominal clocks requires distinct routed DCP and package hashes, AGFIs and
+regional AFIs. Each manifest's optional `board.calibration_hz` must agree
+with its `board.measured_hz`. Same-clock comparisons still allow the same
+image on both sides.
+
 To verify raw logs for a candidate at the higher clock, invoke the current
 repository checker from inside the extracted kit. Provide an absolute log
 directory with the `.host`, `.info` and `.uart` files for each PGO binary.

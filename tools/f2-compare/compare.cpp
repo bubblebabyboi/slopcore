@@ -87,7 +87,23 @@ struct Image {
   string commit, dcp, host;
   Hashes kit;
   Score validation, performance;
+  json board = {};
 };
+
+// The clock ratio is fixed in the routed design. Relabeling an existing
+// checkpoint, package or FPGA image cannot establish a different clock.
+void check_clock_change(const Image& a, const Image& b) {
+  for (const auto* image : {&a, &b}) {
+    const auto& board = image->board;
+    for (string key : {"agfi", "afi"})
+      require(std::regex_match(board.at(key).get<string>(), std::regex(key + "-[0-9a-f]{17}")),
+              "invalid " + key);
+    if (board.contains("calibration_hz"))
+      require(board.at("calibration_hz") == board.at("measured_hz"), "conflicting board calibration");
+  }
+  for (string key : {"routed_dcp_sha256", "package_sha256", "agfi", "afi"})
+    require(a.board.at(key) != b.board.at(key), "reused " + key + " across fixed clocks");
+}
 
 // The D128 release records both cache modes, a separate board calibration
 // and the route timing. Its source block identifies a Git tree.
@@ -151,7 +167,7 @@ Image read(const string& dir, const string& cache, uint64_t hz) {
     require(on.validation.retired == off.validation.retired && on.performance.retired == off.performance.retired,
             "instruction counts differ between L2 modes");
     const auto& selected = cache == "on" ? on : off;
-    return {commit, dcp, host, hashes(dir), selected.validation, selected.performance};
+    return {commit, dcp, host, hashes(dir), selected.validation, selected.performance, board};
   }
   for (string key : {"developer_cl", "package_sha256", "routed_dcp_sha256"}) board.erase(key);
   require(board == json{{"platform", "AWS F2 Small Shell"}, {"shell", "0x10212415"}, {"hdk", "2.3.5"},
@@ -197,6 +213,7 @@ int main(int argc, char** argv) try {
   }
   require(argc - i == 2 && (base_host.empty() || base_hz != candidate_hz), usage);
   const auto a = read(argv[i], cache, base_hz), b = read(argv[i + 1], cache, candidate_hz);
+  if (base_hz != candidate_hz) check_clock_change(a, b);
   if (base_host.empty()) require(a.host == b.host, "host executables differ or one checksum is missing");
   else require(a.host == base_host && b.host == candidate_host, "host checksum differs from expected pin");
   require(a.kit == b.kit, "CoreMark binaries or compiler flags differ");

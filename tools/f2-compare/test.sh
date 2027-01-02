@@ -124,9 +124,15 @@ done
 
 # Keep the same cycle counts, use a measured rate distinct from nominal,
 # and require the same host unless the caller pins both executable digests.
+sed '/"core_hz"/a\
+   "agfi":"agfi-0123456789abcdef0","afi":"afi-0123456789abcdef0","calibration_hz":249999781.4,
+' "$a/manifest.json" >"$work/base"
+cp "$work/base" "$a/manifest.json"
 on=$(awk 'BEGIN{printf "%.6f", 25000*266666500.0/3988213390}')
 off=$(awk 'BEGIN{printf "%.6f", 25000*266666500.0/3988039007}')
 sed -e "s/$old/$new/" -e 's/250000000/266666667/' -e 's/4.000,/3.750,/' \
+    -e 's/-0123456789abcdef0/-1123456789abcdef0/g' \
+    -e '/"developer_cl"/s/01"/03"/' -e '/"developer_cl"/s/02"/04"/' \
     -e 's/249999[0-9][0-9][0-9][.][0-9]/266666500.0/g' \
     -e "s/1567.116173/$on/" -e "s/1567.185123/$off/" "$a/manifest.json" >"$b/manifest.json"
 deny "${ref[@]}"
@@ -134,9 +140,29 @@ deny "${cross[@]}"
 deny "${cross[@]}" --host-pins "$new" "$old"
 "$tool" "${cross[@]}" "${pin[@]}" --exact-cycles "$a" "$b" >"$work/out"
 grep -Fq "CoreMark/MHz=6.268471 CoreMark/s=$on" "$work/out"
+"$tool" --d128 off 250000000 266666667 "${pin[@]}" --exact-cycles "$a" "$b" >"$work/out"
+grep -Fq "CoreMark/MHz=6.268745 CoreMark/s=$off" "$work/out"
+
+# Vary one identity at a time. A fixed-MMCM change needs a different
+# checkpoint, package and FPGA image even when all counters match.
+cp "$b/manifest.json" "$work/candidate.json"
+sed 's/"calibration_hz":266666500.0,//' "$work/candidate.json" >"$b/manifest.json"
+"$tool" --d128 on 266666667 250000000 --host-pins "$new" "$old" "$b" "$a" >"$work/out"
+for edit in '/"developer_cl"/s/03"/01"/' '/"developer_cl"/s/04"/02"/' \
+    's/agfi-1/agfi-0/' 's/afi-1/afi-0/' 's/agfi-1/agfi-g/' 's/afi-1/afi-/' \
+    's/"agfi"/"missing_agfi"/' 's/"afi"/"missing_afi"/' \
+    's/"calibration_hz":266666500/"calibration_hz":266666501/'; do
+  sed "$edit" "$work/candidate.json" >"$b/manifest.json"
+  if cmp -s "$work/candidate.json" "$b/manifest.json"; then echo "inert edit: $edit" >&2; exit 1; fi
+  deny "${cross[@]}" "${pin[@]}"
+done
+cp "$work/candidate.json" "$b/manifest.json"
+sed 's/"agfi"/"missing_agfi"/' "$work/base" >"$a/manifest.json"
+deny "${cross[@]}" "${pin[@]}"
+cp "$work/base" "$a/manifest.json"
 for edit in '1s/1 /4 /' '3s/3 /4 /'; do
   sed "$edit" "$a/$kit/SHA256SUMS" >"$b/$kit/SHA256SUMS"
   deny "${cross[@]}" "${pin[@]}"
 done
-echo "Checked both D128 modes, exact cycles, clock, uncertainty and host pins"
+echo "Checked both D128 modes, exact cycles, clock, image IDs, uncertainty and host pins"
 bash "$(dirname "$0")/test-logs.sh"
