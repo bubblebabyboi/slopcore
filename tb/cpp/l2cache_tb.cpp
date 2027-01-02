@@ -663,11 +663,18 @@ int main(int argc, char** argv) {
 
   // A hit on set 0 must survive installs on the other sets and follow
   // their contiguous fills without a bubble. Try a whole instruction
-  // line and an uncached data read of word 5 in the resident line.
+  // line and an uncached data read of each word in the resident line.
   // The latter stresses the cache in isolation. The SoC arbiter waits
   // for all demand responses before offering a single beat.
-  for (bool line : {true, false}) {
+  for (unsigned word = 0; word <= 8; ++word) {
+    const bool line = word == 8;
     flush_and_reopen();
+    // Every half and lane must be distinguishable even after a reset.
+    for (unsigned i = 0; i < 8; ++i) {
+      const uint64_t value = 0x0123456789abcdefULL ^ (0x1111111111111111ULL * i);
+      memory.Put(kBase + 8 * i, 0xFF, value);
+      golden.Put(kBase + 8 * i, 0xFF, value);
+    }
     clean_miss(kBase);
     finish();
     clean_miss(kBase + 64);
@@ -675,12 +682,14 @@ int main(int argc, char** argv) {
     for (unsigned i = 2; i < open; ++i) clean_miss(kBase + i * 64);
     const uint64_t bursts = bus->bursts(), hits = dut->hits_o;
     if (line) line_read(kBase, true);
-    else directed_read({false, false, false, kBase + 5 * 8, 0xFF, {}});
+    else directed_read({false, false, false, kBase + word * 8, 0xFF, {}});
     CHECK(owed.size() == open && g_cycle <= stream, "hit did not start while fills were pending");
     finish();
     CHECK(bus->bursts() == bursts && dut->hits_o == hits + 1, "resident read was not a hit");
     CHECK(g_cycle == stream + 8 * (open - 1) + (line ? 8 : 1),
           "%s hit did not follow the last fill immediately", line ? "line" : "single-beat");
+    line_read(kBase, true);
+    finish();  // ordinary line timing and all eight words after this lane
   }
 
   // A line write can arrive in full while its victim lookup waits for

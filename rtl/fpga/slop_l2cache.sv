@@ -149,6 +149,8 @@ module slop_l2cache #(
   logic             r_write_q, r_line_q, r_inst_q, r_in_q;
   logic [2:0]       wleft_q;     // write beats still to come from the SoC
   logic [511:0]     lbuf_q;      // line buffer, lowest beat first
+  logic [63:0]      upper_q;     // candidate for a single read of words 4 to 7
+  logic             take_upper_q;
   logic [2:0]       cnt_q;       // beats done, or cycles waited
   logic             hit_q, vdirty_q;
   logic [WAY_W-1:0] way_q;       // the way that hit, else the victim
@@ -361,7 +363,8 @@ module slop_l2cache #(
       s_rsp_valid_o = (state_q == S_RSP) || (((state_q == S_FILL) || pending) && !background && m_rsp_valid_i) ||
                       ((state_q == S_WR) && r_write_q && !r_line_q) ||
                       ((state_q == S_WBACK) && m_rsp_valid_i);
-      s_rsp_rdata_o = ((state_q == S_FILL) || pending) ? m_rsp_rdata_i : lbuf_q[63:0];
+      s_rsp_rdata_o = ((state_q == S_FILL) || pending) ? m_rsp_rdata_i :
+                      take_upper_q ? upper_q : lbuf_q[63:0];
       s_rsp_last_o = (state_q == S_RSP) ? last_beat :
                      ((state_q == S_FILL) || pending) ? m_rsp_last_i : 1'b1;
       m_req_valid_o = (state_q == S_REQ) || ((state_q == S_WB) && (wleft_q == 3'd0));
@@ -428,9 +431,17 @@ module slop_l2cache #(
 
   // ---- Line buffer (no reset) ----
   // A single write's word is in every beat; the beats of a line are
-  // shifted in from the top. A single read's word goes to the bottom.
-  logic [2:0] lane;
-  assign lane = r_line_q ? 3'd0 : r_addr_q[5:3];
+  // shifted in from the top. Read one word from each half of the
+  // UltraRAM output in parallel. Only a single read uses the upper
+  // candidate. S_RD may wait behind older fills; they still own the
+  // reply until their last beat, even when the cache hit is ready.
+  wire [1:0] lane = r_line_q ? 2'd0 : r_addr_q[4:3];
+  // Keep the 4:1 select separate from the line shift and write inputs.
+  (* keep = "true" *) wire [63:0] first_word = data_rdata[{1'b0, lane, 6'd0} +: 64];
+  always_ff @(posedge clk_i) begin
+    take_upper_q <= (state_q == S_RD) && !r_line_q && r_addr_q[5];
+    if (state_q == S_RD) upper_q <= data_rdata[{1'b1, lane, 6'd0} +: 64];
+  end
   always_ff @(posedge clk_i) begin
     if (wleft_q != 3'd0) begin
       if (s_req_valid_i) lbuf_q <= {s_req_wdata_i, lbuf_q[511:64]};
@@ -438,7 +449,7 @@ module slop_l2cache #(
       unique case (state_q)
         S_IDLE: lbuf_q <= {8{s_req_wdata_i}};
         S_FILL: if (m_rsp_valid_i) lbuf_q <= {m_rsp_rdata_i, lbuf_q[511:64]};
-        S_RD: lbuf_q <= {data_rdata[511:64], data_rdata[{lane, 6'd0} +: 64]};
+        S_RD: lbuf_q <= {data_rdata[511:64], first_word};
         S_RSP: lbuf_q <= lbuf_q >> 64;
         S_WB: if (m_req_ready_i) lbuf_q <= lbuf_q >> 64;
         default: ;
