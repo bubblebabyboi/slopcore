@@ -430,17 +430,23 @@ module slop_l2cache #(
   // A single write's word is in every beat; the beats of a line are
   // shifted in from the top. A single read's word goes to the bottom.
   logic [2:0] lane;
+  logic shift_q;
   assign lane = r_line_q ? 3'd0 : r_addr_q[5:3];
   always_ff @(posedge clk_i) begin
+    shift_q <= (wleft_q != 3'd0) && s_req_valid_i;
     if (wleft_q != 3'd0) begin
-      if (s_req_valid_i) lbuf_q <= {s_req_wdata_i, lbuf_q[511:64]};
+      // Sample even in a gap. Only a valid sample shifts down on the
+      // next edge, keeping the incoming valid off the wide enable.
+      // Word seven stays at the top as wleft_q reaches zero. The
+      // complete line is ready for S_WR or S_WB on the usual cycle.
+      lbuf_q[511:448] <= s_req_wdata_i;
+      if (shift_q) lbuf_q[447:0] <= lbuf_q[511:64];
     end else begin
       unique case (state_q)
         S_IDLE: lbuf_q <= {8{s_req_wdata_i}};
         S_FILL: if (m_rsp_valid_i) lbuf_q <= {m_rsp_rdata_i, lbuf_q[511:64]};
         S_RD: lbuf_q <= {data_rdata[511:64], data_rdata[{lane, 6'd0} +: 64]};
-        S_RSP: lbuf_q <= lbuf_q >> 64;
-        S_WB: if (m_req_ready_i) lbuf_q <= lbuf_q >> 64;
+        S_RSP, S_WB: if ((state_q == S_RSP) || m_req_ready_i) lbuf_q <= lbuf_q >> 64;
         default: ;
       endcase
     end
