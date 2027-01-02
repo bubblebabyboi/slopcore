@@ -735,15 +735,19 @@ size. 1 GiB pages stay in the 32 entries alone; Linux has none on this system.
 | Cycle | What happens |
 |---|---|
 | 0 | the 32 entries miss; the block RAM reads the 4 KiB set |
-| 1 | the data goes into the output register; the 2 MiB set is read |
-| 2 | compare for 4 KiB: **a hit fills one of the 32 entries**; the 64 KiB set is read |
-| 3 | compare for 2 MiB; the access goes on after a 4 KiB hit |
-| 4 | compare for 64 KiB; if there is no hit either, the walk starts |
+| 1 | compare the 4 KiB entries and read the 2 MiB set |
+| 2 | select the 4 KiB result, compare the 2 MiB entries and read the 64 KiB set |
+| 3 | select the 2 MiB result and compare the 64 KiB entries |
+| 4 | select the 64 KiB result and start a walk if all three sizes missed |
+
+Each way registers its tag, address space, page size and dirty-bit checks
+alongside the page data. The next cycle selects a matching way and fills
+one of the 32 entries on a hit. The two wide comparisons therefore finish
+before the cycle that enables the first-level write.
 
 So a page of 4 KiB costs 3 cycles, one of 2 MiB 4 and one of 64 KiB 5. With
 `FPGA_TIMING` it is one more, as after a walk. A page that is not here is found out in
-4 cycles, before its walk. Every compare starts at the output register of the block RAM
-and ends in a register.
+4 cycles, before its walk.
 
 **What goes in** is what a walk has found, in the cycle in which it fills one of the 32
 entries. A walk that ends in a fault puts in nothing. A store that finds a page
