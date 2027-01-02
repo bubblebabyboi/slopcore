@@ -259,10 +259,19 @@ memory inference with the same pinned Yosys. Run it from the repository root aft
 deps/oss-cad-suite/bin/yosys -Q fpga/test/ram.ys
 ```
 
-The script synthesizes six small examples for UltraScale+. It checks for block RAM
-(`RAMB18E2` or `RAMB36E2`) in both data caches, the shared instruction cache, a vector
-register bank and a slice of the L2 tags. A slice of the L2 data array must use UltraRAM
-(`URAM288`). This checks primitive selection. Measuring clock frequency requires a
+The script synthesizes seven examples for UltraScale+. Each L1 example checks
+one complete data bank or way and rejects any RAM primitive other than
+`RAMB36E2`. Tags and replacement state are separate from the data arrays.
+
+| L1 data array | 64-bit words per bank or way | Required RAMB36E2 per bank or way | Total for eight |
+|---|---:|---:|---:|
+| 64 KiB instruction cache | 1,024 | 2 | 16 |
+| 32 KiB reference and out-of-order data caches | 512 | 1 | 8 |
+| 128 KiB out-of-order data cache | 2,048 | 4 | 32 |
+
+A vector register bank and a slice of the L2 tags must use block RAM.
+A slice of the L2 data array must use UltraRAM (`URAM288`).
+This checks primitive selection. Measuring clock frequency requires a
 [routed FPGA build](FPGA_F2.md).
 
 | Unit | Proven for every input sequence |
