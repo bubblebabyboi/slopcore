@@ -28,7 +28,7 @@
 // Clock domains: clk_main_a0 (250 MHz: Shell interfaces, SmartConnect,
 // DDR controller AXI), the core clock and the HBM clocks (clk_hbm_axi,
 // clk_hbm_ref). The core uses AWS_CLK_GEN group B (clk_extra_b1)
-// unless SLOP_MMCM_250, SLOP_MMCM_254 or SLOP_MMCM_322 selects a local MMCM. The
+// unless a fixed SLOP_MMCM_* profile selects a local MMCM. The
 // only crossings are the Xilinx AXI clock converters (incl. the one in
 // the HBM SmartConnect), the HBM wrapper's own XPM cells and XPM CDC
 // cells.
@@ -48,16 +48,16 @@
   `define SLOP_LOCAL_MMCM_HZ 32'd250000000
 `elsif SLOP_MMCM_254
   `define SLOP_LOCAL_MMCM_HZ 32'd254605263
+`elsif SLOP_MMCM_266
+  `define SLOP_LOCAL_MMCM_HZ 32'd266666667
+`elsif SLOP_MMCM_300
+  `define SLOP_LOCAL_MMCM_HZ 32'd300000000
 `elsif SLOP_MMCM_322
   `define SLOP_LOCAL_MMCM_HZ 32'd322265625
 `endif
 `ifndef SLOP_CORE_CLK_KHZ
-  `ifdef SLOP_MMCM_250
-    `define SLOP_CORE_CLK_KHZ 250000
-  `elsif SLOP_MMCM_254
-    `define SLOP_CORE_CLK_KHZ 254605
-  `elsif SLOP_MMCM_322
-    `define SLOP_CORE_CLK_KHZ 322266
+  `ifdef SLOP_LOCAL_MMCM_HZ
+    `define SLOP_CORE_CLK_KHZ ((`SLOP_LOCAL_MMCM_HZ + 500) / 1000)
   `else
     `define SLOP_CORE_CLK_KHZ 62500
   `endif
@@ -163,17 +163,26 @@ module cl_slop
   );
 
 `ifdef SLOP_LOCAL_MMCM_HZ
-  `ifdef SLOP_MMCM_250
-    `ifdef SLOP_MMCM_254
-      $error("Select only one F2 MMCM clock profile");
-    `elsif SLOP_MMCM_322
-      $error("Select only one F2 MMCM clock profile");
-    `endif
-  `elsif SLOP_MMCM_254
-    `ifdef SLOP_MMCM_322
-      $error("Select only one F2 MMCM clock profile");
-    `endif
-  `endif
+  localparam int FIXED_CLOCKS = 0
+`ifdef SLOP_MMCM_250
+      + 1
+`endif
+`ifdef SLOP_MMCM_254
+      + 1
+`endif
+`ifdef SLOP_MMCM_266
+      + 1
+`endif
+`ifdef SLOP_MMCM_300
+      + 1
+`endif
+`ifdef SLOP_MMCM_322
+      + 1
+`endif
+      ;
+  if (FIXED_CLOCKS != 1) begin : g_multiple_profiles
+    $error("Select only one F2 MMCM clock profile");
+  end
   if (`SLOP_CORE_CLK_KHZ != (`SLOP_LOCAL_MMCM_HZ + 500) / 1000) begin : g_bad_core_clock
     $error("SLOP_CORE_CLK_KHZ must match the F2 MMCM clock profile");
   end

@@ -191,6 +191,8 @@ build() {  # name, module of the core, extra defines, 1 with vectors or 0, optio
   case " $define " in
     *" SLOP_MMCM_250 "*) mmcm=250; khz=250000; hz=250000000 ;;
     *" SLOP_MMCM_254 "*) mmcm=254; khz=254605; hz=254605263 ;;
+    *" SLOP_MMCM_266 "*) mmcm=266; khz=266667; hz=266666667 ;;
+    *" SLOP_MMCM_300 "*) mmcm=300; khz=300000; hz=300000000 ;;
     *" SLOP_MMCM_322 "*) mmcm=322; khz=322266; hz=322265625 ;;
   esac
   if [ -n "$mmcm" ]; then
@@ -260,6 +262,8 @@ build no-vector slop_ooo_core SLOP_VECTOR=0 0 --no-vector
 build reference slop_core SLOP_INORDER "$default" --reference-core
 build mmcm-vector slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=1" 1 --vector
 build mmcm-scalar slop_ooo_core "SLOP_MMCM_322 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-300-scalar slop_ooo_core "SLOP_MMCM_300 SLOP_VECTOR=0" 0 --no-vector
+build mmcm-266-scalar slop_ooo_core "SLOP_MMCM_266 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-254-vector slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=1" 1 --vector
 build mmcm-254-scalar slop_ooo_core "SLOP_MMCM_254 SLOP_VECTOR=0" 0 --no-vector
 build mmcm-250-vector slop_ooo_core "SLOP_MMCM_250 SLOP_VECTOR=1" 1 --vector
@@ -286,11 +290,11 @@ reject_clock() { # expected error, build options
   [ ! -e "$checkpoints/$tag.Developer_CL.tar" ] || fail "packaged failed build"
   rm -rf "$checkpoints"
 }
-for def in SLOP_MMCM_250 SLOP_MMCM_250=0 SLOP_MMCM_254 SLOP_MMCM_254=0 SLOP_MMCM_322 SLOP_MMCM_322=0 \
+for def in SLOP_MMCM_250 SLOP_MMCM_250=0 SLOP_MMCM_254 SLOP_MMCM_254=0 SLOP_MMCM_266 SLOP_MMCM_266=0 SLOP_MMCM_300 SLOP_MMCM_300=0 SLOP_MMCM_322 SLOP_MMCM_322=0 \
            SLOP_LOCAL_MMCM_HZ=1 SLOP_CORE_CLK_KHZ=100000 SLOP_CORE_CLK_HZ=322266000; do
   reject_clock "select the core clock" --define "$def"
 done
-profiles=(--mmcm-250 --mmcm-254 --mmcm-322)
+profiles=(--mmcm-250 --mmcm-254 --mmcm-266 --mmcm-300 --mmcm-322)
 reject_clock "requires a flow that runs placement" --timing-placement --flow SynthCL
 STANDIN_VIOLATED=1 reject_clock "refusing to package" --mmcm-250 --timing-placement
 STANDIN_DESIGN_STATE='Physopt postRoute' STANDIN_BAD_TIMING=mixed_state \
@@ -309,7 +313,7 @@ for profile in "${profiles[@]}"; do
   reject_clock "needs a new build tag" "$profile"
   STANDIN_NO_CLOCK=1 reject_clock "expected one derived core clock" "$profile"
   STANDIN_TWO_CLOCKS=1 reject_clock "expected one derived core clock" "$profile"
-  STANDIN_PERIOD=3.333 reject_clock "unexpected core period" "$profile"
+  STANDIN_PERIOD=3.500 reject_clock "unexpected core period" "$profile"
   STANDIN_NO_ROUTE=1 reject_clock "no routed design" "$profile"
   STANDIN_VIOLATED=1 reject_clock "refusing to package" "$profile"
   STANDIN_ROUTE_ERROR=1 reject_clock "error after checkpoint" "$profile"
@@ -321,7 +325,7 @@ for profile in "${profiles[@]}"; do
     STANDIN_BAD_TIMING=$bad reject_clock "refusing to package" "$profile"
   done
   # The synthesis clock still matches here. The reopened design must too.
-  STANDIN_ROUTED_PERIOD=3.333 reject_clock "unexpected core period" "$profile"
+  STANDIN_ROUTED_PERIOD=3.500 reject_clock "unexpected core period" "$profile"
 done
 STANDIN_PERIOD=3.928 reject_clock "unexpected core period" --mmcm-250
 STANDIN_PERIOD=4.000 reject_clock "unexpected core period" --mmcm-254

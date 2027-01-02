@@ -14,7 +14,7 @@
 #    terminal as the console, with the device tree for the AFI
 #    (slop_host --info): *-f2.dtb at 62.5 MHz, *-f2-100.dtb at 100 MHz,
 #    *-250.dtb at 250 MHz, *-254.dtb at 254.605263 MHz,
-#    *-300.dtb at 300 MHz, *-322.dtb at 322.265625 MHz,
+#    *-266.dtb at 266.666667 MHz, *-300.dtb at 300 MHz, *-322.dtb at 322.265625 MHz,
 #    and *-v.dtb if it has the vector unit. Log in as slop / slop.
 # 5. After `sudo poweroff` in Debian, copies the pmem window back into
 #    the disk file, so the next run continues where you left off.
@@ -119,6 +119,7 @@ DTB_BASE=$NAME-f2.dtb
 DTB_100=$NAME-f2-100.dtb  # 100 MHz AFIs; releases since #53 have it
 DTB_250=$NAME-f2-250.dtb
 DTB_254=$NAME-f2-254.dtb
+DTB_266=$NAME-f2-266.dtb
 DTB_300=$NAME-f2-300.dtb
 DTB_322=$NAME-f2-322.dtb
 FILES=(fw_jump.bin Image "$DTB_BASE" "$IMAGE")
@@ -162,9 +163,9 @@ verify() {  # check FILES against SHA256SUMS
   return "${PIPESTATUS[0]}"
 }
 fetch SHA256SUMS
-for f in "$DTB_100" "$DTB_250" "$DTB_254" "$DTB_300" "$DTB_322" "${DTB_BASE%.dtb}-v.dtb" \
+for f in "$DTB_100" "$DTB_250" "$DTB_254" "$DTB_266" "$DTB_300" "$DTB_322" "${DTB_BASE%.dtb}-v.dtb" \
          "${DTB_100%.dtb}-v.dtb" "${DTB_250%.dtb}-v.dtb" "${DTB_254%.dtb}-v.dtb" \
-         "${DTB_300%.dtb}-v.dtb" "${DTB_322%.dtb}-v.dtb"; do
+         "${DTB_266%.dtb}-v.dtb" "${DTB_300%.dtb}-v.dtb" "${DTB_322%.dtb}-v.dtb"; do
   if awk -v f="$f" '$2 == f || $2 == "*" f { ok = 1 } END { exit !ok }' "$DL/SHA256SUMS"; then
     FILES+=("$f")
   fi
@@ -222,6 +223,7 @@ case "$khz" in
   100000) DTB=$DTB_100 ;;
   250000) DTB=$DTB_250 ;;
   254605) DTB=$DTB_254 ;;
+  266667) DTB=$DTB_266 ;;
   300000) DTB=$DTB_300 ;;
   322266) DTB=$DTB_322 ;;
   *) DTB=$DTB_BASE ;;
