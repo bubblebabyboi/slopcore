@@ -58,8 +58,10 @@ module slop_pmp #(
   logic             below, odd, covers;
 
   always_comb begin
-    go_p = '0;
-    for (int p = PORTS - 1; p >= 0; p--) if (miss[p]) go_p = PW'(p);
+    // The last port (fetch) wins by default when no earlier port misses.
+    // Its late hit test decides whether to start, never which PA to latch.
+    go_p = PW'(PORTS - 1);
+    for (int p = PORTS - 2; p >= 0; p--) if (miss[p]) go_p = PW'(p);
   end
   assign go = |miss && !busy_q;
   assign low = i_q != e_q;
@@ -107,11 +109,38 @@ module slop_pmp #(
       uncut[1] = b_low_q || !((lo_odd_q && !odd && below) || (odd && !lo_odd_q && lo_ge_q));
   end
 
+  // Prepare the request and initial verdict on every idle edge. Only go
+  // starts the checker below. After a kill (even during a bound) the next
+  // start overwrites every field here before any verdict can be installed.
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      {p_q, wide_q, a_q, whole_q, m_q, su_q, lo_ge_q, lo_odd_q} <= '0;
+    end else if (!busy_q) begin
+      p_q <= go_p;
+      a_q <= pa_i[go_p];
+      wide_q <= wide_i[go_p] && !pa_i[go_p][2];
+      whole_q <= '1;
+      lo_ge_q <= 1'b1;
+      lo_odd_q <= 1'b0;
+      m_q <= 3'b111;                    // no entry covers it
+      su_q <= 3'b000;
+    end else if (b_v_q) begin
+      whole_q <= whole_q & uncut;
+      if (b_low_q) begin
+        lo_ge_q <= !below;
+        lo_odd_q <= odd;
+      end
+      if (covers) begin
+        m_q <= b_cfg_q[2:0] | {3{!b_cfg_q[5]}};
+        su_q <= b_cfg_q[2:0];
+      end
+    end
+  end
+
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       {busy_q, step_q, b_v_q, b_low_q, b_last_q, done_q} <= '0;
-      {p_q, wide_q, a_q, e_q, i_q, b_addr_q, b_cfg_q} <= '0;
-      {whole_q, m_q, su_q, lo_ge_q, lo_odd_q} <= '0;
+      {e_q, i_q, b_addr_q, b_cfg_q} <= '0;
     end else if (kill_i) begin
       {busy_q, step_q, b_v_q, done_q} <= '0;
     end else begin
@@ -119,14 +148,6 @@ module slop_pmp #(
         busy_q <= 1'b1;
         step_q <= |on;
         done_q <= ~|on;
-        p_q <= go_p;
-        a_q <= pa_i[go_p];
-        wide_q <= wide_i[go_p] && !pa_i[go_p][2];
-        whole_q <= '1;
-        lo_ge_q <= 1'b1;
-        lo_odd_q <= 1'b0;
-        m_q <= 3'b111;                    // no entry covers it
-        su_q <= 3'b000;
       end
       if (!busy_q) {e_q, i_q} <= {e_next, i_next};
       b_v_q <= step_q;
@@ -142,21 +163,10 @@ module slop_pmp #(
           step_q <= |on;
         end
       end
-      if (b_v_q) begin
-        whole_q <= whole_q & uncut;
-        if (b_low_q) begin
-          lo_ge_q <= !below;
-          lo_odd_q <= odd;
-        end
-        if (covers) begin
-          m_q <= b_cfg_q[2:0] | {3{!b_cfg_q[5]}};
-          su_q <= b_cfg_q[2:0];
-        end
-        if (covers || b_last_q) begin
-          done_q <= 1'b1;
-          step_q <= 1'b0;
-          b_v_q <= 1'b0;
-        end
+      if (b_v_q && (covers || b_last_q)) begin
+        done_q <= 1'b1;
+        step_q <= 1'b0;
+        b_v_q <= 1'b0;
       end
       if (done_q) {busy_q, done_q} <= '0;
     end
@@ -200,18 +210,28 @@ module slop_pmp #(
     assign block_o[p] = |(can_page & (3'b001 << acc_i[p]));
     assign big_o[p] = |(can_big & (3'b001 << acc_i[p]));
     assign miss[p] = vld_i[p] && !rdy_o[p];
+    // A different request may now use the victim. Decode each slot
+    // independently so its write enable needs only that slot's hit.
+    logic [BLOCKS-1:0] replace;
+    for (genvar b = 0; b < BLOCKS; b++) begin : g_slot
+      assign replace[b] = done_q && (p_q == PW'(p)) && (ptr_q == BW'(b)) && !hit[b];
+    end
+    // On kill the pointer holds and all slots become invalid, even if a
+    // payload is written. Only a later replacement can make it visible.
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) b_q <= '0;
+      else
+        for (int b = 0; b < BLOCKS; b++)
+          if (replace[b]) b_q[b] <= fill;
+    end
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         v_q <= '0;
-        b_q <= '0;
         ptr_q <= '0;
       end else if (kill_i) begin
         v_q <= '0;
-      end else if (done_q && (p_q == PW'(p)) && !hit[ptr_q]) begin
-        // The access that asked may be gone (a cancelled walk, a trap), and
-        // the one there now may be using the entry that this would replace.
-        for (int b = 0; b < BLOCKS; b++)
-          if (ptr_q == BW'(b)) {v_q[b], b_q[b]} <= {1'b1, fill};
+      end else if (|replace) begin
+        v_q <= v_q | replace;
         ptr_q <= ptr_q + 1'b1;
       end
     end
