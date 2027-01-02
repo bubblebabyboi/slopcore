@@ -15,11 +15,16 @@
 //
 // Yosys turns a unit and its harness into formulas, Bitwuzla and ABC answer
 // them.
+#include <fcntl.h>
 #include <fnmatch.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +39,8 @@
 #include <thread>
 #include <tuple>
 #include <vector>
+
+extern char** environ;
 
 namespace {
 
@@ -918,6 +925,7 @@ void model(const Step& s, bool gates) {
 struct Smt {
   string text, top;
   vector<string> asserts, assumes, covers;
+  size_t questions = 0;
 
   explicit Smt(const Step& s) : text(read(s.dir + "/model.smt2")), top("fv_" + s.proof->name) {
     std::istringstream lines(text);
@@ -945,6 +953,7 @@ struct Smt {
     add("(|" + top + "_t| " + state + " " + next + ")");
   }
   void ask(const string& formula) {
+    ++questions;
     text += "(push 1)\n";
     add(formula);
     text += "(check-sat)\n(pop 1)\n";
@@ -963,11 +972,85 @@ vector<string> lines_of(const string& text) {
   return out;
 }
 
-// One answer for each question, or fewer if the time is up.
+// Keep the clock outside Bitwuzla so even a stuck startup or shutdown is
+// bounded. Write to a file since waiting for a line or EOF could also hang.
+// Return the wait status, or -1 only for a kill by this watchdog.
+int solve_until(string file, const string& log, Clock::time_point deadline) {
+  string exe = tools + "/bin/bitwuzla";
+  char* argv[] = {exe.data(), file.data(), nullptr};
+  posix_spawnattr_t attr;
+  posix_spawn_file_actions_t io;
+  if (posix_spawnattr_init(&attr) || posix_spawnattr_setpgroup(&attr, 0) ||
+      posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP) || posix_spawn_file_actions_init(&io) ||
+      posix_spawn_file_actions_addopen(&io, STDOUT_FILENO, log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600) ||
+      posix_spawn_file_actions_adddup2(&io, STDOUT_FILENO, STDERR_FILENO))
+    fail("cannot prepare " + exe);
+  pid_t pid;
+  const int error = posix_spawn(&pid, exe.c_str(), &io, &attr, argv, environ);
+  posix_spawn_file_actions_destroy(&io);
+  posix_spawnattr_destroy(&attr);
+  if (error) fail("cannot run " + exe + ": error " + to_string(error));
+
+  bool killed = false;
+  int status;
+  for (;;) {
+    const pid_t done = waitpid(pid, &status, killed ? 0 : WNOHANG);
+    if (done == pid) break;
+    if (done < 0 && errno != EINTR) fail("cannot wait for " + exe);
+    if (killed) continue;
+    const auto now = Clock::now();
+    if (now < deadline) {
+      std::this_thread::sleep_until(std::min(deadline, now + std::chrono::milliseconds(10)));
+    } else if (kill(-pid, SIGKILL) == 0) {
+      killed = true;
+    } else if (errno != ESRCH) {
+      fail("cannot stop " + exe);
+    }
+  }
+  return killed && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL ? -1 : status;
+}
+
+// Proofs need every answer and a successful exit.
+vector<string> proof_answers(const Step& s, const string& file, size_t questions) {
+  const auto end = s.start + kLimit;
+  const bool small = s.proof->name == "axi_memeng" || s.proof->name == "ooo_pages";
+  for (int attempt = 0; Clock::now() < end; ++attempt) {
+    // These single queries normally take seconds. Give a silent stall one
+    // fresh process with the same input, within the original step budget.
+    const auto start = Clock::now();
+    const bool first = small && questions == 1 && attempt == 0;
+    const auto deadline = first ? std::min(end, start + std::chrono::seconds(60)) : end;
+    const string log = file + (attempt ? ".retry.log" : ".log");
+    const int status = solve_until(file, log, deadline);
+    const string output = read(log);
+    if (status == -1) {
+      const bool retry = output.empty() && deadline < end && Clock::now() < end;
+      const std::chrono::duration<double> took = Clock::now() - start;
+      std::fprintf(stderr, "formal: %s timed out after %.3f s%s\n", file.c_str(), took.count(),
+                   retry ? ", retrying silent query once" : "");
+      if (retry) continue;
+      if (!output.empty()) return {"timeout after partial output, see " + log};
+      return {};
+    }
+    if (WIFSIGNALED(status)) return {"Bitwuzla signal " + to_string(WTERMSIG(status)) + ", see " + log};
+    if (status != 0) return {"Bitwuzla exit " + to_string(WEXITSTATUS(status)) + ", see " + log};
+    if (Clock::now() >= end) return {};
+    const auto answers = lines_of(output);
+    if (answers.size() != questions) return {"wrong answer count, see " + log};
+    for (const auto& answer : answers)
+      if (answer != "unsat" && answer != "sat") return {"invalid solver answer, see " + log};
+    return answers;
+  }
+  return {};
+}
+
+// Cover may stop early. Deep bug checks also use the solver's own timer.
 vector<string> bitwuzla(const Step& s, const Smt& q, const string& name,
                         const std::function<bool(const string&)>& enough = nullptr) {
+  if (s.kind == "prove" && Clock::now() >= s.start + kLimit) return {};
   const string file = s.dir + "/" + name + ".smt2";
   write(file, q.text);
+  if (s.kind == "prove") return proof_answers(s, file, q.questions);
   const int64_t left = time_left(s);
   if (left <= 0) return {};
   vector<string> got =
@@ -1011,7 +1094,7 @@ Answer prove(const Step& s) {
           const string holds = q->is("a " + to_string(i), state);
           Smt one = *q;
           one.ask("(not " + holds + ")");
-          const vector<string> got = bitwuzla(s, one, name);
+          const vector<string> got = bitwuzla(s, one, string(name) + "-" + to_string(i));
           if (!got.empty()) answers[i] = got[0];
           if (answers[i] == "unsat") q->add(holds);
         }
