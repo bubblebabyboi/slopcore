@@ -55,6 +55,10 @@ image on both sides.
 To verify raw logs for a candidate at the higher clock, invoke the current
 repository checker from inside the extracted kit. Provide an absolute log
 directory with the `.host`, `.info` and `.uart` files for each PGO binary.
+Capture each `.info` with `slop_host --info` so it records the nominal
+MMCM frequency. Keep the independent calibration in a separate record.
+Adding `--calibrate` to `--info` replaces `core_clk_hz` with the measured
+value and invalidates the nominal-clock check.
 
 ```sh
 bash "$REPO/sw/bench/coremark/check_f2.sh" --release on --clock-hz 266666667 "$AGFI" "$LOGS"
