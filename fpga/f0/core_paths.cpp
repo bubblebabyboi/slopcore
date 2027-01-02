@@ -62,7 +62,8 @@ string unit(const string &pin) {
   // Limit the exceptions to named paths with a cell and a pin.
   static const std::map<string, string> blocks = {
       {top + "u_bridge/", "u_bridge"}, {top + "g_l2.u_l2/", "g_l2.u_l2"},
-      {soc + "u_uart/", "soc.u_uart"}, {soc + "u_fabric/", "soc.u_fabric"},
+      {soc + "u_uart/", "soc.u_uart"}, {soc + "u_plic/", "soc.u_plic"},
+      {soc + "u_fabric/", "soc.u_fabric"},
       {soc + "u_cpu/u_icache/", "u_icache"}};
   for (const auto &[prefix, name] : blocks) {
     if (pin.find(prefix) != 0) continue;
