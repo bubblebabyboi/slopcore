@@ -60,6 +60,11 @@ string unit(const string &pin) {
           pin.find("//") == string::npos && pin.find("..") == string::npos, "invalid pin name");
   // The cache switch is in the wrapper, outside u_top, on the same clock.
   if (pin == "WRAPPER/CL/SLOP/u_regs/cache_en_q_reg/C") return "u_regs.cache_en";
+  if (pin == "WRAPPER/CL/SLOP/u_regs/l2_en_q_reg/C") return "u_regs.l2_en";
+  // The CPU's four outstanding read slots are beside u_core.
+  static const std::regex open_slot(R"(u_cpu/u_arb/open_q_reg\[[0-3]\]/D)");
+  if (pin.find(soc) == 0 && std::regex_match(pin.substr(soc.size()), open_slot))
+    return "u_arb.open";
   // These peripherals and memories also appear in raw_clk reports.
   // Limit the exceptions to named paths with a cell and a pin.
   static const std::map<string, string> blocks = {
@@ -182,6 +187,10 @@ int main(int argc, char **argv) try {
     const string from = unit(source), to = unit(dest);
     require(to != "u_regs.cache_en" && (from != "u_regs.cache_en" || to == "u_fetch"),
             "unexpected cache enable path");
+    require(to != "u_regs.l2_en" && (from != "u_regs.l2_en" || to == "g_l2.u_l2"),
+            "unexpected L2 enable path");
+    require(from != "u_arb.open" && (to != "u_arb.open" || from == "u_dcache"),
+            "unexpected arbiter slot path");
     // The 3.750 ns samples reach UART receive enables and RTC offset
     // registers from the fabric. No RTC launch path has been verified.
     require(to != "soc.u_uart" || from == "soc.u_fabric", "unexpected UART destination");
