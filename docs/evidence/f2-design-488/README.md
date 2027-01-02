@@ -9,6 +9,9 @@ a one-cycle integer dependency and the current cache sizes.
 
 ## Evidence at 266⅔ MHz
 
+[414 destination pins](recurring.md) missed in all 17 implementations.
+The largest groups are L2 line buffer enables and execution operands.
+
 The [follow-up experiments](focus.md) cleared all 560 TLB2-to-entry
 enable failures on one placement. None of the four new routes improved
 overall timing. Extra physical optimization on the reference alone
