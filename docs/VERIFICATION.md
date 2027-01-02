@@ -167,7 +167,9 @@ cannot enter `CLEAN` and the registered reply is high exactly when a live
 walk is in `DONE`. The D-cache unit proof separately tests drops before and
 on the edge entering `DONE`.
 
-Run `make -C sim formal-walk` once for all three configurations. Under
+The full `make -C sim formal LARGE=1` run includes all three configurations.
+Use `make -C sim formal-walk` to run them alone. A `PROOFS` or `CHANGED`
+filter limits the unit run and skips the integrated proof. Under
 `build/formal/ooo_walk/`, `v0` and `v1` use the default 32 KiB L1D with vectors
 off and on. `v0-d128` uses the scalar F2 configuration with 256 sets, eight ways,
 64-byte lines and the 80 GiB DDR + HBM window. The harness instantiates

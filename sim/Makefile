@@ -246,6 +246,13 @@ formal-walk:
 	  $(patsubst $(ROOT)/%,%,$(filter $(ROOT)/rtl/%,$(CPU_RTL)))
 
 .PHONY: formal
+# Include the integrated walker proof in the unfiltered full CI job.
+# Keep focused unit and changed-file runs scoped to their selections.
+ifeq ($(LARGE),1)
+ifeq ($(strip $(PROOFS) $(CHANGED)),)
+formal: formal-walk
+endif
+endif
 formal: $(BUILD)/formal
 	LARGE=$(LARGE) CHANGED=$(CHANGED) $(BUILD)/formal $(ROOT) $(FORMAL_TOOLS) $(BUILD)/../formal $(or $(JOBS),2) $(PROOFS)
 $(BUILD)/formal: $(ROOT)/tb/formal/run.cpp | $(BUILD)
