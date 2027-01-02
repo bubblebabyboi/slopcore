@@ -95,3 +95,5 @@ The [last measured result](../f2-250mhz-f79d7c66/README.md#coremark)
 remains **6.268471 CoreMark/MHz** with L2 enabled.
 
 [Input and checkpoint hashes](checksums.md) identify the runs.
+
+[Next candidates and cycle checks](controls.md) cover seven follow-up experiments.
