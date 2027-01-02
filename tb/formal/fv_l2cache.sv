@@ -88,6 +88,7 @@ module fv_l2cache #(
 
   always_comb if (started && rst_ni) begin
     h_size: assert (count_q <= 4 && (count_q != 0 || beat_q == 0));
+    h_reply_queue: assert (dut.reply_pending_q == (count_q != 0));
     h_free: assert (dut.free_q == dut.first_q + count_q[1:0]);
     h_enabled: assert (state != S_OFF);
     h_no_write: assert (dut.wleft_q == 0);

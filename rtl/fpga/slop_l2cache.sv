@@ -183,6 +183,7 @@ module slop_l2cache #(
   place_t [3:0]     places_q;
   logic [3:0]       valid_q;
   logic [1:0]       first_q, free_q;
+  logic             reply_pending_q;
   logic             same_set, same_set_q;
   logic             pending, clean_read, push, pop, act;
   logic [511:0]     fill_q;
@@ -197,7 +198,7 @@ module slop_l2cache #(
   logic [3:0]       ahead_q;
   logic             late_q, waiting_fill;
   assign used = PREFETCH && hit_q && hit_ahead_q && !r_write_q && r_line_q;
-  assign background = PREFETCH && pending && ahead_q[first_q];
+  assign background = PREFETCH && reply_pending_q && ahead_q[first_q];
   // A hint may be discarded through S_ACT. After that it owns a way
   // and must hold its offer until accepted, even across a flush.
   assign drop = PREFETCH && r_ahead_q &&
@@ -253,11 +254,16 @@ module slop_l2cache #(
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       valid_q <= '0;
+      reply_pending_q <= 1'b0;
       first_q <= '0;
       free_q <= '0;
       install_q <= 1'b0;
     end else begin
       install_q <= pop;
+      // Keep the slot reduction off the L1 return path. A push leaves
+      // work queued even if it replaces the final older fill. A pop
+      // alone empties the queue exactly when one slot was occupied.
+      if (push || pop) reply_pending_q <= push || !$onehot(valid_q);
       if (push) begin
         valid_q[free_q] <= 1'b1;
         free_q <= free_q + 2'd1;
@@ -340,10 +346,14 @@ module slop_l2cache #(
   // that, also while answers are to come: else there might always be some.
   // One already offered to memory stays offered.
   assign off_go = (state_q == S_OFF) && (off_hold_q || !(en_i || flush_i));
+  // A hit or a cached single write answers locally. Off-mode traffic,
+  // write acknowledgements and demand fills pass a reply from memory.
+  assign s_rsp_valid_o = (state_q == S_RSP) || ((state_q == S_WR) && r_write_q && !r_line_q) ||
+                         ((state_q inside {S_OFF, S_WBACK}) && m_rsp_valid_i) ||
+                         (((state_q == S_FILL) || reply_pending_q) && !background && m_rsp_valid_i);
   always_comb begin
     if (state_q == S_OFF) begin
       s_req_ready_o = off_go && m_req_ready_i;
-      s_rsp_valid_o = m_rsp_valid_i;
       s_rsp_rdata_o = m_rsp_rdata_i;
       s_rsp_last_o = m_rsp_last_i;
       m_req_valid_o = off_go && s_req_valid_i;
@@ -356,14 +366,9 @@ module slop_l2cache #(
       m_req_inst_o = s_req_inst_i;
     end else begin
       s_req_ready_o = ((state_q == S_IDLE) && !closing) || (wleft_q != 3'd0);
-      // From the cache, from memory, or the answer to a single write: at
-      // once if the cache has it, else when memory has it.
-      s_rsp_valid_o = (state_q == S_RSP) || (((state_q == S_FILL) || pending) && !background && m_rsp_valid_i) ||
-                      ((state_q == S_WR) && r_write_q && !r_line_q) ||
-                      ((state_q == S_WBACK) && m_rsp_valid_i);
-      s_rsp_rdata_o = ((state_q == S_FILL) || pending) ? m_rsp_rdata_i : lbuf_q[63:0];
+      s_rsp_rdata_o = ((state_q == S_FILL) || reply_pending_q) ? m_rsp_rdata_i : lbuf_q[63:0];
       s_rsp_last_o = (state_q == S_RSP) ? last_beat :
-                     ((state_q == S_FILL) || pending) ? m_rsp_last_i : 1'b1;
+                     ((state_q == S_FILL) || reply_pending_q) ? m_rsp_last_i : 1'b1;
       m_req_valid_o = (state_q == S_REQ) || ((state_q == S_WB) && (wleft_q == 3'd0));
       m_req_addr_o = r_addr_q;
       if (r_line_q) m_req_addr_o[5:0] = {(state_q == S_WB) ? cnt_q : 3'd0, 3'd0};
@@ -643,6 +648,8 @@ module slop_l2cache #(
       push |-> !valid_q[free_q]) else $error("l2cache: no free fill slot");
   a_head: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       pending |-> valid_q[first_q]) else $error("l2cache: missing fill slot");
+  a_reply_queue: assert property (@(posedge clk_i) disable iff (!chk_live_q)
+      reply_pending_q == pending) else $error("l2cache: reply queue disagrees with fill slots");
   a_port: assert property (@(posedge clk_i) disable iff (!chk_live_q)
       !(install_q && data_en)) else $error("l2cache: two uses of the data port");
   a_drain: assert property (@(posedge clk_i) disable iff (!chk_live_q)
