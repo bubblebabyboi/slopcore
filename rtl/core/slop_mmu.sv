@@ -361,35 +361,23 @@ module slop_mmu #(
   endfunction
 
   // Combinational leaf evaluation of the PTE on the port.
-  logic        pte_leaf, pte_fault, pte_needs_upd;
+  logic        pte_leaf, pte_fault, pte_needs_upd, leaf_format, leaf_access;
   tlb_entry_t  fill_entry;
   always_comb begin
     logic [63:0] pte;
     pte = walk_rdata_i;
     pte_leaf = pte[1] || pte[3];                       // R or X
-    pte_fault = 1'b0;
-    if (!pte[0] || (!pte[1] && pte[2])) pte_fault = 1'b1;   // !V, W w/o R
-    if (pte[62:54] != 9'd0) pte_fault = 1'b1;               // PBMT/reserved
-    if (!pte_leaf && (pte[7] || pte[6] || pte[4])) begin
-      pte_fault = 1'b1;                                     // non-leaf D/A/U
-    end
-    if (!pte_leaf && (level_q == 2'd0)) pte_fault = 1'b1;
-    if (pte[63] && !(pte_leaf && (level_q == 2'd0) &&
-                     (pte[13:10] == 4'b1000))) begin
-      pte_fault = 1'b1;                                     // bad NAPOT use of N
-    end
-    if (pte_leaf && (level_q == 2'd2) && (pte[27:10] != 18'd0)) begin
-      pte_fault = 1'b1;                                     // misaligned 1G
-    end
-    if (pte_leaf && (level_q == 2'd1) && (pte[18:10] != 9'd0)) begin
-      pte_fault = 1'b1;                                     // misaligned 2M
-    end
-    // Candidate TLB entry (also used for the permission check).
+    // Check alignment, NAPOT and reserved bits alongside permissions.
+    // A permitted access implies R or X: a write without R is illegal.
+    leaf_format = pte[0] && (pte[62:54] == '0) &&
+                  (!pte[63] || ((level_q == 2'd0) && (pte[13:10] == 4'b1000))) &&
+                  ((level_q != 2'd2) || (pte[27:10] == '0)) &&
+                  ((level_q != 2'd1) || (pte[18:10] == '0));
     fill_entry = leaf_entry(pte, level_q);
-    if (pte_leaf && !pte_fault &&
-        !perm_ok(fill_entry, req_priv_q, req_acc_q, sum_i, mxr_i)) begin
-      pte_fault = 1'b1;
-    end
+    leaf_access = (pte[1] || !pte[2]) && perm_ok(fill_entry, req_priv_q, req_acc_q, sum_i, mxr_i);
+    pte_fault = pte_leaf ? !(leaf_format && leaf_access) :
+                !pte[0] || pte[2] || pte[4] || pte[6] || pte[7] ||
+                (pte[63:54] != '0) || (level_q == 2'd0);
     pte_needs_upd = !pte[6] || ((req_acc_q == 2'd1) && !pte[7]);
   end
   assign walk_wdata_o = pte_q | (64'd1 << 6) |
@@ -736,24 +724,30 @@ module slop_mmu #(
     assign near = near_d;
   end
 
-  // The late TLB2 hit used to drive both overlap removal and all 32 row
-  // enables. Select a group from the registered replacement mask while
-  // TLB2 compares its ways. Keep the last hit gate local to four rows.
-  // A walker reply still needs only the row selection.
+  // Fold flush and abort into each group of four rows. A TLB2 hit or
+  // an A/D write has already passed its checks. For a read, prepare
+  // the group from the PTE format in parallel with checking rights and
+  // preemption by an older data miss. Only the selected row is written.
   logic [31:0] install;
   if (FPGA_TIMING && (TLB2_SETS != 0)) begin : g_install
     for (genvar g = 0; g < 8; g++) begin : g_group
       wire [3:0] rows = near.place[4*g+:4];
-      (* keep = "true" *) wire eligible = (|rows) && looking;
-      (* keep = "true" *) wire put = walk_fills || (eligible && l2_fill);
+      (* keep = "true" *) wire chosen = (|rows) && !abort_i && !flush_i;
+      (* keep = "true" *) wire read_ready = chosen && walk_allowed && (state_q == W_READ) &&
+                                             leaf_format && !pte_needs_upd;
+      (* keep = "true" *) wire hit_or_update = chosen && ((looking && l2_fill) || (walk_we_o && walk_allowed));
+      (* keep = "true" *) wire put = hit_or_update || (read_ready && leaf_access && !walk_abandon_o);
       assign install[4*g+:4] = rows & {4{put}};
     end
   end else begin : g_install_direct
-    assign install = near.place & {32{fills}};
+    assign install = near.place & {32{fills && !flush_i && !abort_i}};
   end
 `ifndef SYNTHESIS
   always @(posedge clk_i)
-    if (chk_live_q && (install != (near.place & {32{fills}})))
+    if (chk_live_q && ((leaf_format && leaf_access) != (pte_leaf && !pte_fault)))
+      $error("slop_mmu: refill permission differs from leaf fault check");
+  always @(posedge clk_i)
+    if (chk_live_q && (install != (near.place & {32{fills && !flush_i && !abort_i}})))
       $error("slop_mmu: refill enables differ from the selected rows");
   always @(posedge clk_i)
     if (chk_live_q && PMP_INCLUDES_GRANT && walk_pmp_allow_i && !walk_grant_i)
@@ -827,13 +821,9 @@ module slop_mmu #(
       pte_addr_q <= 64'd0;
       pte_q <= 64'd0;
       wf_page_q <= 1'b1;
-      for (int i = 0; i < 32; i++) tlb_q[i] <= '0;
     end else if (flush_i || abort_i) begin
       state_q <= W_IDLE;
       wf_valid_q <= 1'b0;
-      if (flush_i) begin
-        for (int i = 0; i < 32; i++) tlb_q[i].valid <= 1'b0;
-      end
     end else begin
       // A recorded fault lives only while its port still presents
       // the faulting access; anything else would negative-cache it. A
@@ -932,10 +922,17 @@ module slop_mmu #(
           end
         end
       endcase
-      for (int i = 0; i < 32; i++)
-        if (install[i])             tlb_q[i] <= new_entry;
-        else if (goes[i])           tlb_q[i].valid <= 1'b0;
       if (fills && !near.exist) fill_ptr_q <= fill_ptr_q + 5'd1;
+    end
+  end
+
+  // The group handles flush and abort before any payload can be written.
+  // On a flush every valid bit clears, even in the presence of an abort.
+  for (genvar i = 0; i < 32; i++) begin : g_entry
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) tlb_q[i] <= '0;
+      else if (install[i]) tlb_q[i] <= new_entry;
+      else if (flush_i || (!abort_i && goes[i])) tlb_q[i].valid <= 1'b0;
     end
   end
 endmodule
