@@ -61,6 +61,18 @@ string unit(const string &pin) {
   // The cache switch is in the wrapper, outside u_top, on the same clock.
   if (pin == "WRAPPER/CL/SLOP/u_regs/cache_en_q_reg/C") return "u_regs.cache_en";
   if (pin == "WRAPPER/CL/SLOP/u_regs/l2_en_q_reg/C") return "u_regs.l2_en";
+  // The 64-bit nanosecond counter in slop_fpga_top feeds the RTC alarm.
+  static const std::regex rtc_tick(R"(rtc_ns_q_reg\[([0-9]|[1-5][0-9]|6[0-3])\]/C)");
+  if (pin.find(top) == 0 && std::regex_match(pin.substr(top.size()), rtc_tick))
+    return "rtc_ns";
+  // One mismatch bit per byte on the F2 memory engine's 512-bit bus.
+  static const std::regex bad_byte(R"(u_eng/bad_byte_q_reg\[([0-9]|[1-5][0-9]|6[0-3])\]/C)");
+  static const std::regex mismatch(R"(u_eng/mism_q_reg\[([0-9]|[12][0-9]|3[01])\]/D)");
+  if (pin.find(top + "u_eng/") == 0) {
+    const string relative = pin.substr(top.size());
+    if (std::regex_match(relative, bad_byte)) return "u_eng.bad_byte";
+    if (std::regex_match(relative, mismatch)) return "u_eng.mism";
+  }
   // The CPU's four outstanding read slots are beside u_core.
   static const std::regex open_slot(R"(u_cpu/u_arb/open_q_reg\[[0-3]\]/D)");
   if (pin.find(soc) == 0 && std::regex_match(pin.substr(soc.size()), open_slot))
@@ -185,16 +197,22 @@ int main(int argc, char **argv) try {
     const Path path = read_path(next(), source, dest, period);
     require(seen.insert(dest).second, "duplicate endpoint");
     const string from = unit(source), to = unit(dest);
+    require(from != "u_eng.mism" && to != "u_eng.bad_byte" &&
+            ((from == "u_eng.bad_byte") == (to == "u_eng.mism")),
+            "unexpected memory engine path");
     require(to != "u_regs.cache_en" && (from != "u_regs.cache_en" || to == "u_fetch"),
             "unexpected cache enable path");
     require(to != "u_regs.l2_en" && (from != "u_regs.l2_en" || to == "g_l2.u_l2"),
             "unexpected L2 enable path");
     require(from != "u_arb.open" && (to != "u_arb.open" || from == "u_dcache"),
             "unexpected arbiter slot path");
-    // The 3.750 ns samples reach UART receive enables and RTC offset
-    // registers from the fabric. No RTC launch path has been verified.
+    // The fabric reaches UART receive enables and RTC offset registers.
+    // The top-level counter is a separate source for the RTC interrupt.
     require(to != "soc.u_uart" || from == "soc.u_fabric", "unexpected UART destination");
-    require(from != "soc.u_rtc" && (to != "soc.u_rtc" || from == "soc.u_fabric"),
+    const bool alarm = from == "rtc_ns" &&
+                       dest == "WRAPPER/CL/SLOP/u_top/u_soc/u_rtc/irq_pend_q_reg/D";
+    require(to != "rtc_ns" && (from != "rtc_ns" || alarm), "unexpected RTC counter path");
+    require(from != "soc.u_rtc" && (to != "soc.u_rtc" || from == "soc.u_fabric" || alarm),
             "unexpected RTC path");
     auto &g = groups[from + "," + to];
     if (!g.endpoints || path.slack < g.worst.slack) g.worst = path;
