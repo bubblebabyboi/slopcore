@@ -3,7 +3,7 @@
 function fail(m) {bad=1; print m >"/dev/stderr";exit 1}
 BEGIN {
   FS="\t"
-  split("boot gcc gzip python ssh",w)
+  split("boot gcc gzip python ssh",w," ")
   opt[1]="lat=84"; opt[2]="lat=90"; opt[3]="lat=101";opt[4]="lat=108"
   opt[5]="lat=108 l2lat=12"; opt[6]="lat=108 front=6"; opt[7]="lat=108 recover=4"
   opt[8]="lat=108 lag=5";opt[9]="lat=108 load=4";opt[10]="lat=108 alu=2"
