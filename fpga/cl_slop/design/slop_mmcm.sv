@@ -2,6 +2,8 @@
 // dividers (UG572, DS923).
 // 250: PFD = 250 MHz, VCO = 250 * 5 MHz, output = 1250/5 MHz.
 // 254: PFD = 250/19 MHz, VCO = 250/19 * 96.75 MHz, output = 9675/38 MHz.
+// 266: PFD = 250/3 MHz, VCO = 4000/3 MHz, output = 800/3 MHz.
+// 300: PFD = 50 MHz, VCO = 1200 MHz, output = 300 MHz.
 // 322: PFD = 62.5 MHz, VCO = 62.5 * 20.625 MHz, output = 322.265625 MHz.
 // The direct feedback connection selects internal compensation (UG572).
 `default_nettype none
@@ -19,15 +21,17 @@ module slop_mmcm #(
 
   localparam bit USE_250 = CORE_HZ == 250000000;
   localparam bit USE_254 = CORE_HZ == 254605263;
-  if (!USE_250 && !USE_254 && CORE_HZ != 322265625) begin : g_bad_profile
+  localparam bit USE_266 = CORE_HZ == 266666667;
+  localparam bit USE_300 = CORE_HZ == 300000000;
+  if (!USE_250 && !USE_254 && !USE_266 && !USE_300 && CORE_HZ != 322265625) begin : g_bad_profile
     $error("Unsupported F2 MMCM clock profile");
   end
 
   MMCME4_BASE #(
     .CLKIN1_PERIOD    (4.000),
-    .DIVCLK_DIVIDE    (USE_250 ? 1 : USE_254 ? 19 : 4),
-    .CLKFBOUT_MULT_F  (USE_250 ? 5.000 : USE_254 ? 96.750 : 20.625),
-    .CLKOUT0_DIVIDE_F ((USE_250 || USE_254) ? 5.000 : 4.000)
+    .DIVCLK_DIVIDE    (USE_250 ? 1 : USE_254 ? 19 : USE_266 ? 3 : USE_300 ? 5 : 4),
+    .CLKFBOUT_MULT_F  (USE_250 ? 5.000 : USE_254 ? 96.750 : USE_266 ? 16.000 : USE_300 ? 24.000 : 20.625),
+    .CLKOUT0_DIVIDE_F ((USE_250 || USE_254 || USE_266) ? 5.000 : 4.000)
   ) u_mmcm (
     .CLKIN1   (clk_main_i),
     .RST      (restart_q[3]),

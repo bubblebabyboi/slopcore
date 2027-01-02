@@ -212,6 +212,8 @@ proc get_property {name args} {
     if {[info exists ::env(STANDIN_PERIOD)]} { return $::env(STANDIN_PERIOD) }
     if {"SLOP_MMCM_250" in $::env(SLOP_CL_DEFINES)} { return 4.000 }
     if {"SLOP_MMCM_254" in $::env(SLOP_CL_DEFINES)} { return 3.928 }
+    if {"SLOP_MMCM_266" in $::env(SLOP_CL_DEFINES)} { return 3.750 }
+    if {"SLOP_MMCM_300" in $::env(SLOP_CL_DEFINES)} { return 3.333 }
     if {"SLOP_MMCM_322" in $::env(SLOP_CL_DEFINES)} { return 3.103 }
     error "unexpected local MMCM clock"
   }

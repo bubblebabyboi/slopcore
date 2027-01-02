@@ -4,6 +4,8 @@ proc slop_fixed_clock {profile} {
   switch -- $profile {
     250 { return [list 250000 250000000 4.000] }
     254 { return [list 254605 254605263 [expr {1520.0 / 387.0}]] }
+    266 { return [list 266667 266666667 3.750] }
+    300 { return [list 300000 300000000 [expr {10.0 / 3.0}]] }
     322 { return [list 322266 322265625 [expr {512.0 / 165.0}]] }
     default { error "unknown fixed core clock profile: $profile" }
   }

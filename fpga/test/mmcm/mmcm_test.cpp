@@ -11,8 +11,8 @@ int main() {
   int edge = 0;
   auto check = [&](bool released, bool reset) {
     dut.eval();
-    // Bits 0, 1 and 2 cover the 250, 254 and 322 MHz profiles.
-    constexpr int profiles = 0b111;
+    // Bits 0 through 4 cover all five fixed profiles.
+    constexpr int profiles = 0b11111;
     if (dut.wired != profiles || dut.core_n != (released ? profiles : 0) || dut.reset != (reset ? profiles : 0)) {
       std::fprintf(stderr, "Edge %d, wiring mask %d, release mask %d (expected %d), reset mask %d (expected %d)\n",
                    edge, dut.wired, dut.core_n, released ? profiles : 0, dut.reset, reset ? profiles : 0);
@@ -34,8 +34,11 @@ int main() {
   tick(false, true);
   if (dut.rtc_250 != (4u << 24) ||
       dut.rtc_254 != (1000000000ULL << 24) / 254605263 ||
+      dut.rtc_266 != (1000000000ULL << 24) / 266666667 ||
+      dut.rtc_300 != (1000000000ULL << 24) / 300000000 ||
       dut.rtc_322 != (1000000000ULL << 24) / 322265625) {
-    std::fprintf(stderr, "Unexpected reset RTC increments %u, %u and %u\n", dut.rtc_250, dut.rtc_254, dut.rtc_322);
+    std::fprintf(stderr, "Unexpected reset RTC increments %u, %u, %u, %u and %u\n",
+                 dut.rtc_250, dut.rtc_254, dut.rtc_266, dut.rtc_300, dut.rtc_322);
     return 1;
   }
   dut.shell_n = 1;
@@ -70,5 +73,5 @@ int main() {
   dut.shell_n = 0;
   check(false, true);
   dut.final();
-  std::puts("MMCM TEST PASS: 250, 254 and 322 profiles, RTC increments, wiring, SDK and Shell resets, lock loss and restart");
+  std::puts("MMCM TEST PASS: 250, 254, 266, 300 and 322 profiles, RTC increments, wiring, SDK and Shell resets, lock loss and restart");
 }
