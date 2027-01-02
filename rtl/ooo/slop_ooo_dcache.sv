@@ -540,12 +540,18 @@ module slop_ooo_dcache
   assign head_wants = head_req_i && head_slot;
   assign side_wants = head_wants || (side_free && walk_goes);
   assign load_reads = ask_i.valid && (waits_q != '1);
-  assign side_goes = side_wants && ((side_op != DOP_LOAD) || !load_reads);
   // Tags and RAMs are read for the walker as soon as it might go: the PMP and the request of the
   // head are late. If it does not go, nothing was read ahead for the head or the next store.
   assign walk_reads = side_free && walk_req_i && (walk_lock_i || !put_i.valid);
   (* keep = "true" *) wire head_can_go = head_slot && ((head_op_i != DOP_LOAD) || !load_reads);
   assign head_goes = head_req_i && head_can_go;
+  // Decide the walker's place alongside the PMP lookup. An unlocked
+  // walk yields to the head and to a queued store. The locked update
+  // takes priority. Only the head can ask for CLEAN.
+  (* keep = "true" *) wire walk_slot = walk_reads && (walk_lock_i || !head_req_i) &&
+                                       (walk_we_i || !load_reads);
+  assign side_goes = head_goes || (walk_slot && walk_ok_i && walk_allow_i);
+  wire side_clean = head_goes && (head_op_i == DOP_CLEAN);
 
   // The tags that are compared in the next cycle, or that of the line that goes.
   assign head_set = (near || cleans_q) ? set_q : head_at[WORD_W+:SET_W];
@@ -648,7 +654,7 @@ module slop_ooo_dcache
           if ((head_op_i == DOP_LOAD) && !at_once) side_q <= DATA;
           missed_q <= 1'b0;
         end else if (side_goes) begin
-          side_q   <= (side_op == DOP_CLEAN) ? CLEAN : LOOK;
+          side_q   <= side_clean ? CLEAN : LOOK;
           missed_q <= 1'b0;
         end
         LOOK: begin
@@ -1054,6 +1060,9 @@ module slop_ooo_dcache
       chk_live_q <= 1'b1;
       chk_old_q  <= 1'b0;
     end else if (chk_live_q) begin
+      if (side_goes != (side_wants && ((side_op != DOP_LOAD) || !load_reads)) ||
+          (side_goes && (side_clean != (side_op == DOP_CLEAN))))
+        $error("slop_ooo_dcache: head or walker launch differs from the selected operation");
       chk_put_q <= put_i.addr[11:3];
       if (bus_takes && bus_req_write_o && (bus_req_len_o != 0)) chk_old_q <= !bus_req_last_o;
       if (swaps && (chk_same != '0))
