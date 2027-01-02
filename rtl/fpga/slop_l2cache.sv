@@ -436,8 +436,11 @@ module slop_l2cache #(
   // candidate. S_RD may wait behind older fills; they still own the
   // reply until their last beat, even when the cache hit is ready.
   wire [1:0] lane = r_line_q ? 2'd0 : r_addr_q[4:3];
+`ifdef SLOP_FPGA_TIMING
   // Keep the 4:1 select separate from the line shift and write inputs.
-  (* keep = "true" *) wire [63:0] first_word = data_rdata[{1'b0, lane, 6'd0} +: 64];
+  (* keep = "true" *)
+`endif
+  wire [63:0] first_word = data_rdata[{1'b0, lane, 6'd0} +: 64];
   always_ff @(posedge clk_i) begin
     take_upper_q <= (state_q == S_RD) && !r_line_q && r_addr_q[5];
     if (state_q == S_RD) upper_q <= data_rdata[{1'b1, lane, 6'd0} +: 64];
