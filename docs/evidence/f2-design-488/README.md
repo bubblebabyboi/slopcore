@@ -9,8 +9,10 @@ a one-cycle integer dependency and the current cache sizes.
 
 ## Evidence at 266⅔ MHz
 
-The [follow-up experiments](focus.md) measure each of the three proposed
-changes and their combination against the best result below.
+The [follow-up experiments](focus.md) cleared all 560 TLB2-to-entry
+enable failures on one placement. None of the four new routes improved
+overall timing. Extra physical optimization on the reference alone
+narrowed the worst miss to **189 ps**.
 
 [Thirteen full Shell implementations](implementation.md) missed the
 3.750 ns constraint. The combined MMU and D-cache changes gave the best
