@@ -143,7 +143,7 @@ formulas for a solver (no SymbiYosys, no Python):
 scripts/install_formal.sh            # once, in the main checkout: pinned Yosys,
                                      # ABC, Bitwuzla; 0.7 GB download
 make -C sim formal                   # all unit proofs
-make -C sim formal-walk              # integrated OOO FPGA walker, scalar and vector
+make -C sim formal-walk              # 32 KiB L1D with vectors off/on, F2 128 KiB with vectors off
 make -C sim formal-pick              # OOO load pipe and D$ data selection
 make -C sim formal-interfaces        # OOO events, optional vector unit, fetch and decode
 make -C sim formal PROOFS="dcache"   # one unit; JOBS=4 for more at a time
@@ -165,11 +165,23 @@ MMU input against the original grant and PMP decision, including immediate
 denials and PMP writes that abort a walk. It also proves that a live walk
 cannot enter `CLEAN` and the registered reply is high exactly when a live
 walk is in `DONE`. The D-cache unit proof separately tests drops before and
-on the edge entering `DONE`. The integrated proof runs locally on both F2
-core configurations with unrestricted bus and interrupt inputs. Registers outside
-the logic read by the assertions can take arbitrary values. The solver also
-finds a transition between states satisfying the invariants that ends in a
-permitted TLB fill.
+on the edge entering `DONE`.
+
+Run `make -C sim formal-walk` once for all three configurations. Under
+`build/formal/ooo_walk/`, `v0` and `v1` use the default 32 KiB L1D with vectors
+off and on. `v0-d128` uses the scalar F2 configuration with 256 sets, eight ways,
+64-byte lines and the 80 GiB DDR + HBM window. The harness instantiates
+`slop_ooo_core` directly so instruction and data responses stay independent.
+It therefore applies the `SLOP_DCACHE_128` override normally handled by
+`slop_cpu`. An unconditional assertion checks the resulting cache geometry,
+resident tag width, vector mode and walker settings.
+
+Bus and interrupt inputs are unrestricted. Registers outside the logic read
+by the assertions can take arbitrary values. The proof checks walker control
+and permission through the reply. Cache data integrity is a separate unit
+proof. Each `answers` file records `unsat` for the initial and inductive checks
+and `sat` for a permitted TLB fill between two states satisfying the invariants.
+That last check does not establish reachability from boot.
 
 The `formal-interfaces` target checks the two-lane performance event logic with
 vectors off and on. It replaces the other units with arbitrary signals and

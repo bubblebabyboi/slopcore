@@ -4,12 +4,18 @@
 set -euo pipefail
 bin=$1/bin
 shift
-for v in 0 1; do
-  dir=build/formal/ooo_walk/v$v
+for config in v0 v1 v0-d128; do
+  case "$config" in
+    v0)      v=0; kib=32;  cache= ;;
+    v1)      v=1; kib=32;  cache= ;;
+    v0-d128) v=0; kib=128; cache="-D SLOP_DCACHE_128" ;;
+  esac
+  dir=build/formal/ooo_walk/$config
   mkdir -p "$dir"
-  echo "Proving the FPGA walker with SLOP_VECTOR=$v in $dir"
+  rm -f "$dir/answers"
+  echo "Proving the FPGA walker with SLOP_VECTOR=$v and ${kib} KiB L1D in $dir"
   cat > "$dir/model.ys" <<YS
-read_slang --allow-use-before-declare --unroll-limit=100000 --top fv_ooo_walk -D FORMAL -D SYNTHESIS -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D SLOP_VECTOR=$v -Irtl/core $* tb/formal/fv_ooo_walk.sv
+read_slang --allow-use-before-declare --unroll-limit=100000 --top fv_ooo_walk -D FORMAL -D SYNTHESIS -D SLOP_FPGA_TIMING -D SLOP_VRF_OREG -D SLOP_VECTOR=$v $cache -G EXPECT_KIB=$kib -G EXPECT_VECTOR=$v -Irtl/core $* tb/formal/fv_ooo_walk.sv
 prep -top fv_ooo_walk
 flatten
 scc -select; simplemap; select -clear
@@ -35,7 +41,8 @@ YS
   "$bin/yosys" -q -l "$dir/yosys.log" "$dir/model.ys" > "$dir/console.log" 2>&1 || { tail -40 "$dir/console.log"; exit 1; }
   grep -q '^; yosys-smt2-assert [0-9]* a_allow$' "$dir/model.smt2"
   grep -q '^; yosys-smt2-assert [0-9]* a_cycle$' "$dir/model.smt2"
-  [[ $(grep -c '^; yosys-smt2-assert ' "$dir/model.smt2") == 12 ]]
+  grep -q '^; yosys-smt2-assert [0-9]* a_geometry$' "$dir/model.smt2"
+  [[ $(grep -c '^; yosys-smt2-assert ' "$dir/model.smt2") == 13 ]]
   grep -q '^; yosys-smt2-cover 0 c_fill$' "$dir/model.smt2"
   {
     echo '(set-logic QF_AUFBV)'
@@ -68,5 +75,5 @@ YS
 SMT
   } > "$dir/prove.smt2"
   "$bin/bitwuzla" -t 900000 "$dir/prove.smt2" | tee "$dir/answers"
-  [[ $(cat "$dir/answers") == $'unsat\nunsat\nsat' ]] || { echo "Walker proof failed for SLOP_VECTOR=$v" >&2; exit 1; }
+  [[ $(cat "$dir/answers") == $'unsat\nunsat\nsat' ]] || { echo "Walker proof failed for $config" >&2; exit 1; }
 done

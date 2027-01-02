@@ -2,19 +2,38 @@
 // Prove this with the real core wiring and arbitrary inputs, including
 // interrupts, cache stalls and bus responses. No protocol assumptions.
 `default_nettype none
-module fv_ooo_walk (
+module fv_ooo_walk #(
+    parameter int unsigned EXPECT_KIB = 32,
+    parameter bit EXPECT_VECTOR = 1'b0
+) (
     input wire clk_i, rst_ni, rst_soon_i, cache_en_i, ireq_ready_i,
     input wire irsp_valid_i, irsp_wide_i, dbus_req_ready_i, dbus_rsp_valid_i, dbus_rsp_last_i,
     input wire trap_halt_i, irq_m_timer_i, irq_m_soft_i, irq_m_ext_i, irq_s_timer_i, irq_s_ext_i, ev_imiss_i,
     input wire [63:0] boot_pc_i, irsp_rdata_i, dbus_rsp_rdata_i, time_i
 );
-  // Use the F2 DDR + HBM address window (80 GiB).
-  slop_ooo_core #(.C0_SIZE(64'h0000_0014_0000_0000)) core (
+  // Bypass slop_cpu to keep the I and D responses independent. Mirror
+  // its D128 override here and use the F2 DDR + HBM window (80 GiB).
+  slop_ooo_core #(
+`ifdef SLOP_DCACHE_128
+      .DC_SETS(256),
+`endif
+      .C0_SIZE(64'h0000_0014_0000_0000)
+  ) core (
       .clk_i, .rst_ni, .rst_soon_i, .cache_en_i, .ireq_ready_i,
       .irsp_valid_i, .irsp_wide_i, .dbus_req_ready_i, .dbus_rsp_valid_i, .dbus_rsp_last_i,
       .trap_halt_i, .irq_m_timer_i, .irq_m_soft_i, .irq_m_ext_i, .irq_s_timer_i, .irq_s_ext_i, .ev_imiss_i,
       .boot_pc_i, .irsp_rdata_i, .dbus_rsp_rdata_i, .time_i
   );
+
+  // Check the elaborated instance, independently of the defines. This
+  // assertion is unconditional, even before the first reset or request.
+  always_comb a_geometry: assert (
+      slop_pkg::HAS_V == EXPECT_VECTOR && core.u_dcache.WALK_PMP_STABLE &&
+      core.u_dcache.EARLY_PICK && core.u_dcache.WAYS == 8 && core.u_dcache.PART == 8 &&
+      core.u_dcache.C0_BASE == 64'h8000_0000 && core.u_dcache.C0_SIZE == 64'h14_0000_0000 &&
+      core.u_dcache.C1_SIZE == 0 &&
+      ((EXPECT_KIB == 32 && core.u_dcache.SETS == 64 && core.u_dcache.RESIDENT_W == 44) ||
+       (EXPECT_KIB == 128 && !EXPECT_VECTOR && core.u_dcache.SETS == 256 && core.u_dcache.RESIDENT_W == 23)));
 
   wire idle = core.u_dcache.side_q == 3'd0;  // FREE
   wire live = !idle && core.u_dcache.walker_q && !core.u_dcache.dropped_q;
