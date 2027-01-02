@@ -157,7 +157,8 @@ and 97 for a bypassed access to memory. These are effective costs for
 serial loads. The D128 preset assumes they carry over. Check them again
 on the board after changing the clock, pipeline or memory path.
 
-For a sensitivity sweep, hold the L2 hit cost fixed and vary external
+The [45-window sensitivity sweep](evidence/f2-clock-model-486/README.md)
+holds the L2 hit cost fixed and varies external
 latency. Keeping the entire 84-cycle cost fixed in nanoseconds gives
 `round(84 × MHz / 250)`, or 90, 101 and 108 cycles at 266.67, 300 and
 322.265625 MHz. Some of that cost may instead stay fixed in cycles.
