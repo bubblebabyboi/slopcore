@@ -39,7 +39,7 @@ Bit 8 is a synthesized one-hot state bit. Its number can change on the
 next build. It cannot be decoded as a source-level enum index.
 
 Follow the signal on the `mmu-cache` trial using the
-[combined RTL inputs](https://github.com/bubblebabyboi/slopcore/blob/b5dd4851/docs/evidence/f2-266mhz-486/README.md).
+[combined RTL inputs](../f2-266mhz-486/README.md).
 The common paths are in `rtl/ooo/slop_ooo_pages.sv` (60–108),
 `slop_ooo_core.sv` (head and D-cache wiring), `slop_ooo_dcache.sv`
 (594–632 and 695–702 in `42758161`), `rtl/core/slop_amo.sv` (38–47)

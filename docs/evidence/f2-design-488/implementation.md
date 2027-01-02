@@ -7,8 +7,8 @@ checkpoint. Other RTL variants use fresh synthesis and implementation.
 The first six trials compare changes with the original RTL. Every subsequent
 trial starts from the combined MMU and D-cache change.
 
-See the [first six configurations](https://github.com/bubblebabyboi/slopcore/blob/b5dd4851/docs/evidence/f2-266mhz-486/README.md)
-and [seven follow-ups](https://github.com/bubblebabyboi/slopcore/blob/b5dd4851/docs/evidence/f2-266mhz-486/controls.md)
+See the [first six configurations](../f2-266mhz-486/README.md)
+and [seven follow-ups](../f2-266mhz-486/controls.md)
 for component commits, flags and tests. These checkpoints are diagnostic.
 A fully routed netlist can still fail its clock requirement.
 
