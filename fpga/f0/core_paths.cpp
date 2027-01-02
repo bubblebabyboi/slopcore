@@ -63,7 +63,7 @@ string unit(const string &pin) {
   static const std::map<string, string> blocks = {
       {top + "u_bridge/", "u_bridge"}, {top + "g_l2.u_l2/", "g_l2.u_l2"},
       {soc + "u_uart/", "soc.u_uart"}, {soc + "u_plic/", "soc.u_plic"},
-      {soc + "u_fabric/", "soc.u_fabric"},
+      {soc + "u_fabric/", "soc.u_fabric"}, {soc + "u_clint/", "soc.u_clint"},
       {soc + "u_cpu/u_icache/", "u_icache"}};
   for (const auto &[prefix, name] : blocks) {
     if (pin.find(prefix) != 0) continue;
@@ -177,7 +177,8 @@ int main(int argc, char **argv) try {
     const Path path = read_path(next(), source, dest, period);
     require(seen.insert(dest).second, "duplicate endpoint");
     const string from = unit(source), to = unit(dest);
-    require(to != "soc.u_uart", "unexpected UART destination");
+    // The 3.750 ns sample also reaches UART receive enables from the fabric.
+    require(to != "soc.u_uart" || from == "soc.u_fabric", "unexpected UART destination");
     auto &g = groups[from + "," + to];
     if (!g.endpoints || path.slack < g.worst.slack) g.worst = path;
     ++g.endpoints;

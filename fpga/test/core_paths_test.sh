@@ -63,19 +63,23 @@ EOF
   path MET 0.030 unused 3.970 5 "$top/u_soc/u_fabric/a_q" "$top/u_soc/u_cpu/u_icache/g_way[0].u_data/ram"
   path MET 0.040 unused 3.960 6 "$top/g_l2.u_l2/u_data/g_input.addr_reg[11]" "$top/g_l2.u_l2/u_data/mem_q_reg_uram_31"
   path MET 0.050 unused 3.950 8 "$top/u_soc/u_fabric/a_q" "$top/u_soc/u_plic/threshold_q_reg[0][1]"
-  for ((i = 6; i < 250; ++i)); do path MET 0.120 "u_b/reg$i" 3.880 42; done
+  path VIOLATED -0.588 'irq_cause_reg[2]' 4.588 6 "$top/u_soc/u_clint/mtime_q_reg[25]"
+  path VIOLATED -0.560 unused 4.560 8 "$top/u_soc/u_fabric/a_q_reg[40]" "$top/u_soc/u_uart/rx_tail_q_reg[2]"
+  for ((i = 8; i < 250; ++i)); do path MET 0.120 "u_b/reg$i" 3.880 42; done
 } | sed -e 's/fall@2\.000ns/fall@1.875ns/g' -e 's/4\.000ns/3.750ns/g' \
         -e 's/edge) 4\.000/edge) 3.750 3.750 r/' >target
 ./report --period-ns 3.750 <target >result
 grep -q '250 sampled endpoints at 3.750 ns' result
 sed '1d' result | cmp - /dev/fd/3 3<<'EOF'
 from,to,endpoints,worst_setup_ps,logic_ps,route_ps,levels,max_data_fanout,gap_ps,short_endpoints
+soc.u_clint,u_core,1,-588,900,3000,1,6,588,1
+soc.u_fabric,soc.u_uart,1,-560,900,3000,1,8,560,1
 u_bridge,u_dcache,2,-23,900,3000,1,7,23,1
 g_l2.u_l2,u_dcache,1,20,900,3000,1,11,0,0
 soc.u_fabric,u_icache,1,30,900,3000,1,5,0,0
 g_l2.u_l2,g_l2.u_l2,1,40,900,3000,1,6,0,0
 soc.u_fabric,soc.u_plic,1,50,900,3000,1,8,0,0
-u_a,u_b,244,120,900,3000,1,42,0,0
+u_a,u_b,242,120,900,3000,1,42,0,0
 EOF
 
 reject() {
@@ -91,7 +95,9 @@ reject --period-ns 3.333 <sample
 reject --unknown <sample
 for edit in 's/postRoute/postPlace/' 's/fall@1.875/fall@2.000/' '/Destination:/{n;s/period=3.750/period=4.000/;}' \
     's/edge) 3.750/edge) 4.000/' 's/3.750 r/4.000 r/' 's/rise@3.750/rise@4.000/' \
-    's/u_bridge/u_bridge_extra/g' 's/g_l2.u_l2/g_l2.u_l2_other/g' 's/u_fabric/unrelated/g' 's/u_plic/u_plic_extra/g'; do
+    's/u_bridge/u_bridge_extra/g' 's/g_l2.u_l2/g_l2.u_l2_other/g' 's/u_fabric/unrelated/g' 's/u_plic/u_plic_extra/g' \
+    's/u_clint/u_clint_extra/g' 's@u_clint/mtime_q_reg\[25\]@u_clint@g' \
+    's/u_uart/u_uart_extra/g' 's@u_fabric/a_q_reg@u_clint/a_q_reg@g'; do
   sed "$edit" target >bad
   reject --period-ns 3.750 <bad
 done
