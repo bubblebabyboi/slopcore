@@ -9,6 +9,9 @@ a one-cycle integer dependency and the current cache sizes.
 
 ## Evidence at 266⅔ MHz
 
+The [follow-up experiments](focus.md) measure each of the three proposed
+changes and their combination against the best result below.
+
 [Thirteen full Shell implementations](implementation.md) missed the
 3.750 ns constraint. The combined MMU and D-cache changes gave the best
 result. Worst setup slack improved from −582 to **−245 ps**, total
