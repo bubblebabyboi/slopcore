@@ -9,6 +9,10 @@ a one-cycle integer dependency and the current cache sizes.
 
 ## Evidence at 266⅔ MHz
 
+[Five protection and walker trials](guard.md) improved individual paths,
+but the closest missed setup by 258 ps, 13 ps behind the previous route
+at the same step.
+
 [414 destination pins](recurring.md) missed in all 17 implementations.
 The largest groups are L2 line buffer enables and execution operands.
 
