@@ -163,11 +163,13 @@ module fv_tlb2 #(
   // Any entry of the size to be compared that a lookup has read is still in
   // its set, unless the write under way changes it.
   logic [1:0]  size_out, size_read;        // compared now, in the next cycle
+  logic [26:0] page_out;
   logic [IW-1:0] set_out, set_read;
   logic [3:0]  out_live, read_live;
   assign size_out = (step_q == 3'd2) ? P4K : (step_q == 3'd3) ? P2M : P64K;
   assign size_read = (step_q == 3'd1) ? P4K : (step_q == 3'd2) ? P2M : P64K;
-  assign set_out = IW'(number(vpn_q, size_out));
+  assign page_out = number(vpn_q, size_out);
+  assign set_out = IW'(page_out);
   assign set_read = IW'(number(vpn_q, size_read));
   for (genvar w = 0; w < 4; w++) begin : g_live
     logic [EW-1:0] at_out, at_read, e_out, e_read;
@@ -179,6 +181,16 @@ module fv_tlb2 #(
     assign e_read = dut.g_way[w].read_q;
     assign out_live[w] = !(e_out[EW-1] && (e_out[EW-2-:2] == size_out)) || (at_out == e_out);
     assign read_live[w] = !(e_read[EW-1] && (e_read[EW-2-:2] == size_read)) || (at_read == e_read);
+    // All four comparisons must select the same ways in the same cycle
+    // as comparing the registered RAM output against the live request.
+    logic expected;
+    assign expected = dut.on_q && (step_q >= 3'd2) && e_out[EW-1] &&
+                      (e_out[EW-2-:2] == size_out) && (e_out[EW-4-:27-IW] == page_out[26:IW]) &&
+                      (e_out[4] || (e_out[65:50] == asid_q));
+    always_comb if (started && rst_ni) begin
+      h_match: assert (dut.match[w] == expected);
+      h_fits: assert (dut.fits[w] == (expected && (e_out[5] || !write_q)));
+    end
   end
   // Sets that are still to be cleared: what they hold does not count.
   logic to_clear;
@@ -198,9 +210,7 @@ module fv_tlb2 #(
     end
     if (((step_q == 3'd1) || (step_q == 3'd2)) && !dut.sweep_q)
       h_first: assert (dut.we_q == 4'd0);
-    if (step_q >= 3'd2)
-      h_number: assert (dut.page_q == number(vpn_q, (step_q == 3'd2) ? P4K :
-                                                    (step_q == 3'd3) ? P2M : P64K));
+    if (step_q >= 3'd2) h_number: assert (dut.page_set_q == set_out);
     if (step_q >= 3'd2) h_size: assert (dut.size_q == size_out);
     if (!to_clear) h_last: assert ((now_it == 4'd0) || (have_q && now_right));
     if (!to_clear) h_once: assert ((now_it & (now_it - 4'd1)) == 4'd0);
