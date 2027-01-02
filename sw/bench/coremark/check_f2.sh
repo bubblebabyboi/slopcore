@@ -3,29 +3,52 @@
 set -euo pipefail
 export LC_ALL=C
 names=(normal-validation normal-performance frost-validation frost-performance)
+cache=
+hz=250000000
+khz=250000
+l2=0
 if [[ ${1:-} == --release ]]; then
     names=(frost-validation frost-performance)
     shift
+    # Reuse the released binaries on both clocks. Their UART time and
+    # iterations/s fields use the compiled-in 250 MHz timebase.
+    if [[ ${1:-} == on || ${1:-} == off ]]; then
+        names=(pgo-validation pgo-performance)
+        cache=$1
+        l2=4096
+        shift
+        if [[ ${1:-} == --clock-hz ]]; then
+            case ${2:-} in
+                250000000) ;;
+                266666667) hz=266666667; khz=266667 ;;
+                *) echo "unsupported nominal clock" >&2; exit 2 ;;
+            esac
+            shift 2
+        fi
+    fi
 fi
 [[ $# == 2 && $1 =~ ^agfi-[[:xdigit:]]+$ && -d $2 ]] ||
-    { echo "usage: $0 [--release] EXPECTED_AGFI LOG_DIRECTORY" >&2; exit 2; }
+    { echo "usage: $0 [--release [on|off [--clock-hz HZ]]] EXPECTED_AGFI LOG_DIRECTORY" >&2; exit 2; }
 sha256sum -c SHA256SUMS
 check_run() {
     local name=$1 mode=$2 base=$3
     local field
-    for field in slot=0 "afi=$agfi" vector_bits=0 l2_kib=0 build_clk_khz=250000 core_clk_hz=250000000 core_clk_khz=250000; do
+    local fields=(slot=0 "afi=$agfi" vector_bits=0 "l2_kib=$l2" "build_clk_khz=$khz" "core_clk_hz=$hz" "core_clk_khz=$khz")
+    if [[ -n $cache ]]; then fields+=(shell=0x10212415); fi
+    for field in "${fields[@]}"; do
         if [[ $(grep -c "^${field%%=*}=" "$base.info") != 1 ]] || ! grep -Fxq "$field" "$base.info"; then
             echo "$name: missing, ambiguous or wrong ${field%%=*}" >&2
             return 1
         fi
     done
-    awk -v name="$name" -v mode="$mode" -v agfi="$agfi" -v flags="$(cat "$name.flags")" \
+    awk -v name="$name" -v mode="$mode" -v cache="$cache" -v hz="$hz" -v khz="$khz" \
+        -v agfi="$agfi" -v flags="$(cat "$name.flags")" \
         -v bytes="$(wc -c <"$name.bin")" '
 function bad(msg) { print name " rejected: " msg > "/dev/stderr"; failed=1; exit 1 }
 function one(k) { if (++found[k] != 1) bad("duplicate " k) }
 function delta(x) { return x < 0 ? -x : x }
 BEGIN {
-    n=25000; hz=250000000
+    n=25000; binary_hz=250000000
     split("seedcrc crclist crcmatrix crcstate crcfinal", labels)
     split((mode=="performance" ? "0xe9f5 0xe714 0x1fd7 0x8e3a 0xcc42" : "0x18f2 0xe3c1 0x0747 0x8d84 0x80cd"), vals)
     crc="COREMARK CRC"
@@ -39,16 +62,16 @@ FILENAME==ARGV[1] {
         one("timer")
         if ($0 !~ /^SLOP PERF region=0 cycles=[0-9]+ instret=[0-9]+$/) bad("timer fields")
         c=substr($4,8)+0; ir=substr($5,9)+0
-        if (c<10*hz || ir<=0) bad("short region or missing retired instructions")
+        if (c<10*hz || ir<=0 || ir>2*c) bad("short region or impossible retired instructions")
     }
     if ($0 ~ /^2K /) { one("seeds"); if ($0!="2K " mode " run parameters for coremark.") bad("seeds") }
     if ($0 ~ /^CoreMark Size/) { one("size"); if ($NF!=666) bad("size") }
     if ($0 ~ /^Total ticks/) { one("ticks"); if ($NF !~ /^[0-9]+$/ || $NF+0!=c) bad("ticks versus mcycle") }
-    if ($0 ~ /^Total time /) { one("time"); if ($NF !~ /^[0-9]+[.][0-9]+$/ || delta($NF-c/hz)>0.00000051) bad("time") }
+    if ($0 ~ /^Total time /) { one("time"); if ($NF !~ /^[0-9]+[.][0-9]+$/ || delta($NF-c/binary_hz)>0.00000051) bad("time") }
     if ($0 ~ /^Iterations +:/) { one("iterations"); if ($NF!=n) bad("iteration count") }
     if ($0 ~ /^Iterations\/Sec/) {
         one("rate"); rate=$NF
-        if (c<=0 || rate !~ /^[0-9]+[.][0-9]+$/ || delta(rate-n*hz/c)>0.00000051) bad("rate")
+        if (c<=0 || rate !~ /^[0-9]+[.][0-9]+$/ || delta(rate-n*binary_hz/c)>0.00000051) bad("rate")
     }
     if ($0 ~ /^Compiler version/) { one("gcc"); if ($NF!="GCC16.2.0") bad("compiler") }
     if ($0 ~ /^Compiler flags/) { one("flags"); if ($0!="Compiler flags   : " flags) bad("flags") }
@@ -71,13 +94,36 @@ FILENAME==ARGV[1] {
     if ($0=="SLOP TEST PASS coremark") one("pass")
     next
 }
-/FAIL|TIMEOUT|INTERRUPTED|DETACHED|REBOOT|reboot|UART TX overflow|memory error|second-level cache: .* KiB, on/ { bad("host error or configuration") }
-/^\[slop_host\] slot / { one("slot"); if ($3!="0:" || $5!=agfi ",") bad("image") }
+/FAIL|TIMEOUT|INTERRUPTED|DETACHED|REBOOT|reboot|UART TX overflow|memory error/ { bad("host error or configuration") }
+!cache && /second-level cache: .* KiB, on/ { bad("unexpected L2") }
+/^\[slop_host\] slot / {
+    one("slot")
+    if ($3!="0:" || $5!=agfi ",") bad("image")
+    if (cache && $0!="[slop_host] slot 0: AFI " agfi ", shell 0x10212415") bad("shell")
+}
+cache && /^\[slop_host\] second-level cache/ {
+    if ($0 ~ / KiB, /) {
+        one("l2")
+        desc=cache=="on" ? "on" : "off (--l2 switches it on)"
+        if (!found["slot"] || found["release"] ||
+            $0!="[slop_host] second-level cache: 4096 KiB, " desc) bad("wrong L2 configuration")
+    } else if (cache!="on" || !found["host"]) bad("unexpected L2 result")
+    else if ($0 ~ /^\[slop_host\] second-level cache written back and SoC held in [0-9]+[.][0-9]+ ms$/) one("held")
+    else if (found["held"] && $0 ~ /^\[slop_host\] second-level cache: [0-9]+ hits, [0-9]+ misses, [0-9]+ lines written back$/) {
+        one("activity")
+        if ($4+$6<=0 || $4+$6>c || $8+0>c) bad("impossible L2 activity")
+    } else bad("malformed L2 record")
+    next
+}
+cache && /^\[slop_host\] core clock [0-9]/ {
+    one("mmcm")
+    if ($0!=sprintf("[slop_host] core clock %.6f MHz (fixed MMCM, OCL CLK_KHZ=%d)",hz/1e6,khz)) bad("MMCM")
+}
 /^\[slop_host\] no vector unit:/ { one("scalar") }
 /^\[slop_host\] SoC released:/ { one("release"); if (!index($0,", caches on,")) bad("L1 disabled") }
 /^\[slop_host\] loaded / {
     one("image")
-    if (!index($0,name ".bin: " (bytes+0) " bytes at 0x80000000 ") || !index($0,", fully verified in ")) bad("load")
+    if (bytes<=0 || !index($0,name ".bin: " (bytes+0) " bytes at 0x80000000 ") || !index($0,", fully verified in ")) bad("load")
 }
 /^\[slop_host\] result:/ {
     one("host")
@@ -86,7 +132,11 @@ FILENAME==ARGV[1] {
 }
 /^\[slop_host\] measured core clock:/ {
     one("clock")
-    if ($0 !~ /expected 250[.]0+ MHz\)$/ || $5 !~ /^[0-9]+[.][0-9]+$/ || delta($5-250)>0.25) bad("clock")
+    if ($5 !~ /^[0-9]+[.][0-9]+$/ || delta($5-hz/1e6)>hz/1e9) bad("clock")
+    if (cache) {
+        expected=sprintf("[slop_host] measured core clock: %s MHz (cycle counter / wall time; expected %.6f MHz)",$5,hz/1e6)
+        if ($0!=expected) bad("expected clock")
+    } else if ($0 !~ /expected 250[.]0+ MHz\)$/) bad("expected clock")
 }
 /^\[slop_host\] core clock during the run:/ {
     one("bound")
@@ -101,6 +151,8 @@ END {
     if (failed) exit 1
     fields="timer seeds size ticks time iterations rate gcc flags memory validated summary crc checked pass slot scalar image release host clock bound traps"
     if (mode=="performance") fields=fields " headline"
+    if (cache) fields=fields " l2 mmcm"
+    if (cache=="on") fields=fields " held activity"
     nk=split(fields,keys)
     for (i=1;i<=nk;i++) if (!found[keys[i]]) bad("missing " keys[i])
     for (i=1;i<=5;i++) if (!found[labels[i]]) bad("missing " labels[i])
