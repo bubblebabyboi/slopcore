@@ -427,13 +427,16 @@ module slop_l2cache #(
   end
 
   // ---- Line buffer (no reset) ----
-  // A single write's word is in every beat; the beats of a line are
-  // shifted in from the top. A single read's word goes to the bottom.
+  // S_IDLE copies the first word to every lane, also for a single write.
+  // A line's remaining seven words go directly to their final lanes so
+  // each valid beat enables just 64 bits. S_WR and S_WB wait for all
+  // eight words. A single read's word goes to the bottom.
   logic [2:0] lane;
   assign lane = r_line_q ? 3'd0 : r_addr_q[5:3];
   always_ff @(posedge clk_i) begin
     if (wleft_q != 3'd0) begin
-      if (s_req_valid_i) lbuf_q <= {s_req_wdata_i, lbuf_q[511:64]};
+      for (int k = 1; k < 8; k++)
+        if (s_req_valid_i && (wleft_q == 3'(8 - k))) lbuf_q[64*k+:64] <= s_req_wdata_i;
     end else begin
       unique case (state_q)
         S_IDLE: lbuf_q <= {8{s_req_wdata_i}};
