@@ -1,8 +1,10 @@
-// Group the worst 250 MHz core setup paths for #486. From the checkout:
+// Group the worst core setup paths for #486. From the checkout:
 // c++ -std=c++17 -O2 fpga/f0/core_paths.cpp -o /tmp/core_paths
 // tar -xOzf reports.tar.gz reports/original.core_paths.rpt | /tmp/core_paths
+// /tmp/core_paths --period-ns 3.750 < route.core_paths.rpt
 // Only the sampled endpoints are counted. Subtracting 250 ps from setup
-// slack holds placement, skew, uncertainty and all other path costs fixed.
+// slack at 4.000 ns holds placement, skew and all other path costs fixed.
+// At 3.750 ns use the reported slack directly.
 // Each row describes the lowest-slack endpoint in that pair. Gap is the
 // additional slack needed at 3.750 ns, clamped to zero. No hold analysis.
 #include <algorithm>
@@ -50,13 +52,23 @@ int ps(string value) {
 }
 
 string unit(const string &pin) {
-  const string soc = "WRAPPER/CL/SLOP/u_top/u_soc/";
+  const string top = "WRAPPER/CL/SLOP/u_top/";
+  const string soc = top + "u_soc/";
   const string core = soc + "u_cpu/u_core/";
   static const std::regex name_path(R"([A-Za-z0-9_./\[\]]+)");
   require(std::regex_match(pin, name_path) && pin.back() != '/' &&
           pin.find("//") == string::npos && pin.find("..") == string::npos, "invalid pin name");
-  // Both routed samples include one same-clock UART interrupt path.
-  if (pin.find(soc + "u_uart/") == 0) return "soc.u_uart";
+  // These peripherals and memories also appear in raw_clk reports.
+  // Limit the exceptions to named paths with a cell and a pin.
+  static const std::map<string, string> blocks = {
+      {top + "u_bridge/", "u_bridge"}, {top + "g_l2.u_l2/", "g_l2.u_l2"},
+      {soc + "u_uart/", "soc.u_uart"}, {soc + "u_fabric/", "soc.u_fabric"},
+      {soc + "u_cpu/u_icache/", "u_icache"}};
+  for (const auto &[prefix, name] : blocks) {
+    if (pin.find(prefix) != 0) continue;
+    require(pin.find('/', prefix.size()) != string::npos, "incomplete endpoint");
+    return name;
+  }
   require(pin.find(core) == 0, "pin outside the expected core clock domain");
   std::istringstream path(pin.substr(core.size()));
   string name, child;
@@ -67,10 +79,11 @@ string unit(const string &pin) {
   return child.find("u_") == 0 ? name + "/" + child : name;
 }
 
-string endpoint(const string &label) {
+string endpoint(const string &label, const string &period) {
   string line = next();
   require(line.find(label) == 0 && line.find(' ', label.size()) == string::npos, "expected endpoint");
-  fields(next(), R"(\(rising edge-triggered cell \S+ clocked by raw_clk \{rise@0\.000ns fall@2\.000ns period=4\.000ns\}\))");
+  auto wave = fields(next(), R"(\(rising edge-triggered cell \S+ clocked by raw_clk \{rise@0\.000ns fall@(\d\.\d{3})ns period=(\d\.\d{3})ns\}\))");
+  require(wave[2] == period && 2 * ps(wave[1]) == ps(period), "unexpected core clock waveform");
   return line.substr(label.size());
 }
 
@@ -78,15 +91,15 @@ struct Path {
   int slack, logic, route, levels, fanout;
 };
 
-Path read_path(const string &header, string &source, string &dest) {
+Path read_path(const string &header, string &source, string &dest, const string &period) {
   auto h = fields(header, R"(Slack \((MET|VIOLATED)\) : (-?[0-9]{1,3}\.[0-9]{3})ns \(required time - arrival time\))");
   const int slack = ps(h[2]);
   require((slack >= 0) == (h[1] == "MET"), "slack sign disagrees with verdict");
-  source = endpoint("Source: ");
-  dest = endpoint("Destination: ");
+  source = endpoint("Source: ", period);
+  dest = endpoint("Destination: ", period);
   require(next() == "Path Group: raw_clk" && next() == "Path Type: Setup (Max at Slow Process Corner)" &&
-          next() == "Requirement: 4.000ns (raw_clk rise@4.000ns - raw_clk rise@0.000ns)",
-          "expected single-cycle 250 MHz core setup path");
+          next() == "Requirement: " + period + "ns (raw_clk rise@" + period + "ns - raw_clk rise@0.000ns)",
+          "expected a single-cycle setup path at the selected period");
   auto d = fields(next(), R"(Data Path Delay: (\d{1,3}\.\d{3})ns \(logic (\d{1,3}\.\d{3})ns \(\d+\.\d+%\) route (\d{1,3}\.\d{3})ns \(\d+\.\d+%\)\))");
   const int logic = ps(d[2]), route = ps(d[3]);
   require(std::abs(logic + route - ps(d[1])) <= 1, "delay components disagree");
@@ -99,7 +112,11 @@ Path read_path(const string &header, string &source, string &dest) {
     string line = next();
     require(!line.empty() && line.find("Slack ") != 0 && line[0] != '|', "truncated timing path");
     if (line.find("(clock ") == 0) {
-      require((phase == 0 || phase == 3) && line.find("(clock raw_clk rise edge) ") == 0, "unexpected clock leg");
+      const string edge = "(clock raw_clk rise edge) ";
+      require((phase == 0 || phase == 3) && line.find(edge) == 0, "unexpected clock leg");
+      auto times = fields(line.substr(edge.size()), R"((\d\.\d{3})( (\d\.\d{3}) r)?)");
+      require(times[1] == (phase == 0 ? "0.000" : period) && (times[3].empty() || times[3] == times[1]),
+              "clock edge disagrees with requirement");
       ++phase;
     } else if (phase == 1 && line == source) {
       ++phase;
@@ -126,7 +143,12 @@ Path read_path(const string &header, string &source, string &dest) {
 }
 }  // namespace
 
-int main() try {
+int main(int argc, char **argv) try {
+  require(argc == 1 || (argc == 3 && string(argv[1]) == "--period-ns" &&
+                         (string(argv[2]) == "4.000" || string(argv[2]) == "3.750")),
+          "usage: core_paths [--period-ns 4.000|3.750]");
+  const string period = argc == 1 ? "4.000" : argv[2];
+  const int adjustment = ps(period) - 3750;
   const string clock = "[get_clocks -of_objects [get_pins -hierarchical -filter {NAME =~ *CORE_MMCM*u_bufg*/O}]]";
   const string prefix = "| Command : report_timing -from " + clock + " -to " + clock + " -max_paths ";
   bool routed = false;
@@ -136,10 +158,12 @@ int main() try {
     if (line.find("| Command ") == 0) {
       require(!count && line.find(prefix) == 0, "expected core-to-core timing report");
       count = std::stoi(fields(line.substr(prefix.size()),
-          R"(([1-9]\d{0,4}) -nworst 1 -delay_type max -path_type full_clock_expanded( -file .+)?)")[1]);
+          R"(([1-9]\d{0,4}) -nworst 1 -delay_type max( -path_type full(_clock_expanded)?)?( -file .+)?)")[1]);
     }
     if (line.find("| Design State ") == 0) {
-      require(!routed && line == "| Design State : Routed", "expected routed checkpoint");
+      // The released carry-chain passes ran phys_opt_design after route.
+      require(!routed && (line == "| Design State : Routed" || line == "| Design State : Physopt postRoute"),
+              "expected routed checkpoint");
       routed = true;
     }
   }
@@ -149,14 +173,14 @@ int main() try {
   std::map<string, Group> groups;
   for (int i = 0; i < count; ++i) {
     string source, dest;
-    const Path path = read_path(next(), source, dest);
+    const Path path = read_path(next(), source, dest, period);
     require(seen.insert(dest).second, "duplicate endpoint");
     const string from = unit(source), to = unit(dest);
-    require(to != "soc.u_uart", "expected a CPU destination");
+    require(to != "soc.u_uart", "unexpected UART destination");
     auto &g = groups[from + "," + to];
     if (!g.endpoints || path.slack < g.worst.slack) g.worst = path;
     ++g.endpoints;
-    if (path.slack < 250) ++g.shortfall;
+    if (path.slack < adjustment) ++g.shortfall;
   }
   require(next().empty() && std::cin.eof(), "extra data or read error");
   std::vector<Group> rows;
@@ -164,12 +188,14 @@ int main() try {
   std::sort(rows.begin(), rows.end(), [](const Group &a, const Group &b) {
     return std::tie(a.worst.slack, a.pair) < std::tie(b.worst.slack, b.pair);
   });
-  std::cout << "# " << count << " sampled endpoints at 4.000 ns. 3.750 ns estimates assume unchanged paths.\n"
-            << "from,to,endpoints,worst_setup_ps,logic_ps,route_ps,levels,max_data_fanout,estimated_gap_ps,estimated_short_endpoints\n";
+  std::cout << "# " << count << " sampled endpoints at " << period << " ns. "
+            << (adjustment ? "3.750 ns estimates assume unchanged paths." : "Using routed setup slack.") << '\n'
+            << "from,to,endpoints,worst_setup_ps,logic_ps,route_ps,levels,max_data_fanout,"
+            << (adjustment ? "estimated_gap_ps,estimated_short_endpoints" : "gap_ps,short_endpoints") << '\n';
   for (const auto &g : rows) {
     const auto &p = g.worst;
     std::cout << g.pair << ',' << g.endpoints << ',' << p.slack << ',' << p.logic << ',' << p.route << ','
-              << p.levels << ',' << p.fanout << ',' << std::max(0, 250 - p.slack) << ',' << g.shortfall << '\n';
+              << p.levels << ',' << p.fanout << ',' << std::max(0, adjustment - p.slack) << ',' << g.shortfall << '\n';
   }
 } catch (const std::exception &e) {
   std::cerr << "core_paths line " << line_no << ": " << e.what() << '\n';
