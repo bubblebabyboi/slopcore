@@ -296,6 +296,25 @@ Linux uses `slop-f2-254.dtb` or `slop-f2-254-v.dtb` for vector builds.
 The [earlier 254.6 MHz estimate](evidence/scalar-route-2026-12-30.md)
 covers only a standalone design.
 
+#### Intermediate F2 clock targets (#486 and #487)
+
+Use one of the following switches with `fpga/scripts/build_cl_slop.sh`.
+For comparisons with the 250 MHz image, keep `--no-vector --mmu
+--dcache-kib 128 --l2-kib 4096 --timing-placement` and the same
+implementation directives. These switches select a build target.
+A new hardware result requires a clean full Shell route and a measured
+clock on F2.
+
+| Switch | Core MHz | MMCM input divider, multiplier, output divider | Period (ns) | OCL kHz | RTC and Linux Hz | Scalar DTB |
+|---|---:|---|---:|---:|---:|---|
+| `--mmcm-266` | 800/3 | 3, 16, 5 | 3.750 | 266667 | 266666667 | `slop-f2-266.dtb` |
+| `--mmcm-300` | 300 | 5, 24, 4 | 10/3 | 300000 | 300000000 | `slop-f2-300.dtb` |
+
+Both use the 250 MHz Shell input. The kHz and Hz fields round the
+derived frequency independently. The host picks the matching `-v.dtb`
+for vector builds. The synthesis log must show the local MMCM frequency
+and the matching `SLOP_CORE_CLK_KHZ` value before comparing slack.
+
 #### Verifying the Small Shell reports
 
 Every fixed profile requires a fresh full Shell route. Each keeps

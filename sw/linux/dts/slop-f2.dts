@@ -8,6 +8,7 @@
  * slop-f2-100.dts is this board with the 100 MHz timebase (recipe B5, #53).
  * slop-f2-250.dts sets the timebase for the 250 MHz target.
  * slop-f2-254.dts sets the timebase for the 254.605263 MHz target.
+ * slop-f2-266.dts sets the 266666667 Hz timebase for the 800/3 MHz target.
  * slop-f2-300.dts sets the intermediate 300 MHz timebase (#162).
  * slop-f2-322.dts sets the timebase for the 322.265625 MHz target.
  */
