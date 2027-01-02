@@ -735,7 +735,26 @@ module slop_mmu #(
   end else begin : g_near_now
     assign near = near_d;
   end
+
+  // The late TLB2 hit used to drive both overlap removal and all 32 row
+  // enables. Select a group from the registered replacement mask while
+  // TLB2 compares its ways. Keep the last hit gate local to four rows.
+  // A walker reply still needs only the row selection.
+  logic [31:0] install;
+  if (FPGA_TIMING && (TLB2_SETS != 0)) begin : g_install
+    for (genvar g = 0; g < 8; g++) begin : g_group
+      wire [3:0] rows = near.place[4*g+:4];
+      (* keep = "true" *) wire eligible = (|rows) && looking;
+      (* keep = "true" *) wire put = walk_fills || (eligible && l2_fill);
+      assign install[4*g+:4] = rows & {4{put}};
+    end
+  end else begin : g_install_direct
+    assign install = near.place & {32{fills}};
+  end
 `ifndef SYNTHESIS
+  always @(posedge clk_i)
+    if (chk_live_q && (install != (near.place & {32{fills}})))
+      $error("slop_mmu: refill enables differ from the selected rows");
   always @(posedge clk_i)
     if (chk_live_q && PMP_INCLUDES_GRANT && walk_pmp_allow_i && !walk_grant_i)
       $error("slop_mmu: allowed reply without a walker grant");
@@ -914,7 +933,7 @@ module slop_mmu #(
         end
       endcase
       for (int i = 0; i < 32; i++)
-        if (fills && near.place[i]) tlb_q[i] <= new_entry;
+        if (install[i])             tlb_q[i] <= new_entry;
         else if (goes[i])           tlb_q[i].valid <= 1'b0;
       if (fills && !near.exist) fill_ptr_q <= fill_ptr_q + 5'd1;
     end
