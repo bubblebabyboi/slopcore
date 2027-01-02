@@ -1070,6 +1070,66 @@ int main(int argc, char** argv) {
       tick();
     }
     d->pmp_vld_i = 0;
+
+    if (table) {
+      // One NA4 entry gives a four-cycle cold check. With all ports
+      // missing, data (B), walk (C), fetch (A) must finish in that order.
+      d->rst_ni = 0; d->eval(); tick(); d->rst_ni = 1; d->eval();
+      wr(0x3B0, 0x8000 >> 2);
+      wr(0x3A0, 0x15);  // read and execute
+      d->pmp_addr_a_i = d->pmp_addr_b_i = 0x8000;
+      d->pmp_addr_c_i = 0x8010;
+      d->pmp_priv_a_i = d->pmp_priv_b_i = d->pmp_priv_c_i = 1;
+      d->pmp_acc_a_i = 2; d->pmp_acc_b_i = d->pmp_acc_c_i = 0;
+      d->pmp_wide_b_i = 0; d->pmp_wide_c_i = 1;
+      d->pmp_vld_i = 7;
+      for (int n = 1; n <= 12; ++n) {
+        tick();
+        CHECK(d->pmp_rdy_o == (n < 4 ? 0 : n < 8 ? 2 : n < 12 ? 6 : 7));
+      }
+      CHECK(d->pmp_allow_b_o && !d->pmp_allow_c_o && d->pmp_allow_a_o);
+
+      // Withdraw the requester before the install edge. With no new
+      // request the completed verdict must still refer to the old PA.
+      d->pmp_vld_i = 0;
+      wr(0x3A0, 0x11);
+      d->pmp_vld_i = 2;
+      tick(); tick(); tick();
+      d->pmp_vld_i = 0; d->pmp_addr_b_i = 0x8004;
+      tick(); tick();
+      CHECK(d->pmp_rdy_o == 0);
+      d->pmp_addr_b_i = 0x8000; d->eval();
+      CHECK(d->pmp_rdy_o == 2 && d->pmp_allow_b_o);
+
+      // Wrap the victim pointer. A cancelled miss must not evict a
+      // verdict in use by a different request on the installation edge.
+      d->pmp_vld_i = 2;
+      for (int offset : {4, 8, 16, 32}) {
+        d->pmp_addr_b_i = 0x8000 + offset;
+        tick(); tick(); tick();
+        CHECK(d->pmp_rdy_o == 0);
+        if (offset == 32) d->pmp_addr_b_i = 0x8000;
+        tick();
+        CHECK(d->pmp_rdy_o == 2 && d->pmp_allow_b_o == (offset == 32));
+      }
+      d->pmp_addr_b_i = 0x8020; d->eval();
+      CHECK(d->pmp_rdy_o == 0);
+
+      // Revoke on each edge from acceptance through installation. Even
+      // with the request held, only a fresh, full check may answer it.
+      d->pmp_addr_b_i = 0x8000;
+      for (int before = 0; before < 4; ++before) {
+        wr(0x3A0, 0x11);
+        for (int n = 0; n < before; ++n) tick();
+        wr(0x3A0, 0x10);
+        for (int n = 0; n < 4; ++n) {
+          CHECK(d->pmp_rdy_o == 0 && !d->pmp_allow_b_o);
+          tick();
+        }
+        CHECK(d->pmp_rdy_o == 2 && !d->pmp_allow_b_o);
+      }
+      d->pmp_vld_i = 0;
+    }
   }
 
   d->final();
