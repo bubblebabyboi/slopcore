@@ -290,7 +290,10 @@ module slop_ooo_dcache
   assign enters = (line_q == ASK) && whole_q && (old_state_q == NONE) && !w_q;
 
   // ---- Data RAMs ----
-  logic [WAYS-1:0][63:0] fill_q, old_q, ram;      // one word for each RAM
+  logic [WAYS-1:0][63:0] saved_q, old_q, ram;     // one word for each RAM
+  logic [63:0]           beat_q;
+  ways_t                 beat_we_q;
+  wire [63:0] write_data = swaps ? beat_q : w_data_q;
   logic [AT_W-1:0]       head_at, walk_at, pre_at, guess_at;
   logic                  load_reads;              // else head or walker, or the next access of the head
   logic                  head_wants, walk_reads;
@@ -303,7 +306,7 @@ module slop_ooo_dcache
         .clk_i,
         .we_i    (swaps ? 8'hFF : (w_q && w_ram[r]) ? w_bytes_q : 8'h00),
         .waddr_i (swaps ? line_at : w_at_q),
-        .wdata_i (swaps ? fill_q[r] : w_data_q),
+        .wdata_i ((swaps && !beat_we_q[r]) ? saved_q[r] : write_data),
         // That the head asks is known last.
         .raddr_i ((head_wants && !load_reads && !line_reads) ? head_at
                   : line_reads ? line_at : load_reads ? AT_W'({ask_i.bank, ask_i.offset[11:3]})
@@ -363,7 +366,7 @@ module slop_ooo_dcache
   assign m1_comes = ((line_q == FILL) ? count_q > m1_offset_q[3+:WORD_W] : swaps) && (same_q == '0) &&
                     (m1_set == set_q);
   assign come_at = m1_offset_q[3+:WORD_W] ^ way_q;
-  assign come_word = fill_q[come_at];
+  assign come_word = beat_we_q[come_at] ? beat_q : saved_q[come_at];
   always_comb begin
     unique case (m1_funct3_q[1:0])
       2'd0: m1_bytes = 8'h01;
@@ -921,10 +924,23 @@ module slop_ooo_dcache
     end else if (line_q == SCAN) begin
       way_q <= first(written);
     end
-    for (int r = 0; r < int'(WAYS); r++)
-      if ((line_q == FILL) ? (fill_at == word_t'(r)) && !have_q[count_q]
-                           : joined_q && ((w_at_q[WORD_W-1:0] ^ way_q) == word_t'(r)))
-        fill_q[r] <= (line_q == FILL) ? bus_rsp_rdata_i : w_data_q;
+  end
+
+  // The long bus from L2 or the bridge ends at one word. Register its
+  // destination alongside it, then distribute locally on the next edge.
+  // Both readers bypass the newest word, even on the last beat at SWAP.
+  // A bus gap rewrites the same speculative slot until count_q advances.
+  /* verilator lint_off UNUSEDSIGNAL */           // whole line for the proofs
+  logic [WAYS-1:0][63:0] fill_q;
+  /* verilator lint_on UNUSEDSIGNAL */
+  always_ff @(posedge clk_i) beat_q <= (line_q == FILL) ? bus_rsp_rdata_i : w_data_q;
+  for (genvar r = 0; r < int'(WAYS); r++) begin : g_fill
+    always_ff @(posedge clk_i) begin
+      beat_we_q[r] <= (line_q == FILL) ? (fill_at == word_t'(r)) && !have_q[count_q]
+                                      : joined_q && ((w_at_q[WORD_W-1:0] ^ way_q) == word_t'(r));
+      if (beat_we_q[r]) saved_q[r] <= beat_q;
+    end
+    assign fill_q[r] = beat_we_q[r] ? beat_q : saved_q[r];
   end
 
   // ---- The old line ----
