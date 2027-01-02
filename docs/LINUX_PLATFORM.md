@@ -94,7 +94,9 @@ these files in `build/linux/`.
 |---|---:|---|---|
 | 62.5 MHz (B1) | 62,500,000 | `slop-f2.dtb` | `slop-f2-v.dtb` |
 | 100 MHz (B5, #53) | 100,000,000 | `slop-f2-100.dtb` | `slop-f2-100-v.dtb` |
+| 250 MHz (fixed MMCM) | 250,000,000 | `slop-f2-250.dtb` | `slop-f2-250-v.dtb` |
 | 254.605263 MHz (target) | 254,605,263 | `slop-f2-254.dtb` | `slop-f2-254-v.dtb` |
+| 266⅔ MHz (target) | 266,666,667 | `slop-f2-266.dtb` | `slop-f2-266-v.dtb` |
 | 300 MHz (intermediate, #162) | 300,000,000 | `slop-f2-300.dtb` | `slop-f2-300-v.dtb` |
 | 322.265625 MHz (target) | 322,265,625 | `slop-f2-322.dtb` | `slop-f2-322-v.dtb` |
 
@@ -105,6 +107,11 @@ the FPGA clock unchanged.
 The `--mmcm-254` profile uses `core_clk_khz=254605` in the OCL register.
 The timer and the device tree use the more precise `core_clk_hz=254605263`.
 Select the profile at build time. The host rejects `--recipe-b` on it.
+
+For `--mmcm-266`, OCL reports `core_clk_khz=266667` and the nominal
+timebase is `core_clk_hz=266666667`. Use the Hz field for timers. The
+`--mmcm-300` profile uses `core_clk_khz=300000` and `core_clk_hz=300000000`.
+Both are fixed at build time.
 
 Request the 322.265625 MHz profile with `--mmcm-322` at build time.
 This profile disables runtime clock changes through `--recipe-b`. The OCL

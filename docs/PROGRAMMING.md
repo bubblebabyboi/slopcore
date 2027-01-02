@@ -176,7 +176,9 @@ slop build
 Edit `main.c` and repeat `slop build` to produce `build/f2/myapp.bin`,
 the ELF and a disassembly. The command also works inside the installed
 scalar examples, such as `$HOME/slop-sdk/examples/hello`. It selects
-`VECTOR=0` and `SLOP_CORE_HZ=250000000`. For other configurations use
+`VECTOR=0` and defaults to `SLOP_CORE_HZ=250000000`. For an offline
+build at a different clock use `SLOP_CORE_HZ=266666667 slop build`
+or `SLOP_CORE_HZ=300000000 slop build`. For other configurations use
 `make SLOP_SDK="$HOME/slop-sdk/sdk"` with the variables above. The RTL
 simulator and `make run` still require a checkout.
 
@@ -187,13 +189,25 @@ On an existing F2 set up with the [playground](#8-running-on-aws-f2), put
 slop run --on f2
 ```
 
-This rebuilds the flat image, then calls `slop-run` with the
-[250 MHz image with 4 MiB L2](../README.md#boot-debian-on-your-own-f2)
+By default this rebuilds the flat image, then calls `slop-run` with the
+[250 MHz image with 4 MiB L2](https://github.com/bubblebabyboi/slopcore/releases/tag/slop-linux-f2-250-l2-2026-12-31)
 (`agfi-0fc649bfee983c436`), enables L2 and verifies every byte loaded.
-The wrapper returns the host tool's exit status. A conflicting
-`SLOP_AGFI` stops the command. Use an idle slot 0 since the helper can
-reload the FPGA and reset it. The command runs locally on the F2 and
-leaves the instance running. Stop it when done to end compute charges.
+The wrapper returns the host tool's exit status. Use an idle slot 0 since
+the default command can reload the FPGA and reset it.
+
+For another image already in slot 0, set `SLOP_AGFI` explicitly. For
+example, the [128 KiB data-cache release](../README.md#boot-debian-on-your-own-f2)
+uses the following command.
+
+```sh
+SLOP_AGFI=agfi-0baa841917b700cf5 slop run --on f2
+```
+
+This requires the current `slop-run` and `slop_host`. The SDK checks the
+loaded image, builds scalar code using its nominal `core_clk_hz` and
+enables L2 when present. It checks the target again before running and
+stops on a mismatch without reloading a custom image. The command leaves
+the instance running. Stop it when done to end compute charges.
 The existing `slop-run` and `slop-linux` commands keep their own defaults.
 
 ## 4. Memory map
@@ -389,6 +403,11 @@ curl -fsSL https://raw.githubusercontent.com/bubblebabyboi/slopcore/main/fpga/sc
 ~/bin/slop-run ~/hello/hello.c   # build with the SDK template, run on the FPGA
 ~/bin/slop-run prog.bin          # or run an image you built
 ```
+
+When compiling C, `slop-run` reads the loaded image's nominal Hz from
+`slop_host --info` for bare-metal timers. Choose the image through
+`SLOP_AGFI` before compiling. If you override the slot, image or clock
+using host options, supply a prebuilt `.bin` compiled for that clock.
 
 For RVV, explicitly select the **100 MHz** vector image. The
 `--vector` flag controls compilation. Switching images resets the FPGA.

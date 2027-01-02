@@ -13,11 +13,16 @@ build_timer() {
 bin=$out/example/block_timer.bin
 build_timer 100000000
 cp "$bin" "$out/100.bin"
-build_timer 250000000
-if cmp -s "$bin" "$out/100.bin"; then
-  echo 'Clock change did not update block_timer.bin' >&2
-  exit 1
-fi
+previous=$out/100.bin
+for hz in 250000000 266666667 300000000; do
+  build_timer "$hz"
+  if cmp -s "$bin" "$previous"; then
+    echo "Clock change to $hz Hz did not update block_timer.bin" >&2
+    exit 1
+  fi
+  previous=$out/$hz.bin
+  cp "$bin" "$previous"
+done
 build_timer 100000000
 cmp "$bin" "$out/100.bin"
 

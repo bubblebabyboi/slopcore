@@ -4,6 +4,7 @@ set -euo pipefail
 [[ $# == 1 && ( $1 == 0 || $1 == 1 ) ]] || exit 2
 unset CDPATH
 cd "$(dirname "$0")/../../.."
+helper=$PWD/fpga/scripts/slop-run
 unset MAKEFLAGS MFLAGS MAKEOVERRIDES
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
@@ -65,7 +66,7 @@ EOF
     chmod +x mock/slop-run
     export PATH="$dest/bin:$out/mock:$PATH"
     test "$(command -v slop-run)" = "$out/mock/slop-run"
-    unset SLOP_AGFI HOST_STATUS
+    unset SLOP_AGFI SLOP_CORE_HZ HOST_STATUS
     slop new hello --lang c
     echo '/* keep my changes */' >>hello/main.c
     if slop new hello >new.log 2>&1; then exit 1; fi
@@ -78,6 +79,9 @@ EOF
     for ext in bin elf dis; do test -s "build/f2/hello.$ext"; done
     grep -Fq -- '-DSLOP_CORE_HZ=250000000' build/f2/march
     cp build/f2/hello.bin ../expected.bin
+    SLOP_CORE_HZ=266666667 slop build
+    grep -Fq -- '-DSLOP_CORE_HZ=266666667' build/f2/march
+    if SLOP_CORE_HZ=invalid slop build >run.log 2>&1; then exit 1; fi
     slop run --on f2 2>run.log
     grep -Fq 'billing' run.log
     if HOST_STATUS=17 slop run --on f2 >run.log 2>&1; then exit 1; else test "$?" = 17; fi
@@ -87,11 +91,53 @@ EOF
     echo 'all: ; @true' >Makefile
     if slop run --on f2 >run.log 2>&1; then exit 1; fi
     mv Makefile.sdk Makefile
+    test "$(wc -l <../calls)" -eq 2
+
+    # Exercise the real helper against a fake slot and host. An explicit
+    # custom target must already be loaded and still match after the build.
+    cp "$helper" ../mock/slop-run
+    cat >../mock/sudo <<'EOF'
+#!/usr/bin/env bash
+set -eu
+case $1 in
+  fpga-describe-local-image) echo "AFI 0 ${MOCK_SLOT-$SLOP_AGFI} loaded 0 ok 0" ;;
+  fpga-load-local-image) echo reload >>../commands; exit 90 ;;
+  */slop_host)
+    shift
+    if [[ $1 == --info ]]; then
+      echo "slot=0"
+      echo "afi=$SLOP_AGFI"
+      echo "core_clk_khz=$MOCK_KHZ"
+      echo "core_clk_hz=$MOCK_HZ"
+      echo "l2_kib=$MOCK_L2"
+      echo "vector_bits=$MOCK_BITS"
+    else
+      echo "$*" >>../commands
+    fi ;;
+  *) exit 90 ;;
+esac
+EOF
+    chmod +x ../mock/sudo
+    test "$(command -v sudo)" = "$out/mock/sudo"
+    export SLOP_AGFI=agfi-0123456789abcdef0 MOCK_L2=4096 MOCK_BITS=0
+    for hz in 250000000 254605263 266666667 300000000 322265625; do
+      MOCK_HZ=$hz MOCK_KHZ=$(((hz+500)/1000)) slop run --on f2
+      grep -Fq -- "-DSLOP_CORE_HZ=$hz" build/f2/march
+    done
+    export SLOP_AGFI=agfi-001832f8948ac0d11 MOCK_L2=0 MOCK_BITS=512 MOCK_KHZ=100000 MOCK_HZ=100000000
+    slop run --on f2
+    grep -Fq -- '-DSLOP_CORE_HZ=100000000' build/f2/march
+    if MOCK_SLOT=agfi-0123456789abcdef0 slop run --on f2 >run.log 2>&1; then exit 1; fi
     # A failed rebuild must never send yesterday's binary to the board.
     echo '#error expected test failure' >>main.c
     if slop run --on f2 >run.log 2>&1; then exit 1; fi
     grep -Fq 'expected test failure' run.log
-    test "$(wc -l <../calls)" -eq 2
+    {
+      for _ in 1 2 3 4 5; do
+        echo '--bin build/f2/hello.bin --timeout 60 --l2 --verify --exit SLOP TEST PASS hello'
+      done
+      echo '--bin build/f2/hello.bin --timeout 60 --verify --exit SLOP TEST PASS hello'
+    } | diff -u - ../commands
   )
 fi
 (cd "$dest" && "${sum[@]}" -c SHA256SUMS >/dev/null)
