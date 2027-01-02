@@ -134,6 +134,7 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
   logic [OPNDS-1:0] now;                               // it is made in this cycle
   for (genvar p = 0; p < OPNDS; p++) begin : g_opnd
     logic [BANKS:0][63:0] early, late;
+    logic [63:0]          fallback, selected;
     logic [PICK_W-1:0]    bank, from, to;              // which of early, of late
     tag_t                 making;                      // by the writer of that bank
     always_comb begin
@@ -141,16 +142,22 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
       early = {extra[p], {BANKS{64'd0}}};
       if (p < PORTS) for (int b = 0; b < BANKS; b++) early[b] = from_x[b][p % PORTS];
       from = other[p] ? PICK_W'(BANKS) : bank;
-      late = {early[from], bus};
+      fallback = early[from];
       making = '0;                                     // not made[bank], that would multiply
       for (int b = 0; b < BANKS; b++) if (src[p].bank == BANK_W'(b)) making |= made[b];
       now[p] = other[p] ? (p >= ADDR) && m2_fp_q && (m2_f_q == tag[p])
                         : making == tag[p];
       to = now[p] ? bank : PICK_W'(BANKS);
+      // Make x0 an early value. A zero destination means no writer and
+      // may match the tag, so select the fallback even on that match.
+      if (!other[p] && (tag[p] == '0)) begin
+        fallback = '0;
+        to = PICK_W'(BANKS);
+      end
+      late = {fallback, bus};
     end
-    always_ff @(posedge clk_i)
-      if (!other[p] && (tag[p] == '0)) opnd_q[p] <= '0;  // register 0 is the value 0
-      else opnd_q[p] <= late[to];
+    slop_ooo_operand_pick #(.INPUTS(BANKS + 1)) pick (.data_i(late), .sel_i(to), .data_o(selected));
+    always_ff @(posedge clk_i) opnd_q[p] <= selected;
   end
   // An operand that is there only if a bet was won: it is made in this cycle, and if
   // that is in M2, the load has found its data.
@@ -339,5 +346,17 @@ module slop_ooo_exec import slop_ooo_pkg::*; (
     end
   end
 `endif
+endmodule
+
+// Keep the final bypass separate from the bank and x0 selection.
+// Two ALUs, M2 and the fallback fit in one LUT6 with two select bits.
+(* keep_hierarchy = "yes" *) module slop_ooo_operand_pick #(
+    parameter int unsigned INPUTS = 4
+) (
+    input  wire [INPUTS-1:0][63:0]   data_i,
+    input  wire [$clog2(INPUTS)-1:0] sel_i,
+    output wire [63:0]               data_o
+);
+  assign data_o = data_i[sel_i];
 endmodule
 `default_nettype wire
