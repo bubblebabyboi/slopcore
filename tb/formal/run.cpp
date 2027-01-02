@@ -568,7 +568,7 @@ const vector<Proof> kProofs = {
       {"it was read while a line went in", "!load_reads && !tags_move && !w_q", "!load_reads && !w_q"},
       {"the guess was another word", "head_pre_i && (pre_at == guess_at_q)", "head_pre_i"},
       {"the head goes somewhere else than it said", "(head_addr_i[3+:AT_W] == ahead_at_q)", "1'b1"},
-      {"the tags read ahead count although a line goes in", "tries && !tags_move", "tries"},
+      {"the tags read ahead count although a line goes in", "!tried_q && !tags_move", "!tried_q"},
       {"the old line is taken from the RAMs a cycle too early",
        "if (old_state_q == READ2) old_q <= ram", "if (old_state_q == READ1) old_q <= ram"},
       {"a device is asked before memory has the old line",

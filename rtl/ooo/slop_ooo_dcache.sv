@@ -619,7 +619,10 @@ module slop_ooo_dcache
   // Only lines have tags, so what hits is no device. A load must not have read the RAMs
   // before the last store was in them.
   assign stale = (w_q && (w_at_q == ahead_at_q)) || (wrote_q && (wrote_at_q == ahead_at_q));
-  wire quick_slot = (side_q == FREE) && !walk_lock_i && tries && !tags_move &&
+  // Keep the head opcode out of the slot check. A quick load already
+  // requires read_q or guess2_q below, and a store needs neither.
+  // The long path still uses tries to let other loads through at once.
+  wire quick_slot = (side_q == FREE) && !walk_lock_i && ready_q && !tried_q && !tags_move &&
                     (head_addr_i[3+:AT_W] == ahead_at_q);
   wire answer_now = (head_op_i == DOP_STORE) || at_once;
   assign quick = head_req_i && quick_slot && (|head_match) &&
@@ -692,7 +695,9 @@ module slop_ooo_dcache
   // A load that needs the DATA cycle cannot contribute to this reply.
   // The reservation check is late. Stores can hit any way. A load
   // can answer at once only on the way that was read ahead.
-  (* keep = "true" *) wire [WAYS-1:0] reply_ways = {WAYS{quick_slot && (head_op_i == DOP_STORE)}} |
+  // Allow the mask to fold into the tag check. Keep the resulting
+  // ready signal separate from the late reservation check.
+  wire [WAYS-1:0] reply_ways = {WAYS{quick_slot && (head_op_i == DOP_STORE)}} |
       (w_way_q & {WAYS{quick_slot && (head_op_i == DOP_LOAD) && guess2_q}});
   (* keep = "true" *) wire now_ready = |(reply_ways & head_match);
   (* keep = "true" *) wire later_reply = (side_q inside {DATA, DONE}) && !walker_q;
