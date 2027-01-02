@@ -116,7 +116,7 @@ mkdir -p "$dl" "$SLOP/fpga/host"
 ln -s "$tmp/bin/sudo" "$SLOP/fpga/host/slop_host"
 for cmd in curl zstd truncate flock stat od sha256sum; do ln -s sudo "$tmp/bin/$cmd"; done
 echo disk > "$SLOP_DISK"
-for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-250,-254,-322}{,-v}.dtb; do
+for f in fw_jump.bin Image slop-debian-13-riscv64.ext4.zst slop-f2{,-250,-254,-266,-300,-322}{,-v}.dtb; do
   echo mock > "$dl/$f"
   echo "mock  $f" >> "$dl/SHA256SUMS"
 done
@@ -154,10 +154,15 @@ check_tree 250000 0 slop-f2-250.dtb
 check_tree 250000 512 slop-f2-250-v.dtb
 check_tree 254605 0 slop-f2-254.dtb
 check_tree 254605 512 slop-f2-254-v.dtb
+check_tree 266667 0 slop-f2-266.dtb
+check_tree 266667 512 slop-f2-266-v.dtb
+check_tree 300000 0 slop-f2-300.dtb
+check_tree 300000 512 slop-f2-300-v.dtb
 check_tree 322266 512 slop-f2-322-v.dtb
-grep -Ev -- '-(250|254)' "$dl/SHA256SUMS" > "$dl/old"
+grep -Ev -- '-(250|254|266|300)' "$dl/SHA256SUMS" > "$dl/old"
 mv "$dl/old" "$dl/SHA256SUMS"
 check_tree 250000 0 slop-f2.dtb
 check_tree 250000 512 slop-f2-v.dtb
 check_tree 254605 512 slop-f2-v.dtb
+check_tree 266667 512 slop-f2-v.dtb
 echo 'playground_test: safe image selection and installation passed'

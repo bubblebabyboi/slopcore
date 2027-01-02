@@ -454,7 +454,7 @@ static void other_clock(unsigned khz, unsigned hz, const char *dtb) {
   check(cpus == hz && cpu0 == hz,
         "timebase-frequency rewritten to %u Hz in memory (got [%" PRIu32 ", %" PRIu32 "])", hz, cpus, cpu0);
   check(has(r.err.p, "the DTB for this clock is %s", dtb), "warning names the correct DTB");
-  if (khz == 250000 || khz == 254605 || khz == 322266)
+  if (khz == 250000 || khz == 254605 || khz == 266667 || khz == 300000 || khz == 322266)
     check(has(r.err.p, "expected %.6f MHz", hz / 1e6), "the clock report gives the exact nominal frequency");
   check(same(read_file(str("%s/slop-f2.dtb", dir)), (struct data){dtb62.p, dtb62.n}), "the DTB file is unchanged");
   end(&r);
@@ -516,7 +516,7 @@ static void calibrated_info(void) {
 static void recipe_b(void) {
   begin("3c --recipe-b respects the AFI's clock source");
   struct args a = {{"slop_host", "--info", "--recipe-b", "5"}, 4};
-  static const unsigned fixed_hz[] = {250000000, 254605263, 322265625};
+  static const unsigned fixed_hz[] = {250000000, 254605263, 266666667, 300000000, 322265625};
   for (size_t k = 0; k < sizeof fixed_hz / sizeof *fixed_hz; k++) {
     struct args env = {0};
     add(&env, "MOCK_CLK_KHZ=%u", (fixed_hz[k] + 500) / 1000);
@@ -783,6 +783,8 @@ static void vector_info(void) {
       {250000, "MOCK_VLENB=16", 128, "slop-f2-250-v.dtb", false},
       {254605, "MOCK_VLENB=0", 0, "slop-f2-254.dtb", false},
       {254605, "MOCK_VLENB=16", 128, "slop-f2-254-v.dtb", false},
+      {266667, "MOCK_VLENB=0", 0, "slop-f2-266.dtb", false},
+      {266667, "MOCK_VLENB=16", 128, "slop-f2-266-v.dtb", false},
       {300000, "MOCK_VLENB=0", 0, "slop-f2-300.dtb", false},
       {300000, "MOCK_VLENB=16", 128, "slop-f2-300-v.dtb", false},
       {322266, "MOCK_VLENB=0", 0, "slop-f2-322.dtb", false},
@@ -793,6 +795,7 @@ static void vector_info(void) {
     add(&env, "%s", want[k].caps);
     const struct run r = run(str("16-info-%zu", k), dir, a, env);
     const unsigned hz = want[k].khz == 254605 ? 254605263 :
+                        want[k].khz == 266667 ? 266666667 :
                         want[k].khz == 322266 ? 322265625 : want[k].khz * 1000;
     check(r.rc == 0 && has(r.out.p, "\ncore_clk_khz=%u\n", want[k].khz) &&
               !has(r.out.p, "\ncore_clk_error_ppb=") &&
@@ -844,11 +847,14 @@ int main(int argc, char **argv) {
   other_clock(100000, 100000000, "slop-f2-100.dtb");
   other_clock(250000, 250000000, "slop-f2-250.dtb");
   other_clock(254605, 254605263, "slop-f2-254.dtb");
+  other_clock(266667, 266666667, "slop-f2-266.dtb");
   other_clock(300000, 300000000, "slop-f2-300.dtb");
   other_clock(322266, 322265625, "slop-f2-322.dtb");
   calibrate(100000, 100000000);
   calibrate(250000, 250000000);
   calibrate(254605, 254605263);
+  calibrate(266667, 266666667);
+  calibrate(300000, 300000000);
   calibrate(322266, 322265625);
   recipe_b();
   calibrated_info();
