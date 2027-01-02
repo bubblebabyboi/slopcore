@@ -86,3 +86,43 @@ worst path per endpoint. The baseline has 20,480 endpoints below 417 ps
 and 29,982 below 647 ps. These are approximate exposure counts for 300
 and 322.265625 MHz at unchanged delays. A new clock profile and route can
 change placement, delay, skew and uncertainty.
+
+## Post-route optimization on the unchanged reference
+
+This separate experiment starts with the routed `mmu-cache` checkpoint.
+The initial design, constraints and clock are unchanged. [The script](polish.tcl)
+opens the reference and tries three physical optimizations in succession
+on a working copy, with timing and routing checks after each. The run
+took 26 minutes 52 seconds including transfer and verification.
+
+| Operation | Worst setup (ps) | TNS (ns) | Late | Late by ≥175 ps | Hold (ps) |
+|---|---:|---:|---:|---:|---:|
+| Reopen original checkpoint | −245 | −349.698 | 4,002 | 441 | 10 |
+| AggressiveExplore | −212 | −318.652 | 3,856 | 306 | 6 |
+| ExploreWithHoldFix | −200 | −302.329 | 3,774 | 188 | 6 |
+| AggressiveExplore | −189 | −292.331 | 3,737 | 146 | 6 |
+
+Worst setup slack improved by 56 ps. No pass had a routing error, hold
+failure or pulse-width failure. The original 245 ps miss into the head
+state machine fell to 165 ps for that group in the final pass. Five
+other paths shared the final worst slack of −189 ps. Two ran from a
+fetch RAM to PC enables. The others ran from execution to a floating-point
+DSP, from the head to an operand register, and from the AXI bridge to
+the L2 read address. The TLB2-to-entry enables and D-cache-to-line-buffer
+enables each still missed by 188 ps.
+
+All rows fail setup. This trial only saves a new checkpoint when setup
+and hold both pass. The original DCP is preserved. Use the first row
+for comparisons with the unmodified route recipe of the new candidates.
+The last row shows how much physical optimization can recover on this
+particular placement.
+
+SHA-256 digests identify the input DCP and timing summaries in row order.
+
+```text
+810d7b2469173584c2941955451389d9f9d32b2e8a244e63507462a285ad405a  extrafit/route.dcp
+8fb1cd474d40325395b09dd6f14ebc4318f8d44c0c50fe2247a73151eba608d2  reopen.timing.rpt
+17f2ec0af5e7a85c98359c037fa5bd8c26503bb0857f5ca456761afb1fa18fd7  aggressive.timing.rpt
+9a6168f0a1966a0c09ce66d1a0debd8e7cd30c36a4b707883ea0110cfd98668d  hold.timing.rpt
+5f69517c74f14ae251bcb7720d84b6a5aaf394d0df3a318fb488ef316c1d9474  final.timing.rpt
+```
