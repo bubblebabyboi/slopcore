@@ -2,6 +2,7 @@
 #ifndef SLOP_CORE_MODEL_CACHE_H_
 #define SLOP_CORE_MODEL_CACHE_H_
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -55,5 +56,39 @@ inline bool Insert(Cache* c, uint64_t line) {
   *victim = {line, false, true};
   return dirty;
 }
+
+// 8 ways, the victim is an empty way or else pseudo-LRU, like
+// rtl/fpga/slop_l2cache.sv.
+struct TreeL2 {
+  static constexpr int kWays = 8;
+  static constexpr uint64_t kNone = ~UINT64_C(0);
+  struct Set {
+    std::array<uint64_t, kWays> tag;
+    uint32_t older = 0;  // bit n: the older half below node n is the upper one
+    Set() { tag.fill(kNone); }
+  };
+  std::vector<Set> sets;
+
+  bool Access(uint64_t line) {
+    Set& s = sets[line % sets.size()];
+    int way = 0;
+    while (way < kWays && s.tag[way] != line) way++;
+    const bool hit = way < kWays;
+    if (!hit) {
+      for (way = 0; way < kWays && s.tag[way] != kNone;) way++;
+      if (way == kWays) {
+        int node = 1;
+        while (node < kWays) node = 2 * node + (s.older >> node & 1);
+        way = node - kWays;
+      }
+      s.tag[way] = line;
+    }
+    for (int node = way + kWays; node > 1; node /= 2) {
+      const uint32_t bit = 1u << node / 2;
+      s.older = node & 1 ? s.older & ~bit : s.older | bit;
+    }
+    return hit;
+  }
+};
 
 #endif  // SLOP_CORE_MODEL_CACHE_H_

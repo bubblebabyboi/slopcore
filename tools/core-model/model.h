@@ -68,6 +68,7 @@ struct OooConfig {
   int alu = 1, load = 3, mul = 4;        // cycles until a user may start
   int recover = 3;      // cycles from a wrong branch's start to the next fetch
   int misses = 2;       // requests to memory at once
+  bool tree_l2 = false; // first invalid, then per-set 8-way tree PLRU
   int victim = kVictimBeats;
   // Yes or no:
   int per_l1 = 0;       // each L1 can fill only one line at a time, within misses
