@@ -8,4 +8,5 @@ design, cycles: coremark 8633 dhrystone 49688 hash 12321 interp 7572 lz 9727 sor
 f2-v1, cycles: coremark 10159 dhrystone 58184 hash 19251 interp 7800 lz 12615 sort 21293 tree 17257
 f2-v1-bypass, cycles: coremark 10159 dhrystone 58184 hash 19251 interp 7800 lz 12615 sort 21293 tree 17257
 f2-v1-l2, cycles: coremark 10479 dhrystone 59912 hash 20699 interp 7848 lz 13215 sort 21733 tree 18353
+f2-v2-l2, cycles: coremark 12347 dhrystone 70064 hash 29182 interp 8130 lz 16757 sort 24363 tree 24748
 core-model check: OK

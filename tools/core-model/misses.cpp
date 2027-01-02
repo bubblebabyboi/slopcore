@@ -64,37 +64,11 @@ bool Miss(L1* c, uint64_t line) {
   return true;
 }
 
-// 8 ways, the victim is an empty way or else pseudo-LRU, like
-// rtl/fpga/slop_l2cache.sv.
 struct L2 {
-  static constexpr int kWays = 8;
-  struct Set {
-    std::array<uint64_t, kWays> tag;
-    uint32_t older = 0;  // bit n: the older half below node n is the upper one
-    Set() { tag.fill(kNone); }
-  };
   Counter misses;
-  std::vector<Set> sets;
+  TreeL2 tags;
 
-  void Look(uint64_t line) {
-    Set& s = sets[line % sets.size()];
-    int way = 0;
-    while (way < kWays && s.tag[way] != line) way++;
-    if (way == kWays) {
-      misses.Add();
-      for (way = 0; way < kWays && s.tag[way] != kNone;) way++;
-      if (way == kWays) {
-        int node = 1;
-        while (node < kWays) node = 2 * node + (s.older >> node & 1);
-        way = node - kWays;
-      }
-      s.tag[way] = line;
-    }
-    for (int node = way + kWays; node > 1; node /= 2) {
-      const uint32_t bit = 1u << node / 2;
-      s.older = node & 1 ? s.older & ~bit : s.older | bit;
-    }
-  }
+  void Look(uint64_t line) { misses.Add(!tags.Access(line)); }
 };
 
 // Second-level caches of all sizes behind one pair of L1 caches.
@@ -241,7 +215,7 @@ Machine MakeMachine(Mode mode = Mode::All) {
                    {}};
     for (int kib : {128, 256, 512, 1024, 2048, 4096, 8192}) {
       h.l2.push_back({{name + "." + std::to_string(kib) + "K"}, {}});
-      h.l2.back().sets.resize(size_t(kib) * 16 / L2::kWays);
+      h.l2.back().tags.sets.resize(size_t(kib) * 16 / TreeL2::kWays);
     }
     m.hierarchies.push_back(h);
   }
