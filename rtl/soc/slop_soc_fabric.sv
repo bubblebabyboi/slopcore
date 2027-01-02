@@ -61,7 +61,10 @@ module slop_soc_fabric #(
   logic        write_q, inst_q;
   logic        to_ram;
 
-  assign to_ram = (m_req_addr_i >= RAM_BASE);
+  // Keep the default RAM decode off the carry chain between the bus
+  // arbiter and the L2 line buffer. High physical addresses count too.
+  assign to_ram = (RAM_BASE == 64'h8000_0000) ? (|m_req_addr_i[63:31])
+                                              : (m_req_addr_i >= RAM_BASE);
 
   always_comb begin
     r_req_valid_o = m_req_valid_i && to_ram;
