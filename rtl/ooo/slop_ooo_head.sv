@@ -705,6 +705,12 @@ module slop_ooo_head
   wire take_reply = !c.amo || writing || (run_q.atomic && !c.sc);
   wire save_mem_result = (state_q == MEM) && (sc_fails || (take_reply && rsp_i));
   assign given = given_q || (reads_it && (|bet_at_q[2:1]));
+  // Decide the next state for a final answer before the tag match arrives.
+  // An SC has a result even when it fails without a reply. Otherwise done
+  // implies rsp_i. An AMO's last answer is its write, so only the earlier
+  // read can have given the result. Keep the live reply on given itself.
+  wire gives_on_done = run_q.atomic && (c.sc || !writing) && (|bet_at_q[2:1]);
+  (* keep = "true" *) wire book_on_done = run_q.writes && !given_q && !gives_on_done;
   assign book_bet_o = bets;
   assign result_ok_o = result_ok_q;
   always_ff @(posedge clk_i or negedge rst_ni)
@@ -841,7 +847,7 @@ module slop_ooo_head
           if (traps)
             state_q <= TRAP;
           else if (done) begin
-            state_q <= (run_q.writes && !given) ? BOOK : (fence_i || removes) ? FAIL : IDLE;
+            state_q <= book_on_done ? BOOK : (fence_i || removes) ? FAIL : IDLE;
             report_o.valid <= !(run_q.writes && removes);  // BOOK
             report_o.done <= !run_q.writes;
             report_o.shut <= !fence_i && !removes;

@@ -76,7 +76,8 @@ module fv_ooo_head import slop_ooo_pkg::*; (
       .vec_access_o(), .vec_next_o(), .next_ctrl_o(), .next_insn_o(), .next_rule_o(), .clean_o(), .inval_o());
 
   // State encodings of slop_ooo_head. Slang cannot import local enums.
-  localparam logic [3:0] IDLE = 0, EXEC = 4, FPU = 6, VEC = 7, VLS = 8, BOOK = 10;
+  localparam logic [3:0] IDLE = 0, EXEC = 4, MEM = 5, FPU = 6, VEC = 7, VLS = 8,
+                         TRAP = 9, BOOK = 10, FAIL = 14;
   localparam logic [1:0] NOT_YET = 0, KEPT = 3;
   typedef logic [$clog2(HEADQ)-1:0] slot_t;
 
@@ -193,6 +194,16 @@ module fv_ooo_head import slop_ooo_pkg::*; (
       default:  available = 1'b0;
     endcase
 
+  // Reference the actual answer and booking history. The early decision
+  // must give the same state, even for an SC with no memory response.
+  logic was_mem;
+  logic [3:0] after_mem;
+  always_ff @(posedge clk_i) begin
+    was_mem <= live && (dut.state_q == MEM);
+    after_mem <= dut.traps ? TRAP : !dut.done ? MEM :
+                 (dut.run_q.writes && !dut.given) ? BOOK : (dut.fence_i || redirect) ? FAIL : IDLE;
+  end
+
   // Check the handoff, including the instruction that starts while a
   // previous result is still on its way through the load pipe.
   logic started_q;
@@ -208,6 +219,8 @@ module fv_ooo_head import slop_ooo_pkg::*; (
                                   dut.item_q[i].status, dut.item_q[i].stores});
   end
   always_comb if (live) begin
+    if (was_mem)
+      a_reply: assert (dut.state_q == after_mem);
     a_start: assert (gone == (available && !block_issue));
     a_query: assert (!used[at] || !kept || (query.store == store && query.offset == mask[11:3]));
     // If the waiting entry stayed in place, the answer permitting an
@@ -222,6 +235,11 @@ module fv_ooo_head import slop_ooo_pkg::*; (
 
   // Require witnesses without overwriting a live place since the last flush.
   always_comb if (live && !overflow_q) begin
+    if (dut.done && !dut.traps && dut.run_q.writes && dut.run_q.atomic) begin
+      c_sc_fail: cover (dut.c.sc && !dut.c.amo && !rsp_i && dut.given);
+      c_lr_late: cover (dut.c.lr && !dut.c.amo && !dut.c.sc && rsp_i && !dut.given);
+      c_amo_end: cover (dut.c.amo && !dut.c.sc && dut.writing && rsp_i && dut.given_q);
+    end
     c_stop:     cover (gone && stop && c.sfence);
     c_fence:    cover (gone && queue[at].orders && !oldest && !loads && !stores);
     c_full:     cover (gone && (&used));
